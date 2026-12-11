@@ -211,6 +211,26 @@ class Handler(SimpleHTTPRequestHandler):
             cfg.clipdata.mkdir(parents=True, exist_ok=True)
             (cfg.clipdata / name).write_bytes(raw)
             return self.send_json({"saved": str(cfg.clipdata / name), "bytes": len(raw)})
+        if url.path == "/api/delete":
+            if "ids" in body:
+                return self.send_json(actions.delete_items(cfg, self.lib, body["ids"]))
+            if "folder" in body:
+                f = body["folder"] or {}
+                return self.send_json(actions.delete_folder(cfg, self.lib, f.get("source", ""), f.get("prefix", "")))
+            if "clips" in body:
+                res = anims.delete_clips(self.anim_sources, body["clips"], actions.trash_path, actions._drop_empty)
+                if res["deleted"]:
+                    Handler.anim_sources = anims.resolve(cfg)
+                    Handler.anim_index = anims.build_index(Handler.anim_sources)
+                return self.send_json(res)
+            if "anim_folder" in body:
+                f = body["anim_folder"] or {}
+                res = anims.delete_folder(self.anim_sources, f.get("source", ""), f.get("prefix", ""), actions.trash_path, actions._drop_empty)
+                if "deleted" in res:
+                    Handler.anim_sources = anims.resolve(cfg)
+                    Handler.anim_index = anims.build_index(Handler.anim_sources)
+                return self.send_json(res)
+            return self.send_error(400)
         if url.path == "/api/actions":
             if "queue" in body:
                 return self.send_json({"added": actions.queue(cfg, self.lib, body["queue"])})

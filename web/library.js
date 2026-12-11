@@ -31,8 +31,45 @@ const byId = new Map();
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const thumbUrl = (it, s = 256) => `/thumb/${encodeURI(it.id)}?s=${s}`;
 const fileUrl = (it) => `/file/${encodeURI(it.id)}`;
-const fmtSize = (n) => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
+const fmtSize = (n) => n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round((n || 0) / 1e3)) + ' KB';
 const pickOf = (it) => picks.find((p) => p.id === it.id);
+
+// ---------- shared modal & toast ----------
+function toast(msg, isErr = false) {
+  const f = $('flash');
+  f.textContent = msg;
+  f.classList.toggle('err', !!isErr);
+  f.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { f.hidden = true; }, isErr ? 6000 : 4000);
+}
+window.__hoardToast = toast;
+
+function confirmAction(title, msg, okLabel = 'Delete') {
+  return new Promise((resolve) => {
+    const modal = $('confirmModal'), ok = $('confirmOk'), cancel = $('confirmCancel');
+    $('confirmTitle').textContent = title;
+    $('confirmMsg').textContent = msg;
+    ok.textContent = okLabel;
+    modal.hidden = false;
+    ok.focus();
+    const done = (v) => {
+      modal.hidden = true;
+      ok.onclick = cancel.onclick = modal.onclick = null;
+      removeEventListener('keydown', onKey, true);
+      resolve(v);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(true); }
+    };
+    ok.onclick = () => done(true);
+    cancel.onclick = () => done(false);
+    modal.onclick = (e) => { if (e.target === modal) done(false); };
+    addEventListener('keydown', onKey, true);
+  });
+}
+window.__hoardConfirm = confirmAction;
 
 // ---------- tabs ----------
 function setTab(t) {
@@ -50,7 +87,6 @@ function setTab(t) {
     history.replaceState(null, '', u);
     return;
   }
-  $('lbTitle').textContent = TABS[t];
   selected = new Set();
   if (scope.type === 'list' && !lists.some((l) => l.name === scope.name && l.tab === t)) scope = { type: 'all' };
   if (scope.type === 'src' && !items.some((i) => i.tab === t && i.source === scope.source)) scope = { type: 'all' };
@@ -76,7 +112,7 @@ function node(label, count, cls, onClick, kids) {
   el.className = 'lnode ' + (cls || '') + (kids ? '' : ' leaf');
   const lab = document.createElement('div');
   lab.className = 'label';
-  lab.innerHTML = `${esc(label)}<span class="n">${count ?? ''}</span>`;
+  lab.innerHTML = `<span class="txt">${esc(label)}</span><span class="n">${count ?? ''}</span>`;
   lab.title = label;
   let box = null;
   const open = (v) => {
@@ -119,7 +155,7 @@ function renderTree() {
   const tree = $('lbTree');
   tree.innerHTML = '';
   const base = visibleBase();
-  const all = node('All ' + TABS[tab].toLowerCase(), base.length, 'special', (lab) => { selectLabel(lab); setScope({ type: 'all' }); });
+  const all = node('All', base.length, 'special', (lab) => { selectLabel(lab); setScope({ type: 'all' }); });
   tree.appendChild(all);
   const mine = picks.filter((p) => p.tab === tab);
   tree.appendChild(node('★ Picks', mine.length, 'special', (lab) => { selectLabel(lab); setScope({ type: 'picks' }); }));
@@ -142,7 +178,7 @@ function renderTree() {
   if (scope.type === 'all') labs[0].classList.add('sel');
   else if (scope.type === 'picks') labs[1].classList.add('sel');
   else if (scope.type === 'list') { const el = tree.querySelector(`[data-list="${CSS.escape(scope.name)}"] > .label`); el && el.classList.add('sel'); }
-  $('lbCount').textContent = `${base.length} items in ${order.length} sources`;
+  $('lbCount').textContent = `${base.length.toLocaleString()} · ${order.length} sources`;
   tabCounts();
 }
 
@@ -183,11 +219,15 @@ function refresh() {
     const hay = `${it.name} ${it.group || ''} ${it.kind} ${it.ue || ''} ${sources[it.source] || ''}`.toLowerCase();
     return q.every((w) => hay.includes(w));
   });
-  const scopeText = scope.type === 'all' ? 'All sources' : scope.type === 'picks' ? 'Your picks (library_picks.json)'
-    : scope.type === 'list' ? (lists.find((l) => l.name === scope.name) || {}).note || scope.name
-    : `${sources[scope.source]}${scope.prefix ? ' / ' + scope.prefix : ''}`;
+  const scopeText = scope.type === 'all' ? 'All' : scope.type === 'picks' ? '★ Picks'
+    : scope.type === 'list' ? (lists.find((l) => l.name === scope.name) || {}).title || scope.name
+    : `${sources[scope.source] || scope.source}${scope.prefix ? ' / ' + scope.prefix : ''}`;
   $('lbScope').textContent = scopeText;
-  $('lbShown').textContent = `${shown.length} shown`;
+  const delBtn = $('lbDelFolder');
+  const canDelFolder = scope.type === 'src' && (Boolean(scope.prefix) || scope.source.startsWith('fab-'));
+  delBtn.hidden = !canDelFolder;
+  if (canDelFolder) delBtn.textContent = !scope.prefix && scope.source.startsWith('fab-') ? '🗑 Delete pack' : '🗑 Delete folder';
+  $('lbShown').textContent = shown.length.toLocaleString();
   $('lbGrid').innerHTML = '';
   rendered = 0;
   more();
@@ -212,15 +252,21 @@ function card(it) {
   } else if (it.view3d && !it.missing && it.size < 30e6) meshThumb(it, im);
   else im.textContent = it.missing ? 'missing' : it.kind;
   el.appendChild(im);
-  el.insertAdjacentHTML('beforeend', `<div class="nm" title="${esc(it.name)}">${esc(it.name)}</div>` +
-    `<div class="kd">${esc(it.kind)}${it.tags && it.tags.Dimensions ? ' · ' + esc(it.tags.Dimensions) : ''}` +
-    `${it.tags && it.tags.Triangles ? ' · ' + Number(it.tags.Triangles).toLocaleString() + ' tris' : ''}</div>`);
+  el.insertAdjacentHTML('beforeend', `<div class="nm" title="${esc(it.name)}">${esc(it.name)}</div>`);
   if (pickOf(it)) el.insertAdjacentHTML('beforeend', '<span class="star">★</span>');
   if (it.inProject) el.insertAdjacentHTML('beforeend', '<span class="badge">in project</span>');
   else if (it.flipbook) el.insertAdjacentHTML('beforeend', `<span class="badge">${it.flipbook.join('×')}</span>`);
+  if (!it.missing) {
+    const qd = document.createElement('button');
+    qd.className = 'qdel';
+    qd.title = 'Delete from PC';
+    qd.textContent = '🗑';
+    qd.onclick = (e) => { e.stopPropagation(); deleteDirect([it]); };
+    el.appendChild(qd);
+  }
   el.onclick = (e) => clickCard(it, e);
   const q = pendingFor(it.id);
-  if (q) el.insertAdjacentHTML('beforeend', `<span class="qbadge">${q.op === 'delete' ? 'delete' : 'move'} queued</span>`);
+  if (q) el.insertAdjacentHTML('beforeend', `<span class="qbadge">${q.op}</span>`);
   return el;
 }
 
@@ -346,107 +392,169 @@ function showPreview() {
   else if (mode === '3D') view3d(box, it);
   else if (mode === 'Sphere') viewSphere(box, it);
   else {
-    box.innerHTML = `<div class="empty">${it.ue ? 'No thumbnail saved in this package.<br>Open it in the Unreal Editor and save it once to store one.' : 'No preview'}</div>`;
+    box.innerHTML = '<div class="empty">No preview</div>';
   }
+}
+
+function clearDetail() {
+  current = null;
+  stop3d();
+  stopFlip();
+  $('lbPrev').innerHTML = '<div class="empty">Select an item</div>';
+  $('lbPrevBar').innerHTML = '';
+  $('lbInfo').innerHTML = '';
 }
 
 function row(k, v) { return v === undefined || v === '' ? '' : `<tr><td>${esc(k)}</td><td>${v}</td></tr>`; }
 
 function renderInfo() {
-  const it = current, p = pickOf(it);
+  const it = current;
+  if (!it) { clearDetail(); return; }
+  const p = pickOf(it);
   const set = textureSet(it);
+  const sel = selectionItems();
+  const many = sel.length > 1;
   const absPath = it.file ? `${sources[it.source]} / ${it.id.split('/').slice(1).join('/')}` : '';
-  let html = `<h2>${esc(it.name)}</h2><div class="kind">${esc(it.kind)} · ${esc(sources[it.source] || it.source)}${it.inProject ? ' · already in the project' : ''}</div>`;
+  const chips = [it.kind, sources[it.source] || it.source, fmtSize(it.size)];
+  if (it.tags?.Dimensions) chips.push(it.tags.Dimensions);
+  if (it.tags?.Triangles) chips.push(Number(it.tags.Triangles).toLocaleString() + ' tris');
+  if (it.flipbook) chips.push(it.flipbook.join('×'));
+  if (it.inProject) chips.push('in project');
+
+  let html = `<h2>${esc(it.name)}</h2><div class="chips">${chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>`;
   if (it.listNote) html += `<div class="listnote">${esc(it.listNote)}</div>`;
   html += '<div class="row">';
-  html += `<button id="lbPickBtn" class="${p ? 'on' : ''}" title="P">${p ? '★ Picked' : '☆ Pick'}</button>`;
-  if (it.ue) html += `<button data-copy="${esc(it.ue)}">Copy Unreal path</button>`;
-  html += `<button data-copy="${esc(it.id)}">Copy id</button>`;
-  if (it.file) html += `<a href="${fileUrl(it)}" target="_blank"><button>Open file</button></a>`;
+  html += `<button id="lbPickBtn" class="${p ? 'on' : ''}" title="Pick (P)">${p ? '★' : '☆'}</button>`;
+  if (it.ue) html += `<button data-copy="${esc(it.ue)}">Copy path</button>`;
+  else html += `<button data-copy="${esc(it.id)}">Copy id</button>`;
+  if (it.file) html += `<a href="${fileUrl(it)}" target="_blank"><button>Open</button></a>`;
+  html += '<span class="grow"></span>';
+  html += `<button id="orgDelete" class="danger" title="Delete from PC (Del)">🗑 Delete${many ? ' ' + sel.length : ''}</button>`;
   html += '</div>';
-  html += organizeHtml();
-  if (p) html += `<input type="text" id="lbNote" placeholder="note (e.g. use for the shrine floor)" value="${esc(p.note || '')}">`;
-  html += '<table>';
-  html += row('Folder', esc(it.group || '/'));
-  if (it.ue) html += row('Unreal', esc(it.ue));
-  if (it.blend) html += row('Kit .blend', esc(it.blend));
-  if (it.file) html += row('File', esc(absPath));
-  html += row('Size', fmtSize(it.size));
-  if (it.flipbook) html += row('Flipbook', it.flipbook.join(' × ') + ' frames');
-  for (const [k, v] of Object.entries(it.tags || {})) html += row(k, esc(v));
-  html += '</table>';
+  html += organizeHtml(sel);
+  if (p) html += `<input type="text" id="lbNote" placeholder="Note…" value="${esc(p.note || '')}">`;
   if (set.length > 1) {
-    html += '<div class="muted">Texture set</div><div class="set">' + set.map((o) =>
+    html += '<div class="set">' + set.map((o) =>
       `<div class="${o.id === it.id ? 'cur' : ''}" data-id="${esc(o.id)}"><img loading="lazy" src="${thumbUrl(o, 128)}">${esc(mapRole(o.name)?.replace('Map', '') || o.name.slice(setStem(o.name).length).replace(/^[_\-. ]/, '') || 'map')}</div>`).join('') + '</div>';
   }
+  let rows = row('Folder', esc(it.group || '/'));
+  if (it.ue) rows += row('Unreal', esc(it.ue));
+  if (it.blend) rows += row('Kit', esc(it.blend));
+  if (it.file) rows += row('File', esc(absPath));
+  for (const [k, v] of Object.entries(it.tags || {})) rows += row(k, esc(v));
+  html += `<details class="meta"><summary>Details</summary><table>${rows}</table></details>`;
+
   $('lbInfo').innerHTML = html;
   $('lbPickBtn').onclick = togglePick;
-  wireOrganize();
+  wireOrganize(sel);
   const note = $('lbNote');
   if (note) note.onchange = () => { pickOf(it).note = note.value; savePicks(); };
   for (const b of $('lbInfo').querySelectorAll('[data-copy]')) b.onclick = () => {
-    navigator.clipboard.writeText(b.dataset.copy).then(() => { b.textContent = 'Copied'; setTimeout(renderInfo, 900); });
+    navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Copied'));
   };
   for (const d of $('lbInfo').querySelectorAll('.set div')) d.onclick = () => select(byId.get(d.dataset.id), true);
 }
 
-// ---------- move / delete ----------
-const EXEC_NOTE = { files: 'applied here (Actions → Apply), after checking no .blend uses the file',
-  unreal: 'applied in the Unreal Editor by Claude (references checked, redirectors fixed)',
-  blender: 'applied by Claude with headless Blender, after a backup of the kit' };
-
+// ---------- move & direct PC delete ----------
 function destHint(it) { return it.exec === 'unreal' ? '/Game/' : ''; }
 
-function organizeHtml() {
-  const sel = selectionItems();
-  if (!sel.length) return '';
-  const execs = [...new Set(sel.map((i) => i.exec || 'none'))];
-  const many = sel.length > 1;
-  let h = `<div class="org"><div class="muted">${many ? `${sel.length} items selected` : 'Organize'}</div>`;
-  if (execs.includes('none')) {
-    h += `<div class="muted small">${many ? 'Some of these are' : 'This is'} in a read-only source (Fab download or zip). Import into the project first.</div>`;
-  }
-  const editable = sel.filter((i) => i.exec);
-  if (editable.length) {
-    const it = editable.find((i) => current && i.id === current.id) || editable[0];
-    const folders = [...new Set(items.filter((o) => o.source === it.source).map((o) => destHint(it) + o.group))].sort();
-    const canMove = editable.some((i) => i.exec !== 'blender');
-    h += '<div class="row">';
-    if (canMove) {
-      h += `<input type="text" id="orgDest" list="orgFolders" placeholder="${it.exec === 'unreal' ? '/Game/Folder' : 'folder inside ' + esc(sources[it.source])}" value="${esc(destHint(it) + it.group)}">`;
-      h += `<datalist id="orgFolders">${folders.slice(0, 400).map((f) => `<option value="${esc(f)}">`).join('')}</datalist>`;
-      h += `<button id="orgMove">Move${many ? ' ' + editable.length : ''}</button>`;
-    }
-    h += `<button id="orgDelete" class="danger">Delete${many ? ' ' + editable.length : ''}</button></div>`;
-    h += `<div class="muted small">${[...new Set(editable.map((i) => EXEC_NOTE[i.exec]))].map(esc).join('; ')}. Nothing happens until the action is applied.</div>`;
-  }
-  return h + '</div>';
+function organizeHtml(sel) {
+  const movable = sel.filter((i) => i.exec && i.exec !== 'blender');
+  if (!movable.length) return '';
+  const it = movable.find((i) => current && i.id === current.id) || movable[0];
+  const folders = [...new Set(items.filter((o) => o.source === it.source).map((o) => destHint(it) + o.group))].sort();
+  return `<div class="org">` +
+    `<input type="text" id="orgDest" list="orgFolders" placeholder="Move to…" value="${esc(destHint(it) + it.group)}">` +
+    `<datalist id="orgFolders">${folders.slice(0, 400).map((f) => `<option value="${esc(f)}">`).join('')}</datalist>` +
+    `<button id="orgMove">Move${movable.length > 1 ? ' ' + movable.length : ''}</button></div>`;
 }
 
-function wireOrganize() {
-  const sel = selectionItems().filter((i) => i.exec);
-  const send = async (op) => {
-    const dest = op === 'move' ? ($('orgDest').value || '').trim() : '';
-    if (op === 'move' && !dest) return;
-    const r = await fetch('/api/actions', { method: 'POST', body: JSON.stringify({ queue: sel.map((i) => ({ op, id: i.id, dest })) }) }).then((x) => x.json());
+function wireOrganize(sel) {
+  const movable = sel.filter((i) => i.exec && i.exec !== 'blender');
+  if ($('orgMove')) $('orgMove').onclick = async () => {
+    const dest = ($('orgDest').value || '').trim();
+    if (!dest) return;
+    const r = await fetch('/api/actions', { method: 'POST', body: JSON.stringify({ queue: movable.map((i) => ({ op: 'move', id: i.id, dest })) }) }).then((x) => x.json());
     const refused = r.added.filter((a) => a.status === 'refused');
     await loadActions();
     openActions(true);
-    if (refused.length) flash(`${refused.length} refused: ${refused[0].result}`);
+    if (refused.length) toast(`${refused.length} refused: ${refused[0].result}`, true);
     renderInfo();
-    for (const it of sel) { const c = document.querySelector(`#lbGrid .card[data-id="${CSS.escape(it.id)}"]`); if (c) c.replaceWith(card(it)); }
+    for (const it of movable) { const c = document.querySelector(`#lbGrid .card[data-id="${CSS.escape(it.id)}"]`); if (c) c.replaceWith(card(it)); }
   };
-  if ($('orgMove')) $('orgMove').onclick = () => send('move');
-  if ($('orgDelete')) $('orgDelete').onclick = () => send('delete');
+  if ($('orgDelete')) $('orgDelete').onclick = () => deleteDirect(sel);
 }
 
-function flash(msg) {
-  const f = $('flash');
-  f.textContent = msg;
-  f.hidden = false;
-  clearTimeout(flash.t);
-  flash.t = setTimeout(() => { f.hidden = true; }, 6000);
+async function deleteDirect(list) {
+  const targets = list.filter((it) => it && !it.missing);
+  if (!targets.length) return;
+  const single = targets.length === 1 ? targets[0] : null;
+  const title = single ? `Delete "${single.name}"?` : `Delete ${targets.length} items?`;
+  const hasBlend = targets.some((it) => it.blend);
+  const msg = single
+    ? `${sources[single.source] || single.source}${single.group ? ' / ' + single.group : ''}` +
+      (single.blend ? ` · removes from ${single.blend}` : ' · moves to Trash')
+    : `Moves ${targets.length} items to Trash from your PC.` + (hasBlend ? ' Includes Blender kit assets.' : '');
+  if (!await confirmAction(title, msg)) return;
+  if (hasBlend) toast('Removing from Blender kit…');
+  try {
+    const res = await fetch('/api/delete', { method: 'POST', body: JSON.stringify({ ids: targets.map((i) => i.id) }) }).then((r) => r.json());
+    const delIds = new Set((res.deleted || []).map((d) => d.id));
+    if (delIds.size) {
+      const idxBefore = current ? shown.findIndex((x) => x.id === current.id) : -1;
+      const prevLen = picks.length;
+      picks = picks.filter((p) => !delIds.has(p.id));
+      if (picks.length !== prevLen) savePicks();
+      selected = new Set();
+      await load();
+      fillKinds();
+      renderTree();
+      refresh();
+      if (current && delIds.has(current.id)) {
+        const next = shown[Math.min(Math.max(0, idxBefore), shown.length - 1)];
+        if (next) select(next, true); else clearDetail();
+      } else if (current && byId.has(current.id)) {
+        current = byId.get(current.id);
+        renderInfo();
+      }
+      const freed = res.freed_bytes ? ` · freed ${fmtSize(res.freed_bytes)}` : '';
+      toast(`Deleted ${delIds.size} item${delIds.size === 1 ? '' : 's'}${freed}`);
+    }
+    if (res.failed?.length) toast(`Failed: ${res.failed[0].error}`, true);
+  } catch (e) {
+    toast('Delete failed: ' + e.message, true);
+  }
 }
+
+$('lbDelFolder').onclick = async () => {
+  if (scope.type !== 'src') return;
+  const isPack = !scope.prefix && scope.source.startsWith('fab-');
+  const label = `${sources[scope.source] || scope.source}${scope.prefix ? ' / ' + scope.prefix : ''}`;
+  const count = items.filter((i) => i.source === scope.source && (!scope.prefix || i.group === scope.prefix || i.group.startsWith(scope.prefix + '/'))).length;
+  const title = isPack ? `Delete pack "${sources[scope.source] || scope.source}"?` : 'Delete folder from PC?';
+  const msg = `Moves "${label}" (${count.toLocaleString()} indexed items) to Trash.`;
+  if (!await confirmAction(title, msg)) return;
+  toast('Deleting…');
+  try {
+    const res = await fetch('/api/delete', { method: 'POST', body: JSON.stringify({ folder: { source: scope.source, prefix: scope.prefix } }) }).then((r) => r.json());
+    if (res.error) { toast(res.error, true); return; }
+    if (scope.prefix) {
+      const parent = scope.prefix.includes('/') ? scope.prefix.slice(0, scope.prefix.lastIndexOf('/')) : '';
+      scope = { type: 'src', source: scope.source, prefix: parent };
+    } else {
+      scope = { type: 'all' };
+    }
+    selected = new Set();
+    clearDetail();
+    await load();
+    fillKinds();
+    renderTree();
+    refresh();
+    toast(`Deleted · freed ${fmtSize(res.freed_bytes || 0)}`);
+  } catch (e) {
+    toast('Delete failed: ' + e.message, true);
+  }
+};
 
 async function loadActions() {
   try { queued = await fetch('/api/actions').then((r) => r.json()); } catch { queued = []; }
@@ -458,26 +566,24 @@ $('actBtn').onclick = () => openActions($('actPanel').hidden);
 
 function renderActions() {
   const pending = queued.filter((a) => a.status === 'pending');
-  $('actBtn').textContent = pending.length ? `Actions (${pending.length})` : 'Actions';
+  $('actBtn').hidden = !queued.length;
+  $('actBtn').textContent = pending.length ? `Queue (${pending.length})` : 'Queue';
   $('actBtn').classList.toggle('on', pending.length > 0);
   const nFiles = pending.filter((a) => a.exec === 'files').length;
-  const nClaude = pending.filter((a) => a.exec === 'unreal' || a.exec === 'blender').length;
-  let h = '<div class="acthead"><b>Actions</b><span class="grow"></span>';
-  h += `<button id="actApply" ${nFiles ? '' : 'disabled'}>Apply ${nFiles} file action${nFiles === 1 ? '' : 's'}</button>`;
-  h += '<button id="actClear">Clear finished</button><button id="actClose">✕</button></div>';
-  if (nClaude) h += `<div class="actnote">${nClaude} Unreal/Blender action${nClaude === 1 ? '' : 's'} waiting: tell Claude <i>"apply the library actions"</i>. Claude does a dry run first and reports what it would change.</div>`;
-  if (!queued.length) h += '<div class="muted" style="padding:10px">Nothing queued. Select items, then Move or Delete in the right panel.</div>';
+  let h = '<div class="acthead"><b>Queue</b><span class="grow"></span>';
+  if (nFiles) h += `<button id="actApply">Apply (${nFiles})</button>`;
+  h += '<button id="actClear">Clear</button><button id="actClose">✕</button></div>';
   h += '<div class="actlist">';
   for (const a of [...queued].reverse()) {
     h += `<div class="act ${a.status}"><span class="st">${{ pending: '●', done: '✓', refused: '⊘', failed: '✕' }[a.status]}</span>` +
       `<div class="body"><div>${a.op === 'delete' ? 'Delete' : 'Move'} <b>${esc(a.name)}</b>${a.op === 'move' ? ' → ' + esc(a.dest) : ''}</div>` +
-      `<div class="muted small">${esc(a.exec || 'read-only')} · ${esc(a.status)}${a.result ? ' · ' + esc(a.result) : ''} · ${esc(a.at)}</div></div>` +
-      (a.status === 'pending' ? `<button data-cancel="${a.n}">Cancel</button>` : '') + '</div>';
+      `<div class="muted small">${esc(a.status)}${a.result ? ' · ' + esc(a.result) : ''}</div></div>` +
+      (a.status === 'pending' ? `<button data-cancel="${a.n}">✕</button>` : '') + '</div>';
   }
   $('actPanel').innerHTML = h + '</div>';
   $('actClose').onclick = () => openActions(false);
   $('actClear').onclick = () => post({ clear: true });
-  $('actApply').onclick = () => { $('actApply').textContent = 'Applying…'; post({ apply: 'files' }); };
+  if ($('actApply')) $('actApply').onclick = () => { $('actApply').textContent = '…'; post({ apply: 'files' }); };
   for (const b of $('actPanel').querySelectorAll('[data-cancel]')) b.onclick = () => post({ cancel: [+b.dataset.cancel] });
 }
 
@@ -706,6 +812,7 @@ function viewSphere(box, it) {
 // ---------- keys ----------
 addEventListener('keydown', (e) => {
   if (!TABS[tab]) return;
+  if (!$('confirmModal').hidden || !$('lightbox').hidden) return;
   if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox' || e.target.tagName === 'SELECT') return;
   const i = current ? shown.findIndex((x) => x.id === current.id) : -1;
   const cols = Math.max(1, getComputedStyle($('lbGrid')).gridTemplateColumns.split(' ').length);
@@ -714,6 +821,7 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft') j = i - 1;
   else if (e.key === 'ArrowDown') j = i < 0 ? 0 : i + cols;
   else if (e.key === 'ArrowUp') j = i - cols;
+  else if (e.key === 'Delete') { const sel = selectionItems(); if (sel.length) { e.preventDefault(); deleteDirect(sel); } return; }
   else if (e.key === 'p' || e.key === 'P') { togglePick(); return; }
   else if (e.key === '/') { $('lbSearch').focus(); e.preventDefault(); return; }
   else if (e.key === 'Escape') { openActions(false); if (selected.size) { selected = new Set(); markMulti(); renderInfo(); } return; }
@@ -734,7 +842,7 @@ async function load() {
   lists = (Array.isArray(ls) ? ls : []).filter((l) => l.tab && l.tab !== 'anim');
   byId.clear();
   for (const it of items) byId.set(it.id, it);
-  $('lbLive').textContent = `${items.length.toLocaleString()} library items · live`;
+  $('lbLive').textContent = `${items.length.toLocaleString()} items`;
   tabCounts();
 }
 
@@ -750,7 +858,6 @@ async function poll() {
       await load();
       if (TABS[tab]) { fillKinds(); renderTree(); refresh(); }
       if (keep && byId.has(keep)) { current = byId.get(keep); renderInfo(); }
-      $('lbLive').textContent += ' · updated ' + new Date().toLocaleTimeString();
     }
   } catch { /* server restarting */ }
 }

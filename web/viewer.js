@@ -54,24 +54,57 @@ function parseIndex(files) {
 }
 
 const esc = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+const fmtBytes = (n) => n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round((n || 0) / 1e3)) + ' KB';
+
+function commonDir(list, maxDepth = 99) {
+  let parts = null;
+  for (const c of list) {
+    const d = c.path.split('/').slice(1, -1).slice(0, maxDepth);
+    if (!d.length) return '';
+    if (!parts) parts = d;
+    else {
+      let i = 0;
+      while (i < parts.length && i < d.length && parts[i] === d[i]) i++;
+      parts = parts.slice(0, i);
+    }
+  }
+  return parts && parts.length ? parts.join('/') : '';
+}
 
 function clipEl(c, flat, note) {
   const d = document.createElement('div');
   d.className = 'clip' + (isPicked(c.path) ? ' picked' : '') + (current && current.path === c.path ? ' sel' : '');
   d.dataset.path = c.path;
-  if (flat) d.innerHTML = `<span class="h">${esc(c.group)} · ${esc(c.cat)} · </span>${esc(c.name)}`;
-  else d.textContent = c.name;
-  if (note) { d.classList.add('noted'); d.innerHTML += `<div class="note">${esc(note)}</div>`; }
-  d.title = `${sources[c.source]} / ${c.path.slice(c.source.length + 1)}`;
+  const nm = document.createElement('span');
+  nm.className = 'cname';
+  if (flat) nm.innerHTML = `<span class="h">${esc(c.group)} · </span>${esc(c.name)}`;
+  else nm.textContent = c.name;
+  d.appendChild(nm);
+  const del = document.createElement('button');
+  del.className = 'cdel';
+  del.title = 'Delete from PC';
+  del.textContent = '🗑';
+  del.onclick = (e) => { e.stopPropagation(); deleteClip(c); };
+  d.appendChild(del);
+  if (note) { d.classList.add('noted'); d.title = note; }
+  else d.title = `${sources[c.source]} / ${c.path.slice(c.source.length + 1)}`;
   d.onclick = () => loadClip(c);
   return d;
 }
 
 // a collapsible tree node whose children are built on first open
-function node(cls, label, count, fill) {
+function node(cls, label, count, fill, onDelete) {
   const el = document.createElement('div');
   el.className = cls;
-  el.innerHTML = `<div class="label">${label}<span class="n">${count}</span></div>`;
+  el.innerHTML = `<div class="label"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${label}</span><span class="n">${count}</span></div>`;
+  if (onDelete) {
+    const b = document.createElement('button');
+    b.className = 'fdel';
+    b.title = 'Delete folder from PC';
+    b.textContent = '🗑';
+    b.onclick = (e) => { e.stopPropagation(); onDelete(); };
+    el.firstChild.appendChild(b);
+  }
   const body = document.createElement('div');
   body.hidden = true;
   el.appendChild(body);
@@ -92,16 +125,17 @@ function renderTree() {
   const tree = $('tree');
   tree.innerHTML = '';
   visible = [];
+  if ($('animCount')) $('animCount').textContent = clips.length || '';
   if (q) {
     const words = q.split(/\s+/);
     const hits = clips.filter((c) => words.every((w) => `${sources[c.source]} ${c.group} ${c.cat} ${c.name}`.toLowerCase().includes(w)));
     tree.className = 'flat';
     hits.slice(0, 600).forEach((c) => { tree.appendChild(clipEl(c, true)); visible.push(c); });
-    $('count').textContent = `${hits.length} of ${clips.length} clips` + (hits.length > 600 ? ' (first 600 shown)' : '');
+    $('count').textContent = `${hits.length.toLocaleString()} / ${clips.length.toLocaleString()}`;
     return;
   }
   tree.className = '';
-  $('count').textContent = `${clips.length} clips in ${Object.keys(sources).length} sources`;
+  $('count').textContent = `${clips.length.toLocaleString()} clips`;
   const byPath = new Map(clips.map((c) => [c.path, c]));
   lists.forEach((l) => {
     const el = node('src list', '★ ' + esc(l.title), l.clips.length, (body) => {
@@ -118,19 +152,23 @@ function renderTree() {
   const bySource = groupBy(clips, 'source');
   [...bySource.keys()].sort((a, b) => SOURCE_ORDER.indexOf(a) - SOURCE_ORDER.indexOf(b)).forEach((sid) => {
     const list = bySource.get(sid);
-    tree.appendChild(node('src', sources[sid], list.length, (body) => {
+    tree.appendChild(node('src', esc(sources[sid]), list.length, (body) => {
       const byGroup = groupBy(list, 'group');
       [...byGroup.keys()].sort((a, b) => a.localeCompare(b)).forEach((g) => {
         const glist = byGroup.get(g);
         const byCat = groupBy(glist, 'cat');
+        const gDir = commonDir(glist, sid === 'unreal' ? 3 : 1);
+        const delGroup = gDir ? () => deleteAnimFolder(sid, gDir, g, glist.length) : null;
         const fillCats = (gbody) => [...byCat.keys()].sort(catSort).forEach((cat) => {
-          gbody.appendChild(node('cat', cat, byCat.get(cat).length, (cbody) => byCat.get(cat).forEach((c) => cbody.appendChild(clipEl(c)))));
+          const clist = byCat.get(cat);
+          const cDir = commonDir(clist);
+          const delCat = cDir ? () => deleteAnimFolder(sid, cDir, `${g} / ${cat}`, clist.length) : null;
+          gbody.appendChild(node('cat', esc(cat), clist.length, (cbody) => clist.forEach((c) => cbody.appendChild(clipEl(c))), delCat));
         });
-        // a single group or a group with one category skips a level
         if (byGroup.size === 1 && byCat.size === 1) glist.forEach((c) => body.appendChild(clipEl(c)));
         else if (byGroup.size === 1) fillCats(body);
-        else if (byCat.size === 1) body.appendChild(node('hero', g, glist.length, (gb) => glist.forEach((c) => gb.appendChild(clipEl(c)))));
-        else body.appendChild(node('hero', g, glist.length, fillCats));
+        else if (byCat.size === 1) body.appendChild(node('hero', esc(g), glist.length, (gb) => glist.forEach((c) => gb.appendChild(clipEl(c))), delGroup));
+        else body.appendChild(node('hero', esc(g), glist.length, fillCats, delGroup));
       });
     }));
   });
@@ -415,12 +453,77 @@ function applyMirror() {
 
 function status(msg) { $('status').textContent = msg || ''; }
 
+function clearRig() {
+  if (rig) { scene.remove(rig.mirror); if (rig.arc) scene.remove(rig.arc); scene.remove(rig.figure.root); rig.mixer.stopAllAction(); rig = null; }
+  current = null;
+  $('clipName').textContent = '';
+  $('clipMeta').textContent = '';
+  $('clipDelBtn').disabled = true;
+  syncPickBtn();
+}
+
+async function deleteClip(c) {
+  if (!c) return;
+  const confirmFn = window.__hoardConfirm || ((t, m) => Promise.resolve(confirm(t + '\n' + m)));
+  const toastFn = window.__hoardToast || status;
+  if (!await confirmFn(`Delete "${c.name}"?`, `Moves ${c.path.slice(c.source.length + 1)} to Trash.`)) return;
+  try {
+    const res = await fetch('/api/delete', { method: 'POST', body: JSON.stringify({ clips: [c.path] }) }).then((r) => r.json());
+    if (res.deleted?.length) {
+      const idxBefore = visible.findIndex((x) => x.path === c.path);
+      clips = clips.filter((x) => x.path !== c.path);
+      cache.delete(c.path);
+      const pi = picks.findIndex((p) => p.path === c.path);
+      if (pi >= 0) { picks.splice(pi, 1); renderPicks(); savePicks(); }
+      const wasCur = current && current.path === c.path;
+      const dom = document.querySelector(`#tree .clip[data-path="${CSS.escape(c.path)}"]`);
+      if (dom) dom.remove();
+      collectVisible();
+      if ($('animCount')) $('animCount').textContent = clips.length || '';
+      $('count').textContent = `${clips.length.toLocaleString()} clips`;
+      if (wasCur) {
+        const next = visible[Math.min(Math.max(0, idxBefore), visible.length - 1)];
+        if (next) loadClip(next); else clearRig();
+      }
+      toastFn(`Deleted "${c.name}" · freed ${fmtBytes(res.freed_bytes || 0)}`);
+    } else if (res.failed?.length) {
+      toastFn(`Failed: ${res.failed[0].error}`, true);
+    }
+  } catch (e) {
+    toastFn('Delete failed: ' + e.message, true);
+  }
+}
+
+async function deleteAnimFolder(sid, prefix, label, count) {
+  const confirmFn = window.__hoardConfirm || ((t, m) => Promise.resolve(confirm(t + '\n' + m)));
+  const toastFn = window.__hoardToast || status;
+  if (!await confirmFn(`Delete "${label}"?`, `Moves ${count} clips in ${sources[sid]} / ${prefix} to Trash.`)) return;
+  try {
+    const res = await fetch('/api/delete', { method: 'POST', body: JSON.stringify({ anim_folder: { source: sid, prefix } }) }).then((r) => r.json());
+    if (res.error) { toastFn(res.error, true); return; }
+    const fullPrefix = `${sid}/${prefix}/`;
+    if (current && current.path.startsWith(fullPrefix)) clearRig();
+    const idx = await fetch('/api/index').then((r) => r.json());
+    sources = idx.sources;
+    clips = parseIndex(idx.files);
+    const keep = new Set(clips.map((c) => c.path));
+    const prevPicks = picks.length;
+    picks = picks.filter((p) => keep.has(p.path));
+    if (picks.length !== prevPicks) { renderPicks(); savePicks(); }
+    renderTree();
+    toastFn(`Deleted "${label}" · freed ${fmtBytes(res.freed_bytes || 0)}`);
+  } catch (e) {
+    toastFn('Delete failed: ' + e.message, true);
+  }
+}
+
 async function loadClip(c) {
   if (!c) return;
   current = c;
+  $('clipDelBtn').disabled = false;
   markSelected();
   $('clipName').textContent = c.name;
-  $('clipMeta').textContent = `${sources[c.source]} · ${c.group} · loading…`;
+  $('clipMeta').textContent = `${c.group} · loading…`;
   status('Loading…');
   let model;
   try { model = await fetchFbx(c.path); } catch (e) { status('Could not load: ' + e.message); return; }
@@ -486,9 +589,7 @@ async function loadClip(c) {
   poseAt(0);
   buildArc();
   frameFigure(true);
-  const frames = Math.round(clip.duration * rig.fps);
-  const skel = figure.weapon ? 'Manny skeleton' : 'other skeleton (no sword)';
-  $('clipMeta').textContent = `${sources[c.source]} · ${c.group} · ${clip.duration.toFixed(2)} s · ${frames} frames @ ${rig.fps} fps · moves ${travel.toFixed(2)} m · ${skel}`;
+  $('clipMeta').textContent = `${c.group} · ${clip.duration.toFixed(2)}s · ${rig.fps}fps · ${travel.toFixed(1)}m`;
   syncPickBtn();
   status('');
 }
@@ -520,14 +621,14 @@ function follow() {
 const isPicked = (path) => picks.some((p) => p.path === path);
 let saveTimer = null;
 function savePicks() {
-  $('picksToggle').textContent = `Picks (${picks.length})`;
+  $('picksToggle').textContent = `★ ${picks.length}`;
   $('saveState').textContent = 'saving…';
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
     try {
       const r = await fetch('/api/picks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(picks) });
-      $('saveState').textContent = r.ok ? 'saved' : 'save failed';
-    } catch { $('saveState').textContent = 'save failed'; }
+      $('saveState').textContent = r.ok ? 'saved' : 'failed';
+    } catch { $('saveState').textContent = 'failed'; }
   }, 300);
 }
 function renderPicks() {
@@ -539,7 +640,7 @@ function renderPicks() {
     d.innerHTML = `<div class="t"><span title="${p.path}">${p.group || p.hero} · ${p.name}${p.mirror ? ' (mirrored)' : ''}</span><span class="x" title="Remove">✕</span></div>`;
     const note = document.createElement('input');
     note.type = 'text';
-    note.placeholder = 'note (e.g. heavy attack, swap for combo hit 3)';
+    note.placeholder = 'Note…';
     note.value = p.note || '';
     note.oninput = () => { p.note = note.value; savePicks(); };
     d.appendChild(note);
@@ -547,12 +648,12 @@ function renderPicks() {
     d.querySelector('.x').onclick = () => { picks.splice(i, 1); renderPicks(); savePicks(); markSelected(); syncPickBtn(); };
     list.appendChild(d);
   });
-  $('picksToggle').textContent = `Picks (${picks.length})`;
+  $('picksToggle').textContent = `★ ${picks.length}`;
 }
 function syncPickBtn() {
   const on = current && isPicked(current.path);
   $('pickBtn').classList.toggle('on', !!on);
-  $('pickBtn').textContent = on ? '★ Picked' : '☆ Pick';
+  $('pickBtn').textContent = on ? '★' : '☆';
 }
 function togglePick() {
   if (!current) return;
@@ -569,6 +670,7 @@ $('playBtn').onclick = () => setPlaying(!playing);
 $('scrub').oninput = () => { if (!rig) return; setPlaying(false); time = ($('scrub').value / 1000) * rig.clip.duration; poseAt(time); };
 $('search').oninput = renderTree;
 $('pickBtn').onclick = togglePick;
+$('clipDelBtn').onclick = () => current && deleteClip(current);
 $('picksToggle').onclick = () => { $('app').classList.toggle('nopicks'); resize(); };
 $('copyBtn').onclick = async () => {
   const text = picks.map((p) => `${p.path}${p.mirror ? '  [mirrored]' : ''}${p.note ? '  # ' + p.note : ''}`).join('\n');
@@ -589,8 +691,10 @@ function step(dir) {
 }
 addEventListener('keydown', (e) => {
   if (document.body.dataset.tab !== 'anim') return;   // the library tabs have their own keys
+  if (!$('confirmModal').hidden || !$('lightbox').hidden) return;
   if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox' && e.target.type !== 'range') return;
   if (e.code === 'Space') { setPlaying(!playing); e.preventDefault(); }
+  else if (e.key === 'Delete' && current) { e.preventDefault(); deleteClip(current); }
   else if (e.key === 'ArrowDown') { step(1); e.preventDefault(); }
   else if (e.key === 'ArrowUp') { step(-1); e.preventDefault(); }
   else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && rig) {

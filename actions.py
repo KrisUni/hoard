@@ -13,9 +13,11 @@ An action: {"n", "op": "delete" | "move", "id", "name", "exec", "dest", "status"
 """
 import json
 import os
+import shutil
 import subprocess
 import threading
 import time
+from collections import defaultdict
 from pathlib import Path
 
 _lock = threading.Lock()
@@ -133,8 +135,160 @@ def _short(cfg, paths):
 
 
 def _drop_empty(folder, root):
-    if folder != root and folder.is_dir() and not any(folder.iterdir()):
-        folder.rmdir()      # no empty folders left behind
+    cur = Path(folder)
+    stop = Path(root).resolve()
+    while cur.resolve() != stop and cur.is_dir():
+        try:
+            if any(cur.iterdir()):
+                break
+            cur.rmdir()
+            cur = cur.parent
+        except OSError:
+            break
+
+
+def _path_size(p):
+    p = Path(p)
+    if p.is_file() or p.is_symlink():
+        try:
+            return p.stat().st_size
+        except OSError:
+            return 0
+    total = 0
+    for root, _, files in os.walk(p):
+        for f in files:
+            try:
+                total += os.path.getsize(os.path.join(root, f))
+            except OSError:
+                pass
+    return total
+
+
+def trash_path(path):
+    """Move file or directory to desktop Trash (gio trash), falling back to direct removal. Returns freed bytes."""
+    p = Path(path)
+    if not p.exists() and not p.is_symlink():
+        return 0
+    sz = _path_size(p)
+    try:
+        r = subprocess.run(["gio", "trash", str(p)], capture_output=True, text=True, timeout=60)
+        if r.returncode == 0 and not p.exists():
+            return sz
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if p.is_dir() and not p.is_symlink():
+        shutil.rmtree(p)
+    else:
+        p.unlink(missing_ok=True)
+    return sz
+
+
+def delete_items(cfg, lib, ids):
+    """Delete library items directly from the PC (files, Unreal .uasset + sidecars, Fab packs, Blender kit assets)."""
+    deleted, failed = [], []
+    freed = 0
+    blender_jobs = defaultdict(list)   # blend_path -> [(item_id, name, preview_path, root)]
+
+    for item_id in ids:
+        item = lib.find(item_id)
+        if not item:
+            failed.append({"id": item_id, "error": "not found"})
+            continue
+        kind, path = lib.path_of(item_id)
+        if kind == "zip":
+            failed.append({"id": item_id, "name": item["name"], "error": "inside a zip archive"})
+            continue
+        if not path or not path.exists():
+            failed.append({"id": item_id, "name": item["name"], "error": "file missing on disk"})
+            continue
+        sid = item_id.split("/", 1)[0]
+        _, root = lib.roots[sid]
+        if kind == "kits" and item.get("blend"):
+            blend_path = root / item["blend"]
+            blender_jobs[blend_path].append((item_id, item["name"], path, root))
+            continue
+        try:
+            if kind == "ue":
+                # Delete .uasset plus any .uexp / .ubulk sidecars
+                stem = path.with_suffix("")
+                targets = [path] + [stem.with_suffix(ext) for ext in (".uexp", ".ubulk") if stem.with_suffix(ext).exists()]
+                for t in targets:
+                    freed += trash_path(t)
+            else:
+                freed += trash_path(path)
+            _drop_empty(path.parent, root)
+            deleted.append({"id": item_id, "name": item["name"]})
+        except OSError as e:
+            failed.append({"id": item_id, "name": item["name"], "error": str(e)})
+
+    # Batch Blender kit deletions (one headless Blender call per .blend file)
+    if blender_jobs:
+        blender_cfg = getattr(cfg, "blender", "blender") or "blender"
+        blender_bin = shutil.which(blender_cfg) or (str(Path(blender_cfg).expanduser()) if Path(blender_cfg).expanduser().exists() else None)
+        script = Path(__file__).resolve().parent / "executors" / "blender_actions.py"
+        for blend_path, entries in blender_jobs.items():
+            names = [e[1] for e in entries]
+            ok_blend = False
+            err_msg = ""
+            if blender_bin and blend_path.exists():
+                try:
+                    cmd = [blender_bin, "-b", str(blend_path), "--factory-startup",
+                           "-P", str(script), "--", json.dumps({"names": names, "apply": True})]
+                    r = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+                    ok_blend = (r.returncode == 0 and "LIBRESULT " in r.stdout)
+                    if not ok_blend:
+                        err_msg = (r.stderr or r.stdout or "blender failed")[-200:].strip()
+                except (OSError, subprocess.SubprocessError) as e:
+                    err_msg = str(e)
+            else:
+                err_msg = "blender binary or .blend not found"
+            for item_id, name, prev_path, root in entries:
+                if ok_blend:
+                    try:
+                        freed += trash_path(prev_path)
+                        _drop_empty(prev_path.parent, root)
+                    except OSError:
+                        pass
+                    deleted.append({"id": item_id, "name": name})
+                else:
+                    failed.append({"id": item_id, "name": name, "error": err_msg})
+
+    if deleted:
+        lib.scan()
+    return {"deleted": deleted, "failed": failed, "freed_bytes": freed}
+
+
+def delete_folder(cfg, lib, source_id, prefix=""):
+    """Delete an entire folder (or whole Fab pack when source_id starts with 'fab-' and prefix is empty) from the PC."""
+    if source_id not in lib.roots:
+        return {"error": "unknown source"}
+    kind, root = lib.roots[source_id]
+    if kind == "zip":
+        return {"error": "cannot delete folder inside zip"}
+    prefix = (prefix or "").strip("/")
+    if ".." in Path(prefix).parts:
+        return {"error": "invalid folder path"}
+    is_project = lib.opts.get(source_id, (None, None, {}))[2].get("project", False)
+    if not prefix:
+        if source_id.startswith("fab-"):
+            # For Fab UE packs, root is <Pack>/Content -> delete the whole <Pack> directory!
+            target = root.parent if root.name == "Content" else root
+        elif is_project or kind == "kits":
+            return {"error": "refusing to delete entire project or kit root; pick a subfolder"}
+        else:
+            return {"error": "pick a subfolder to delete"}
+    else:
+        target = root / prefix
+    if not target.exists() or not target.is_dir():
+        return {"error": "folder not found on disk"}
+    try:
+        freed = trash_path(target)
+        if prefix:
+            _drop_empty(target.parent, root)
+        lib.scan()
+        return {"deleted": str(target), "freed_bytes": freed}
+    except OSError as e:
+        return {"error": str(e)}
 
 
 def apply_files(cfg, lib):

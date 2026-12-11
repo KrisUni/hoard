@@ -22,7 +22,7 @@ async function reload() {
 function renderList() {
   const box = $('propList');
   if (!all.length) {
-    box.innerHTML = '<div class="muted" style="padding:10px">No proposals yet. When you ask Claude to change how something looks, the options show up here first.</div>';
+    box.innerHTML = '<div class="muted" style="padding:12px">No proposals</div>';
     return;
   }
   box.innerHTML = all.map((p) => `<div class="pitem ${current && current.name === p.name ? 'sel' : ''}" data-name="${esc(p.name)}">
@@ -77,10 +77,10 @@ function renderView() {
   }
   h += '</div>';
   h += `<div class="pdecide">
-    <button id="propNone" class="${choice === null ? 'on' : ''}">None of these</button>
-    <textarea id="propNote" placeholder="Note for Claude (what to change, what to keep)">${esc(d ? d.note : '')}</textarea>
-    <button id="propSend" class="primary">${d ? 'Update decision' : 'Send decision'}</button>
-    <div class="muted small" id="propState">${d ? `Sent ${esc(d.at)}: ${d.option ? 'option ' + esc(d.option.toUpperCase()) : 'none of these'}. Tell Claude when you're done; nothing is applied before that.${p.status === 'applied' ? ' Applied.' : ''}` : 'Pick an option (or none), add a note, send.'}</div></div>`;
+    <button id="propNone" class="${choice === null ? 'on' : ''}">None</button>
+    <textarea id="propNote" placeholder="Note…">${esc(d ? d.note : '')}</textarea>
+    <button id="propSend" class="primary">${d ? 'Update' : 'Send'}</button>
+    <div class="muted small" id="propState">${d ? `${d.option ? esc(d.option.toUpperCase()) : 'None'} · ${esc(d.at)}${p.status === 'applied' ? ' · applied' : ''}` : ''}</div></div>`;
   box.innerHTML = h;
   for (const el of box.querySelectorAll('.popt')) {
     el.querySelector('.ochoose').onclick = () => { choice = el.dataset.id; renderView(); };
@@ -100,20 +100,86 @@ function renderView() {
   for (const el of box.querySelectorAll('.pli[data-id]')) el.onclick = () => window.__library.select(el.dataset.id);
   $('propNone').onclick = () => { choice = null; renderView(); };
   $('propSend').onclick = async () => {
-    if (choice === undefined) { $('propState').textContent = 'Pick an option or "None of these" first.'; return; }
+    if (choice === undefined) { $('propState').textContent = 'Pick an option first'; return; }
     const r = await fetch(`/api/proposals/${encodeURIComponent(p.name)}/decide`, { method: 'POST',
       body: JSON.stringify({ option: choice, note: $('propNote').value }) });
     if (r.ok) { Object.assign(p, await r.json()); renderList(); renderView(); }
   };
 }
 
+// The lightbox zooms freely: wheel (or a trackpad pinch) zooms toward the cursor, drag pans, double-click toggles
+// fit / 3x at that spot, + - 0 on the keyboard, a click on the dark backdrop or Escape closes it
+const Z = { s: 1, fit: 1, x: 0, y: 0, el: null, drag: null, moved: false };
+const ZMAX = 16;
+
+function zshow() {
+  Z.el.style.transform = `translate(${Z.x}px, ${Z.y}px) scale(${Z.s})`;
+  $('lbZoom').textContent = `${Math.round(Z.s / Z.fit * 100)}%`;
+}
+
+function zfit() {
+  const w = Z.el.naturalWidth, h = Z.el.naturalHeight;
+  Z.fit = Z.s = Math.min(innerWidth * 0.96 / w, innerHeight * 0.96 / h);
+  Z.x = (innerWidth - w * Z.s) / 2;
+  Z.y = (innerHeight - h * Z.s) / 2;
+  zshow();
+}
+
+function zoomAt(s, cx, cy) {
+  s = Math.min(Math.max(s, Z.fit), Z.fit * ZMAX);
+  Z.x = cx - (cx - Z.x) * (s / Z.s);
+  Z.y = cy - (cy - Z.y) * (s / Z.s);
+  Z.s = s;
+  if (s === Z.fit) zfit(); else zshow();
+}
+
 function lightbox(src) {
   const lb = $('lightbox');
-  lb.innerHTML = `<img src="${src}">`;
+  lb.innerHTML = `<img src="${src}" draggable="false"><div id="lbZoom"></div>`;
+  Z.el = lb.querySelector('img');
+  Z.el.style.visibility = 'hidden';
+  Z.el.onload = () => { zfit(); Z.el.style.visibility = ''; };
+  if (Z.el.complete && Z.el.naturalWidth) Z.el.onload();
   lb.hidden = false;
 }
-$('lightbox').onclick = () => { $('lightbox').hidden = true; };
-addEventListener('keydown', (e) => { if (e.key === 'Escape') $('lightbox').hidden = true; });
+
+const lb = $('lightbox');
+lb.addEventListener('wheel', (e) => {
+  if (!Z.el) return;
+  e.preventDefault();
+  zoomAt(Z.s * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX, e.clientY);
+}, { passive: false });
+lb.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0) return;
+  Z.drag = { px: e.clientX, py: e.clientY, x: Z.x, y: Z.y };
+  Z.moved = false;
+  lb.setPointerCapture(e.pointerId);
+});
+lb.addEventListener('pointermove', (e) => {
+  if (!Z.drag) return;
+  const dx = e.clientX - Z.drag.px, dy = e.clientY - Z.drag.py;
+  if (Math.abs(dx) + Math.abs(dy) > 3) Z.moved = true;
+  if (Z.moved) { Z.x = Z.drag.x + dx; Z.y = Z.drag.y + dy; zshow(); lb.classList.add('panning'); }
+});
+lb.addEventListener('pointerup', (e) => {
+  const was = Z.drag;
+  Z.drag = null;
+  lb.classList.remove('panning');
+  // a plain click on the backdrop (not the picture, not after a drag) closes
+  if (was && !Z.moved && e.target === lb) lb.hidden = true;
+});
+lb.addEventListener('dblclick', (e) => {
+  if (Z.s > Z.fit * 1.01) zfit(); else zoomAt(Z.fit * 3, e.clientX, e.clientY);
+});
+addEventListener('resize', () => { if (!lb.hidden && Z.el) zfit(); });
+addEventListener('keydown', (e) => {
+  if (lb.hidden) return;
+  const cx = innerWidth / 2, cy = innerHeight / 2;
+  if (e.key === 'Escape') lb.hidden = true;
+  else if (e.key === '+' || e.key === '=') zoomAt(Z.s * 1.25, cx, cy);
+  else if (e.key === '-' || e.key === '_') zoomAt(Z.s / 1.25, cx, cy);
+  else if (e.key === '0') zfit();
+});
 
 window.__proposals = {
   reload,
