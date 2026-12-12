@@ -29,10 +29,53 @@ let lib_name = 'Library';
 const byId = new Map();
 
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const thumbUrl = (it, s = 256) => `/thumb/${encodeURI(it.id)}?s=${s}`;
+const thumbUrl = (it, s = 256) => `/thumb/${encodeURI(it.thumbId || it.id)}?s=${s}`;
 const fileUrl = (it) => `/file/${encodeURI(it.id)}`;
 const fmtSize = (n) => n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round((n || 0) / 1e3)) + ' KB';
 const pickOf = (it) => picks.find((p) => p.id === it.id);
+
+// ---------- theme toggle ----------
+(function initTheme() {
+  const btn = $('themeBtn');
+  if (!btn) return;
+  const apply = (light) => {
+    document.body.classList.toggle('light', light);
+    btn.textContent = light ? '☾' : '☀';
+    btn.title = light ? 'Switch to dark theme' : 'Switch to light theme';
+  };
+  apply(localStorage.getItem('hoardTheme') === 'light');
+  btn.onclick = () => {
+    const next = !document.body.classList.contains('light');
+    localStorage.setItem('hoardTheme', next ? 'light' : 'dark');
+    apply(next);
+  };
+})();
+
+// ---------- rich list state ----------
+const richState = {
+  listName: null,
+  type: 'All',
+  source: 'ALL',
+  zone: 'ALL',
+  essence: 'ALL',
+  sort: 'source',
+  view: 'grouped',
+  collapsed: new Set(),
+};
+function activeList() {
+  return scope.type === 'list' ? lists.find((x) => x.name === scope.name) || null : null;
+}
+function isRichList() {
+  const l = activeList();
+  return Boolean(l && Array.isArray(l.items) && l.items.some((e) => e && (e.source || e.zones)));
+}
+function resetRichFilters() {
+  richState.type = 'All';
+  richState.source = 'ALL';
+  richState.zone = 'ALL';
+  richState.essence = 'ALL';
+  $('lbSearch').value = '';
+}
 
 // ---------- shared modal & toast ----------
 function toast(msg, isErr = false) {
@@ -203,16 +246,261 @@ function scopedItems() {
   if (scope.type === 'picks') return picks.filter((p) => p.tab === tab).map((p) => byId.get(p.id) || { ...p, missing: true });
   if (scope.type === 'list') {
     const l = lists.find((x) => x.name === scope.name);
-    return l ? l.items.map((e) => { const it = byId.get(e.path); return it ? { ...it, listNote: e.note } : { id: e.path, name: e.path.split('/').pop(), kind: 'missing', missing: true, listNote: e.note }; }) : [];
+    return l ? l.items.map((e) => {
+      const it = byId.get(e.path);
+      if (!it) return { id: e.path, name: e.name || e.path.split('/').pop(), kind: e.kind || 'missing', missing: true, listNote: e.note, listMeta: e };
+      const useFallback = !it.thumb && e.thumbId && byId.has(e.thumbId);
+      return {
+        ...it,
+        thumb: it.thumb || useFallback,
+        thumbId: useFallback ? e.thumbId : undefined,
+        listNote: e.note || '',
+        listMeta: e,
+      };
+    }) : [];
   }
   let base = visibleBase();
   if (scope.type === 'src') base = base.filter((i) => i.source === scope.source && (!scope.prefix || i.group === scope.prefix || i.group.startsWith(scope.prefix + '/')));
   return base;
 }
 
+function renderRichHeader(l, allItems, filteredItems) {
+  const hdr = $('lbRichHeader');
+  if (!hdr) return;
+  hdr.hidden = false;
+
+  const kindsOrder = ['All', 'Static Mesh', 'Material', 'Decal Material', 'VFX', 'Texture'];
+  const presentKinds = new Set(allItems.map((it) => it.listMeta?.kind || it.kind));
+  const tabs = kindsOrder.filter((k) => k === 'All' || presentKinds.has(k));
+  const sourcesList = [...new Set(allItems.map((it) => it.listMeta?.source || sources[it.source] || it.source))].sort();
+  const zonesList = [...new Set(allItems.flatMap((it) => it.listMeta?.zones || []))].sort();
+
+  const meshCount = allItems.filter((it) => (it.listMeta?.kind || '') === 'Static Mesh').length;
+  const matCount = allItems.filter((it) => ['Material', 'Decal Material'].includes(it.listMeta?.kind || '')).length;
+  const vfxTexCount = allItems.filter((it) => ['VFX', 'Texture'].includes(it.listMeta?.kind || '')).length;
+  const totalPlaced = allItems.reduce((s, it) => s + (it.listMeta?.count || 0), 0);
+  const dirty = richState.type !== 'All' || richState.source !== 'ALL' || richState.zone !== 'ALL' || richState.essence !== 'ALL' || $('lbSearch').value.trim() !== '';
+
+  hdr.innerHTML = `
+    <div class="rich-head">
+      <div>
+        <div class="rich-title-row">
+          <h1 class="rich-title">${esc(l.title)}</h1>
+          <span class="rich-pill">/Game/Mount/Lvl_Mount</span>
+        </div>
+        ${l.note ? `<div class="rich-sub">${esc(l.note)}</div>` : ''}
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <button class="rich-btn" id="richCopyPaths">Copy Visible Paths</button>
+      </div>
+    </div>
+    <div class="rich-kpis">
+      <button class="rich-kpi ${richState.type === 'All' ? 'on' : ''}" data-kpi="All">
+        <div class="kl">Visual Assets</div>
+        <div class="kv">${allItems.length}</div>
+        <div class="ks">${sourcesList.length} source packs</div>
+      </button>
+      <button class="rich-kpi accent-num ${richState.type === 'Static Mesh' ? 'on' : ''}" data-kpi="Static Mesh">
+        <div class="kl">Static Meshes</div>
+        <div class="kv">${meshCount}</div>
+        <div class="ks">${totalPlaced.toLocaleString()} placed instances</div>
+      </button>
+      <button class="rich-kpi ${richState.type === 'Material' ? 'on' : ''}" data-kpi="Material">
+        <div class="kl">Materials &amp; Decals</div>
+        <div class="kv">${matCount}</div>
+        <div class="ks">${allItems.filter((it) => it.listMeta?.kind === 'Decal Material').length} decals</div>
+      </button>
+      <button class="rich-kpi ${richState.type === 'VFX' ? 'on' : ''}" data-kpi="VFX">
+        <div class="kl">VFX &amp; Textures</div>
+        <div class="kv">${vfxTexCount}</div>
+        <div class="ks">Niagara &amp; sky clouds</div>
+      </button>
+    </div>
+    <div class="rich-tabs">
+      ${tabs.map((t) => {
+        const c = t === 'All' ? allItems.length : allItems.filter((it) => (it.listMeta?.kind || it.kind) === t).length;
+        return `<button class="rich-tab ${richState.type === t ? 'on' : ''}" data-rtab="${esc(t)}">${esc(t)}<span class="tn">${c}</span></button>`;
+      }).join('')}
+    </div>
+    <div class="rich-panel">
+      <div class="rich-filters">
+        <label class="rich-field">Source Pack
+          <select id="richSource">
+            <option value="ALL">All source packs</option>
+            ${sourcesList.map((s) => {
+              const n = allItems.filter((it) => (it.listMeta?.source || sources[it.source] || it.source) === s).length;
+              return `<option value="${esc(s)}" ${richState.source === s ? 'selected' : ''}>${esc(s)} (${n})</option>`;
+            }).join('')}
+          </select>
+        </label>
+        <label class="rich-field">Mount Zone
+          <select id="richZone">
+            <option value="ALL">All zones</option>
+            ${zonesList.map((z) => `<option value="${esc(z)}" ${richState.zone === z ? 'selected' : ''}>${esc(z)}</option>`).join('')}
+          </select>
+        </label>
+        <label class="rich-field">Essence Breakdown
+          <select id="richEssence">
+            <option value="ALL" ${richState.essence === 'ALL' ? 'selected' : ''}>All assets</option>
+            <option value="RECIPE" ${richState.essence === 'RECIPE' ? 'selected' : ''}>Has Essence recipe</option>
+            <option value="LOCKIN" ${richState.essence === 'LOCKIN' ? 'selected' : ''}>Has Lock-in pieces</option>
+            <option value="CUT" ${richState.essence === 'CUT' ? 'selected' : ''}>Has Cut pieces</option>
+            <option value="NONDRAW" ${richState.essence === 'NONDRAW' ? 'selected' : ''}>Non-drawable / Other</option>
+          </select>
+        </label>
+        <label class="rich-field">Sort Order
+          <select id="richSort">
+            <option value="source" ${richState.sort === 'source' ? 'selected' : ''}>Source pack, then name</option>
+            <option value="count" ${richState.sort === 'count' ? 'selected' : ''}>Most placed first</option>
+            <option value="name" ${richState.sort === 'name' ? 'selected' : ''}>Asset name (A–Z)</option>
+            <option value="kind" ${richState.sort === 'kind' ? 'selected' : ''}>Asset type, then name</option>
+          </select>
+        </label>
+      </div>
+      <div class="rich-bar-foot">
+        <div style="display:flex;align-items:center;gap:12px">
+          <span class="num">Showing <b>${filteredItems.length}</b> of ${allItems.length} assets</span>
+          ${dirty ? '<button class="rich-link" id="richReset">Reset filters</button>' : ''}
+        </div>
+        <div class="rich-seg">
+          <button id="richViewGrouped" class="${richState.view === 'grouped' ? 'on' : ''}">Grouped</button>
+          <button id="richViewFlat" class="${richState.view === 'flat' ? 'on' : ''}">Flat Grid</button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  for (const b of hdr.querySelectorAll('[data-kpi]')) {
+    b.onclick = () => { richState.type = b.dataset.kpi; refresh(); };
+  }
+  for (const b of hdr.querySelectorAll('[data-rtab]')) {
+    b.onclick = () => { richState.type = b.dataset.rtab; refresh(); };
+  }
+  $('richSource').onchange = (e) => { richState.source = e.target.value; refresh(); };
+  $('richZone').onchange = (e) => { richState.zone = e.target.value; refresh(); };
+  $('richEssence').onchange = (e) => { richState.essence = e.target.value; refresh(); };
+  $('richSort').onchange = (e) => { richState.sort = e.target.value; refresh(); };
+  $('richViewGrouped').onclick = () => { richState.view = 'grouped'; refresh(); };
+  $('richViewFlat').onclick = () => { richState.view = 'flat'; refresh(); };
+  if ($('richReset')) $('richReset').onclick = () => { resetRichFilters(); refresh(); };
+  $('richCopyPaths').onclick = () => {
+    const txt = filteredItems.map((it) => it.listMeta?.ue || it.ue || it.id).join('\n');
+    navigator.clipboard.writeText(txt).then(() => toast(`Copied ${filteredItems.length} asset paths`));
+  };
+}
+
 function refresh() {
   const q = $('lbSearch').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const kind = $('lbKind').value;
+  const rich = isRichList();
+  const l = activeList();
+  const grid = $('lbGrid');
+  const hdr = $('lbRichHeader');
+
+  if (rich && l) {
+    if (richState.listName !== l.name) {
+      richState.listName = l.name;
+      richState.type = 'All';
+      richState.source = 'ALL';
+      richState.zone = 'ALL';
+      richState.essence = 'ALL';
+      richState.collapsed = new Set();
+    }
+    const allItems = scopedItems();
+    shown = allItems.filter((it) => {
+      const m = it.listMeta || {};
+      const mk = m.kind || it.kind;
+      const ms = m.source || sources[it.source] || it.source;
+      const mz = m.zones || [];
+      if (richState.type !== 'All' && mk !== richState.type) return false;
+      if (richState.source !== 'ALL' && ms !== richState.source) return false;
+      if (richState.zone !== 'ALL' && !mz.includes(richState.zone)) return false;
+      if (richState.essence === 'RECIPE' && !m.recipe) return false;
+      if (richState.essence === 'LOCKIN' && !m.lockin) return false;
+      if (richState.essence === 'CUT' && !m.cut) return false;
+      if (richState.essence === 'NONDRAW' && m.recipe) return false;
+      if (kind && it.kind !== kind) return false;
+      if (!q.length) return true;
+      const hay = `${it.name} ${it.group || ''} ${mk} ${it.ue || ''} ${ms} ${m.note || ''} ${mz.join(' ')}`.toLowerCase();
+      return q.every((w) => hay.includes(w));
+    });
+    const kindRank = { 'Static Mesh': 0, 'VFX': 1, 'Decal Material': 2, 'Material': 3, 'Texture': 4 };
+    shown.sort((a, b) => {
+      const ma = a.listMeta || {}, mb = b.listMeta || {};
+      const ka = kindRank[ma.kind || a.kind] ?? 9, kb = kindRank[mb.kind || b.kind] ?? 9;
+      if (richState.sort === 'count') return ((mb.count || 0) - (ma.count || 0)) || (ka - kb) || a.name.localeCompare(b.name);
+      if (richState.sort === 'name') return a.name.localeCompare(b.name);
+      if (richState.sort === 'kind') return (ka - kb) || a.name.localeCompare(b.name);
+      return (ma.source || '').localeCompare(mb.source || '') || (ka - kb) || a.name.localeCompare(b.name);
+    });
+    $('lbScopeBar').hidden = true;
+    $('lbKind').hidden = true;
+    $('lbHideDup').parentElement.hidden = true;
+    $('lbShown').textContent = `${shown.length.toLocaleString()} / ${allItems.length}`;
+    renderRichHeader(l, allItems, shown);
+    grid.innerHTML = '';
+    grid.classList.toggle('grouped-mode', richState.view === 'grouped');
+    if (!shown.length) {
+      grid.innerHTML = '<div style="padding:36px;text-align:center;color:var(--dim);font-size:13px;background:var(--card);border:1px solid var(--line);border-radius:var(--r)">No assets match your current filters.</div>';
+      rendered = 0;
+      return;
+    }
+    if (richState.view === 'grouped') {
+      const groups = new Map();
+      for (const it of shown) {
+        const src = it.listMeta?.source || sources[it.source] || it.source;
+        if (!groups.has(src)) groups.set(src, []);
+        groups.get(src).push(it);
+      }
+      const frag = document.createDocumentFragment();
+      for (const [src, grp] of groups.entries()) {
+        const collapsed = richState.collapsed.has(src);
+        const meshN = grp.filter((x) => (x.listMeta?.kind || '') === 'Static Mesh').length;
+        const placedN = grp.reduce((s, x) => s + (x.listMeta?.count || 0), 0);
+        const sec = document.createElement('section');
+        sec.className = 'rich-group';
+        const head = document.createElement('button');
+        head.className = 'rich-group-head';
+        head.innerHTML = `
+          <div class="rich-group-left">
+            <span class="rich-group-arrow">${collapsed ? '▶' : '▼'}</span>
+            <span class="rich-group-title">${esc(src)}</span>
+            <span class="rich-pill">${grp.length} assets</span>
+          </div>
+          <div class="rich-group-right">
+            ${meshN ? `<span>${meshN} meshes</span>` : ''}
+            ${placedN ? `<span>${placedN.toLocaleString()} placed</span>` : ''}
+          </div>
+        `;
+        head.onclick = () => {
+          if (richState.collapsed.has(src)) richState.collapsed.delete(src);
+          else richState.collapsed.add(src);
+          refresh();
+        };
+        sec.appendChild(head);
+        if (!collapsed) {
+          const gg = document.createElement('div');
+          gg.className = 'rich-group-grid';
+          for (const it of grp) gg.appendChild(card(it));
+          sec.appendChild(gg);
+        }
+        frag.appendChild(sec);
+      }
+      grid.appendChild(frag);
+      rendered = shown.length;
+    } else {
+      rendered = 0;
+      more();
+    }
+    return;
+  }
+
+  if (hdr) hdr.hidden = true;
+  $('lbScopeBar').hidden = false;
+  $('lbKind').hidden = false;
+  $('lbHideDup').parentElement.hidden = false;
+  grid.classList.remove('grouped-mode');
+
   shown = scopedItems().filter((it) => {
     if (kind && it.kind !== kind) return false;
     if (!q.length) return true;
@@ -228,13 +516,14 @@ function refresh() {
   delBtn.hidden = !canDelFolder;
   if (canDelFolder) delBtn.textContent = !scope.prefix && scope.source.startsWith('fab-') ? '🗑 Delete pack' : '🗑 Delete folder';
   $('lbShown').textContent = shown.length.toLocaleString();
-  $('lbGrid').innerHTML = '';
+  grid.innerHTML = '';
   rendered = 0;
   more();
   $('lbGridWrap').scrollTop = 0;
 }
 
 function card(it) {
+  const m = it.listMeta || null;
   const el = document.createElement('div');
   el.className = 'card' + (current && current.id === it.id ? ' sel' : '') + (pickOf(it) && pickOf(it).note ? ' note' : '') +
     (selected.size > 1 && selected.has(it.id) ? ' multi' : '') + (pendingFor(it.id) ? ' queued' : '');
@@ -247,15 +536,37 @@ function card(it) {
     img.decoding = 'async';
     img.src = thumbUrl(it);
     img.alt = '';
-    img.onerror = () => { im.textContent = it.kind; };
+    img.onerror = () => { im.textContent = m?.kind || it.kind; };
     im.appendChild(img);
   } else if (it.view3d && !it.missing && it.size < 30e6) meshThumb(it, im);
-  else im.textContent = it.missing ? 'missing' : it.kind;
+  else im.textContent = it.missing ? 'missing' : (m?.kind || it.kind);
   el.appendChild(im);
-  el.insertAdjacentHTML('beforeend', `<div class="nm" title="${esc(it.name)}">${esc(it.name)}</div>`);
+
+  const foot = document.createElement('div');
+  foot.className = 'meta-foot';
+  let fhtml = `<div class="nm" title="${esc(it.name)}">${esc(it.name)}</div>`;
+  if (m) {
+    if (richState.view === 'flat' && m.source) fhtml += `<div class="subpath">${esc(m.source)}</div>`;
+    const badges = [];
+    if (m.recipe) badges.push('<span class="mbadge recipe">Recipe</span>');
+    if (m.lockin) badges.push('<span class="mbadge lockin">Lock-in</span>');
+    if (m.cut) badges.push('<span class="mbadge cut">Cut</span>');
+    if (m.zones && m.zones.length) {
+      for (const z of m.zones.slice(0, 2)) badges.push(`<span class="mbadge zone" data-zone="${esc(z)}" title="Filter by ${esc(z)}">${esc(z)}</span>`);
+      if (m.zones.length > 2) badges.push(`<span class="mbadge" title="${esc(m.zones.join(', '))}">+${m.zones.length - 2}</span>`);
+    }
+    if (badges.length) fhtml += `<div class="badges-row">${badges.join('')}</div>`;
+  }
+  foot.innerHTML = fhtml;
+  el.appendChild(foot);
+
   if (pickOf(it)) el.insertAdjacentHTML('beforeend', '<span class="star">★</span>');
-  if (it.inProject) el.insertAdjacentHTML('beforeend', '<span class="badge">in project</span>');
+  if (m) {
+    if (m.count > 0) el.insertAdjacentHTML('beforeend', `<span class="badge">×${m.count.toLocaleString()}</span>`);
+    else if (m.kind && m.kind !== 'Static Mesh') el.insertAdjacentHTML('beforeend', `<span class="badge">${esc(m.kind)}</span>`);
+  } else if (it.inProject) el.insertAdjacentHTML('beforeend', '<span class="badge">in project</span>');
   else if (it.flipbook) el.insertAdjacentHTML('beforeend', `<span class="badge">${it.flipbook.join('×')}</span>`);
+
   if (!it.missing) {
     const qd = document.createElement('button');
     qd.className = 'qdel';
@@ -263,6 +574,13 @@ function card(it) {
     qd.textContent = '🗑';
     qd.onclick = (e) => { e.stopPropagation(); deleteDirect([it]); };
     el.appendChild(qd);
+  }
+  for (const zb of foot.querySelectorAll('[data-zone]')) {
+    zb.onclick = (e) => {
+      e.stopPropagation();
+      richState.zone = zb.dataset.zone;
+      refresh();
+    };
   }
   el.onclick = (e) => clickCard(it, e);
   const q = pendingFor(it.id);
@@ -308,7 +626,7 @@ new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting) && rende
 $('lbSearch').oninput = refresh;
 $('lbKind').onchange = refresh;
 $('lbHideDup').onchange = () => { renderTree(); refresh(); };
-$('lbSize').onchange = () => document.documentElement.style.setProperty('--card', $('lbSize').value + 'px');
+$('lbSize').onchange = () => document.documentElement.style.setProperty('--card-w', $('lbSize').value + 'px');
 
 // ---------- detail ----------
 const MAPS = [
@@ -422,6 +740,25 @@ function renderInfo() {
   if (it.inProject) chips.push('in project');
 
   let html = `<h2>${esc(it.name)}</h2><div class="chips">${chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>`;
+  if (it.listMeta) {
+    const m = it.listMeta;
+    let mhtml = '<div class="detail-box">';
+    mhtml += `<div class="row"><span class="dlabel">${esc(m.source || 'Mount Level')}</span><span class="grow"></span>${m.count > 0 ? `<span class="rich-pill">×${m.count.toLocaleString()} placed</span>` : ''}</div>`;
+    if (m.recipe || m.lockin || m.cut) {
+      mhtml += '<div class="badges-row">' +
+        (m.recipe ? '<span class="mbadge recipe">Essence Recipe</span>' : '') +
+        (m.lockin ? '<span class="mbadge lockin">Lock-in Pieces</span>' : '') +
+        (m.cut ? '<span class="mbadge cut">Cut Pieces</span>' : '') +
+        '</div>';
+    }
+    if (m.zones && m.zones.length) {
+      mhtml += `<div class="dlabel">Zones (${m.zones.length})</div><div class="badges-row">` +
+        m.zones.map((z) => `<span class="mbadge zone" data-detail-zone="${esc(z)}">${esc(z)}</span>`).join('') +
+        '</div>';
+    }
+    mhtml += '</div>';
+    html += mhtml;
+  }
   if (it.listNote) html += `<div class="listnote">${esc(it.listNote)}</div>`;
   html += '<div class="row">';
   html += `<button id="lbPickBtn" class="${p ? 'on' : ''}" title="Pick (P)">${p ? '★' : '☆'}</button>`;
@@ -451,6 +788,10 @@ function renderInfo() {
   if (note) note.onchange = () => { pickOf(it).note = note.value; savePicks(); };
   for (const b of $('lbInfo').querySelectorAll('[data-copy]')) b.onclick = () => {
     navigator.clipboard.writeText(b.dataset.copy).then(() => toast('Copied'));
+  };
+  for (const zb of $('lbInfo').querySelectorAll('[data-detail-zone]')) zb.onclick = () => {
+    richState.zone = zb.dataset.detailZone;
+    refresh();
   };
   for (const d of $('lbInfo').querySelectorAll('.set div')) d.onclick = () => select(byId.get(d.dataset.id), true);
 }
@@ -857,7 +1198,10 @@ async function poll() {
       const keep = current && current.id;
       await load();
       if (TABS[tab]) { fillKinds(); renderTree(); refresh(); }
-      if (keep && byId.has(keep)) { current = byId.get(keep); renderInfo(); }
+      if (keep) {
+        const hit = shown.find((x) => x.id === keep) || byId.get(keep);
+        if (hit) { current = hit; renderInfo(); }
+      }
     }
   } catch { /* server restarting */ }
 }
