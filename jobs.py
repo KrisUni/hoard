@@ -27,6 +27,9 @@ MIB = 1024 * 1024
 MAX_INPUT = 16 * MIB
 MAX_RESULT = 16 * MIB
 MAX_CHUNK = 256 * 1024
+MAX_JOB_REFERENCES = 8
+MAX_JOB_INPUTS = 16
+MAX_SHARED_BYTES = 128 * MIB
 JOB_ID = re.compile(r"[a-f0-9]{32}")
 TOKEN = re.compile(r"[a-zA-Z0-9_-]{20,128}")
 INPUT_ROUTES = ("/thumb/", "/file/", "/storyboard-art/")
@@ -58,6 +61,14 @@ def _number(value, label, low, high):
 
 def _token(value):
     return isinstance(value, str) and TOKEN.fullmatch(value) is not None
+
+
+def _image_type(data):
+    signatures = {b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg",
+                  b"GIF87a": "image/gif", b"GIF89a": "image/gif", b"BM": "image/bmp"}
+    if data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "image/webp"
+    return next((kind for signature, kind in signatures.items() if data.startswith(signature)), None)
 
 
 class Jobs:
@@ -166,27 +177,49 @@ class Jobs:
         return brief
 
     def _snapshots(self, job_id, inputs):
-        if not isinstance(inputs, list) or len(inputs) > 8:
-            raise ValueError("Share up to eight inputs with a job.")
+        if not isinstance(inputs, list) or len(inputs) > MAX_JOB_INPUTS:
+            raise ValueError(f"Share up to {MAX_JOB_INPUTS} inputs with a job.")
         snapshots = []
+        total_bytes = 0
+        references = 0
+        has_original = False
         for index, item in enumerate(inputs):
             if not isinstance(item, dict):
                 raise ValueError("Each shared input requires a name and a Hoard reference.")
             name = _text(item.get("name"), "Input name", 240)
             url = _text(item.get("url") or "", "Input URL", 2048, optional=True)
+            role = item.get("role")
+            if role not in (None, "spatial-original", "spatial-attachment"):
+                raise ValueError("Unknown shared input role.")
+            if role is None:
+                references += 1
+                if references > MAX_JOB_REFERENCES:
+                    raise ValueError("Share up to eight references with a job.")
+            if role == "spatial-original":
+                if has_original:
+                    raise ValueError("Choose one original image for a spatial brief.")
+                has_original = True
             record = {"name": name, "index": index, "sha256": None, "bytes": 0}
             if url:
                 try:
-                    record.update(self._snapshot(job_id, index, url))
+                    record.update(self._snapshot(job_id, index, url, image=role == "spatial-original"))
                 except OSError:
                     record["unavailable"] = "The shared file is unavailable."
             else:
                 record["textOnly"] = True
                 record["unavailable"] = "Shared as text only."
+            if role:
+                if record.get("unavailable"):
+                    raise ValueError(f"{name} could not be shared. {record['unavailable']}")
+                record["role"] = role
+            if not record.get("unavailable"):
+                total_bytes += record["bytes"]
+                if total_bytes > MAX_SHARED_BYTES:
+                    raise ValueError("Share at most 128 MiB of files with a job.")
             snapshots.append(record)
         return snapshots
 
-    def _snapshot(self, job_id, index, url):
+    def _snapshot(self, job_id, index, url, *, image=False):
         path = urlsplit(url)
         decoded = unquote(path.path)
         if path.scheme or path.netloc or path.fragment or "\\" in decoded or any(
@@ -204,14 +237,21 @@ class Jobs:
                 return {"sha256": digest, "bytes": size, "unavailable": "This file exceeds the 16 MiB sharing limit."}
             if not file.resolve().is_relative_to(self.workspace.root.resolve()):
                 raise ValueError("The draft is outside the workspace.")
-            return {"sha256": digest, "bytes": size, "draft": filename}
+            record = {"sha256": digest, "bytes": size, "draft": filename}
+            if image:
+                with file.open("rb") as stream:
+                    record["mediaType"] = _image_type(stream.read(12))
+            return record
         if path.path.startswith(INPUT_ROUTES) and self.read_input:
             data = self.read_input(url)
             if data and len(data) <= MAX_INPUT:
                 directory = self.root / job_id / "inputs"
                 directory.mkdir(parents=True, exist_ok=True)
                 (directory / str(index)).write_bytes(data)
-                return {"sha256": _digest(data), "bytes": len(data)}
+                record = {"sha256": _digest(data), "bytes": len(data)}
+                if image:
+                    record["mediaType"] = _image_type(data)
+                return record
             if data:
                 return {"bytes": len(data), "unavailable": "This file exceeds the 16 MiB sharing limit."}
         if path.path.startswith(INPUT_ROUTES):
@@ -252,7 +292,7 @@ class Jobs:
         return {
             "stage": stage, "board": _text(body.get("board"), "Board", 240),
             "revision": _text(body.get("revision") or "", "Revision", 240, optional=True),
-            "context": _text(body.get("context") or "", "Shared context", 8000, optional=True),
+            "context": _text(body.get("context") or "", "Shared context", 28000, optional=True),
             "request": _text(body.get("request"), "Request", 4000), "maxVariants": variants,
             "kind": method, "settings": settings, "dependencies": pins,
         }
@@ -290,7 +330,11 @@ class Jobs:
                 snapshots = parent["inputs"]
                 input_origin = parent.get("inputOrigin", parent["id"])
             else:
-                snapshots = self._snapshots(request_id, inputs)
+                try:
+                    snapshots = self._snapshots(request_id, inputs)
+                except (ValueError, OSError):
+                    shutil.rmtree(self.root / request_id, ignore_errors=True)
+                    raise
                 input_origin = request_id
             now = _stamp()
             job = {

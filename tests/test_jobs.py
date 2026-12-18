@@ -123,6 +123,37 @@ class JobQueueTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "input index"):
             self.call(retry, "bridge", {**bridge, "op": "read", "index": -1, "path": str(self.root)})
 
+    def test_spatial_brief_is_reviewable_after_manual_result_and_preserves_input_origin(self):
+        self.source = b"\x89PNG\r\n\x1a\noriginal image"
+        attached = self.workspace.upload("annotated.png", b"annotated image")
+        context = "Spatial brief\nPin a note at (40%, 30%)."
+        job = self.jobs.handle("POST", "/api/jobs", brief(context=context, inputs=[
+            {"name": "Original", "url": "/file/fixture.png", "role": "spatial-original"},
+            {"name": "annotated.png", "url": attached["url"], "role": "spatial-attachment"},
+        ]))
+        old_source = self.source
+        self.source = b"new content at the original location"
+        self.call(job, "cancel")
+        retry = self.call(job, "retry", {"requestId": token()})
+        draft = self.call(retry, "result", {"name": "Updated.png", "data": b64encode(b"draft").decode()})
+        self.assertEqual(draft["status"], "ready")
+        self.assertEqual(draft["context"], context)
+        self.assertEqual(draft["inputOrigin"], job["id"])
+        self.assertEqual(draft["inputs"][0]["role"], "spatial-original")
+        self.assertEqual(draft["inputs"][0]["mediaType"], "image/png")
+        self.assertEqual(b64decode(self.call(draft, "input", {"index": 0})["data"]), old_source)
+        self.assertEqual(b64decode(self.call(draft, "input", {"index": 1})["data"]), b"annotated image")
+
+    def test_rejects_spatial_brief_if_an_attachment_cannot_be_snapshotted(self):
+        body = brief(inputs=[
+            {"name": "Original", "url": "/file/fixture.png", "role": "spatial-original"},
+            {"name": "annotated.png", "url": f"/drafts/{'a' * 64}.png", "role": "spatial-attachment"},
+        ])
+        with self.assertRaisesRegex(ValueError, "annotated.png could not be shared"):
+            self.jobs.handle("POST", "/api/jobs", body)
+        self.assertFalse((self.jobs.root / body["requestId"]).exists())
+        self.assertEqual(self.jobs.handle("GET", "/api/jobs")["jobs"], [])
+
     def test_recover_interrupted_recipe_without_starting_again(self):
         self.jobs.blender = "blender"
         job = self.jobs.handle("POST", "/api/jobs", brief(kind="blender"))

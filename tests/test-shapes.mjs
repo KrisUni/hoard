@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { groupCards, groupIds, linkCards, pruneShapes, shapesMarkup, ungroup, unlink } from '../web/shapes.js';
+import { groupCards, groupIds, linkCards, linkPhases, phaseLinksMarkup, prunePhaseLinks, pruneShapes, shapesMarkup, ungroup, unlink } from '../web/shapes.js';
 
 const cards = [
   { id: 'a', x: -180, y: -70, w: 100, h: 100, kind: 'note', caption: 'Start <here>' },
@@ -59,4 +59,24 @@ assert.equal(ungroup(frame, first.id), false);
 assert.equal(ungroup(frame, second.id), true);
 assert.deepEqual(frame.cards.map(card => card.id), ['b', 'c']);
 
-console.log('PASS storyboard frame membership, arrow geometry, live movement, safe markup and deletion');
+const board = {frames: {concept: frame, whitebox: {cards}}};
+const from = {stage: 'concept', cardId: 'b'};
+const to = {stage: 'whitebox', cardId: 'b'};
+const arrow = linkPhases(board, from, to);
+assert.ok(arrow);
+assert.equal(linkPhases(board, from, to), null);
+assert.equal(linkPhases(board, from, {...to, cardId: 'missing'}), null);
+assert.equal(linkPhases(board, from, {...from, cardId: 'c'}), null);
+const concepts = {cards: frame.cards, y: 120};
+const whiteboxes = {cards, y: 730};
+const visible = new Map([['concept', concepts], ['whitebox', whiteboxes]]);
+assert.match(phaseLinksMarkup(board.links, visible, arrow.id), /is-selected" data-link-id="link-1" data-cross-phase/);
+assert.match(phaseLinksMarkup(board.links, visible), /M 70 150 L 70 660/);
+assert.match(phaseLinksMarkup(board.links, visible), /data-sb-action="unlink-phase"/);
+assert.doesNotMatch(phaseLinksMarkup(board.links, new Map([['whitebox', whiteboxes]])), /data-cross-phase/);
+prunePhaseLinks(board, 'concept', new Set(['c']));
+assert.deepEqual(board.links, [arrow]);
+prunePhaseLinks(board, 'whitebox', new Set(['b']));
+assert.deepEqual(board.links, []);
+
+console.log('PASS storyboard frame membership, arrow geometry, cross-phase arrows, live movement, safe markup and deletion');

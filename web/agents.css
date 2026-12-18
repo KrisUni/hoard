@@ -98,6 +98,7 @@
   min-height: 33px;
   border-bottom: 1px solid var(--agent-line);
 }
+.hoard-agent .agent-reference[hidden] { display: none; }
 .hoard-agent .agent-reference input { accent-color: var(--agent-mint); margin: 0; }
 .hoard-agent .agent-reference span { overflow-wrap: anywhere; }
 .hoard-agent .agent-reference small { color: var(--agent-muted); font-size: 11px; }
@@ -111,6 +112,18 @@
   overflow-wrap: anywhere;
   margin: 6px 0 0 19px;
 }
+.hoard-agent .agent-spatial { margin: 8px 0; padding: 0 10px 9px; border: 1px solid var(--agent-line); border-radius: 7px; background: var(--agent-panel); }
+.hoard-agent .agent-spatial .agent-reference { min-height: 36px; }
+.hoard-agent .agent-spatial .agent-reference span { font-weight: 650; }
+.hoard-agent .agent-spatial.is-excluded .agent-reference small { opacity: .65; }
+.hoard-agent .agent-spatial-source { display: grid; grid-template-columns: 61px minmax(0, 1fr); gap: 9px; align-items: start; margin: 9px 0 6px; }
+.hoard-agent .agent-spatial-source img { display: block; width: 61px; height: 45px; object-fit: contain; background: var(--agent-input); border-radius: 4px; }
+.hoard-agent .agent-spatial-source strong { overflow-wrap: anywhere; }
+.hoard-agent .agent-spatial-source p { margin: 1px 0 0; color: var(--agent-muted); font-size: 11px; }
+.hoard-agent .agent-spatial-details { color: var(--agent-muted); font-size: 11px; }
+.hoard-agent .agent-spatial-details summary { cursor: pointer; }
+.hoard-agent .agent-spatial-details ul { margin: 5px 0; padding-left: 18px; overflow-wrap: anywhere; }
+.hoard-agent .agent-spatial-details .agent-context { max-height: 220px; margin: 5px 0 0; }
 .hoard-agent .agent-fields { display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; margin-top: 15px; }
 .hoard-agent .agent-fields label, .hoard-agent .agent-model { font-size: 12px; font-weight: 600; }
 .hoard-agent .agent-fields select, .hoard-agent .agent-fields input { margin-top: 5px; }
@@ -155,8 +168,16 @@
 .hoard-agent .agent-file input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .hoard-agent .agent-result { background: var(--agent-input); border: 1px solid var(--agent-line); border-radius: 6px; margin-bottom: 8px; overflow: hidden; }
 .hoard-agent .agent-result img { display: block; width: 100%; max-height: 174px; object-fit: cover; }
+.hoard-agent .agent-result:has(.agent-comparison[open]) > img { display: none; }
 .hoard-agent .agent-result-body { padding: 7px 8px; overflow-wrap: anywhere; }
 .hoard-agent .agent-result small { margin-left: 6px; font-size: 11px; }
+.hoard-agent .agent-comparison { margin: 0 0 8px; }
+.hoard-agent .agent-comparison-images { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.hoard-agent .agent-comparison-images figure { margin: 0; background: var(--agent-panel); padding: 4px; border-radius: 4px; }
+.hoard-agent .agent-comparison-images figcaption { margin: 0 0 4px; color: var(--agent-muted); }
+.hoard-agent .agent-comparison-images a { display: block; padding: 0; }
+.hoard-agent .agent-comparison-images a[hidden] { display: none; }
+.hoard-agent .agent-comparison-images img { height: min(38vw, 150px); object-fit: contain; }
 .hoard-agent .agent-details { margin-top: 9px; font-size: 12px; }
 .hoard-agent .agent-details summary { color: var(--agent-muted); cursor: pointer; }
 .hoard-agent .agent-details[open] summary { margin-bottom: 6px; }

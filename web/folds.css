@@ -1,0 +1,8 @@
+.sb-paper { position:fixed; z-index:2000; pointer-events:none; overflow:hidden; contain:strict; }
+.sb-paper-leaf { position:absolute; overflow:hidden; background:#172a23; }
+.sb-paper-leaf img { position:absolute; width:100%; height:400%; object-fit:cover; left:0; }
+.sb-paper-leaf div { position:absolute; inset:0; background:linear-gradient(to bottom,#040c0d99,transparent 98%); border-top:1px dashed #e2ffeaab; }
+.sb-paper-leaf:nth-child(odd) div { background:linear-gradient(to bottom,#ffffff50,transparent); }
+.sb-paper-leaf:first-child div { border:0; }
+.sb .sb-map-back { flex-shrink:0; }
+@media (max-width: 700px) { .sb-map-back span { display:none; } }

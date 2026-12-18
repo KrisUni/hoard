@@ -1,4 +1,5 @@
 import {openConnections} from './connections.js';
+import {spatialFileNames, spatialFiles, spatialInstructions} from './spatial.js';
 
 const STATUS = {
   queued: 'Queued', working: 'Working', ready: 'Ready to review',
@@ -6,6 +7,8 @@ const STATUS = {
 };
 const FILES = '.png,.jpg,.jpeg,.gif,.webp,.bmp,.tga,.exr,.tif,.tiff,.mp4,.webm,.glb,.fbx,.obj,.blend,.zip';
 const ACTIVE = new Set(['queued', 'working']);
+const MAX_FILE_BYTES = 16 * 1024 * 1024;
+const IMAGE_EXTENSIONS = {'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/bmp': 'bmp'};
 const agentNames = new Map([
   ['codex', 'Codex'], ['claude', 'Claude Code'], ['antigravity', 'Antigravity'],
 ]);
@@ -14,12 +17,13 @@ let drawer;
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) =>
   ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
 const draftURL = (url) => /^\/drafts\/[a-f0-9]{64}\.[a-z0-9]+$/.test(url || '') ? url : '';
+const imageURL = (url) => typeof url === 'string' && /^\/(?:drafts|file|thumb|storyboard-art)\/[^\\#\u0000-\u0020]+$/.test(url) ? url : '';
 const requestID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
   (byte) => byte.toString(16).padStart(2, '0')).join('');
 
-async function json(path, body) {
-  const response = await fetch('/api/jobs' + path, body === undefined ? {cache: 'no-store'} : {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+async function json(path, body, signal) {
+  const response = await fetch('/api/jobs' + path, body === undefined ? {cache: 'no-store', signal} : {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal,
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || 'Hoard could not complete this job action.');
@@ -33,6 +37,37 @@ function readFile(file) {
     reader.onerror = () => reject(new Error('Hoard could not read this file.'));
     reader.readAsDataURL(file);
   });
+}
+
+async function uploadSpatial(original, markup, names, signal) {
+  const response = await fetch(original.url, {signal});
+  if (!response.ok) throw new Error('The original image could not be loaded.');
+  const source = await response.blob();
+  if (!source.size || source.size > MAX_FILE_BYTES) {
+    throw new Error('The original image must be nonempty and up to 16 MiB.');
+  }
+  const files = await spatialFiles(source, markup);
+  if (files.length !== names.length || files.some((file, index) => file.name !== names[index])) {
+    throw new Error('The spatial attachments could not be prepared. Reopen Ask agent to try again.');
+  }
+  if (files.some(({blob}) => !blob?.size || blob.size > MAX_FILE_BYTES)) {
+    throw new Error('Each spatial attachment must be nonempty and up to 16 MiB.');
+  }
+  async function save(blob, filename) {
+    const upload = await fetch(`/api/upload?name=${encodeURIComponent(filename)}`, {method: 'POST', body: blob, signal});
+    const uploaded = await upload.json().catch(() => ({}));
+    if (!upload.ok || !draftURL(uploaded.url)) throw new Error(uploaded.error || `Could not save ${filename}.`);
+    return uploaded.url;
+  }
+  let url = draftURL(original.url);
+  if (!url) {
+    const ext = IMAGE_EXTENSIONS[source.type];
+    if (!ext) throw new Error('The original image format could not be identified.');
+    url = await save(source, `original.${ext}`);
+  }
+  const attachments = [{...original, url}];
+  for (const {name, blob} of files) attachments.push({name, url: await save(blob, name), role: 'spatial-attachment'});
+  return attachments;
 }
 
 function briefText(job) {
@@ -55,7 +90,7 @@ function mcpPrompt(job) {
     'Use the connected Hoard MCP server for this draft job.',
     `Call list_jobs, then get_brief(job_id="${job.id}") to retrieve the request and shared references.`,
     `Call claim_job(job_id="${job.id}") before starting work.`,
-    `Use read_input for any shared files you need. Work in an isolated folder, return drafts with submit_result using job_id="${job.id}", and call finish_job(job_id="${job.id}") when done. A person reviews and adds drafts to the board in Hoard.`,
+    `Match the file names in the shared context to input indexes in the brief, then use read_input to retrieve those files. Work in an isolated folder, return drafts with submit_result using job_id="${job.id}", and call finish_job(job_id="${job.id}") when done. A person reviews and adds drafts to the board in Hoard.`,
   ].join('\n');
 }
 
@@ -72,10 +107,14 @@ function timeLabel(value) {
   return new Date(value).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
 }
 
-export function openAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], onResult}) {
+export function openAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, onResult}) {
   drawer?.close();
   styles();
 
+  const sourceURL = imageURL(spatial?.url);
+  const filenames = sourceURL && spatial.markup ? spatialFileNames(spatial.markup) : [];
+  const original = filenames.length && {url: sourceURL, name: spatial.name || 'Original image', role: 'spatial-original'};
+  const directions = original && [`Original image: ${original.name}`, spatialInstructions(spatial.markup)].join('\n');
   const dialog = document.createElement('dialog');
   drawer = dialog;
   dialog.className = 'hoard-agent';
@@ -95,14 +134,29 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
           placeholder="${stage.toLowerCase() === 'whitebox' ? 'Widen the crossing. Keep both landings fixed.' : 'Describe one change to explore.'}"></textarea>
         <fieldset class="agent-inputs">
           <legend>Shared inputs</legend>
-          ${inputs.slice(0, 8).map((input, index) => `<label class="agent-reference">
-            <input name="share" type="checkbox" value="${index}" checked>
-            <span>${escape(input.name)}</span><small>${input.url ? 'Reference' : 'Label'}</small>
-          </label>`).join('')}
+          ${inputs.slice(0, 8).map((input, index) => {
+            const isSource = original && input.url === sourceURL;
+            return `<label class="agent-reference" ${isSource ? 'data-spatial-source hidden' : ''}>
+              <input name="share" type="checkbox" value="${index}" ${isSource ? 'disabled' : 'checked'}>
+              <span>${escape(input.name)}</span><small>${input.url ? 'Reference' : 'Label'}</small>
+            </label>`;
+          }).join('')}
+          ${original ? `<div class="agent-spatial">
+            <label class="agent-reference"><input name="spatial" type="checkbox" checked aria-describedby="agent-spatial-disclosure">
+              <span>Include spatial brief</span><small>${filenames.length + 1} files + directions</small></label>
+            <div class="agent-spatial-source">
+              <img src="${escape(sourceURL)}" alt="" decoding="async">
+              <div><strong>${escape(original.name)}</strong><p id="agent-spatial-disclosure">Shares the original image, annotated image, any masks, and your annotation notes and directions.</p></div>
+            </div>
+            <details class="agent-spatial-details"><summary>Preview shared files and directions</summary>
+              <ul><li>${escape(original.name)} (original)</li>${filenames.map((name) => `<li>${escape(name)}</li>`).join('')}</ul>
+              <p class="agent-context">${escape(directions)}</p>
+            </details>
+          </div>` : ''}
           ${context ? `<label class="agent-reference"><input name="context" type="checkbox" checked>
             <span>Board context</span><small>Text</small></label>
             <p class="agent-context">${escape(context)}</p>` : ''}
-          ${!inputs.length && !context ? '<p class="agent-muted">No selected references.</p>' : ''}
+          ${!inputs.length && !context && !original ? '<p class="agent-muted">No selected references.</p>' : ''}
         </fieldset>
         <div class="agent-fields">
           <label>Tool
@@ -153,7 +207,9 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
   const jobsView = element('.agent-jobs');
   const rendered = new Map();
   const added = new Set();
+  const comparisons = new Map();
   const retries = new Map();
+  const drawerRequests = new AbortController();
   const pins = dependencies.map(({boardId, stage, cardId, revisionId, cardOnly}) =>
     ({boardId, stage, cardId, revisionId, ...cardOnly && {cardOnly: true}}));
   let tools = {};
@@ -162,6 +218,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
   let busy = false;
   let closed = false;
   let pending;
+  let uploadedSpatial;
   let version = 0;
   let appliedVersion = 0;
   let connectionVersion = 0;
@@ -186,6 +243,15 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     model.disabled = !client;
     if (client) model.value = models.get(client.id) ?? client.model ?? '';
     for (const name of ['width', 'length']) form.elements[name].disabled = !isBlender;
+  }
+
+  function showSpatial() {
+    const included = form.elements.spatial.checked;
+    for (const label of form.querySelectorAll('[data-spatial-source]')) {
+      label.hidden = included;
+      label.querySelector('input').disabled = included;
+    }
+    element('.agent-spatial').classList.toggle('is-excluded', !included);
   }
 
   async function refreshConnections() {
@@ -224,6 +290,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     const jobTag = job.agent ? agentNames.get(job.agent) || job.agent
       : job.kind === 'blender' ? 'Blender whitebox' : 'Manual or MCP';
     const prompt = job.kind === 'manual' && job.agent && !job.launch && job.status === 'queued';
+    const source = job.inputs.find((input) => input.role === 'spatial-original' && !input.unavailable);
     const rows = job.results.map((result, index) => {
       const key = `${job.id}/${index}`;
       const preview = draftURL(result.preview || (/\.(png|jpe?g|gif|webp|bmp)$/i.test(result.name) && result.url));
@@ -231,6 +298,14 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
         ${preview ? `<img src="${preview}" alt="${escape(result.name)} preview">` : ''}
         <div class="agent-result-body">
           <p>${escape(result.name)}${isEarlier(job, result) ? '<small>Earlier brief</small>' : ''}</p>
+          ${preview && source ? `<details class="agent-details agent-comparison" data-input="${escape(source.index)}" data-compare="${index}">
+            <summary>Compare with original</summary>
+            <div class="agent-comparison-images">
+              <figure><figcaption>Original</figcaption><a target="_blank" rel="noopener" hidden><img alt="${escape(source.name)}"></a>
+                <span class="agent-muted" role="status">Loading original…</span></figure>
+              <figure><figcaption>Draft</figcaption><a href="${preview}" target="_blank" rel="noopener"><img src="${preview}" alt="${escape(result.name)}" loading="lazy"></a></figure>
+            </div>
+          </details>` : ''}
           <div class="agent-actions">
             <button type="button" data-action="add" data-result="${index}" ${added.has(key) || !onResult ? 'disabled' : ''}>
               ${added.has(key) ? 'Added' : 'Add to board'}
@@ -266,7 +341,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
           ${job.kind === 'manual' && ACTIVE.has(job.status) && job.results.length ? '<button type="button" data-action="finish">Finish job</button>' : ''}
         </div>
         ${job.kind === 'manual' && !job.agent && ACTIVE.has(job.status) ? `
-        <details class="agent-details">
+        <details class="agent-details" data-detail="bridge">
           <summary>Local MCP setup</summary>
           <p>Open the bridge from your isolated client. This job shares only the request and inputs listed below.</p>
           <p class="agent-muted">${[...agentNames].map(([key, name]) =>
@@ -276,7 +351,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
             <button type="button" data-action="codex">Copy Codex TOML</button>
           </div>
         </details>` : ''}
-        <details class="agent-details">
+        <details class="agent-details" data-detail="brief">
           <summary>Details</summary>
           <dl>
             <dt>Job ID</dt><dd class="agent-mono">${escape(job.id)}</dd>
@@ -319,11 +394,12 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
       entry.job = job;
       const markup = jobMarkup(job);
       if (entry.markup !== markup) {
-        const states = [...entry.node.querySelectorAll('.agent-details')].map((detail) => detail.open);
+        const detailKey = (detail) => detail.dataset.detail || `result-${detail.dataset.compare}`;
+        const states = new Set([...entry.node.querySelectorAll('.agent-details[open]')].map(detailKey));
         entry.node.innerHTML = markup;
         const prompt = entry.node.querySelector('.agent-prompt');
         if (prompt) prompt.value = mcpPrompt(job);
-        entry.node.querySelectorAll('.agent-details').forEach((detail, index) => { detail.open = states[index] || false; });
+        entry.node.querySelectorAll('.agent-details').forEach((detail) => { detail.open = states.has(detailKey(detail)); });
         entry.markup = markup;
       }
       if (entry.node !== next) jobsView.insertBefore(entry.node, next);
@@ -385,20 +461,57 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     }
   }
 
-  async function downloadInput(job, inputIndex) {
+  async function inputBlob(job, inputIndex, type = 'application/octet-stream') {
     const chunks = [];
     let offset = 0;
     do {
-      const part = await json(`/${job.id}/input`, {index: inputIndex, offset});
+      const part = await json(`/${job.id}/input`, {index: inputIndex, offset}, drawerRequests.signal);
       chunks.push(Uint8Array.from(atob(part.data), (char) => char.charCodeAt(0)));
       offset = part.nextOffset;
     } while (offset !== null);
-    const url = URL.createObjectURL(new Blob(chunks, {type: 'application/octet-stream'}));
+    return new Blob(chunks, {type});
+  }
+
+  async function downloadInput(job, inputIndex) {
+    const item = job.inputs[inputIndex];
+    const url = URL.createObjectURL(await inputBlob(job, inputIndex, item.mediaType || undefined));
     const link = document.createElement('a');
     link.href = url;
-    link.download = job.inputs[inputIndex].name;
+    const ext = IMAGE_EXTENSIONS[item.mediaType];
+    link.download = ext && !/\.(jpe?g|png|gif|webp|bmp)$/i.test(item.name) ? `${item.name}.${ext}` : item.name;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  async function showComparison(detail) {
+    const job = rendered.get(detail.closest('[data-job]')?.dataset.job)?.job;
+    if (!job || closed) return;
+    const index = Number(detail.dataset.input);
+    const key = `${job.inputOrigin || job.id}/${index}`;
+    if (!comparisons.has(key)) {
+      const source = {url: '', loading: inputBlob(job, index, job.inputs[index].mediaType || undefined).then((blob) => {
+        if (!closed) source.url = URL.createObjectURL(blob);
+        return source.url;
+      }).catch((error) => {
+        comparisons.delete(key);
+        throw error;
+      })};
+      comparisons.set(key, source);
+    }
+    const link = detail.querySelector('figure:first-child a');
+    const feedback = detail.querySelector('[role="status"]');
+    if (!link.hidden) return;
+    feedback.textContent = 'Loading original…';
+    try {
+      const url = await comparisons.get(key).loading;
+      if (!detail.isConnected || !url) return;
+      link.href = url;
+      link.querySelector('img').src = url;
+      link.hidden = false;
+      feedback.hidden = true;
+    } catch (error) {
+      feedback.textContent = error.message;
+    }
   }
 
   function saveJob(runCLI) {
@@ -420,6 +533,13 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
         Object.assign(payload, {agent: client.id, model: selectedModel, launch: runCLI});
       }
       if (kind === 'blender') payload.settings = {width: Number(data.get('width')), length: Number(data.get('length'))};
+      if (original && data.get('spatial')) {
+        status('Preparing spatial attachments…');
+        uploadedSpatial ??= await uploadSpatial(original, spatial.markup, filenames, drawerRequests.signal);
+        if (closed) return;
+        payload.inputs.push(...uploadedSpatial);
+        payload.context = [payload.context, `Spatial brief\n${directions}`].filter(Boolean).join('\n\n');
+      }
       const snapshot = JSON.stringify(payload);
       if (pending?.snapshot !== snapshot) pending = {snapshot, id: requestID()};
       const job = await json('', {...payload, requestId: pending.id});
@@ -432,12 +552,20 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     });
   }
   mode.addEventListener('change', showMode);
+  if (original) {
+    form.elements.spatial.addEventListener('change', showSpatial);
+    showSpatial();
+  }
   model.addEventListener('input', () => models.set(mode.value, model.value));
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     saveJob(false);
   });
   launch.addEventListener('click', () => { if (form.reportValidity()) saveJob(true); });
+
+  jobsView.addEventListener('toggle', (event) => {
+    if (event.target.matches('.agent-comparison[open]')) showComparison(event.target);
+  }, true);
 
   jobsView.addEventListener('click', (event) => {
     const control = event.target.closest('button[data-action]');
@@ -498,7 +626,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     if (!file) return;
     const job = rendered.get(input.closest('[data-job]').dataset.job).job;
     act(async () => {
-      if (file.size > 16 * 1024 * 1024) throw new Error('Choose a draft file up to 16 MiB.');
+      if (file.size > MAX_FILE_BYTES) throw new Error('Choose a draft file up to 16 MiB.');
       await json(`/${job.id}/result`, {name: file.name, data: await readFile(file)});
       await refresh(job.id);
       status('Result saved for review.');
@@ -512,6 +640,8 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
   dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
   dialog.addEventListener('close', () => {
     closed = true;
+    drawerRequests.abort();
+    for (const {url} of comparisons.values()) if (url) URL.revokeObjectURL(url);
     clearInterval(timer);
     window.removeEventListener('hoard-connections-changed', updateConnections);
     dialog.remove();

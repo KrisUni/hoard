@@ -1,6 +1,11 @@
 import { forkBranch } from './branches.js';
-import { shapesMarkup, groupCards, ungroup, linkCards, unlink, pruneShapes, groupIds } from './shapes.js';
-import { openMarkup, markupLayer } from './markup.js';
+import { shapesMarkup, groupCards, ungroup, linkCards, unlink, pruneShapes, groupIds,
+  linkPhases, phaseLinksMarkup, prunePhaseLinks } from './shapes.js';
+import { markupLayer } from './markup.js';
+import { mountMap } from './map.js';
+import { foldMap, coverPosition } from './folds.js';
+import { openFocus } from './focus.js';
+import { spatialLayer } from './spatial.js';
 import { historyMarkup } from './history.js';
 import { mountCollections } from './collections.js';
 
@@ -131,7 +136,7 @@ function preview(revision, { controls = false, label = '', height, fallback } = 
   const hint = fallback || (revision?.earlier ? 'Earlier brief' : revision?.kind) || (revision?.asset?.offline ? 'Source offline' : 'No preview');
   const placeholder = `<div class="sb-preview-placeholder"${image || video ? ' hidden' : ''}>${icon(glyph, 26)}<span>${esc(hint)}</span></div>`;
   const content = image ? `<img draggable="false" decoding="async" alt="${esc(label)}" src="${esc(url)}">` : video ? `<video preload="metadata" playsinline ${controls ? 'controls' : 'muted'} aria-label="${esc(label)}" src="${esc(url)}"></video>` : '';
-  return `<div class="sb-preview"${height ? ` style="height:${height}px"` : ''}>${content}${image && revision?.markup ? markupLayer(revision.markup, {fit:controls ? 'contain' : 'cover'}) : ''}${placeholder}</div>`;
+  return `<div class="sb-preview"${height ? ` style="height:${height}px"` : ''}>${content}${image && revision?.markup ? (revision.markup.version === 2 ? spatialLayer : markupLayer)(revision.markup, {url,fit:controls ? 'contain' : 'cover'}) : ''}${placeholder}</div>`;
 }
 
 function drawable(revision) {
@@ -150,9 +155,21 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   const toast = root.querySelector('.sb-toast');
   let data, committed, serverRevision, pendingSave, saving, saveError, toastTimer, dialogSubmit, dialogID;
   let view = null;
+  let cameraBoard;
+  let legacyView;
+  let phaseLayout = new Map();
+  let cameraAnimation = 0;
+  let wheelTarget;
+  let foldAnimation = false;
   let viewportMoved = false;
   let selection = new Set();
   let overview = false;
+  let mapActive = true, disposeMap;
+  const leaveMap = () => {
+    mapActive = false;
+    disposeMap?.();
+    disposeMap = null;
+  };
   let listMode = false;
   let hand = false;
   let connecting = null;
@@ -177,8 +194,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   const selectedCards = () => currentCards().filter((card) => selection.has(card.id));
   const activeStage = () => board().stage;
   const section = (stage = activeStage()) => host.querySelector(`[data-sb-section="${stage}"]`);
-  const viewport = (stage = activeStage()) => section(stage)?.querySelector('.sb-viewport');
-  const stageViews = new Map();
+  const viewport = () => host.querySelector('.sb-viewport');
   const selectedByStage = new Map();
   const stageSelection = stage => stage === activeStage() ? selection : selectedByStage.get(stage) || new Set();
   const pickedRevision = () => activeRevision(pickedCard());
@@ -213,10 +229,14 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     return index > 0 && !activeApproval(preceding) && !target.frames[stage].cards.length;
   }
 
-  function focusBoard(fit = false) {
+  function focusBoard() {
     resetTools();
-    const remembered = frame().viewport;
-    view = !fit && remembered ? { ...remembered } : null;
+    if (cameraBoard === board().id) return;
+    stopCamera();
+    selectedByStage.clear();
+    cameraBoard = board().id;
+    view = board().viewport ? { ...board().viewport } : null;
+    legacyView = view ? null : frame().viewport;
     viewportMoved = false;
   }
 
@@ -288,7 +308,10 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   function reverse(from = undos, to = redos) {
     if (!from.length) return;
     to.push(duplicate(data));
+    const layout = data.map;
     data = from.pop();
+    // Navigating the map is independent of a draft's undo stack.
+    if (layout) data.map = layout;
     selectedByStage.clear();
     selection = new Set();
     focusBoard();
@@ -305,6 +328,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       const result = await response.json();
       serverRevision = result.revision;
       data = Array.isArray(result.data?.boards) && result.data.boards.length ? result.data : sampleData();
+      cameraBoard = null;
       committed = duplicate(data);
       let recovered;
       try { recovered = JSON.parse(sessionStorage.getItem(recoveryKey)); } catch {}
@@ -321,28 +345,63 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   }
 
   function saveViewport() {
-    if (!view || !viewportMoved || !data || overview) return;
-    const target = frame();
-    target.viewport = { ...view };
+    if (!view || !viewportMoved || !data || cameraBoard !== board().id) return;
+    board().viewport = { ...view };
     viewportMoved = false;
     enqueueSave(220);
   }
 
   function activate(stage) {
     if (!board().frames[stage] || locked(stage)) return;
-    saveViewport();
-    board().stage = stage;
+    foldAnimation = !!board().frames[stage].collapsed;
+    focusPhase(stage);
     frame().collapsed = false;
     overview = false;
-    selection = new Set();
-    focusBoard();
     enqueueSave();
     render(true);
+  }
+
+  function renderMap() {
+    disposeMap?.();
+    disposeMap = mountMap(host, {
+      boards:data.boards, project:board().sample ? 'Archtree' : project, stages:STAGES, recipes:RECIPES,
+      layout:data.map || {}, preview, esc, status:'Saved', stale,
+      newBoard:() => openNewBoard(),
+      openBoard(id) {
+        const cover = coverPosition(host, id);
+        showBoard(id);
+        foldMap(host, cover);
+      },
+      onChange(layout) {
+        data.map = layout;
+        enqueueSave(180);
+      },
+    });
+    updateSave();
+  }
+
+  function goToMap() {
+    if (mapActive || !data) return;
+    stopCamera();
+    saveViewport();
+    resetTools();
+    selection.clear();
+    selectedByStage.clear();
+    hand = listMode = overview = false;
+    const previous = viewport();
+    const outgoing = previous && {node:previous, bounds:previous.getBoundingClientRect()};
+    mapActive = true;
+    renderMap();
+    const id = board().id;
+    const tile = [...host.querySelectorAll('[data-map-board]')].find(el => el.dataset.mapBoard === id);
+    tile?.focus?.({preventScroll:true});
+    foldMap(host, coverPosition(host, id), true, outgoing);
   }
 
   function showBoard(id) {
     if (!data.boards.some((entry) => entry.id === id)) return;
     saveViewport();
+    leaveMap();
     data.activeBoard = id;
     overview = false;
     selection = new Set();
@@ -353,9 +412,9 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
 
   function menuBar() {
     const compact = { css: 'sb-quiet', compact: true };
-    return `<header class="sb-command"><div class="sb-breadcrumb"><span class="sb-project">${esc(board().sample ? 'Archtree' : project)}</span>${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.4</span></div><div class="sb-actions">
+    return `<header class="sb-command"><div class="sb-breadcrumb">${button('map', 'Overview', 'overview', {css:'sb-quiet sb-map-back'})}${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.9</span></div><div class="sb-actions">
       ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !undos.length })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !redos.length })}
-      ${button('overview', 'Overview', 'overview', { ...compact, pressed: overview })}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button><span class="sb-status" role="status"></span></div></header>`;
+      ${button('overview', 'History', 'history', { ...compact, pressed: overview })}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button><span class="sb-status" role="status"></span></div></header>`;
   }
 
   function cardMarkup(card, stage) {
@@ -376,7 +435,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     }
     const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
     return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}<div class="sb-overlays">${chip}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : ''}</div><div class="sb-caption">
-      ${card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div>${button('card', `Details for ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id })}</div>${resize}</article>`;
+      ${card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div>${button(drawable(revision) ? 'focus' : 'card', `${drawable(revision) ? 'Open in Focus' : 'Details'} · ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id })}</div>${resize}</article>`;
   }
 
   function listMarkup(stage) {
@@ -472,7 +531,10 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     const tools = [];
     if (!listMode && single && drawable(liveRevision(activeRevision(single)))) tools.push(button('draw','Draw','pen',{...compact,value:single.id}));
     if (single && single.kind !== 'note') tools.push(button('revise','Add revision','plus',{...compact,value:single.id}));
-    if (!listMode && single) tools.push(button('connect',connecting === single.id ? 'Cancel arrow' : 'Arrow','arrow',{...compact,value:single.id,pressed:connecting === single.id}));
+    if (!listMode && single) {
+      const active = connecting?.stage === stage && connecting.cardId === single.id;
+      tools.push(button('connect',active ? 'Cancel arrow' : 'Arrow','arrow',{...compact,value:single.id,pressed:active}));
+    }
     if (single) tools.push(button('card',single.kind === 'note' ? 'Edit note' : 'Details','dots',{...compact,value:single.id}));
     if (!listMode && selected.length > 1) tools.push(button('group','Frame','group',compact));
     if (selected.length === 2 && selected.every(card => card.kind !== 'note')) tools.push(button('compare','Compare','compare',compact));
@@ -496,25 +558,38 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     });
   }
 
-  function stageMarkup(stage, index) {
+  function stageMarkup(stage) {
     const source = board().frames[stage];
     const details = STAGES[stage];
     const accepted = activeApproval(source);
     const draftChanged = accepted && (source.pick !== accepted.cardId ||
       source.cards.find(card => card.id === source.pick)?.revisionId !== accepted.revisionId);
     const status = accepted ? (stale(accepted) ? 'Needs review' : draftChanged ? 'Approval pinned · Draft changed' : 'Approved') : '';
-    const isFolded = source.collapsed && accepted;
-    const fold = accepted ? button('fold',isFolded ? 'Expand stage' : 'Collapse stage',isFolded ? 'chevron' : 'down',{css:'sb-quiet',iconOnly:true,value:stage}) : '';
-    if (isFolded) return `<section class="sb-work is-folded" data-sb-section="${stage}" aria-label="${esc(details.label)}">
-      <div class="sb-divider">${fold}<span class="sb-step-number">${String(index+1).padStart(2,'0')}</span>
-      <button type="button" class="sb-fold-title" data-sb-action="stage" data-sb-value="${stage}">${esc(details.label)} · ${esc(accepted.snapshot.caption)}</button>
-      <span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span></div></section>`;
+    const layout = phaseLayout.get(stage);
+    const folded = layout.folded;
     const ref = inheritedReference(stage);
-    const reference = ref ? `<button type="button" class="sb-lock" data-sb-action="inherited" title="Open the inherited reference">${preview(ref.revision, { label: ref.title })}<span class="sb-lock-label">${esc(ref.title)}</span><span class="sb-card-type">${icon('lock', 11)} Locked reference</span></button>` : '';
-    return `<section class="sb-work" data-sb-section="${stage}" aria-label="${esc(details.label)}">
-      <div class="sb-divider">${fold}<span class="sb-step-number">${String(index + 1).padStart(2, '0')}</span>
-        <span>${esc(details.label)}</span>${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}</div>
-      <div class="sb-framehead"><div><h1>${esc(source.question)}</h1><p>${esc(details.description)}</p></div><div class="sb-actions">${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div><div class="sb-workarea"><div class="sb-viewport${connecting && stage === activeStage() ? ' is-connecting' : ''}${hand ? ' is-hand' : ''}" tabindex="0" aria-label="${esc(details.label)} canvas"><div class="sb-world">${shapesMarkup(source, stage, {selectedLink})}${source.cards.map(card => cardMarkup(card, stage)).join('')}</div>${listMode ? listMarkup(stage) : emptyMarkup(stage)}${!listMode ? reference : ''}${zoomMarkup()}</div></div>${footerMarkup(stage)}</section>`;
+    const reference = ref ? `<button type="button" class="sb-lock" data-sb-action="inherited" title="Open inherited reference: ${esc(ref.title)}">${preview(ref.revision, { label: ref.title })}<span class="sb-lock-label">${esc(ref.title)}</span>${icon('lock', 12)}</button>` : '';
+    const title = accepted ? `<button type="button" class="sb-btn sb-quiet sb-fold-title" data-sb-action="fold" data-sb-value="${stage}" aria-expanded="${!folded}" title="${folded ? 'Expand' : 'Collapse'} ${esc(details.label)}">${icon(folded ? 'chevron' : 'down', 14)}${esc(details.label)}</button>` : `<span class="sb-phase-label">${esc(details.label)}</span>`;
+    const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
+    return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
+      <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
+      ${folded ? '' : `<div class="sb-phase-content">${shapesMarkup(source, stage, {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined})}${source.cards.map(card => cardMarkup(card, stage)).join('')}</div>`}</section>`;
+  }
+
+  function canvasMarkup(stages) {
+    return `<div class="sb-viewport${connecting ? ' is-connecting' : ''}${hand ? ' is-hand' : ''}${listMode ? ' is-list' : ''}" data-board="${esc(board().id)}" tabindex="0" aria-label="Storyboard canvas">
+      <div class="sb-world">${stages.map(stageMarkup).join('')}${boardLinks()}</div>
+      ${listMode ? `<div class="sb-list-pane">${listMarkup(activeStage())}${footerMarkup(activeStage())}</div>` : ''}${zoomMarkup()}</div>`;
+  }
+
+  function boardLinks(changedCards) {
+    const stages = new Map();
+    for (const [stage, layout] of phaseLayout) {
+      if (layout.folded) continue;
+      const cards = stage === activeStage() && changedCards ? changedCards : board().frames[stage].cards;
+      stages.set(stage, { y: layout.y, cards });
+    }
+    return phaseLinksMarkup(board().links, stages, selectedLink?.stage === null ? selectedLink.id : undefined);
   }
 
   function overviewMarkup() {
@@ -526,19 +601,19 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     return `<section class="sb-overview"><div class="sb-overview-header"><div><h1>${esc(target.title)}</h1><p>${esc(RECIPES[target.recipe]?.label || 'Storyboard')}</p></div><div class="sb-inline">${button('fork','Duplicate branch','branch')}${button('stage', 'Open current stage', 'arrow', { css: 'sb-primary', value: target.stage })}</div></div>${cards}<div class="sb-brief"><div class="sb-inline"><strong>Board brief</strong>${button('brief', 'Edit brief', '', { css: 'sb-quiet' })}</div><p>${esc(target.brief || 'Add references, requirements and constraints for this board.')}</p></div>${children.length ? `<div class="sb-related"><strong>Child storyboards</strong><div class="sb-inline">${children.map((child) => button('open-board', child.title, 'arrow', { value: child.id })).join('')}</div></div>` : ''}${target.parent ? `<div class="sb-related"><strong>Parent storyboard</strong><div class="sb-inline">${button('open-board', data.boards.find((b) => b.id === target.parent.boardId)?.title || 'Open parent', 'arrow', { value: target.parent.boardId })}</div></div>` : ''}</section>`;
   }
 
-  // Scrolling only changes the target of shared controls. Keep every section mounted.
-  function focusSection(node) {
-    if (!node || node.classList.contains('is-folded') || overview || gesture || (dialog.open && dialogID !== 'library') || node.dataset.sbSection === activeStage()) return;
-    saveViewport();
+  function focusPhase(stage) {
+    if (!stage || stage === activeStage()) return;
     selectedByStage.set(activeStage(), selection);
-    const stage = node.dataset.sbSection;
-    resetTools();
     board().stage = stage;
     selection = selectedByStage.get(stage) || new Set();
-    view = stageViews.get(stage) || null;
     pointer = null;
     markActive();
     enqueueSave(250);
+  }
+
+  function focusSection(node) {
+    if (!node || node.classList.contains('is-folded') || !viewport() || gesture || (dialog.open && dialogID !== 'library')) return;
+    focusPhase(node.dataset.sbSection);
   }
 
   function markActive() {
@@ -547,131 +622,245 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     }
   }
 
-  function trackScroll(flow) {
-    if (gesture || (dialog.open && dialogID !== 'library') || !flow.clientHeight) return;
-    const middle = flow.scrollTop + flow.clientHeight / 2;
-    const open = [...flow.children].filter(item => !item.classList.contains('is-folded'));
-    const node = open.find(item => item.offsetTop + item.offsetHeight > middle) ||
-      [...open].reverse().find(item => item.offsetTop <= middle);
-    focusSection(node);
+  function stageAt(clientY) {
+    const rect = viewport()?.getBoundingClientRect();
+    if (!rect || !view) return activeStage();
+    const y = (clientY - rect.top - view.y) / view.z;
+    const phases = [...phaseLayout.entries()];
+    const phase = phases.find(([, item]) => y < item.bottom) || phases.at(-1);
+    if (!phase?.[1].folded) return phase?.[0];
+    const index = phases.indexOf(phase);
+    return phases.slice(index + 1).find(([, item]) => !item.folded)?.[0] ||
+      phases.slice(0, index).reverse().find(([, item]) => !item.folded)?.[0];
+  }
+
+  function trackCamera() {
+    const rect = viewport()?.getBoundingClientRect();
+    if (!rect || gesture || (dialog.open && dialogID !== 'library')) return;
+    focusPhase(stageAt(rect.top + rect.height * .34));
     pointer = null;
   }
 
-  function layoutStages() {
-    for (const node of host.querySelectorAll('[data-sb-section]')) {
-      const stage = node.dataset.sbSection;
-      const area = viewport(stage);
-      if (!area) continue;
-      const camera = stage === activeStage() ? view : board().frames[stage].viewport;
-      const next = camera || fittedView(stage, area);
-      if (stage === activeStage()) view = next;
-      applyView(stage, next);
-    }
+  function layoutPhases(stages) {
+    let top = 0;
+    return new Map(stages.map(stage => {
+      const source = board().frames[stage];
+      const folded = !!(source.collapsed && activeApproval(source));
+      const minY = Math.min(0, ...source.cards.map(card => card.y - (source.groups?.length ? 52 : 0)));
+      const y = top + 154 - minY;
+      const maxY = Math.max(0, ...source.cards.map(card => card.y + (card.h || 145) + (card.kind === 'note' ? 0 : 55)));
+      const bottom = folded ? top + 72 : Math.max(top + 570, y + maxY + 105);
+      const layout = { top, y, bottom, folded };
+      top = bottom;
+      return [stage, layout];
+    }));
   }
 
-  function render(reveal = false) {
+  function render(reveal) {
+    if (mapActive) { renderMap(); return; }
     if (!data) return;
-    const old = host.querySelector('.sb-flow');
-    const same = old && old.dataset.board === board().id;
+    const old = viewport();
+    const same = old?.dataset.board === board().id;
     const previous = old?.querySelector('.sb-work.is-active')?.dataset.sbSection;
-    const top = old?.scrollTop || 0;
-    if (!same) { stageViews.clear(); selectedByStage.clear(); }
-    if (board().frames[activeStage()]?.collapsed) frame().collapsed = false;
+    const prevLayout = phaseLayout;
+    const animateFold = foldAnimation && same && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const foldingContent = animateFold && new Map([...old.querySelectorAll('.sb-phase-content')].map(node => [node.parentElement.dataset.sbSection, node]));
+    if (cameraBoard !== board().id) focusBoard();
+    if (frame().collapsed) frame().collapsed = false;
     const stages = stageKeys(board()).filter(stage => !locked(stage));
-    host.innerHTML = menuBar() + (overview ? overviewMarkup() :
-      `<div class="sb-flow" data-board="${esc(board().id)}" aria-label="Storyboard stages" role="region" tabindex="0">${stages.map(stageMarkup).join('')}</div>`);
+    phaseLayout = layoutPhases(stages);
+    host.innerHTML = menuBar() + (overview ? overviewMarkup() : canvasMarkup(stages));
     updateSave();
     if (overview) return;
-    const flow = host.querySelector('.sb-flow');
     markActive();
-    layoutStages();
-    const destination = section()?.offsetTop || 0;
-    const moving = same && (reveal || previous !== activeStage());
-    flow.scrollTop = same ? top : destination;
-    let jumping = moving && !!flow.scrollTo && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    let settle;
-    const stop = () => { jumping = false; clearTimeout(settle); };
-    if (jumping) {
-      flow.addEventListener('scrollend', () => {
-        if (Math.abs(flow.scrollTop - destination) < 2) stop();
-      });
-      for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
-        flow.addEventListener(type, stop, {once: true, passive: true});
+    let usedLegacy = false;
+    if (!view && legacyView && phaseLayout.has(activeStage())) {
+      view = { ...legacyView, y: legacyView.y - phaseLayout.get(activeStage()).y * legacyView.z };
+      legacyView = null;
+      usedLegacy = true;
+    }
+    if (!view) view = fittedView(activeStage(), viewport()) || {...DEFAULT_VIEW};
+    if (same && previous === activeStage() && !reveal) {
+      const shift = (prevLayout.get(previous)?.y || 0) - (phaseLayout.get(previous)?.y || 0);
+      if (shift) {
+        view = {...view, y: view.y + shift * view.z};
+        rememberView();
       }
-      settle = setTimeout(stop, 1000);
-      flow.scrollTo({top: destination, behavior: 'smooth'});
-    } else if (moving) flow.scrollTop = destination;
-    flow.addEventListener('scroll', () => {
-      if (!jumping && host.contains(flow)) trackScroll(flow);
-    }, {passive: true});
+    }
+    applyView();
+    if (!usedLegacy && (reveal ?? (same && previous && previous !== activeStage()))) revealStage(activeStage());
+    if (animateFold) {
+      const area = viewport();
+      for (const [stage, item] of phaseLayout) {
+        const before = prevLayout.get(stage);
+        if (before && before.top !== item.top) section(stage)?.animate?.([
+          {translate: `0 ${before.top - item.top}px`}, {translate: '0 0'},
+        ], {duration: 210, easing: 'ease-out'});
+        if (before?.folded && !item.folded) section(stage)?.querySelector('.sb-phase-content')?.animate?.([
+          {opacity: .15, translate: '0 -9px'}, {opacity: 1, translate: '0 0'},
+        ], {duration: 180, easing: 'ease-out'});
+        const content = foldingContent.get(stage);
+        if (item.folded && content?.animate) {
+          content.style.top = `${before.y - before.top}px`;
+          content.inert = true;
+          content.setAttribute('aria-hidden', 'true');
+          section(stage).append(content);
+          const animation = content.animate([{opacity: 1}, {opacity: 0, translate: '0 -16px'}],
+            {duration: 140, easing: 'ease-out', fill: 'forwards'});
+          animation.onfinish = () => content.remove();
+        }
+      }
+      area.querySelector('.sb-board-links')?.animate?.([{opacity: 0}, {opacity: 1}], {duration: 220});
+    }
+    foldAnimation = false;
   }
 
-  function applyView(stage = activeStage(), camera = view) {
-    const area = viewport(stage);
+  function applyView() {
+    const area = viewport();
     const layer = area?.querySelector('.sb-world');
-    if (!area || !layer || !camera) return;
-    stageViews.set(stage, camera);
-    area.style.setProperty('--sb-inverse', String(clamp(1/camera.z, .5, 5)));
-    layer.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})`;
-    const dots = Math.max(12, 22 * camera.z);
+    if (!area || !layer || !view) return;
+    const {x, y, z} = view;
+    area.style.setProperty('--sb-inverse', String(clamp(1/z, .5, 5)));
+    area.style.setProperty('--sb-chrome-scale', String(1/z));
+    area.style.setProperty('--sb-chrome-left', `${-x/z}px`);
+    area.style.setProperty('--sb-screen-width', `${area.clientWidth}px`);
+    area.classList.toggle('is-distant', z < .62);
+    area.classList.toggle('is-midzoom', z < .86);
+    layer.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
+    const dots = Math.max(10, 22 * z);
     area.style.setProperty('--sb-dots', `${dots}px`);
-    area.style.setProperty('--sb-dot-x', `${camera.x % dots}px`);
-    area.style.setProperty('--sb-dot-y', `${camera.y % dots}px`);
-    area.querySelector('.sb-zoom').textContent = `${Math.round(camera.z * 100)}%`;
+    area.style.setProperty('--sb-dot-x', `${x % dots}px`);
+    area.style.setProperty('--sb-dot-y', `${y % dots}px`);
+    area.querySelector('.sb-zoom').textContent = `${Math.round(z * 100)}%`;
   }
 
   function fittedView(stage, area) {
-    if (!area?.clientWidth || !area?.clientHeight) return;
+    const layout = phaseLayout.get(stage);
+    if (!layout || !area?.clientWidth || !area?.clientHeight) return;
     const cards = board().frames[stage].cards;
-    if (!cards.length) return { x: 45, y: 45, z: 1 };
-    else {
-      const inset = board().frames[stage].groups?.length ? 22 : 0;
-      const minX = Math.min(...cards.map((card) => card.x)) - inset;
-      const maxX = Math.max(...cards.map((card) => card.x + card.w)) + inset;
-      const minY = Math.min(...cards.map((card) => card.y)) - inset * 2;
-      const maxY = Math.max(...cards.map((card) => card.y + (card.h || 145) + (card.kind === 'note' ? 0 : 55)));
-      const padSide = Math.min(42, area.clientWidth * 0.06);
-      const lockedSpace = inheritedReference(stage) && area.clientWidth > 640 ? 172 : 0;
-      const usable = area.clientWidth - lockedSpace;
-      const z = clamp(Math.min((usable - padSide * 2) / Math.max(1, maxX - minX), (area.clientHeight - 80) / Math.max(1, maxY - minY), 1.12), .12, 2.8);
-      return { x: lockedSpace + (usable - (maxX - minX) * z) / 2 - minX * z,
-        y: Math.max(17, (area.clientHeight - 39 - (maxY - minY) * z) / 2) - minY * z, z };
-    }
+    if (!cards.length) return { x: 45, y: 22 - layout.top, z: 1 };
+    const inset = board().frames[stage].groups?.length ? 22 : 0;
+    const left = Math.min(...cards.map(card => card.x)) - inset;
+    const right = Math.max(...cards.map(card => card.x + card.w)) + inset;
+    const bottom = Math.max(...cards.map(card => layout.y + card.y + (card.h || 145) + (card.kind === 'note' ? 0 : 55)));
+    const pad = Math.min(42, area.clientWidth * .06);
+    const z = clamp(Math.min((area.clientWidth - pad * 2) / Math.max(1, right - left),
+      (area.clientHeight - 64) / Math.max(1, bottom - layout.top), 1.12), .12, 2.8);
+    return { x: (area.clientWidth - (right - left) * z) / 2 - left * z,
+      y: 22 - layout.top * z, z };
   }
 
   function fitView(remember = true) {
-    view = fittedView(activeStage(), viewport());
+    const fitted = fittedView(activeStage(), viewport());
+    if (!fitted) return;
+    stopCamera();
+    view = fitted;
     applyView();
-    if (remember) { viewportMoved = true; saveViewport(); }
+    if (remember) rememberView();
+  }
+
+  function rememberView() {
+    viewportMoved = true;
+    clearTimeout(saveViewTimer);
+    saveViewTimer = setTimeout(saveViewport, 160);
+  }
+
+  function stopCamera() {
+    cameraAnimation++;
+    wheelTarget = null;
+  }
+
+  function revealStage(stage) {
+    const phase = phaseLayout.get(stage);
+    if (!view || !phase) return;
+    const destination = 22 - phase.top * view.z;
+    const start = view.y;
+    const area = viewport();
+    stopCamera();
+    const animation = cameraAnimation;
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || Math.abs(destination - start) < 3) {
+      view = {...view, y: destination};
+      applyView();
+      rememberView();
+      return;
+    }
+    const started = performance.now();
+    function step(time) {
+      if (animation !== cameraAnimation || area !== viewport()) return;
+      const progress = clamp((time - started) / 240, 0, 1);
+      view = {...view, y: start + (destination - start) * (1 - (1 - progress) ** 3)};
+      applyView();
+      rememberView();
+      if (progress < 1) requestAnimationFrame(step);
+    }
+    requestAnimationFrame(step);
   }
 
   function zoomAt(factor, clientX, clientY) {
-    const area = viewport();
-    if (!area || !view) return;
-    const rect = area.getBoundingClientRect();
+    const rect = viewport()?.getBoundingClientRect();
+    if (!rect || !view) return;
+    stopCamera();
     const x = clientX === undefined ? rect.width / 2 : clientX - rect.left;
     const y = clientY === undefined ? rect.height / 2 : clientY - rect.top;
-    if (factor < 1 && view.z <= .121) {
-      saveViewport();
-      overview = true;
-      render();
-      return;
-    }
     const zoom = clamp(view.z * factor, .12, 5);
     const ratio = zoom / view.z;
     view = { x: x - (x - view.x) * ratio, y: y - (y - view.y) * ratio, z: zoom };
     applyView();
-    viewportMoved = true;
-    clearTimeout(saveViewTimer);
-    saveViewTimer = setTimeout(saveViewport, 180);
+    rememberView();
   }
 
-  function worldPoint(clientX, clientY) {
+  function scrollCamera(dx, dy, smooth) {
+    const area = viewport();
+    if (!smooth || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      stopCamera();
+      view = {...view, x: view.x - dx, y: view.y - dy};
+      applyView();
+      trackCamera();
+      rememberView();
+      return;
+    }
+    const target = wheelTarget || view;
+    wheelTarget = {...view, x: target.x - dx, y: target.y - dy};
+    const animation = ++cameraAnimation;
+    const start = view;
+    const started = performance.now();
+    function step(time) {
+      if (animation !== cameraAnimation || area !== viewport()) return;
+      const progress = 1 - (1 - clamp((time - started) / 135, 0, 1)) ** 3;
+      view = {...start, x: start.x + (wheelTarget.x - start.x) * progress,
+        y: start.y + (wheelTarget.y - start.y) * progress};
+      applyView();
+      trackCamera();
+      rememberView();
+      if (progress < 1) requestAnimationFrame(step);
+      else wheelTarget = null;
+    }
+    requestAnimationFrame(step);
+  }
+
+  function worldPoint(clientX, clientY, stage = activeStage()) {
     const rect = viewport()?.getBoundingClientRect();
     const active = view || DEFAULT_VIEW;
     if (!rect) return { x: 0, y: 0 };
     return { x: Math.round((clientX - rect.left - active.x) / active.z),
-      y: Math.round((clientY - rect.top - active.y) / active.z) };
+      y: Math.round((clientY - rect.top - active.y) / active.z - (phaseLayout.get(stage)?.y || 0)) };
+  }
+
+  function showAddedCard(card) {
+    const area = viewport();
+    const layout = phaseLayout.get(activeStage());
+    if (!area || !view || !layout || listMode) return;
+    const {x, y, z} = view;
+    const width = area.clientWidth, height = area.clientHeight;
+    const left = card.x * z + x, top = (card.y + layout.y) * z + y;
+    const right = left + card.w * z, bottom = top + (card.h + (card.kind === 'note' ? 0 : 55)) * z;
+    const dx = Math.max(26 - left, Math.min(0, width - 26 - right));
+    const dy = Math.max(26 - top, Math.min(0, height - 50 - bottom));
+    if (!dx && !dy) return;
+    stopCamera();
+    view = {...view, x: x + dx, y: y + dy};
+    applyView();
+    rememberView();
   }
 
   function placement(target = frame(), index = 0) {
@@ -687,7 +876,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       const [assetResponse, metadataResponse] = await Promise.all([fetch('/api/catalogue'), fetch('/api/workspace/library')]);
       if (assetResponse.ok) catalog = new Map((await assetResponse.json()).items.map((item) => [item.uid, item]));
       if (metadataResponse.ok) archived = new Set((await metadataResponse.json()).data?.archived || []);
-      if (data && !gesture && !otherDialog()) render();
+      if (data && !mapActive && !gesture && !otherDialog()) render();
     } catch { /* Board drafts remain available if the catalogue cannot refresh. */ }
   }
 
@@ -747,13 +936,14 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       });
       if (here && lastCard && !inputs.at(-1)?.earlier) {
         selection = new Set([lastCard.id]);
-        if (!point) view = null;
       }
     }, parentCard ? 'Draft revision added' : inputs.length === 1 ? 'Card added to board' : `${inputs.length} cards added to board`);
+    if (here && !point && !inputs.at(-1)?.earlier) showAddedCard(lastCard);
   }
 
   function addItem(item, point) {
     if (!data || !item?.uid) return;
+    if (mapActive) showBoard(board().id);
     if (overview) { overview = false; render(); }
     const source = catalog.get(item.uid) || item;
     const { uid: id, id: locator, name, tab, thumb, offline, digest, sha256, version, path, source: sourceName, file } = source;
@@ -770,6 +960,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       frame().cards = currentCards().filter((card) => !ids.has(card.id));
       if (ids.has(frame().pick)) frame().pick = null;
       pruneShapes(frame());
+      prunePhaseLinks(board(), activeStage(), ids);
       resetTools();
       selection.clear();
     }, `${count === 1 ? 'Card' : `${count} cards`} removed from board`);
@@ -787,7 +978,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       selection = new Set([id]);
       render();
     }
-    if (focus) host.querySelector(`[data-sb-card="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    if (focus) section()?.querySelector(`[data-sb-card="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
   }
 
   function pick(id, revisionID) {
@@ -858,6 +1049,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
         const record = boardRecord(title, values.get('recipe'), trim(values.get('brief')), parent);
         closeDialog();
         edit(() => {
+          leaveMap();
           data.boards.push(record);
           data.activeBoard = record.id;
           overview = false;
@@ -891,8 +1083,8 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
         const samePin = card?.pin?.cardId === pin?.id ? card?.pin : null;
         const location = point || (pin ? { x: pin.x + pin.w + 15, y: pin.y + 25 } : placement());
         closeDialog();
+        const updated = card || { id: uid(), kind: 'note', ...location, w: 227, h: 150 };
         edit(() => {
-          const updated = card || { id: uid(), kind: 'note', ...location, w: 227, h: 150 };
           updated.caption = trim(values.get('label')) || 'Note';
           updated.text = content;
           updated.private = !values.has('share');
@@ -900,9 +1092,9 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
           if (!card) {
             currentCards().push(updated);
             selection = new Set([updated.id]);
-            if (!point) view = null;
           }
         }, card ? 'Note updated' : 'Note added');
+        if (!card && !point) showAddedCard(updated);
       },
     });
   }
@@ -1233,34 +1425,42 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     edit(() => { review.reviewStatus = status; }, status === 'Draft' ? 'Handoff kept as draft' : 'Changes requested');
   }
 
-  function openAgentForStage() {
+  function openAgentForStage(focusedCard) {
     if (typeof openAgent !== 'function') { announce('Agent connection is unavailable'); return; }
     const target = board();
     const stage = activeStage();
     const pickCard = pickedCard();
-    const selected = selectedCards().find((card) => card.kind !== 'note') || pickCard;
+    const selected = focusedCard || selectedCards().find((card) => card.kind !== 'note') || pickCard;
     const revision = activeRevision(selected);
     const related = inheritedReference();
     const shared = currentCards().filter((card) => card.kind === 'note' && card.private === false && (!card.pin || card.pin.revisionId === revision?.id));
     const pinned = dependencies();
-    const marked = [related?.revision,revision].some(r => r?.markup?.paths?.length);
+    const hasArt = rev => rev?.markup?.layers?.length || rev?.markup?.paths?.length;
+    const annotated = hasArt(revision) ? revision : hasArt(related?.revision) ? related.revision : null;
+    const spatial = annotated && drawable(liveRevision(annotated)) ? {
+      url:safeURL(mediaURL(liveRevision(annotated))), markup:duplicate(annotated.markup),
+      name:annotated === revision ? selected.caption : related.title,
+    } : undefined;
     const context = [target.brief, frame().question,
-      marked && 'The storyboard includes a drawing overlay. Shared source files omit the overlay. Ask for the drawn instructions if needed.', related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`, ...shared.map((note) => `${note.caption}: ${note.text}`)].filter(Boolean).join('\n\n');
+      related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`, ...shared.map((note) => `${note.caption}: ${note.text}`)].filter(Boolean).join('\n\n');
     const inputs = [];
     for (const [name, entry] of [[related?.title, related?.revision], [selected?.caption, revision]]) {
       if (!name || !entry) continue;
       const url = safeURL(entry.url) || safeURL(mediaURL(liveRevision(entry)));
       if (!inputs.some((input) => input.url === url) && url) inputs.push({ name, url });
     }
+    if (spatial && !inputs.some(input => input.url === spatial.url)) inputs.push({name:spatial.name, url:spatial.url});
     const revisionID = revision?.id || `stage:${target.id}:${stage}`;
     const preferredAtStart = pickedRevision()?.id;
-    openAgent({ stage: activeStage(), board: target.id, context, inputs, revision: revisionID, dependencies: pinned,
+    const sourceAtStart = selected?.id;
+    openAgent({ stage: activeStage(), board: target.id, context, inputs, spatial, revision: revisionID, dependencies: pinned,
       onResult(result) {
         const current = data.boards.find((entry) => entry.id === target.id);
         if (!current) return;
         const active = current.frames[stage];
         const currentRevision = activeRevision(active.cards.find((card) => card.id === active.pick));
-        const earlier = !!result.earlier || current.stage !== stage || currentRevision?.id !== preferredAtStart;
+        const sourceChanged = sourceAtStart && activeRevision(active.cards.find(card => card.id === sourceAtStart))?.id !== revisionID;
+        const earlier = !!result.earlier || !!sourceChanged || current.stage !== stage || currentRevision?.id !== preferredAtStart;
         createCandidates([{ ...result, earlier, sourceRevision: result.revision || revisionID, dependencies: result.dependencies ?? pinned }], { toBoard: current, toStage: stage });
       },
     });
@@ -1320,38 +1520,45 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     if (!activeApproval(target)) return;
     if (target.collapsed) { activate(stage); return; }
     const available = stageKeys(board()).filter(k => !locked(k) && !board().frames[k].collapsed);
-    if (available.length < 2) return announce('Keep one stage open. Use Overview to see every decision.');
+    if (available.length < 2) return announce('Keep one stage open. Use History to see every decision.');
     saveViewport();
     target.collapsed = true;
-    if (activeStage() === stage) {
+    foldAnimation = true;
+    const active = activeStage() === stage;
+    if (active) {
       const index = available.indexOf(stage);
-      board().stage = available[index + 1] || available[index - 1];
-      selection = new Set();
-      focusBoard();
+      focusPhase(available[index + 1] || available[index - 1]);
     }
     enqueueSave();
-    render(true);
+    render(active && phaseLayout.get(stage).top * view.z + view.y < -50);
   }
 
-  function drawOnCard(card) {
+  function focusCard(card, initialTool = 'select') {
     const source = activeRevision(card);
     const image = liveRevision(source);
-    if (!drawable(image)) return;
-    const owner = board();
-    const stage = activeStage();
+    if (!drawable(image)) return openCard(card);
+    const owner = board(), stage = activeStage();
     closeDialog();
-    openMarkup({ root, title:card.caption, url:safeURL(mediaURL(image)), strokes:duplicate(source.markup),
-      onSave(strokes) {
-        if (owner !== board() || stage !== activeStage() || activeRevision(card) !== source) return;
-        if (!source.markup?.paths?.length && !strokes.paths.length) return;
-        if (JSON.stringify(strokes) === JSON.stringify(source.markup)) return;
-        const revision = {...duplicate(source), id:uid(), parent:source.id, created:stamp(), markup:strokes};
-        edit(() => {
-          card.revisions.push(revision);
-          card.revisionId = revision.id;
-          selection = new Set([card.id]);
-        }, 'Markup saved as a new draft');
-      } });
+    function save(markup) {
+      if (owner !== board() || stage !== activeStage() || activeRevision(card) !== source) {
+        throw new Error('The active draft changed. Reopen this card before saving.');
+      }
+      if (!markup || JSON.stringify(markup) === JSON.stringify(source.markup)) return;
+      if (!markup.layers.length && !source.markup) return;
+      const revision = {...duplicate(source), id:uid(), parent:source.id, created:stamp(), markup:duplicate(markup)};
+      edit(() => {
+        card.revisions.push(revision);
+        card.revisionId = revision.id;
+        selection = new Set([card.id]);
+      }, 'Focus edits saved as a new draft');
+    }
+    openFocus({root, initialTool, url:safeURL(mediaURL(image)), title:card.caption, strokes:duplicate(source.markup),
+      onSave:save, onDetails:() => openCard(card),
+      onAsk(markup) {
+        save(markup);
+        selection = new Set([card.id]);
+        openAgentForStage(card);
+      }});
   }
 
   function groupSelection() {
@@ -1371,21 +1578,23 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   function toggleArrow(value) {
     if (connecting) { connecting = null; render(); return; }
     if (!named(value)) return;
-    connecting = value;
+    connecting = {stage: activeStage(), cardId: value};
     selectedLink = null;
     hand = false;
     render();
-    announce('Choose a second card in this phase. Esc cancels.');
+    announce('Choose a destination card in any open phase. Esc cancels.');
   }
 
-  function deleteLink(id) {
+  function deleteLink(id, stage = activeStage()) {
     selectedLink = null;
-    edit(() => unlink(frame(), id), 'Arrow removed');
+    edit(() => unlink(stage ? board().frames[stage] : board(), id), 'Arrow removed');
   }
 
   async function handle(action, value, event) {
     if (action === 'help') {
       modal({title:'Canvas shortcuts',body:`<dl class="sb-details-list">
+        <dt>Overview</dt><dd>Press Escape to fold this board back into the map.</dd>
+        <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>Move around</dt><dd>Drag the background to pan. Scroll to move between phases.</dd>
         <dt>Zoom</dt><dd>Ctrl or Cmd + scroll. F fits this phase. Shift + 1 opens history.</dd>
         <dt>Select</dt><dd>Shift + click to add cards or Shift + drag a box around them.</dd>
@@ -1393,20 +1602,23 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
         <dt>Arrange</dt><dd>Ctrl or Cmd + G creates a frame. Drag its label to move the group.</dd>
         <dt>Arrow</dt><dd>Select a card, choose Arrow and click its destination.</dd>
         <dt>Add</dt><dd>N creates a note. Paste a screenshot with Ctrl or Cmd + V.</dd>
-        <dt>Revisit</dt><dd>Use Overview for approval history and Duplicate branch. Changes stay drafts until approved.</dd>
+        <dt>Revisit</dt><dd>Use History for approval history and Duplicate branch. Changes stay drafts until approved.</dd>
       </dl>`});
       return;
     }
     if (action === 'load') { await load(); return; }
     if (!data) return;
-    if (action === 'stage') { closeDialog(); activate(value); }
+    if (action === 'map') goToMap();
+    else if (action === 'focus') focusCard(named(value));
+    else if (action === 'stage') { closeDialog(); activate(value); }
     else if (action === 'review-parent') reviewParent();
     else if (action === 'fork') duplicateBranch();
     else if (action === 'inspect-history') inspectApproval(value);
     else if (action === 'fold') toggleFold(value);
-    else if (action === 'draw') drawOnCard(named(value));
+    else if (action === 'draw') focusCard(named(value), 'draw');
     else if (action === 'connect') toggleArrow(value);
     else if (action === 'unlink') deleteLink(value);
+    else if (action === 'unlink-phase') deleteLink(value, null);
     else if (action === 'group') groupSelection();
     else if (action === 'ungroup') edit(() => ungroup(frame(), value), 'Frame removed. Cards kept.');
     else if (action === 'open-board') { closeDialog(); showBoard(value); }
@@ -1480,9 +1692,16 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   }
 
   function paintShapes(cards) {
-    if (!frame().groups?.length && !frame().links?.length) return;
-    const layer = viewport()?.querySelector('.sb-shapes');
-    if (layer) layer.outerHTML = shapesMarkup({...frame(), cards}, activeStage(), {selectedLink});
+    const stage = activeStage();
+    const layer = section()?.querySelector('.sb-shapes');
+    if (layer && (frame().groups?.length || frame().links?.length)) {
+      layer.outerHTML = shapesMarkup({...frame(), cards}, stage,
+        {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined});
+    }
+    if (board().links?.length) {
+      const links = viewport()?.querySelector('.sb-board-links');
+      if (links) links.outerHTML = boardLinks(cards);
+    }
   }
 
   function resizeCard(event, dx, dy) {
@@ -1495,7 +1714,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       source.h + (north ? -dy : dy)/z), minH, 6000);
     gesture.newSize = {w:width, h:height,
       x:source.x + (west ? source.w-width : 0), y:source.y + (north ? source.h-height : 0)};
-    const node = viewport().querySelector(`[data-sb-card="${CSS.escape(source.id)}"]`);
+    const node = section().querySelector(`[data-sb-card="${CSS.escape(source.id)}"]`);
     const changed = {...source, ...gesture.newSize};
     node.style.cssText = position(changed);
     const visual = node.querySelector('.sb-preview') || node;
@@ -1533,13 +1752,14 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     const scale = view?.z || 1;
     const slides = gesture.dragging;
     for (const card of slides) {
-      const node = viewport().querySelector(`[data-sb-card="${CSS.escape(card.id)}"]`);
+      const node = section().querySelector(`[data-sb-card="${CSS.escape(card.id)}"]`);
       if (node) node.style.translate = `${dx / scale}px ${dy / scale}px`;
     }
     paintShapes(currentCards().map(item => slides.includes(item) ? {...item, x:item.x+dx/scale, y:item.y+dy/scale} : item));
     if (gesture.source?.kind === 'note' && slides.length === 1 && document.elementsFromPoint) {
       const stack = document.elementsFromPoint(event.clientX, event.clientY);
-      const target = stack.map((el) => el.closest('[data-sb-card]')).find((el) => el && el.dataset.sbCard !== gesture.source.id && named(el.dataset.sbCard)?.kind !== 'note');
+      const target = stack.map((el) => el.closest('[data-sb-card]')).find((el) =>
+        el && section().contains(el) && el.dataset.sbCard !== gesture.source.id && named(el.dataset.sbCard)?.kind !== 'note');
       gesture.pin = target?.dataset.sbCard;
       root.querySelector('.sb-card.is-pin-target')?.classList.remove('is-pin-target');
       target?.classList.add('is-pin-target');
@@ -1567,11 +1787,11 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     }
     if (!done.moved) {
       if (done.source) {
-        if (event.detail > 1 || (lastTap?.id === done.source.id && performance.now() - lastTap.time < 340)) {
+        if (event.detail > 1 || (lastTap?.card === done.source && performance.now() - lastTap.time < 340)) {
           lastTap = null;
-          openCard(done.source);
+          focusCard(done.source);
         } else {
-          lastTap = { id: done.source.id, time: performance.now() };
+          lastTap = { card: done.source, time: performance.now() };
           selectCard(done.source.id, done.multi, true);
         }
       } else if (selection.size) {
@@ -1581,8 +1801,8 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       return;
     }
     if (done.pan) {
-      viewportMoved = true;
-      saveViewport();
+      trackCamera();
+      rememberView();
       return;
     }
     const scale = view?.z || 1;
@@ -1600,29 +1820,34 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   let lastTap;
   root.addEventListener('pointerdown', (event) => {
     const area = event.target.closest('.sb-viewport');
-    if (area) focusSection(area.closest('[data-sb-section]'));
     if (!data || !area || listMode || event.target.closest('button, input, video, .sb-nav, .sb-empty') || (event.button !== 0 && event.button !== 1)) return;
     if (gesture || (dialog.open && dialogID !== 'library')) return;
+    stopCamera();
+    const phase = event.target.closest('[data-sb-section]');
+    if (phase) focusSection(phase);
     const source = named(event.target.closest('[data-sb-card]')?.dataset.sbCard);
     const group = event.target.closest('[data-group-id]')?.dataset.groupId;
-    const link = event.target.closest('[data-link-id]')?.dataset.linkId;
+    const link = event.target.closest('[data-link-id]');
     const resize = event.target.closest('[data-resize]')?.dataset.resize;
-    if (connecting) {
+    if (connecting && source && !space && event.button === 0) {
       event.preventDefault();
       const from = connecting;
+      const to = {stage: activeStage(), cardId: source.id};
       resetTools();
-      if (source && source.id !== from) {
+      if (from.stage !== to.stage || from.cardId !== to.cardId) {
         let added;
-        edit(() => { added = linkCards(frame(),from,source.id); }, 'Arrow added');
+        edit(() => {
+          added = from.stage === to.stage ? linkCards(frame(),from.cardId,to.cardId) : linkPhases(board(),from,to);
+        }, 'Arrow added');
         if (added) return;
         announce('These cards are already connected.');
       }
       render();
       return;
     }
-    if (link) {
+    if (link && !hand && !space && event.button === 0) {
       event.preventDefault();
-      selectedLink = link;
+      selectedLink = {id: link.dataset.linkId, stage: link.hasAttribute('data-cross-phase') ? null : activeStage()};
       selection.clear();
       render();
       return;
@@ -1631,8 +1856,8 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       selectedLink = null;
       area.querySelector('.sb-link.is-selected')?.classList.remove('is-selected');
     }
-    if (event.pointerType === 'touch' && !source && !group && !hand) return;
     const box = event.shiftKey && !source && !group && !hand && !space && event.button === 0;
+    if (box && !phase) focusPhase(stageAt(event.clientY));
     const pan = !resize && (hand || space || event.button === 1 || (!source && !group && !box));
     const nextSelection = group ? new Set(groupIds(frame(),group)) :
       !source || selection.has(source.id) ? new Set(selection) : event.shiftKey ? new Set([...selection, source.id]) : new Set([source.id]);
@@ -1643,7 +1868,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       gesture.box = worldPoint(event.clientX,event.clientY);
       gesture.marquee = document.createElement('div');
       gesture.marquee.className = 'sb-marquee';
-      area.querySelector('.sb-world').append(gesture.marquee);
+      section()?.querySelector('.sb-phase-content')?.append(gesture.marquee);
     }
     area.setPointerCapture(event.pointerId);
     event.preventDefault();
@@ -1655,11 +1880,17 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   root.addEventListener('pointerup', (event) => finishGesture(event));
   root.addEventListener('pointercancel', (event) => finishGesture(event, true));
   root.addEventListener('wheel', (event) => {
-    if (gesture || (!event.ctrlKey && !event.metaKey)) return;
-    if (!event.target.closest('.sb-viewport') || listMode || event.target.closest('.sb-nav, .sb-empty')) return;
+    if (!view || gesture || listMode || !event.target.closest('.sb-viewport') || (dialog.open && dialogID !== 'library')) return;
     event.preventDefault();
-    focusSection(event.target.closest('[data-sb-section]'));
-    zoomAt(Math.exp(-clamp(event.deltaY, -150, 150) * .002), event.clientX, event.clientY);
+    const mode = event.deltaMode || 0;
+    const multiplier = mode === 1 ? 18 : mode === 2 ? viewport().clientHeight : 1;
+    const dx = (event.deltaX || 0) * multiplier;
+    const dy = (event.deltaY || 0) * multiplier;
+    if (event.ctrlKey || event.metaKey) {
+      zoomAt(Math.exp(-clamp(dy, -150, 150) * .002), event.clientX, event.clientY);
+    } else {
+      scrollCamera(event.shiftKey && !dx ? dy : dx, event.shiftKey && !dx ? 0 : dy, mode > 0);
+    }
   }, { passive: false });
 
   root.addEventListener('dragover', (event) => {
@@ -1681,7 +1912,9 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     const files = Array.from(event.dataTransfer.files);
     if (!encoded && !files.length) return;
     event.preventDefault();
-    focusSection(target.closest('[data-sb-section]'));
+    const phase = event.target.closest('[data-sb-section]');
+    if (phase && !phase.classList.contains('is-folded')) focusSection(phase);
+    else focusPhase(stageAt(event.clientY));
     const point = worldPoint(event.clientX, event.clientY);
     if (encoded) {
       try {
@@ -1692,11 +1925,13 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     } else openUpload({ files, point });
   });
 
-  root.addEventListener('focusin', event => focusSection(event.target.closest('[data-sb-section]')));
+  root.addEventListener('focusin', event => {
+    if (!event.target.closest('[data-sb-action=fold]')) focusSection(event.target.closest('[data-sb-section]'));
+  });
   root.addEventListener('click', (event) => {
     const control = event.target.closest('[data-sb-action]');
     if (!control) return;
-    focusSection(control.closest('[data-sb-section]'));
+    if (control.dataset.sbAction !== 'fold') focusSection(control.closest('[data-sb-section]'));
     void handle(control.dataset.sbAction, control.dataset.sbValue, event).catch((error) => {
       if (dialog.open) failDialog(error);
       else announce(error.message || 'This board action failed.');
@@ -1734,11 +1969,15 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   function typing(target) { return !!target.closest?.('input, textarea, select, [contenteditable=true]'); }
   function otherDialog() { return document.querySelector('dialog[open]:not(.sb-dialog)'); }
   document.addEventListener('keydown', (event) => {
-    if (!visible() || dialog.open || otherDialog() || gesture || typing(event.target) || event.defaultPrevented || overview) return;
+    if (!visible() || dialog.open || otherDialog() || gesture || typing(event.target) || event.defaultPrevented || mapActive) return;
+    if (overview) {
+      if (event.key === 'Escape') { event.preventDefault(); overview = false; render(true); }
+      return;
+    }
     const key = event.key.toLowerCase();
     if (key === 'delete' || key === 'backspace') {
       event.preventDefault();
-      if (selectedLink) deleteLink(selectedLink); else removeCards();
+      if (selectedLink) deleteLink(selectedLink.id, selectedLink.stage); else removeCards();
     }
     else if ((event.metaKey || event.ctrlKey) && key === 'g') { event.preventDefault(); groupSelection(); }
     else if (key === 'escape' && (connecting || selectedLink)) { event.preventDefault(); resetTools(); render(); }
@@ -1752,11 +1991,12 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     else if (key === '+' || key === '=') { event.preventDefault(); zoomAt(1.2); }
     else if (key === '-') { event.preventDefault(); zoomAt(1 / 1.2); }
     else if (key === 'escape' && selection.size) { selection.clear(); render(); }
+    else if (key === 'escape') { event.preventDefault(); goToMap(); }
     else if (key === 'enter' && event.target.matches('[data-sb-card]')) {
       event.preventDefault();
       focusSection(event.target.closest('[data-sb-section]'));
       const card = named(event.target.dataset.sbCard);
-      if (card) openCard(card);
+      if (card) focusCard(card);
     }
     else if (event.key.startsWith('Arrow') && selection.size) {
       event.preventDefault();
@@ -1764,12 +2004,12 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       moveCardKeyboard(key === 'arrowleft' ? -amount : key === 'arrowright' ? amount : 0,
         key === 'arrowup' ? -amount : key === 'arrowdown' ? amount : 0);
       const id = selectedCards()[0]?.id;
-      if (id) host.querySelector(`[data-sb-card="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+      if (id) section()?.querySelector(`[data-sb-card="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
     }
   });
   document.addEventListener('keyup', (event) => { if (event.key === ' ') space = false; });
   document.addEventListener('paste', async (event) => {
-    if (!visible() || dialog.open || otherDialog() || gesture || typing(event.target) || overview) return;
+    if (!visible() || mapActive || dialog.open || otherDialog() || gesture || typing(event.target) || overview) return;
     const files = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith('image/'));
     if (!files.length) return;
     event.preventDefault();
@@ -1787,12 +2027,12 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   window.addEventListener('blur', () => { space = false; });
   window.addEventListener('hoard-library-changed', () => { if (data) void refreshAssets(); });
   new ResizeObserver(() => {
-    if (visible() && !overview && !gesture) {
-      if (!frame().viewport) view = null;
-      layoutStages();
+    if (visible() && !mapActive && !overview && !gesture) {
+      if (!view) fitView(false);
+      else applyView();
     }
   }).observe(root);
   await load();
   void refreshAssets();
-  return { addItem, refresh() { if (visible() && !view) fitView(false); void refreshAssets(); } };
+  return { addItem, goToMap, refresh() { if (visible() && !mapActive && !view) fitView(false); void refreshAssets(); } };
 }
