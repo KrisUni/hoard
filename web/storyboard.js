@@ -7,7 +7,7 @@ import { mountCollections } from './collections.js';
 const ENDPOINT = '/api/workspace/boards';
 const ITEM_MIME = 'application/x-hoard-item';
 const DEFAULT_VIEW = { x: 0, y: 0, z: 1 };
-const DRAFT_FORMATS = '.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.glb,.fbx,.blend,.zip';
+const DRAFT_FORMATS = '.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.glb,.fbx,.obj,.blend,.zip';
 const ICONS = {
   pen: '<path d="m4 16 12-12 4 4-12 12H4v-4zm10-10 4 4M3 22h18"/>',
   group: '<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/><path d="M7 8h6v5H7zm6 5h4v4h-4z"/>',
@@ -353,7 +353,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
 
   function menuBar() {
     const compact = { css: 'sb-quiet', compact: true };
-    return `<header class="sb-command"><div class="sb-breadcrumb"><span class="sb-project">${esc(board().sample ? 'Archtree' : project)}</span>${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.3</span></div><div class="sb-actions">
+    return `<header class="sb-command"><div class="sb-breadcrumb"><span class="sb-project">${esc(board().sample ? 'Archtree' : project)}</span>${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.4</span></div><div class="sb-actions">
       ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !undos.length })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !redos.length })}
       ${button('overview', 'Overview', 'overview', { ...compact, pressed: overview })}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button><span class="sb-status" role="status"></span></div></header>`;
   }
@@ -933,7 +933,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     const queued = Array.from(files);
     const names = queued.length ? `<p>${esc(queued.map((file) => file.name).join(', '))}</p>` : '';
     modal({ title: card ? 'Add draft revision' : info().add, description: 'Local files are copied into Hoard drafts. Library assets are linked by reference.',
-      body: `${names}${queued.length ? '' : `<label>File${card ? '' : 's'}<input type="file" name="files" accept="${DRAFT_FORMATS}"${card ? '' : ' multiple'}><span class="sb-fieldhint">Images, video, Blender, GLB, FBX or ZIP. Up to 100 MB per file.</span></label>`}${card ? '<label>Revision notes<textarea name="notes" maxlength="1800"></textarea></label>' : ''}${sample ? `<div class="sb-inline">${button('sample-blockout', 'Add illustrative blockout', 'cube')}</div>` : ''}`, footer: `${!card && !queued.length ? button('library', 'Open library', 'library') : ''}${submitButton('Copy into drafts')}`,
+      body: `${names}${queued.length ? '' : `<label>File${card ? '' : 's'}<input type="file" name="files" accept="${DRAFT_FORMATS}"${card ? '' : ' multiple'}><span class="sb-fieldhint">Images, video, Blender, GLB, FBX, OBJ or ZIP. Up to 100 MB per file.</span></label>`}${card ? '<label>Revision notes<textarea name="notes" maxlength="1800"></textarea></label>' : ''}${sample ? `<div class="sb-inline">${button('sample-blockout', 'Add illustrative blockout', 'cube')}</div>` : ''}`, footer: `${!card && !queued.length ? button('library', 'Open library', 'library') : ''}${submitButton('Copy into drafts')}`,
       async onSubmit(values) {
         const chosen = queued.length ? queued : values.getAll('files').filter((file) => file.size > 0);
         if (!chosen.length) throw new Error('Choose a file to add.');

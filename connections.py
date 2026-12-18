@@ -1,0 +1,260 @@
+"""One revocable MCP pairing per workspace and agent. No provider credentials."""
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+AGENTS = {"codex": ("Codex", "codex"), "claude": ("Claude Code", "claude"),
+          "antigravity": ("Antigravity", "agy")}
+ENGINES = {"blender": ("Blender", "blender"), "unreal": ("Unreal Engine", "UnrealEditor")}
+CLIENTS = {**AGENTS, **ENGINES}
+SCRIPT = Path(__file__).with_name("agent_bridge.py").resolve()
+
+
+def model_name(value):
+    if not isinstance(value, str) or not re.fullmatch(r"(?:[a-zA-Z0-9][a-zA-Z0-9._:/+@ -]{0,119})?", value.strip()):
+        raise ValueError("Enter a model identifier without flags, or leave it empty.")
+    return value.strip()
+
+
+def executable(client):
+    found = shutil.which(CLIENTS[client][1])
+    if client == "unreal" and not found and os.environ.get("UE_ROOT"):
+        root = Path(os.environ["UE_ROOT"]).expanduser()
+        for platform, binary in (("Linux", "UnrealEditor"), ("Win64", "UnrealEditor.exe"),
+                                 ("Mac", "UnrealEditor.app/Contents/MacOS/UnrealEditor")):
+            found = shutil.which(str(root / "Engine" / "Binaries" / platform / binary))
+            if found:
+                break
+    return os.path.abspath(found) if found else None
+
+
+def write_private(path, content):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        tmp = Path(out.name)
+        out.write(content)
+    try:
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+class Connections:
+    def __init__(self, root, port, jobs):
+        self.directory = Path(root).resolve() / "connections"
+        self.directory.mkdir(mode=0o700, exist_ok=True)
+        if self.directory.is_symlink():
+            raise ValueError("Use a private connections directory inside the workspace.")
+        self.endpoint = f"http://127.0.0.1:{port}"
+        self.jobs = jobs
+        self.lock = threading.RLock()
+        self.seen = {}
+        self.probes = {}
+        self.script = self.directory / "agent_bridge.py"
+        self.name = "hoard_" + hashlib.sha256(os.fsencode(self.directory)).hexdigest()[:10]
+        # This folder is deliberately outside backup exports. A restored workspace
+        # cannot silently inherit a pairing or replay a paid CLI request.
+        write_private(self.script, SCRIPT.read_bytes())
+        for client in AGENTS:
+            record = self._load(client)
+            if record and record.get("endpoint") != self.endpoint:
+                self._save(client, record)
+
+    def _path(self, client):
+        if client not in AGENTS:
+            raise ValueError("Select an agent client.")
+        return self.directory / (client + ".json")
+
+    def _load(self, client):
+        path = self._path(client)
+        if not path.is_file() or path.is_symlink():
+            return None
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if record.get("client") != client or not re.fullmatch(r"[a-zA-Z0-9_-]{32,100}", record.get("token", "")):
+            raise ValueError("Invalid local pairing. Disconnect and pair again.")
+        return record
+
+    def _save(self, client, record):
+        record.update(client=client, endpoint=self.endpoint)
+        write_private(self._path(client), json.dumps(record).encode())
+
+    def _args(self, path):
+        return [sys.executable, "-I", str(self.script), "--connection", str(path)]
+
+    def _config(self, client):
+        command, *args = self._args(self._path(client))
+        if client == "codex":
+            return (f"[mcp_servers.{self.name}]\ncommand = {json.dumps(command)}\n"
+                    f"args = {json.dumps(args)}\n")
+        return json.dumps({"mcpServers": {self.name: {"command": command, "args": args}}}, indent=2)
+
+    def _register(self, client, remove=False):
+        binary = executable(client)
+        if not binary:
+            raise ValueError("The client CLI is unavailable. Use manual setup.")
+        command = [binary, "mcp", "remove" if remove else "add"]
+        if client == "claude":
+            command += ["--scope", "user"]
+            if not remove:
+                command += ["--transport", "stdio"]
+        command += [self.name]
+        if not remove:
+            command += ["--", *self._args(self._path(client))]
+        try:
+            subprocess.run(command, cwd=self.directory, stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=20)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"{CLIENTS[client][0]} could not update {self.name}. Check its MCP settings or use manual setup.") from exc
+
+    def describe(self, client):
+        name, command = CLIENTS[client]
+        exe = executable(client)
+        agent = client in AGENTS
+        record = self._load(client) if agent else None
+        detected = bool(exe)
+        if client == "antigravity" and not exe:
+            detected = bool(shutil.which("antigravity"))
+        live = bool(record and time.monotonic() - self.seen.get(client, -1000) < 120)
+        if client == "unreal":
+            detail = "Editor located. Capture requires the Unreal review script." if exe else "Set UE_ROOT or add UnrealEditor to PATH."
+        elif client == "blender":
+            detail = "Local whitebox recipe available." if exe else "Add blender to PATH and restart Hoard."
+        elif live:
+            detail = "MCP traffic in the last two minutes."
+        elif record:
+            detail = "Restart the client if needed. Ask it to call check_connection."
+        elif exe:
+            detail = f"{command} found. Pair once for this workspace."
+        else:
+            detail = f"No {command} CLI on PATH. Use manual setup for a compatible app."
+        return {"id":client, "name":name, "kind":"agent" if agent else "engine",
+                "detected":detected, "connected":bool(record), "live":live,
+                "automatic":agent and bool(exe), "managed":bool(record and record.get("managed")),
+                "model":record.get("model", "") if record else "", "detail":detail,
+                "serverName":self.name if agent else ""}
+
+    def summary(self):
+        return {"clients":[self.describe(c) for c in CLIENTS], "workspace":str(self.directory.parent)}
+
+    def route(self, client, launch):
+        record = self._load(client)
+        if not record:
+            raise ValueError("Pair this agent in Connections first.")
+        if launch and not executable(client):
+            raise ValueError("This agent CLI is unavailable. Queue the job for MCP instead.")
+        return hashlib.sha256(record["token"].encode()).hexdigest()
+
+    def _bridge(self, client, body):
+        token = body.get("token")
+        if not isinstance(token, str) or not token.isascii():
+            raise ValueError("Invalid MCP connection.")
+        if self.probes.get(token) == client and body.get("op") == "hello":
+            return {"connected":True, "test":True, "client":client}
+        record = self._load(client)
+        if not record or not hmac.compare_digest(token, record["token"]):
+            raise ValueError("MCP pairing expired. Reconnect in Hoard.")
+        self.seen[client] = time.monotonic()
+        if body.get("op") == "hello":
+            return {"connected":True, "client":client, "server":self.name}
+        return self.jobs.paired(client, hashlib.sha256(token.encode()).hexdigest(), body)
+
+    def _test(self, client):
+        exe = executable(client)
+        if client == "unreal":
+            if not exe:
+                raise ValueError("No editor found. Set UE_ROOT and restart Hoard.")
+            return "Unreal Editor executable found. An editor session was not started."
+        if exe:
+            try:
+                subprocess.run([exe, "--version"], check=True, cwd=self.directory, timeout=10,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise ValueError("The installed tool did not answer its version check.") from exc
+        if client == "blender":
+            if not exe:
+                raise ValueError("Blender not found on PATH.")
+            return "Blender answered its version check."
+        # Exercise the actual stdio process, with a temporary hello-only key. A
+        # local diagnostic must never count as a real client connection.
+        token = secrets.token_urlsafe(32)
+        path = self.directory / ("probe-" + secrets.token_hex(12) + ".json")
+        self.probes[token] = client
+        try:
+            write_private(path, json.dumps({"endpoint":self.endpoint, "client":client, "token":token}).encode())
+            messages = [
+                {"id":1, "method":"initialize", "params":{"protocolVersion":"2025-11-25"}},
+                {"method":"notifications/initialized"},
+                {"id":2, "method":"tools/call", "params":{"name":"check_connection","arguments":{}}}]
+            raw = "".join(json.dumps({"jsonrpc":"2.0", **msg})+"\n" for msg in messages)
+            probe = subprocess.run(self._args(path), input=raw, text=True, capture_output=True,
+                                   cwd=self.directory, timeout=12, check=True)
+            result = json.loads(probe.stdout.splitlines()[-1])["result"]
+            if result.get("isError") or not json.loads(result["content"][0]["text"]).get("test"):
+                raise ValueError("No response.")
+        except (OSError, ValueError, IndexError, KeyError, subprocess.SubprocessError) as exc:
+            raise ValueError("MCP self-test failed. Restart Hoard and retry.") from exc
+        finally:
+            self.probes.pop(token, None)
+            path.unlink(missing_ok=True)
+        return ("CLI version and " if exe else "") + "MCP loopback test passed. Client sign-in and model access are separate."
+
+    def handle(self, client, action, body):
+        if client not in CLIENTS or not isinstance(body, dict):
+            raise ValueError("Unknown client or invalid request.")
+        if action == "bridge":
+            return self._bridge(client, body)
+        if action == "test":
+            return {"message":self._test(client), "client":self.describe(client)}
+        extra = {}
+        with self.lock:
+            record = self._load(client)
+            if action == "connect":
+                if record:
+                    raise ValueError("Already paired. Disconnect first to change setup method.")
+                automatic = body.get("automatic")
+                if type(automatic) is not bool:
+                    raise ValueError("Choose automatic or manual setup.")
+                self._save(client, {"token":secrets.token_urlsafe(32), "managed":automatic,
+                                    "model":model_name(body.get("model", ""))})
+                if automatic:
+                    try:
+                        self._register(client)
+                    except Exception:
+                        self._path(client).unlink(missing_ok=True)
+                        raise
+                    message = "MCP server registered. Restart your client and call check_connection."
+                else:
+                    extra["config"] = self._config(client)
+                    message = "Pairing created. Add this entry to your client’s MCP settings once."
+            elif not record:
+                raise ValueError("Pair this client first.")
+            elif action == "disconnect":
+                self._path(client).unlink()
+                self.seen.pop(client, None)
+                self.jobs.revoke(client)
+                message = f"Access revoked. Remove {self.name} from your client’s settings."
+                if record["managed"]:
+                    try:
+                        self._register(client, remove=True)
+                        message = "Disconnected and removed the managed MCP server."
+                    except ValueError:
+                        pass
+            elif action == "config":
+                extra["config"] = self._config(client)
+                message = "Configuration for this workspace."
+            elif action == "save":
+                record["model"] = model_name(body.get("model", ""))
+                self._save(client, record)
+                message = "Default model saved."
+            else:
+                raise ValueError("Unknown connection action.")
+        return {"client":self.describe(client), "message":message, **extra}

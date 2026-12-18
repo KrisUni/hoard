@@ -23,7 +23,7 @@ class Conflict(RuntimeError):
 DOCUMENTS = {"library", "boards"}
 DRAFT_EXTENSIONS = {
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "tga", "exr", "tif", "tiff",
-    "mp4", "webm", "glb", "fbx", "blend", "zip",
+    "mp4", "webm", "glb", "fbx", "obj", "blend", "zip",
 }
 DRAFT_FILENAME = re.compile(r"([0-9a-f]{64})\.([a-z0-9]+)")
 

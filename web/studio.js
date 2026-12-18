@@ -1,3 +1,4 @@
+import {openConnections} from './connections.js';
 import {mountStoryboard} from './storyboard.js';
 import {mountCollections} from './collections.js';
 import {openAgent} from './agents.js';
@@ -58,6 +59,7 @@ async function navigate(tab) {
   }
 }
 tabs.forEach(t => t.onclick = () => navigate(t.dataset.tab).catch(warn));
+$('connectionsBtn').onclick = () => openConnections();
 $('evidenceBtn').onclick = () => openEvidence();
 window.addEventListener('hoard-legacy-ready', () => window.__library.setTab(active));
 window.hoardBoardItem = async (id, info) => {
