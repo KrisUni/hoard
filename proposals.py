@@ -56,7 +56,7 @@ def signature(cfg):
 
 
 def _path(cfg, name):
-    if not re.fullmatch(r"[A-Za-z0-9._-]+", name or ""):
+    if name in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]+", name or ""):
         return None
     p = folder(cfg) / name / "proposal.json"
     return p if p.is_file() else None
@@ -88,6 +88,8 @@ def image_path(cfg, name, file):
 
 def create(cfg, name, title, question, options, before=None, context=""):
     """options: [{"id", "title", "note", "images": [paths to copy], "items": [ids]}]; image files are copied in."""
+    if name in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]+", name or ""):
+        raise ValueError("Invalid proposal name")
     dst = folder(cfg) / name
     dst.mkdir(parents=True, exist_ok=True)
 
@@ -111,6 +113,7 @@ def main():
     from config import Config
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
+    ap.add_argument("--workspace", help="Same private workspace as server.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
     n = sub.add_parser("new")
     n.add_argument("name")
@@ -122,7 +125,9 @@ def main():
     for c in ("show", "applied"):
         sub.add_parser(c).add_argument("name")
     args = ap.parse_args()
+    from localdata import prepare
     cfg = Config(args.config)
+    prepare(cfg, args.workspace)
     if args.cmd == "new":
         opts = []
         for spec in args.option:

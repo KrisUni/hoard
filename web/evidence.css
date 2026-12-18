@@ -1,0 +1,40 @@
+dialog.hoard-evidence {
+  color-scheme: dark;
+  color: #e4eee9;
+  background: #192321;
+  border: 1px solid #40554d;
+  border-radius: 16px;
+  width: min(760px, 94vw);
+  max-height: 88vh;
+  overflow: auto;
+  padding: 24px;
+  box-shadow: 0 24px 80px #0008;
+  font: 14px/1.5 system-ui, sans-serif;
+}
+dialog.hoard-evidence::backdrop { background: #080e0cba; }
+.hoard-evidence header { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.hoard-evidence h2, .hoard-evidence h3, .hoard-evidence p { margin: 0 0 10px; }
+.hoard-evidence h2 { font-size: 24px; color: #d3f8e6; }
+.hoard-evidence h3 { font-size: 16px; color: #a7e8c9; }
+.hoard-evidence button {
+  background: #273730; color: #dbf5e7; border: 1px solid #496154;
+  border-radius: 8px; padding: 7px 12px; cursor: pointer; font: inherit;
+}
+.hoard-evidence button:hover, .hoard-evidence button[aria-pressed=true] {
+  background: #375748; border-color: #84d9ae;
+}
+.hoard-evidence button:focus-visible { outline: 2px solid #99e4bc; outline-offset: 2px; }
+.hoard-evidence .ev-muted, .hoard-evidence header p { color: #a2b7ad; margin: 10px 0; }
+.hoard-evidence .ev-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0; }
+.hoard-evidence .ev-content, .hoard-evidence .ev-section { min-width: 0; }
+.hoard-evidence .ev-section { margin: 18px 0; border-top: 1px solid #40554d; padding-top: 12px; }
+.hoard-evidence .ev-file { border: 1px solid #40554d; background: #202c27; padding: 12px; margin: 8px 0; border-radius: 9px; }
+.hoard-evidence .ev-file strong { display: inline-block; margin-right: 8px; }
+.hoard-evidence .ev-line { display: flex; flex-wrap: wrap; gap: 4px 12px; justify-content: space-between; margin: 5px 0; }
+.hoard-evidence .ev-line span { color: #a2b7ad; }
+.hoard-evidence .ev-line strong { font-weight: 500; overflow-wrap: anywhere; max-width: 100%; }
+.hoard-evidence .ev-badge { display: inline-block; border-radius: 20px; padding: 2px 8px; background: #34493e; color: #b6eccd; font-size: 12px; }
+.hoard-evidence .ev-blocked { background: #542f30; color: #ffc0bb; }
+.hoard-evidence .ev-warning { background: #4b402a; color: #f6d69a; }
+.hoard-evidence pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.hoard-evidence summary { cursor: pointer; color: #a7e8c9; }

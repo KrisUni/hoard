@@ -3,16 +3,9 @@
 # Paths are relative to this file; "~" and globs work ("**" matches any depth).
 
 name = "My Game"
-data = "."                       # lists/, picks.json, library_picks.json, actions.json, proposals/ (default: this folder)
-cache = ".library-cache"         # scan index and thumbnails; safe to delete
-clipdata = ".library-cache/clips"  # where the Animations tab's exportClip saves bone keys
-
-[tools]
-blender = "blender"              # used for Blender kit actions (headless)
-
-[actions]
-reference_files = ["**/*.blend"] # a loose file named inside any of these is never moved or deleted
-backups = "backups"              # kit .blend copies before an asset is removed (three newest kept)
+# Existing metadata is copied to your private workspace on first launch.
+data = "."   # Legacy picks, lists and proposals
+# New data goes under XDG_DATA_HOME/hoard or the explicit --workspace path.
 
 # Animations tab: folders or zips of .fbx clips (or Unreal exports, .json.gz)
 [[animations]]
@@ -28,7 +21,7 @@ label = "Unreal project"
 kind = "unreal"                  # editor-saved .uasset files: class, tags and stored thumbnail
 path = "MyGame/Content"
 mount = "/Game"
-project = true                   # the game's own: moves and deletes go through the editor
+project = true                   # the game's own assets are marked in the catalogue
 
 [[libraries]]
 kind = "fab"                     # every Fab download: Unreal packs and Megascans texture folders (read-only)

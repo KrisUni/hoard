@@ -1,8 +1,4 @@
-"""A project's library.toml: where its animations and libraries are, where the browser keeps its cache, and the files
-the page writes (lists/, picks.json, library_picks.json, actions.json, proposals/), which live next to the config.
-
-Paths are relative to the config file; "~" and globs ("Pack-*/Content", "**/*.blend") work. See examples/library.toml.
-"""
+"""Read project source paths and legacy metadata locations. See examples/library.toml."""
 import glob
 import os
 import tomllib

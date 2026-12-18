@@ -30,9 +30,9 @@ const params = new URLSearchParams(location.search);
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function parseIndex(files) {
-  return files.map(({ path, size }) => {
+  return files.map(({ path, size, uid, name: displayName, originalName }) => {
     const [source, ...parts] = path.split('/');
-    const name = parts[parts.length - 1].replace(/\.(fbx|json\.gz)$/i, '');
+    const name = displayName || parts[parts.length - 1].replace(/\.(fbx|json\.gz)$/i, '');
     const dirs = parts.slice(0, -1);
     let group, cat;
     if (source === 'paragon') {
@@ -49,7 +49,7 @@ function parseIndex(files) {
       group = dirs[0] || 'All';
       cat = dirs.length > 1 ? dirs.slice(1).join('/') : 'Loose';
     }
-    return { path, size, source, group, cat, name };
+    return { path, size, source, group, cat, name, uid, originalName };
   });
 }
 
@@ -75,6 +75,11 @@ function clipEl(c, flat, note) {
   const d = document.createElement('div');
   d.className = 'clip' + (isPicked(c.path) ? ' picked' : '') + (current && current.path === c.path ? ' sel' : '');
   d.dataset.path = c.path;
+  d.draggable = true;
+  d.addEventListener('dragstart', (e) => {
+    e.dataTransfer.setData('application/x-hoard-item', JSON.stringify({ ...c, id: 'anim:' + c.path, uid: c.uid }));
+    e.dataTransfer.effectAllowed = 'copy';
+  });
   const nm = document.createElement('span');
   nm.className = 'cname';
   if (flat) nm.innerHTML = `<span class="h">${esc(c.group)} · </span>${esc(c.name)}`;
@@ -82,9 +87,9 @@ function clipEl(c, flat, note) {
   d.appendChild(nm);
   const del = document.createElement('button');
   del.className = 'cdel';
-  del.title = 'Delete from PC';
-  del.textContent = '🗑';
-  del.onclick = (e) => { e.stopPropagation(); deleteClip(c); };
+  del.title = 'Archive in Hoard';
+  del.textContent = '▣';
+  del.onclick = (e) => { e.stopPropagation(); archiveClip(c); };
   d.appendChild(del);
   if (note) { d.classList.add('noted'); d.title = note; }
   else d.title = `${sources[c.source]} / ${c.path.slice(c.source.length + 1)}`;
@@ -93,18 +98,10 @@ function clipEl(c, flat, note) {
 }
 
 // a collapsible tree node whose children are built on first open
-function node(cls, label, count, fill, onDelete) {
+function node(cls, label, count, fill) {
   const el = document.createElement('div');
   el.className = cls;
   el.innerHTML = `<div class="label"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">${label}</span><span class="n">${count}</span></div>`;
-  if (onDelete) {
-    const b = document.createElement('button');
-    b.className = 'fdel';
-    b.title = 'Delete folder from PC';
-    b.textContent = '🗑';
-    b.onclick = (e) => { e.stopPropagation(); onDelete(); };
-    el.firstChild.appendChild(b);
-  }
   const body = document.createElement('div');
   body.hidden = true;
   el.appendChild(body);
@@ -128,7 +125,7 @@ function renderTree() {
   if ($('animCount')) $('animCount').textContent = clips.length || '';
   if (q) {
     const words = q.split(/\s+/);
-    const hits = clips.filter((c) => words.every((w) => `${sources[c.source]} ${c.group} ${c.cat} ${c.name}`.toLowerCase().includes(w)));
+    const hits = clips.filter((c) => words.every((w) => `${sources[c.source]} ${c.group} ${c.cat} ${c.name} ${c.path}`.toLowerCase().includes(w)));
     tree.className = 'flat';
     hits.slice(0, 600).forEach((c) => { tree.appendChild(clipEl(c, true)); visible.push(c); });
     $('count').textContent = `${hits.length.toLocaleString()} / ${clips.length.toLocaleString()}`;
@@ -157,18 +154,14 @@ function renderTree() {
       [...byGroup.keys()].sort((a, b) => a.localeCompare(b)).forEach((g) => {
         const glist = byGroup.get(g);
         const byCat = groupBy(glist, 'cat');
-        const gDir = commonDir(glist, sid === 'unreal' ? 3 : 1);
-        const delGroup = gDir ? () => deleteAnimFolder(sid, gDir, g, glist.length) : null;
         const fillCats = (gbody) => [...byCat.keys()].sort(catSort).forEach((cat) => {
           const clist = byCat.get(cat);
-          const cDir = commonDir(clist);
-          const delCat = cDir ? () => deleteAnimFolder(sid, cDir, `${g} / ${cat}`, clist.length) : null;
-          gbody.appendChild(node('cat', esc(cat), clist.length, (cbody) => clist.forEach((c) => cbody.appendChild(clipEl(c))), delCat));
+          gbody.appendChild(node('cat', esc(cat), clist.length, (cbody) => clist.forEach((c) => cbody.appendChild(clipEl(c)))));
         });
         if (byGroup.size === 1 && byCat.size === 1) glist.forEach((c) => body.appendChild(clipEl(c)));
         else if (byGroup.size === 1) fillCats(body);
-        else if (byCat.size === 1) body.appendChild(node('hero', esc(g), glist.length, (gb) => glist.forEach((c) => gb.appendChild(clipEl(c))), delGroup));
-        else body.appendChild(node('hero', esc(g), glist.length, fillCats, delGroup));
+        else if (byCat.size === 1) body.appendChild(node('hero', esc(g), glist.length, (gb) => glist.forEach((c) => gb.appendChild(clipEl(c)))));
+        else body.appendChild(node('hero', esc(g), glist.length, fillCats));
       });
     }));
   });
@@ -214,6 +207,7 @@ scene.add(axisMark);
 
 function resize() {
   const w = view.clientWidth, h = view.clientHeight;
+  if (!w || !h) return;
   renderer.setSize(w, h, false);
   camera.aspect = w / Math.max(h, 1);
   camera.updateProjectionMatrix();
@@ -459,68 +453,27 @@ function clearRig() {
   $('clipName').textContent = '';
   $('clipMeta').textContent = '';
   $('clipDelBtn').disabled = true;
+  frameNoteBtn.disabled = true;
+  clipBoardBtn.disabled = true;
   syncPickBtn();
 }
 
-async function deleteClip(c) {
-  if (!c) return;
-  const confirmFn = window.__hoardConfirm || ((t, m) => Promise.resolve(confirm(t + '\n' + m)));
-  const toastFn = window.__hoardToast || status;
-  if (!await confirmFn(`Delete "${c.name}"?`, `Moves ${c.path.slice(c.source.length + 1)} to Trash.`)) return;
-  try {
-    const res = await fetch('/api/delete', { method: 'POST', body: JSON.stringify({ clips: [c.path] }) }).then((r) => r.json());
-    if (res.deleted?.length) {
-      const idxBefore = visible.findIndex((x) => x.path === c.path);
-      clips = clips.filter((x) => x.path !== c.path);
-      cache.delete(c.path);
-      const pi = picks.findIndex((p) => p.path === c.path);
-      if (pi >= 0) { picks.splice(pi, 1); renderPicks(); savePicks(); }
-      const wasCur = current && current.path === c.path;
-      const dom = document.querySelector(`#tree .clip[data-path="${CSS.escape(c.path)}"]`);
-      if (dom) dom.remove();
-      collectVisible();
-      if ($('animCount')) $('animCount').textContent = clips.length || '';
-      $('count').textContent = `${clips.length.toLocaleString()} clips`;
-      if (wasCur) {
-        const next = visible[Math.min(Math.max(0, idxBefore), visible.length - 1)];
-        if (next) loadClip(next); else clearRig();
-      }
-      toastFn(`Deleted "${c.name}" · freed ${fmtBytes(res.freed_bytes || 0)}`);
-    } else if (res.failed?.length) {
-      toastFn(`Failed: ${res.failed[0].error}`, true);
-    }
-  } catch (e) {
-    toastFn('Delete failed: ' + e.message, true);
-  }
-}
-
-async function deleteAnimFolder(sid, prefix, label, count) {
-  const confirmFn = window.__hoardConfirm || ((t, m) => Promise.resolve(confirm(t + '\n' + m)));
-  const toastFn = window.__hoardToast || status;
-  if (!await confirmFn(`Delete "${label}"?`, `Moves ${count} clips in ${sources[sid]} / ${prefix} to Trash.`)) return;
-  try {
-    const res = await fetch('/api/delete', { method: 'POST', body: JSON.stringify({ anim_folder: { source: sid, prefix } }) }).then((r) => r.json());
-    if (res.error) { toastFn(res.error, true); return; }
-    const fullPrefix = `${sid}/${prefix}/`;
-    if (current && current.path.startsWith(fullPrefix)) clearRig();
-    const idx = await fetch('/api/index').then((r) => r.json());
-    sources = idx.sources;
-    clips = parseIndex(idx.files);
-    const keep = new Set(clips.map((c) => c.path));
-    const prevPicks = picks.length;
-    picks = picks.filter((p) => keep.has(p.path));
-    if (picks.length !== prevPicks) { renderPicks(); savePicks(); }
-    renderTree();
-    toastFn(`Deleted "${label}" · freed ${fmtBytes(res.freed_bytes || 0)}`);
-  } catch (e) {
-    toastFn('Delete failed: ' + e.message, true);
-  }
+async function archiveClip(c) {
+  if (!c || !window.hoardArchive) return;
+  await window.hoardArchive(['anim:' + c.path]);
+  const idx = await fetch('/api/index').then((r) => r.json());
+  sources = idx.sources;
+  clips = parseIndex(idx.files);
+  if (current && !clips.some((x) => x.path === current.path)) clearRig();
+  renderTree();
 }
 
 async function loadClip(c) {
   if (!c) return;
   current = c;
   $('clipDelBtn').disabled = false;
+  frameNoteBtn.disabled = true;
+  clipBoardBtn.disabled = false;
   markSelected();
   $('clipName').textContent = c.name;
   $('clipMeta').textContent = `${c.group} · loading…`;
@@ -544,6 +497,7 @@ async function loadClip(c) {
   const figure = new Figure(model);
   scene.add(figure.root);
   rig = { mirror, container, model, figure, mixer, clip, fps: estimateFps(clip), base: new THREE.Vector3(), rootRest: new THREE.Vector3(), arc: null };
+  frameNoteBtn.disabled = false;
   if (!figure.headBone || !figure.pelvisBone) { status('Unknown skeleton: no head or hips bone'); return; }
 
   // Up axis: Unreal and Motifect files are Z-up, Mixamo and Kevin Y-up. Rotate so the head sits above the hips.
@@ -670,7 +624,27 @@ $('playBtn').onclick = () => setPlaying(!playing);
 $('scrub').oninput = () => { if (!rig) return; setPlaying(false); time = ($('scrub').value / 1000) * rig.clip.duration; poseAt(time); };
 $('search').oninput = renderTree;
 $('pickBtn').onclick = togglePick;
-$('clipDelBtn').onclick = () => current && deleteClip(current);
+$('clipDelBtn').title = 'Archive in Hoard';
+$('clipDelBtn').textContent = 'Archive';
+$('clipDelBtn').classList.remove('danger');
+$('clipDelBtn').onclick = () => current && archiveClip(current);
+const clipBoardBtn = document.createElement('button');
+clipBoardBtn.textContent = 'Add to board';
+clipBoardBtn.onclick = () => { if (current && window.hoardBoardItem) window.hoardBoardItem('anim:' + current.path); };
+$('clipDelBtn').insertAdjacentElement('afterend', clipBoardBtn);
+clipBoardBtn.disabled = true;
+const frameNoteBtn = document.createElement('button');
+frameNoteBtn.textContent = 'Pin frame note';
+frameNoteBtn.title = 'Add a note at the current playback time to the board';
+frameNoteBtn.disabled = true;
+frameNoteBtn.onclick = () => {
+  if (!current || !rig || !window.hoardBoardItem) return;
+  setPlaying(false);
+  const at = time;
+  const note = prompt('Frame note at ' + at.toFixed(2) + ' s');
+  if (note?.trim()) window.hoardBoardItem('anim:' + current.path, { note: note.trim(), time: at });
+};
+clipBoardBtn.insertAdjacentElement('afterend', frameNoteBtn);
 $('picksToggle').onclick = () => { $('app').classList.toggle('nopicks'); resize(); };
 $('copyBtn').onclick = async () => {
   const text = picks.map((p) => `${p.path}${p.mirror ? '  [mirrored]' : ''}${p.note ? '  # ' + p.note : ''}`).join('\n');
@@ -694,7 +668,6 @@ addEventListener('keydown', (e) => {
   if (!$('confirmModal').hidden || !$('lightbox').hidden) return;
   if (e.target.tagName === 'INPUT' && e.target.type !== 'checkbox' && e.target.type !== 'range') return;
   if (e.code === 'Space') { setPlaying(!playing); e.preventDefault(); }
-  else if (e.key === 'Delete' && current) { e.preventDefault(); deleteClip(current); }
   else if (e.key === 'ArrowDown') { step(1); e.preventDefault(); }
   else if (e.key === 'ArrowUp') { step(-1); e.preventDefault(); }
   else if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && rig) {
@@ -711,6 +684,7 @@ const clock = new THREE.Clock();
 function tick() {
   requestAnimationFrame(tick);
   const dt = Math.min(clock.getDelta(), 0.1);
+  if (document.body.dataset.tab !== 'anim' || !view.clientWidth || !view.clientHeight) return;
   if (rig && rig.figure.headBone) {
     if (playing) {
       time += dt * parseFloat($('speed').value);
@@ -776,4 +750,11 @@ async function init() {
   else if (params.get('clip')) loadClip(clips.find((c) => c.path === params.get('clip')));
   window.__viewer = { loadPath: (p) => loadClip(clips.find((c) => c.path === p)), get rig() { return rig; }, THREE, exportClip };
 }
+window.addEventListener('hoard-library-changed', async () => {
+  const idx = await fetch('/api/index').then((r) => r.json());
+  sources = idx.sources;
+  clips = parseIndex(idx.files);
+  if (current && !clips.some((c) => c.path === current.path)) clearRig();
+  renderTree();
+});
 init();

@@ -1,0 +1,1798 @@
+import { forkBranch } from './branches.js';
+import { shapesMarkup, groupCards, ungroup, linkCards, unlink, pruneShapes, groupIds } from './shapes.js';
+import { openMarkup, markupLayer } from './markup.js';
+import { historyMarkup } from './history.js';
+import { mountCollections } from './collections.js';
+
+const ENDPOINT = '/api/workspace/boards';
+const ITEM_MIME = 'application/x-hoard-item';
+const DEFAULT_VIEW = { x: 0, y: 0, z: 1 };
+const DRAFT_FORMATS = '.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.glb,.fbx,.blend,.zip';
+const ICONS = {
+  pen: '<path d="m4 16 12-12 4 4-12 12H4v-4zm10-10 4 4M3 22h18"/>',
+  group: '<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/><path d="M7 8h6v5H7zm6 5h4v4h-4z"/>',
+  branch: '<path d="M6 17V7m0 9c0-6 12 0 12-9"/><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="6" cy="19" r="2"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>', down: '<path d="m6 9 6 6 6-6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
+  library: '<path d="M4 5h4v14H4zM10 5h4v14h-4zM16 6l3-1 4 13-3 1z"/>',
+  note: '<path d="M5 3h14a2 2 0 0 1 2 2v10l-6 6H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 21v-6h6M7 8h10M7 12h5"/>',
+  undo: '<path d="M9 10 4 5l5-5M4 5h10a7 7 0 0 1 0 14H9" transform="translate(0 2)"/>',
+  redo: '<path d="m15 10 5-5-5-5m5 5H10a7 7 0 0 0 0 14h5" transform="translate(0 2)"/>',
+  overview: '<rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="4" width="7" height="6" rx="1"/><rect x="3" y="14" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/>',
+  check: '<path d="m5 12 4 4L19 6"/>', close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.3"/><path d="m3 17 5-4 4 3 4-5 5 5"/>',
+  cube: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
+  film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14m10-14v14M3 9h4m-4 6h4m10-6h4m-4 6h4"/>',
+  pin: '<path d="m16 3 5 5-4 1-4 4v4l-2 2-6-6 2-2h4l4-4zM8 16l-5 5"/>',
+  expand: '<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/>',
+  hand: '<path d="M7 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6c0 3-2 6-5 6h-2c-2 0-3-1-4-2l-4-4a1.5 1.5 0 0 1 2-2z"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h1m-1 6h1m-1 6h1"/>',
+  compare: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14m-6-7h3m6 0h3m-10 2 2-2-2-2m8 0-2 2 2 2"/>',
+  arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
+  upload: '<path d="M4 16v4h16v-4M12 16V4m-5 5 5-5 5 5"/>',
+  sparkle: '<path d="M12 3c0 5-4 9-9 9 5 0 9 4 9 9 0-5 4-9 9-9-5 0-9-4-9-9zM5 4v4M3 6h4"/>',
+  dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>',
+  history: '<path d="M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7m2-5v5l3 2"/>',
+  download: '<path d="M4 16v4h16v-4M12 4v12m-5-5 5 5 5-5"/>',
+};
+
+const STAGES = {
+  concept: { label: 'Concept', question: 'What direction should we explore?', description: 'Collect references and compare a few directions.', accept: 'Choose direction', add: 'Add reference', empty: 'Add your first reference', checks: [] },
+  whitebox: { label: 'Whitebox', question: 'Does the layout work at gameplay scale?', description: 'Use plain geometry to check the route, sightlines and clearance.', accept: 'Approve layout', add: 'Add blockout', empty: 'Add a blockout', checks: ['Playable route checked', 'Entrance and sightlines checked', 'Doorway clearance checked', 'Camera clipping checked'] },
+  build: { label: 'Build', question: 'What pieces make up the approved layout?', description: 'Review the geometry and kit pieces before adding surface detail.', accept: 'Approve geometry', add: 'Add mesh draft', empty: 'Add a mesh draft', checks: ['Scale and pivots checked', 'Collision checked', 'Topology and UVs checked'] },
+  surface: { label: 'Surface and motion', question: 'How should this look and move?', description: 'Review the material, animation or effects against the approved work.', accept: 'Approve surface and motion', add: 'Add craft draft', empty: 'Add a craft draft', checks: ['Target inputs checked', 'Appearance or movement checked'] },
+  material: { label: 'Material', question: 'How does the surface respond on the target mesh?', description: 'Compare colour, tile size and roughness in neutral and scene lighting.', accept: 'Approve material', add: 'Add material draft', empty: 'Add a material draft', checks: ['Maps and colour space checked', 'Tiling and seams checked', 'Scene lighting and memory checked'] },
+  animation: { label: 'Animation', question: 'Do the key poses and timing read on the target character?', description: 'Check anticipation, impact and recovery against the gameplay cue.', accept: 'Approve animation', add: 'Add an animation take', empty: 'Add an animation take', checks: ['Target skeleton checked', 'Foot contacts and root motion checked', 'Timing and transitions checked'] },
+  effect: { label: 'VFX', question: 'Does the effect communicate its gameplay cue?', description: 'Compare timing, readability and cost with a rough emitter.', accept: 'Approve effect', add: 'Add effect draft', empty: 'Add an effect draft', checks: ['Timing and readability checked', 'Emitter bounds and cost checked'] },
+  encounter: { label: 'Encounter', question: 'Do movement, impact and effects land together?', description: 'Align the takes to one gameplay event and capture a normal-speed pass.', accept: 'Approve encounter', add: 'Add encounter draft', empty: 'Add an encounter draft', checks: ['Named event recorded', 'Gameplay timing checked', 'Readability checked'] },
+  game: { label: 'In game', question: 'How does it play in the game?', description: 'Attach a capture of the exact revisions in a separate project workspace.', accept: 'Approve capture', add: 'Add gameplay capture', empty: 'Add a gameplay capture', checks: ['Gameplay distance and lighting checked', 'Playable traversal checked', 'Representative load checked'] },
+  review: { label: 'Review', question: 'What’s in the reviewed handoff?', description: 'Review the selected revisions, evidence and dependencies.', accept: 'Keep as draft', add: 'Add review evidence', empty: 'Review the selected revisions', checks: [] },
+};
+
+const RECIPES = {
+  location: { label: 'Location or mesh', stages: ['concept', 'whitebox', 'build', 'surface', 'game', 'review'] },
+  concept: { label: 'Concept only', stages: ['concept'] },
+  material: { label: 'Texture or material', stages: ['material', 'game', 'review'] },
+  animation: { label: 'Character animation', stages: ['animation', 'game', 'review'] },
+  effect: { label: 'Niagara VFX', stages: ['effect', 'game', 'review'] },
+  encounter: { label: 'Combined encounter', stages: ['encounter', 'game', 'review'] },
+};
+
+const icon = (name, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const uid = () => globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+const stamp = () => new Date().toISOString();
+const duplicate = (value) => structuredClone(value);
+const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+const filename = (value) => String(value || '').split('/').pop();
+const stripExtension = (value) => filename(value).replace(/\.[^.]+$/, '');
+const trim = (value) => String(value || '').trim();
+const stageKeys = (board) => (RECIPES[board.recipe] || RECIPES.location).stages;
+const activeRevision = (card) => card?.revisions?.find((revision) => revision.id === card.revisionId) || card?.revisions?.at(-1);
+const activeApproval = (frame) => frame?.approvals?.find((approval) => approval.id === frame.approvalId);
+const defaultFrame = (stage) => ({ question: STAGES[stage].question, cards: [], pick: null, evidence: {}, approvals: [], approvalId: null });
+
+function boardRecord(title, recipe, brief, parent = null) {
+  const stages = RECIPES[recipe].stages;
+  return { id: uid(), title, recipe, brief, stage: stages[0], parent,
+    frames: Object.fromEntries(stages.map((stage) => [stage, defaultFrame(stage)])) };
+}
+
+function sampleData() {
+  const board = boardRecord('East approach', 'location', 'Ruined Gothic crossing. Keep the doorway visible from the first step. Leave the central path exposed.');
+  board.id = 'east-approach';
+  board.sample = true;
+  const frame = board.frames.concept;
+  frame.question = 'How should the player reach the Archtree?';
+  board.frames.whitebox.question = 'Can the player cross comfortably and see the entrance?';
+  const art = [
+    ['causeway', 'Root causeway', 0, 62, 235, 225, 'A'],
+    ['tower', 'Fallen bell tower', 256, 14, 414, 258, 'B'],
+    ['lift', 'Pilgrim’s lift', 693, 81, 264, 206, 'C'],
+  ];
+  frame.cards = art.map(([id, title, x, y, w, h, option]) => ({ id, kind: 'draft', x, y, w, h, caption: title, option,
+    revisionId: `${id}-v1`, revisions: [{ id: `${id}-v1`, title, url: `/storyboard-art/${id}.jpg`, kind: 'Concept art' }] }));
+  frame.cards.push({ id: 'keep', kind: 'note', x: 983, y: 29, w: 227, h: 153, caption: 'Keep',
+    text: 'The doorway must be visible from the first step. Keep the crossing exposed.', private: true });
+  frame.pick = 'tower';
+  return { activeBoard: board.id, boards: [board] };
+}
+
+function button(action, label, glyph = '', options = {}) {
+  const { css = '', value, disabled = false, compact = false, iconOnly = false, pressed } = options;
+  return `<button type="button" class="sb-btn ${css}${iconOnly ? ' sb-icon' : ''}" data-sb-action="${esc(action)}"${value === undefined ? '' : ` data-sb-value="${esc(value)}"`}${disabled ? ' disabled' : ''}${pressed === undefined ? '' : ` aria-pressed="${pressed}"`} title="${esc(label)}"${iconOnly ? ` aria-label="${esc(label)}"` : ''}>${glyph ? icon(glyph) : ''}${iconOnly ? '' : `<span${compact ? ' class="sb-label-sm"' : ''}>${esc(label)}</span>`}</button>`;
+}
+
+function mediaURL(revision) {
+  if (!revision) return '';
+  if (revision.preview) return revision.preview;
+  const first = revision.previews?.[0];
+  if (typeof first === 'string') return first;
+  if (first?.url) return first.url;
+  if (revision.url) return revision.url;
+  return revision.asset?.thumb && revision.asset.id && !revision.asset.offline ? `/thumb/${encodeURIComponent(revision.asset.id)}?s=1024` : '';
+}
+
+function safeURL(url) {
+  if (typeof url !== 'string' || !url.startsWith('/') || url.startsWith('//') || url.includes('\\')) return '';
+  return url;
+}
+
+function matchMedia(url, extensions) {
+  return extensions.test(url.split(/[?#]/)[0]);
+}
+
+function preview(revision, { controls = false, label = '', height, fallback } = {}) {
+  const url = safeURL(mediaURL(revision));
+  const video = matchMedia(url, /\.(webm|mp4)$/i);
+  const image = url.startsWith('/thumb/') || matchMedia(url, /\.(jpe?g|png|gif|webp)$/i);
+  const glyph = video ? 'film' : revision ? 'cube' : 'image';
+  const hint = fallback || (revision?.earlier ? 'Earlier brief' : revision?.kind) || (revision?.asset?.offline ? 'Source offline' : 'No preview');
+  const placeholder = `<div class="sb-preview-placeholder"${image || video ? ' hidden' : ''}>${icon(glyph, 26)}<span>${esc(hint)}</span></div>`;
+  const content = image ? `<img draggable="false" decoding="async" alt="${esc(label)}" src="${esc(url)}">` : video ? `<video preload="metadata" playsinline ${controls ? 'controls' : 'muted'} aria-label="${esc(label)}" src="${esc(url)}"></video>` : '';
+  return `<div class="sb-preview"${height ? ` style="height:${height}px"` : ''}>${content}${image && revision?.markup ? markupLayer(revision.markup, {fit:controls ? 'contain' : 'cover'}) : ''}${placeholder}</div>`;
+}
+
+function drawable(revision) {
+  const url = safeURL(mediaURL(revision));
+  return url.startsWith('/thumb/') || matchMedia(url, /\.(jpe?g|png|gif|webp)$/i);
+}
+
+function position(card) { return `left:${Number(card.x)}px;top:${Number(card.y)}px;width:${Number(card.w)}px`; }
+
+export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {}) {
+  root.classList.add('sb');
+  root.innerHTML = '<div class="sb-host"></div><dialog class="sb-dialog"></dialog><div class="sb-toast" role="status" hidden></div>';
+  const host = root.querySelector('.sb-host');
+  host.style.cssText = 'display:flex;flex-direction:column;flex:1;min-height:0;min-width:0';
+  const dialog = root.querySelector('.sb-dialog');
+  const toast = root.querySelector('.sb-toast');
+  let data, committed, serverRevision, pendingSave, saving, saveError, toastTimer, dialogSubmit, dialogID;
+  let view = null;
+  let viewportMoved = false;
+  let selection = new Set();
+  let overview = false;
+  let listMode = false;
+  let hand = false;
+  let connecting = null;
+  let selectedLink = null;
+  function resetTools() { connecting = selectedLink = pointer = null; }
+  let space = false;
+  let gesture;
+  let pointer;
+  let libraryMount;
+  let saveViewTimer;
+  const undos = [];
+  const redos = [];
+  const recoveryKey = 'hoard-pending-board-save';
+
+  const board = () => data.boards.find((b) => b.id === data.activeBoard) || data.boards[0];
+  const frame = () => board().frames[board().stage];
+  const info = () => STAGES[board().stage];
+  const currentCards = () => frame().cards;
+  const named = (id) => currentCards().find((card) => card.id === id);
+  const candidates = () => currentCards().filter((card) => card.kind !== 'note');
+  const pickedCard = () => named(frame().pick);
+  const selectedCards = () => currentCards().filter((card) => selection.has(card.id));
+  const activeStage = () => board().stage;
+  const section = (stage = activeStage()) => host.querySelector(`[data-sb-section="${stage}"]`);
+  const viewport = (stage = activeStage()) => section(stage)?.querySelector('.sb-viewport');
+  const stageViews = new Map();
+  const selectedByStage = new Map();
+  const stageSelection = stage => stage === activeStage() ? selection : selectedByStage.get(stage) || new Set();
+  const pickedRevision = () => activeRevision(pickedCard());
+  const dateLabel = (time) => time ? new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
+
+  function announce(message, undo = false) {
+    clearTimeout(toastTimer);
+    toast.innerHTML = `<span>${esc(message)}</span>${undo ? button('undo', 'Undo', '', { css: 'sb-quiet' }) : ''}`;
+    toast.hidden = false;
+    toastTimer = setTimeout(() => { toast.hidden = true; }, 4800);
+  }
+
+  function stale(entry, seen = new Set()) {
+    if (!entry || seen.has(entry)) return false;
+    if (approvalAssetChanged(entry)) return true;
+    seen.add(entry);
+    return (entry.dependencies || []).some((dependency) => {
+      const depBoard = data.boards.find((item) => item.id === dependency.boardId);
+      if (!depBoard) return true;
+      if (dependency.cardOnly) {
+        return parentRevision(dependency)?.id !== dependency.revisionId;
+      }
+      const accepted = activeApproval(depBoard.frames[dependency.stage]);
+      return !accepted || accepted.cardId !== dependency.cardId || accepted.revisionId !== dependency.revisionId || stale(accepted, seen);
+    });
+  }
+
+  function locked(stage, target = board()) {
+    const stages = stageKeys(target);
+    const index = stages.indexOf(stage);
+    const preceding = target.frames[stages[index - 1]];
+    return index > 0 && !activeApproval(preceding) && !target.frames[stage].cards.length;
+  }
+
+  function focusBoard(fit = false) {
+    resetTools();
+    const remembered = frame().viewport;
+    view = !fit && remembered ? { ...remembered } : null;
+    viewportMoved = false;
+  }
+
+  function updateSave() {
+    const display = host.querySelector('.sb-status');
+    if (!display) return;
+    const state = saveError ? 'error' : saving || pendingSave ? 'saving' : 'saved';
+    display.dataset.state = state;
+    display.innerHTML = state === 'error'
+      ? button(saveError.conflict ? 'save-conflict' : 'save-retry', 'Retry', '', { css: 'sb-quiet' })
+      : state === 'saving' ? 'Saving' : 'Saved';
+  }
+
+  function enqueueSave(delay = 120) {
+    clearTimeout(pendingSave);
+    saveError = null;
+    pendingSave = setTimeout(() => { pendingSave = null; void flushSave(); }, delay);
+    rememberLocal();
+    updateSave();
+  }
+
+  function rememberLocal(clear = false) {
+    try {
+      if (clear) sessionStorage.removeItem(recoveryKey);
+      else sessionStorage.setItem(recoveryKey, JSON.stringify({ revision: serverRevision, data }));
+    } catch { /* The server can still persist the board when browser storage is full. */ }
+  }
+
+  async function flushSave() {
+    if (saving || !data || JSON.stringify(data) === JSON.stringify(committed)) { updateSave(); return; }
+    saving = true;
+    updateSave();
+    const snapshot = duplicate(data);
+    try {
+      const response = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: serverRevision, data: snapshot }) });
+      if (response.status === 409) {
+        const conflict = new Error('This workspace changed in another tab.');
+        conflict.conflict = true;
+        throw conflict;
+      }
+      if (!response.ok) throw new Error('Hoard could not save the board.');
+      const result = await response.json();
+      serverRevision = result.revision;
+      committed = snapshot;
+      saveError = null;
+      rememberLocal(JSON.stringify(data) === JSON.stringify(snapshot));
+    } catch (error) {
+      saveError = error;
+    } finally {
+      saving = false;
+      updateSave();
+      if (!saveError && JSON.stringify(data) !== JSON.stringify(committed)) void flushSave();
+    }
+  }
+
+  function edit(change, message = '') {
+    saveViewport();
+    const before = duplicate(data);
+    change();
+    if (JSON.stringify(before) === JSON.stringify(data)) return;
+    undos.push(before);
+    if (undos.length > 50) undos.shift();
+    redos.length = 0;
+    enqueueSave();
+    render();
+    if (message) announce(message, true);
+  }
+
+  function reverse(from = undos, to = redos) {
+    if (!from.length) return;
+    to.push(duplicate(data));
+    data = from.pop();
+    selectedByStage.clear();
+    selection = new Set();
+    focusBoard();
+    enqueueSave();
+    render();
+    announce(from === undos ? 'Board edit undone' : 'Board edit redone');
+  }
+
+  async function load() {
+    host.innerHTML = '<div class="sb-loading"><h1>Loading boards…</h1></div>';
+    try {
+      const response = await fetch(ENDPOINT);
+      if (!response.ok) throw new Error('Could not load boards');
+      const result = await response.json();
+      serverRevision = result.revision;
+      data = Array.isArray(result.data?.boards) && result.data.boards.length ? result.data : sampleData();
+      committed = duplicate(data);
+      let recovered;
+      try { recovered = JSON.parse(sessionStorage.getItem(recoveryKey)); } catch {}
+      if (recovered?.revision === serverRevision && recovered.data?.boards?.length) {
+        data = recovered.data;
+        enqueueSave();
+      }
+      selection = new Set();
+      focusBoard();
+      render();
+    } catch (error) {
+      host.innerHTML = `<div class="sb-loading"><h1>${esc(error.message)}</h1>${button('load', 'Retry')}</div>`;
+    }
+  }
+
+  function saveViewport() {
+    if (!view || !viewportMoved || !data || overview) return;
+    const target = frame();
+    target.viewport = { ...view };
+    viewportMoved = false;
+    enqueueSave(220);
+  }
+
+  function activate(stage) {
+    if (!board().frames[stage] || locked(stage)) return;
+    saveViewport();
+    board().stage = stage;
+    frame().collapsed = false;
+    overview = false;
+    selection = new Set();
+    focusBoard();
+    enqueueSave();
+    render(true);
+  }
+
+  function showBoard(id) {
+    if (!data.boards.some((entry) => entry.id === id)) return;
+    saveViewport();
+    data.activeBoard = id;
+    overview = false;
+    selection = new Set();
+    focusBoard();
+    enqueueSave();
+    render();
+  }
+
+  function menuBar() {
+    const compact = { css: 'sb-quiet', compact: true };
+    return `<header class="sb-command"><div class="sb-breadcrumb"><span class="sb-project">${esc(board().sample ? 'Archtree' : project)}</span>${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.3</span></div><div class="sb-actions">
+      ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !undos.length })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !redos.length })}
+      ${button('overview', 'Overview', 'overview', { ...compact, pressed: overview })}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button><span class="sb-status" role="status"></span></div></header>`;
+  }
+
+  function cardMarkup(card, stage) {
+    const source = board().frames[stage];
+    const chosen = source.pick === card.id;
+    const selected = stageSelection(stage).has(card.id);
+    const accepted = activeApproval(source);
+    const approved = accepted?.cardId === card.id && accepted.revisionId === card.revisionId;
+    const revision = liveRevision(activeRevision(card));
+    const online = !revision?.asset?.offline;
+    const archived = revision?.asset?.archived;
+    const css = `sb-card${selected ? ' is-selected' : ''}${chosen ? ' is-picked' : ''}${approved ? ' is-approved' : ''}`;
+    const resize = selected && stageSelection(stage).size === 1 ?
+      ['nw','ne','se','sw'].map(dir => `<span data-resize="${dir}" class="sb-resize" title="Drag to resize · Shift keeps proportions"></span>`).join('') : '';
+    const open = `<article class="${css}${card.kind === 'note' ? ' sb-note' : ''}" style="${position(card)}${card.kind === 'note' ? ';height:'+Number(card.h || 150)+'px' : ''}" data-sb-card="${esc(card.id)}" tabindex="0" aria-label="${esc(card.caption)}${chosen ? ', preferred' : ''}${approved ? (stale(accepted) ? ', needs review' : ', approved') : ''}">`;
+    if (card.kind === 'note') {
+      return `${open}<span class="sb-note-kicker">${esc(card.caption || 'Note')}</span><p class="sb-note-body">${esc(card.text || 'Double-click to write a note.')}</p>${card.pin ? `<span class="sb-pin">${icon('pin', 12)}${esc(source.cards.find(item => item.id === card.pin.cardId)?.caption || 'Pinned revision')}</span>` : ''}${resize}</article>`;
+    }
+    const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
+    return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}<div class="sb-overlays">${chip}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : ''}</div><div class="sb-caption">
+      ${card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div>${button('card', `Details for ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id })}</div>${resize}</article>`;
+  }
+
+  function listMarkup(stage) {
+    const source = board().frames[stage];
+    return `<div class="sb-list"><div>${source.cards.map((card) => `<button type="button" class="sb-list-row${stageSelection(stage).has(card.id) ? ' is-selected' : ''}" data-sb-action="select-list" data-sb-value="${esc(card.id)}">${preview(activeRevision(card), { fallback: card.kind === 'note' ? 'Note' : undefined })}<span class="sb-list-title"><strong>${esc(card.caption)}</strong><span class="sb-card-type">${esc(card.kind === 'note' ? card.text : activeRevision(card)?.kind || 'Draft')}</span></span>${source.pick === card.id ? '<span class="sb-chip sb-mint">Pick</span>' : ''}</button>`).join('')}</div></div>`;
+  }
+
+  function parentRevision(parent) {
+    const source = data.boards.find(b => b.id === parent.boardId)?.frames[parent.stage];
+    const accepted = activeApproval(source);
+    if (accepted?.cardId === parent.cardId) return accepted.snapshot.revision;
+    return activeRevision(source?.cards.find(card => card.id === parent.cardId));
+  }
+
+  function reviewParent() {
+    const parent = board().parent;
+    const updated = parentRevision(parent);
+    const original = inheritedReference(stageKeys(board())[0]);
+    modal({title:'Parent reference changed',
+      description:'Existing approvals stay in history. Review this board again after updating the reference.',
+      body:`<p>Previously linked</p>${preview(original?.revision,{height:150})}${updated ? '<p>Current parent</p>'+preview(updated,{height:150}) : '<p>The parent card is missing. Restore it on the parent board to reconnect.</p>'}`,
+      footer:button('open-inherited','Open parent','arrow',{value:parent.boardId+':'+parent.stage}) +
+        (updated ? submitButton('Use current parent') : ''),
+      onSubmit() {
+        if (!updated) return;
+        closeDialog();
+        edit(() => {
+          parent.revisionId = updated.id;
+          parent.snapshot = duplicate(updated);
+          board().stage = stageKeys(board())[0];
+          frame().collapsed = false;
+          selection = new Set();
+          focusBoard();
+        }, 'Parent reference updated');
+      }});
+  }
+
+  function inheritedReference(stage = activeStage()) {
+    const target = board();
+    const parent = target.parent;
+    if (parent && stage === stageKeys(target)[0]) {
+      const shot = data.boards.find((b) => b.id === parent.boardId)?.frames[parent.stage];
+      const card = shot?.cards.find((item) => item.id === parent.cardId);
+      const revision = card?.revisions?.find((item) => item.id === parent.revisionId) || parent.snapshot;
+      return revision ? { title: card?.caption || revision.title, revision, boardId: parent.boardId, stage: parent.stage } : null;
+    }
+    const prev = stageKeys(target)[stageKeys(target).indexOf(stage) - 1];
+    const accepted = activeApproval(target.frames[prev]);
+    return accepted ? { title: accepted.snapshot.caption, revision: accepted.snapshot.revision, boardId: target.id, stage: prev } : null;
+  }
+
+  function emptyMarkup(stage) {
+    if (board().frames[stage].cards.length) return '';
+    if (stage === 'review') return `<div class="sb-dropzone"><div class="sb-empty"><div class="sb-empty-icon">${icon('check', 23)}</div><h2>Review draft handoff</h2><p>Inspect the saved decisions and export the review manifest.</p>${button('review', 'Open review', 'arrow', { css: 'sb-primary' })}</div></div>`;
+    const title = STAGES[stage].empty;
+    const copy = stage === 'concept' ? 'Drop a library asset or attach a local image to start exploring.' : 'Drop a file or select a draft from the library.';
+    return `<div class="sb-dropzone"><div class="sb-empty"><div class="sb-empty-icon">${icon(stage === 'concept' ? 'image' : 'cube', 23)}</div><h2>${esc(title)}</h2><p>${esc(copy)}</p><div class="sb-inline">${button('upload', STAGES[stage].add, 'upload', { css: 'sb-primary' })}${button('agent', 'Ask agent', 'sparkle')}</div></div></div>`;
+  }
+
+  function zoomMarkup() {
+    return `<div class="sb-nav" aria-label="Canvas view">${button('hand', 'Hand tool', 'hand', { css: 'sb-quiet', iconOnly: true, pressed: hand })}<span class="sb-separator"></span>${button('zoom-out', 'Zoom out', 'minus', { css: 'sb-quiet', iconOnly: true })}<span class="sb-zoom">100%</span>${button('zoom-in', 'Zoom in', 'plus', { css: 'sb-quiet', iconOnly: true })}${button('fit', 'Fit to view', 'expand', { css: 'sb-quiet', iconOnly: true })}<span class="sb-separator"></span>${button('list', 'List view', 'list', { css: 'sb-quiet', iconOnly: true, pressed: listMode })}</div>`;
+  }
+
+  function footerMarkup(stage) {
+    const target = board();
+    const source = target.frames[stage];
+    const chosen = source.cards.find(card => card.id === source.pick);
+    const revision = activeRevision(chosen);
+    const chosenIds = stageSelection(stage);
+    const next = stageKeys(target)[stageKeys(target).indexOf(stage) + 1];
+    const selected = source.cards.filter(card => chosenIds.has(card.id));
+    const newPick = selected.length === 1 && selected[0].kind !== 'note' && selected[0].id !== source.pick ? selected[0] : null;
+    const count = source.cards.filter(card => card.kind !== 'note').length;
+    const noun = stage === 'concept' ? 'concept' : 'draft';
+    const label = stage === 'concept' && next === 'whitebox' ? 'Open whitebox' : STAGES[stage].accept;
+    const approved = activeApproval(source);
+    const current = approved && !stale(approved) && approved.revisionId === revision?.id && approved.cardId === source.pick;
+    const olderPinned = approved && !current;
+    const hasMissing = !!revision && STAGES[stage].checks.some((check) => !source.evidence[revision.id]?.[check]);
+    let progress = stage === 'review' ? button('review', 'Open review', 'arrow', { css: 'sb-primary' }) : '';
+    if (current) progress = next ? button('stage', `Open ${STAGES[next].label.toLowerCase()}`, 'down', { css: 'sb-primary', value: next }) : '<span class="sb-chip sb-mint">Approved</span>';
+    else if (count && stage !== 'review') {
+      progress = revision ? button('approval', label, 'down', { css: 'sb-primary' }) : '<span class="sb-progress-reason">Choose a card to continue.</span>';
+      if (olderPinned) progress = `<span class="sb-progress-reason">${stale(approved) ? 'Approved inputs changed.' : 'Earlier approval is pinned.'}</span>${progress}`;
+      else if (hasMissing) progress = `<span class="sb-progress-reason">Required checks are missing.</span>${progress}`;
+    }
+    if (selected.length > 1 && stage !== 'review' && !current) {
+      progress = '<span class="sb-progress-reason">Select one draft to review.</span>';
+    }
+    if (newPick && stage !== 'review') progress = button('pick', stage === 'concept' ? 'Choose this concept' : 'Choose this draft', 'check', { css: 'sb-primary', value: newPick.id });
+    const single = selected.length === 1 ? selected[0] : null;
+    const compact = {css:'sb-quiet', compact:true};
+    const tools = [];
+    if (!listMode && single && drawable(liveRevision(activeRevision(single)))) tools.push(button('draw','Draw','pen',{...compact,value:single.id}));
+    if (single && single.kind !== 'note') tools.push(button('revise','Add revision','plus',{...compact,value:single.id}));
+    if (!listMode && single) tools.push(button('connect',connecting === single.id ? 'Cancel arrow' : 'Arrow','arrow',{...compact,value:single.id,pressed:connecting === single.id}));
+    if (single) tools.push(button('card',single.kind === 'note' ? 'Edit note' : 'Details','dots',{...compact,value:single.id}));
+    if (!listMode && selected.length > 1) tools.push(button('group','Frame','group',compact));
+    if (selected.length === 2 && selected.every(card => card.kind !== 'note')) tools.push(button('compare','Compare','compare',compact));
+    if (selected.length) tools.push(button('remove','Remove from board','close',{css:'sb-quiet sb-danger',iconOnly:true}));
+    if (approved && !current && stage !== 'review') {
+      tools.push(button('history','Approved version','history',compact));
+    }
+    const blocked = stage !== 'review' && count && !newPick && earlierBlocker(stage);
+    if (blocked) progress = button('stage',`Review ${STAGES[blocked].label}`,'history',{value:blocked,css:'sb-warning'});
+    if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) {
+      progress = button('review-parent','Review parent reference','history',{css:'sb-warning'});
+    }
+    return `<footer class="sb-footer"><div class="sb-actions"><span class="sb-stat">${selected.length ? selected.length+' selected' : count+' '+noun+(count === 1 ? '' : 's')}</span>${tools.join('')}</div><div class="sb-actions sb-progress">${progress}</div></footer>`;
+  }
+
+  function earlierBlocker(stage, target = board()) {
+    const keys = stageKeys(target);
+    return keys.slice(0, keys.includes(stage) ? keys.indexOf(stage) : keys.length).find(key => {
+      const decision = activeApproval(target.frames[key]);
+      return !decision || stale(decision);
+    });
+  }
+
+  function stageMarkup(stage, index) {
+    const source = board().frames[stage];
+    const details = STAGES[stage];
+    const accepted = activeApproval(source);
+    const draftChanged = accepted && (source.pick !== accepted.cardId ||
+      source.cards.find(card => card.id === source.pick)?.revisionId !== accepted.revisionId);
+    const status = accepted ? (stale(accepted) ? 'Needs review' : draftChanged ? 'Approval pinned · Draft changed' : 'Approved') : '';
+    const isFolded = source.collapsed && accepted;
+    const fold = accepted ? button('fold',isFolded ? 'Expand stage' : 'Collapse stage',isFolded ? 'chevron' : 'down',{css:'sb-quiet',iconOnly:true,value:stage}) : '';
+    if (isFolded) return `<section class="sb-work is-folded" data-sb-section="${stage}" aria-label="${esc(details.label)}">
+      <div class="sb-divider">${fold}<span class="sb-step-number">${String(index+1).padStart(2,'0')}</span>
+      <button type="button" class="sb-fold-title" data-sb-action="stage" data-sb-value="${stage}">${esc(details.label)} · ${esc(accepted.snapshot.caption)}</button>
+      <span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span></div></section>`;
+    const ref = inheritedReference(stage);
+    const reference = ref ? `<button type="button" class="sb-lock" data-sb-action="inherited" title="Open the inherited reference">${preview(ref.revision, { label: ref.title })}<span class="sb-lock-label">${esc(ref.title)}</span><span class="sb-card-type">${icon('lock', 11)} Locked reference</span></button>` : '';
+    return `<section class="sb-work" data-sb-section="${stage}" aria-label="${esc(details.label)}">
+      <div class="sb-divider">${fold}<span class="sb-step-number">${String(index + 1).padStart(2, '0')}</span>
+        <span>${esc(details.label)}</span>${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}</div>
+      <div class="sb-framehead"><div><h1>${esc(source.question)}</h1><p>${esc(details.description)}</p></div><div class="sb-actions">${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div><div class="sb-workarea"><div class="sb-viewport${connecting && stage === activeStage() ? ' is-connecting' : ''}${hand ? ' is-hand' : ''}" tabindex="0" aria-label="${esc(details.label)} canvas"><div class="sb-world">${shapesMarkup(source, stage, {selectedLink})}${source.cards.map(card => cardMarkup(card, stage)).join('')}</div>${listMode ? listMarkup(stage) : emptyMarkup(stage)}${!listMode ? reference : ''}${zoomMarkup()}</div></div>${footerMarkup(stage)}</section>`;
+  }
+
+  function overviewMarkup() {
+    const target = board();
+    const cards = historyMarkup({board:target, stages:stageKeys(target),
+      labels:Object.fromEntries(Object.entries(STAGES).map(([k,v])=>[k,v.label])),
+      locked, stale, preview, esc});
+    const children = data.boards.filter((item) => item.parent?.boardId === target.id);
+    return `<section class="sb-overview"><div class="sb-overview-header"><div><h1>${esc(target.title)}</h1><p>${esc(RECIPES[target.recipe]?.label || 'Storyboard')}</p></div><div class="sb-inline">${button('fork','Duplicate branch','branch')}${button('stage', 'Open current stage', 'arrow', { css: 'sb-primary', value: target.stage })}</div></div>${cards}<div class="sb-brief"><div class="sb-inline"><strong>Board brief</strong>${button('brief', 'Edit brief', '', { css: 'sb-quiet' })}</div><p>${esc(target.brief || 'Add references, requirements and constraints for this board.')}</p></div>${children.length ? `<div class="sb-related"><strong>Child storyboards</strong><div class="sb-inline">${children.map((child) => button('open-board', child.title, 'arrow', { value: child.id })).join('')}</div></div>` : ''}${target.parent ? `<div class="sb-related"><strong>Parent storyboard</strong><div class="sb-inline">${button('open-board', data.boards.find((b) => b.id === target.parent.boardId)?.title || 'Open parent', 'arrow', { value: target.parent.boardId })}</div></div>` : ''}</section>`;
+  }
+
+  // Scrolling only changes the target of shared controls. Keep every section mounted.
+  function focusSection(node) {
+    if (!node || node.classList.contains('is-folded') || overview || gesture || (dialog.open && dialogID !== 'library') || node.dataset.sbSection === activeStage()) return;
+    saveViewport();
+    selectedByStage.set(activeStage(), selection);
+    const stage = node.dataset.sbSection;
+    resetTools();
+    board().stage = stage;
+    selection = selectedByStage.get(stage) || new Set();
+    view = stageViews.get(stage) || null;
+    pointer = null;
+    markActive();
+    enqueueSave(250);
+  }
+
+  function markActive() {
+    for (const node of host.querySelectorAll('[data-sb-section]')) {
+      node.classList.toggle('is-active', node.dataset.sbSection === activeStage());
+    }
+  }
+
+  function trackScroll(flow) {
+    if (gesture || (dialog.open && dialogID !== 'library') || !flow.clientHeight) return;
+    const middle = flow.scrollTop + flow.clientHeight / 2;
+    const open = [...flow.children].filter(item => !item.classList.contains('is-folded'));
+    const node = open.find(item => item.offsetTop + item.offsetHeight > middle) ||
+      [...open].reverse().find(item => item.offsetTop <= middle);
+    focusSection(node);
+    pointer = null;
+  }
+
+  function layoutStages() {
+    for (const node of host.querySelectorAll('[data-sb-section]')) {
+      const stage = node.dataset.sbSection;
+      const area = viewport(stage);
+      if (!area) continue;
+      const camera = stage === activeStage() ? view : board().frames[stage].viewport;
+      const next = camera || fittedView(stage, area);
+      if (stage === activeStage()) view = next;
+      applyView(stage, next);
+    }
+  }
+
+  function render(reveal = false) {
+    if (!data) return;
+    const old = host.querySelector('.sb-flow');
+    const same = old && old.dataset.board === board().id;
+    const previous = old?.querySelector('.sb-work.is-active')?.dataset.sbSection;
+    const top = old?.scrollTop || 0;
+    if (!same) { stageViews.clear(); selectedByStage.clear(); }
+    if (board().frames[activeStage()]?.collapsed) frame().collapsed = false;
+    const stages = stageKeys(board()).filter(stage => !locked(stage));
+    host.innerHTML = menuBar() + (overview ? overviewMarkup() :
+      `<div class="sb-flow" data-board="${esc(board().id)}" aria-label="Storyboard stages" role="region" tabindex="0">${stages.map(stageMarkup).join('')}</div>`);
+    updateSave();
+    if (overview) return;
+    const flow = host.querySelector('.sb-flow');
+    markActive();
+    layoutStages();
+    const destination = section()?.offsetTop || 0;
+    const moving = same && (reveal || previous !== activeStage());
+    flow.scrollTop = same ? top : destination;
+    let jumping = moving && !!flow.scrollTo && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    let settle;
+    const stop = () => { jumping = false; clearTimeout(settle); };
+    if (jumping) {
+      flow.addEventListener('scrollend', () => {
+        if (Math.abs(flow.scrollTop - destination) < 2) stop();
+      });
+      for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+        flow.addEventListener(type, stop, {once: true, passive: true});
+      }
+      settle = setTimeout(stop, 1000);
+      flow.scrollTo({top: destination, behavior: 'smooth'});
+    } else if (moving) flow.scrollTop = destination;
+    flow.addEventListener('scroll', () => {
+      if (!jumping && host.contains(flow)) trackScroll(flow);
+    }, {passive: true});
+  }
+
+  function applyView(stage = activeStage(), camera = view) {
+    const area = viewport(stage);
+    const layer = area?.querySelector('.sb-world');
+    if (!area || !layer || !camera) return;
+    stageViews.set(stage, camera);
+    area.style.setProperty('--sb-inverse', String(clamp(1/camera.z, .5, 5)));
+    layer.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.z})`;
+    const dots = Math.max(12, 22 * camera.z);
+    area.style.setProperty('--sb-dots', `${dots}px`);
+    area.style.setProperty('--sb-dot-x', `${camera.x % dots}px`);
+    area.style.setProperty('--sb-dot-y', `${camera.y % dots}px`);
+    area.querySelector('.sb-zoom').textContent = `${Math.round(camera.z * 100)}%`;
+  }
+
+  function fittedView(stage, area) {
+    if (!area?.clientWidth || !area?.clientHeight) return;
+    const cards = board().frames[stage].cards;
+    if (!cards.length) return { x: 45, y: 45, z: 1 };
+    else {
+      const inset = board().frames[stage].groups?.length ? 22 : 0;
+      const minX = Math.min(...cards.map((card) => card.x)) - inset;
+      const maxX = Math.max(...cards.map((card) => card.x + card.w)) + inset;
+      const minY = Math.min(...cards.map((card) => card.y)) - inset * 2;
+      const maxY = Math.max(...cards.map((card) => card.y + (card.h || 145) + (card.kind === 'note' ? 0 : 55)));
+      const padSide = Math.min(42, area.clientWidth * 0.06);
+      const lockedSpace = inheritedReference(stage) && area.clientWidth > 640 ? 172 : 0;
+      const usable = area.clientWidth - lockedSpace;
+      const z = clamp(Math.min((usable - padSide * 2) / Math.max(1, maxX - minX), (area.clientHeight - 80) / Math.max(1, maxY - minY), 1.12), .12, 2.8);
+      return { x: lockedSpace + (usable - (maxX - minX) * z) / 2 - minX * z,
+        y: Math.max(17, (area.clientHeight - 39 - (maxY - minY) * z) / 2) - minY * z, z };
+    }
+  }
+
+  function fitView(remember = true) {
+    view = fittedView(activeStage(), viewport());
+    applyView();
+    if (remember) { viewportMoved = true; saveViewport(); }
+  }
+
+  function zoomAt(factor, clientX, clientY) {
+    const area = viewport();
+    if (!area || !view) return;
+    const rect = area.getBoundingClientRect();
+    const x = clientX === undefined ? rect.width / 2 : clientX - rect.left;
+    const y = clientY === undefined ? rect.height / 2 : clientY - rect.top;
+    if (factor < 1 && view.z <= .121) {
+      saveViewport();
+      overview = true;
+      render();
+      return;
+    }
+    const zoom = clamp(view.z * factor, .12, 5);
+    const ratio = zoom / view.z;
+    view = { x: x - (x - view.x) * ratio, y: y - (y - view.y) * ratio, z: zoom };
+    applyView();
+    viewportMoved = true;
+    clearTimeout(saveViewTimer);
+    saveViewTimer = setTimeout(saveViewport, 180);
+  }
+
+  function worldPoint(clientX, clientY) {
+    const rect = viewport()?.getBoundingClientRect();
+    const active = view || DEFAULT_VIEW;
+    if (!rect) return { x: 0, y: 0 };
+    return { x: Math.round((clientX - rect.left - active.x) / active.z),
+      y: Math.round((clientY - rect.top - active.y) / active.z) };
+  }
+
+  function placement(target = frame(), index = 0) {
+    const right = target.cards.reduce((max, card) => Math.max(max, card.x + card.w + 23), 0);
+    return { x: right + index * 300, y: 22 };
+  }
+
+  let catalog = new Map();
+  let archived = new Set();
+
+  async function refreshAssets() {
+    try {
+      const [assetResponse, metadataResponse] = await Promise.all([fetch('/api/catalogue'), fetch('/api/workspace/library')]);
+      if (assetResponse.ok) catalog = new Map((await assetResponse.json()).items.map((item) => [item.uid, item]));
+      if (metadataResponse.ok) archived = new Set((await metadataResponse.json()).data?.archived || []);
+      if (data && !gesture && !otherDialog()) render();
+    } catch { /* Board drafts remain available if the catalogue cannot refresh. */ }
+  }
+
+  function liveRevision(revision) {
+    if (!revision?.asset) return revision;
+    const linked = catalog.get(revision.asset.uid) || revision.asset;
+    return { ...revision, asset: { ...linked, archived: archived.has(revision.asset.uid) || !!linked.archived } };
+  }
+
+  function assetChanged(revision) {
+    const from = revision?.asset;
+    if (!from) return false;
+    const live = catalog.get(from.uid);
+    if (!live) return false;
+    const expected = from.digest || from.sha256 || from.version;
+    const found = live.digest || live.sha256 || live.version;
+    return !!(expected && found && expected !== found);
+  }
+
+  function draftRevision(input, defaults = {}) {
+    return { id: uid(), title: input.title || stripExtension(input.name) || defaults.title || 'Untitled draft',
+      kind: input.kind || defaults.kind || 'Manual draft', created: stamp(),
+      ...(input.url && { url: input.url }), ...(input.preview && { preview: input.preview }),
+      ...(input.previews && { previews: input.previews }), ...(input.sha256 && { sha256: input.sha256 }),
+      ...(input.asset && { asset: input.asset }), ...(input.notes && { notes: input.notes }),
+      ...(input.jobId && { jobId: input.jobId }), ...(input.earlier && { earlier: true }),
+      ...(Number.isFinite(input.time) && { time: input.time }),
+      ...(input.sourceRevision && { sourceRevision: input.sourceRevision }),
+      ...(input.dependencies && { dependencies: input.dependencies }) };
+  }
+
+  function makeCard(revision, point, dimensions = {}) {
+    return { id: uid(), kind: revision.asset ? 'asset' : 'draft', caption: revision.title, ...point,
+      w: dimensions.w || 280, h: dimensions.h || 158, revisionId: revision.id, revisions: [revision] };
+  }
+
+  function createCandidates(inputs, { point, toBoard = board(), toStage = toBoard.stage, revisionCardId, priorRevisionId } = {}) {
+    if (!inputs.length) return;
+    const dest = toBoard.frames[toStage];
+    if (!dest) return;
+    const here = toBoard.id === board().id && toStage === activeStage();
+    const parentCard = dest.cards.find((card) => card.id === revisionCardId);
+    let lastCard;
+    edit(() => {
+      inputs.forEach((input, i) => {
+        const revision = draftRevision(input, { kind: toStage === 'concept' ? 'Concept reference' : toStage === 'whitebox' ? 'Blockout draft' : 'Manual draft' });
+        if (parentCard && i === 0) {
+          revision.parent = priorRevisionId || parentCard.revisionId;
+          parentCard.revisions.push(revision);
+          if (!input.earlier) parentCard.revisionId = revision.id;
+          lastCard = parentCard;
+        } else {
+          const place = point ? { x: point.x + i * 300, y: point.y } : placement(dest);
+          lastCard = makeCard(revision, place);
+          dest.cards.push(lastCard);
+        }
+      });
+      if (here && lastCard && !inputs.at(-1)?.earlier) {
+        selection = new Set([lastCard.id]);
+        if (!point) view = null;
+      }
+    }, parentCard ? 'Draft revision added' : inputs.length === 1 ? 'Card added to board' : `${inputs.length} cards added to board`);
+  }
+
+  function addItem(item, point) {
+    if (!data || !item?.uid) return;
+    if (overview) { overview = false; render(); }
+    const source = catalog.get(item.uid) || item;
+    const { uid: id, id: locator, name, tab, thumb, offline, digest, sha256, version, path, source: sourceName, file } = source;
+    createCandidates([{ name, title: item.label || name, notes: item.note, time: item.time, kind: 'Library asset',
+      asset: { uid: id, id: locator, name, tab, thumb, offline, digest, sha256, version, path, source: sourceName, file } }], { point });
+  }
+
+  function removeCards() {
+    if (!selection.size) return;
+    const ids = new Set(selection);
+    const count = currentCards().filter((card) => ids.has(card.id)).length;
+    if (!count) return;
+    edit(() => {
+      frame().cards = currentCards().filter((card) => !ids.has(card.id));
+      if (ids.has(frame().pick)) frame().pick = null;
+      pruneShapes(frame());
+      resetTools();
+      selection.clear();
+    }, `${count === 1 ? 'Card' : `${count} cards`} removed from board`);
+  }
+
+  function selectCard(id, multi = false, focus = false) {
+    selectedLink = null;
+    const card = named(id);
+    if (!card) return;
+    if (multi) {
+      if (selection.has(id)) selection.delete(id);
+      else selection.add(id);
+      render();
+    } else {
+      selection = new Set([id]);
+      render();
+    }
+    if (focus) host.querySelector(`[data-sb-card="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+  }
+
+  function pick(id, revisionID) {
+    const card = named(id);
+    if (!card || card.kind === 'note' || !card.revisions.some((r) => r.id === (revisionID || card.revisionId))) return;
+    edit(() => {
+      card.revisionId = revisionID || card.revisionId;
+      frame().pick = id;
+      selection = new Set([id]);
+    }, 'Preferred revision selected');
+  }
+
+  function moveCardKeyboard(dx, dy) {
+    if (!selection.size) return;
+    edit(() => {
+      const selected = selectedCards();
+      for (const card of selected) { card.x += dx; card.y += dy; }
+      for (const note of currentCards()) {
+        if (note.pin && selection.has(note.pin.cardId) && !selection.has(note.id)) { note.x += dx; note.y += dy; }
+      }
+    });
+  }
+
+  function closeDialog() {
+    if (dialog.open) dialog.close();
+    libraryMount?.destroy();
+    libraryMount = null;
+    dialogID = null;
+  }
+
+  function modal({ title, description = '', body = '', footer = '', css = '', id = '', onSubmit, dock = false }) {
+    closeDialog();
+    dialog.className = `sb-dialog ${css}`;
+    dialogID = id;
+    dialogSubmit = onSubmit;
+    const wrapper = dock ? 'div' : 'form';
+    dialog.innerHTML = `<${wrapper}><header class="sb-dialog-head"><div><h2 id="sb-dialog-title">${esc(title)}</h2>${description ? `<p>${esc(description)}</p>` : ''}</div>${button('close', 'Close', 'close', { css: 'sb-quiet', iconOnly: true })}</header><div class="sb-dialog-body">${body}<p class="sb-error" role="alert" hidden></p></div>${footer ? `<footer class="sb-dialog-footer">${footer}</footer>` : ''}</${wrapper}>`;
+    dialog.setAttribute('aria-labelledby', 'sb-dialog-title');
+    if (dock) dialog.show();
+    else dialog.showModal();
+    dialog.querySelector('[autofocus]')?.focus();
+  }
+
+  function submitButton(label) { return `<button type="submit" class="sb-btn sb-primary">${esc(label)}</button>`; }
+
+  function failDialog(error) {
+    const alert = dialog.querySelector('.sb-error');
+    if (!alert) return;
+    alert.textContent = error?.message || String(error);
+    alert.hidden = false;
+  }
+
+  function openBoards() {
+    const options = data.boards.map((record) => `<div class="sb-history-item"><div class="sb-history-copy"><strong>${esc(record.title)}</strong><span>${esc(RECIPES[record.recipe]?.label || 'Storyboard')}</span></div>${button('open-board', record.id === board().id ? 'Current' : 'Open', 'arrow', { value: record.id, disabled: record.id === board().id })}</div>`).join('');
+    modal({ title: 'Storyboards', body: options, footer: `${button('fork','Duplicate branch','branch')}${button('new-board', 'New storyboard', 'plus', { css: 'sb-primary' })}` });
+  }
+
+  function openNewBoard(parentCard = null) {
+    const parentBoard = board();
+    const parent = parentCard ? { boardId: parentBoard.id, stage: activeStage(), cardId: parentCard.id,
+      revisionId: parentCard.revisionId, snapshot: duplicate(activeRevision(parentCard)) } : null;
+    const recipes = Object.entries(RECIPES).map(([key, value]) => `<option value="${key}">${esc(value.label)}</option>`).join('');
+    modal({ title: parent ? 'Open as storyboard' : 'New storyboard', description: parent ? 'The new board inherits the selected reference and this board’s brief.' : 'Choose the production steps for this work.',
+      body: `<label>Name<input name="name" type="text" required maxlength="100" value="${esc(parentCard?.caption || '')}" autofocus></label><label>Recipe<select name="recipe">${recipes}</select></label><label>Board brief<textarea name="brief" maxlength="4000">${esc(parent ? parentBoard.brief : '')}</textarea></label>`, footer: submitButton('Create storyboard'),
+      onSubmit(values) {
+        const title = trim(values.get('name'));
+        if (!title) throw new Error('Enter a board name.');
+        const record = boardRecord(title, values.get('recipe'), trim(values.get('brief')), parent);
+        closeDialog();
+        edit(() => {
+          data.boards.push(record);
+          data.activeBoard = record.id;
+          overview = false;
+          selection = new Set();
+          focusBoard();
+        }, 'Storyboard created');
+      },
+    });
+  }
+
+  function openBrief() {
+    const target = board();
+    modal({ title: 'Board brief', body: `<label>Board name<input name="title" type="text" required maxlength="100" value="${esc(target.title)}"></label><label>Art direction and constraints<textarea name="brief" maxlength="4000" autofocus>${esc(target.brief)}</textarea></label>`, footer: submitButton('Save brief'),
+      onSubmit(values) {
+        const title = trim(values.get('title'));
+        if (!title) throw new Error('Enter a board name.');
+        closeDialog();
+        edit(() => { target.title = title; target.brief = trim(values.get('brief')); }, 'Board brief updated');
+      },
+    });
+  }
+
+  function openNote(card = null, point = null) {
+    const items = candidates();
+    const choices = items.map((item) => `<option value="${esc(item.id)}"${card?.pin?.cardId === item.id ? ' selected' : ''}>${esc(item.caption)}</option>`).join('');
+    modal({ title: card ? 'Edit note' : 'Add note', body: `<label>Label<input name="label" type="text" maxlength="50" value="${esc(card?.caption || 'Note')}"></label><label>Note<textarea name="text" maxlength="1200" required autofocus>${esc(card?.text || '')}</textarea></label>${items.length ? `<label>Pin to current revision<select name="pin"><option value="">Unpinned</option>${choices}</select></label>` : ''}<label class="sb-check"><input name="share" type="checkbox"${card?.private === false ? ' checked' : ''}><span>Include in the agent brief</span></label>`, footer: `${card ? button('remove-one', 'Remove from board', '', { value: card.id, css: 'sb-danger' }) : ''}${submitButton(card ? 'Save note' : 'Add note')}`,
+      onSubmit(values) {
+        const content = trim(values.get('text'));
+        if (!content) throw new Error('Write a note first.');
+        const pin = named(values.get('pin'));
+        const samePin = card?.pin?.cardId === pin?.id ? card?.pin : null;
+        const location = point || (pin ? { x: pin.x + pin.w + 15, y: pin.y + 25 } : placement());
+        closeDialog();
+        edit(() => {
+          const updated = card || { id: uid(), kind: 'note', ...location, w: 227, h: 150 };
+          updated.caption = trim(values.get('label')) || 'Note';
+          updated.text = content;
+          updated.private = !values.has('share');
+          updated.pin = samePin || (pin && { cardId: pin.id, revisionId: pin.revisionId }) || null;
+          if (!card) {
+            currentCards().push(updated);
+            selection = new Set([updated.id]);
+            if (!point) view = null;
+          }
+        }, card ? 'Note updated' : 'Note added');
+      },
+    });
+  }
+
+  function openStageSettings() {
+    const target = frame();
+    modal({ title: `${info().label} settings`, body: `<label>Stage question<input name="question" type="text" maxlength="150" required autofocus value="${esc(target.question)}"></label>${activeApproval(target) ? button('history', 'Decision history', 'history') : ''}`, footer: submitButton('Save question'),
+      onSubmit(values) {
+        const question = trim(values.get('question'));
+        if (!question) throw new Error('Enter a stage question.');
+        closeDialog();
+        edit(() => { target.question = question; }, 'Stage question updated');
+      },
+    });
+  }
+
+  async function readUpload(file) {
+    const response = await fetch(`/api/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || `Could not copy ${file.name} into drafts.`);
+    return result;
+  }
+
+  function openUpload({ files = [], point, card } = {}) {
+    const toBoard = board();
+    const toStage = toBoard.stage;
+    const sample = toBoard.sample && toStage === 'whitebox' && !card;
+    const queued = Array.from(files);
+    const names = queued.length ? `<p>${esc(queued.map((file) => file.name).join(', '))}</p>` : '';
+    modal({ title: card ? 'Add draft revision' : info().add, description: 'Local files are copied into Hoard drafts. Library assets are linked by reference.',
+      body: `${names}${queued.length ? '' : `<label>File${card ? '' : 's'}<input type="file" name="files" accept="${DRAFT_FORMATS}"${card ? '' : ' multiple'}><span class="sb-fieldhint">Images, video, Blender, GLB, FBX or ZIP. Up to 100 MB per file.</span></label>`}${card ? '<label>Revision notes<textarea name="notes" maxlength="1800"></textarea></label>' : ''}${sample ? `<div class="sb-inline">${button('sample-blockout', 'Add illustrative blockout', 'cube')}</div>` : ''}`, footer: `${!card && !queued.length ? button('library', 'Open library', 'library') : ''}${submitButton('Copy into drafts')}`,
+      async onSubmit(values) {
+        const chosen = queued.length ? queued : values.getAll('files').filter((file) => file.size > 0);
+        if (!chosen.length) throw new Error('Choose a file to add.');
+        if (chosen.some((file) => file.size > 100 * 1024 * 1024)) throw new Error('Choose files under 100 MB each.');
+        const results = await Promise.allSettled(chosen.map(readUpload));
+        const successful = results.filter((result) => result.status === 'fulfilled').map((result) => ({ ...result.value, notes: trim(values.get('notes')) }));
+        const errors = results.filter((result) => result.status === 'rejected');
+        if (successful.length) createCandidates(successful, { point, toBoard: data.boards.find((entry) => entry.id === toBoard.id), toStage, revisionCardId: card?.id });
+        if (errors.length) {
+          const failed = chosen.filter((_, i) => results[i].status === 'rejected');
+          if (successful.length) openUpload({ files: failed, point, card });
+          throw new Error(errors.map((result) => result.reason.message).join(' '));
+        }
+        closeDialog();
+      },
+    });
+  }
+
+  async function openLibrary() {
+    modal({ title: 'Library', description: 'Drag an asset onto the board or use Add to board.',
+      body: '<div class="sb-library-host"></div>', css: 'sb-drawer sb-library-drawer', id: 'library', dock: true });
+    const target = dialog.querySelector('.sb-library-host');
+    const mounted = await mountCollections(target, { compact: true, sendToBoard: addItem });
+    if (target.isConnected && dialog.open) libraryMount = mounted;
+    else mounted.destroy();
+  }
+
+  function openCard(card) {
+    if (!card) return;
+    if (card.kind === 'note') { openNote(card); return; }
+    const savedRevision = activeRevision(card);
+    const rev = liveRevision(savedRevision);
+    const pinned = activeApproval(frame());
+    const pinnedRevision = pinned?.revisionId === savedRevision.id ? pinned.snapshot.revision : null;
+    const changed = assetChanged(savedRevision) || approvalAssetChanged(pinnedRevision ? pinned : null) ||
+      !!(savedRevision.asset && savedRevision.sha256 && verifiedHashes.has(savedRevision.asset.uid) &&
+        savedRevision.sha256 !== verifiedHashes.get(savedRevision.asset.uid));
+    const revisionRows = [...card.revisions].reverse().map((entry) => {
+      const i = card.revisions.indexOf(entry) + 1;
+      const chosen = entry.id === card.revisionId;
+      const approved = pinned?.cardId === card.id && pinned.revisionId === entry.id;
+      return `<div class="sb-history-item">${preview(liveRevision(entry))}<div class="sb-history-copy"><strong>v${i} · ${esc(entry.title)}</strong><span>${esc([approved ? 'Approved' : '', entry.earlier ? 'Earlier brief' : '', dateLabel(entry.created)].filter(Boolean).join(' · ') || entry.kind)}</span>${entry.notes ? `<span>${esc(entry.notes)}</span>` : ''}</div>${button('use-revision', chosen ? 'Current' : 'Choose', '', { value: `${card.id}:${entry.id}`, disabled: chosen })}</div>`;
+    }).join('');
+    const source = safeURL(rev.url);
+    const asset = rev.asset;
+    const restoreLabel = frame().pick === card.id ? 'Preferred' : 'Make preferred';
+    modal({ title: card.caption, description: 'Card details and revision history', id: 'card',
+      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><dl class="sb-details-list"><dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id, disabled: frame().pick === card.id })}${button('revise', 'Add revision', 'plus', { value: card.id })}${card.revisions.length > 1 ? button('compare-revisions', 'Compare revisions', 'compare', { value: card.id }) : ''}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
+      footer: `${button('remove-one', 'Remove from board', '', { css: 'sb-danger', value: card.id })}${submitButton('Save caption')}`,
+      onSubmit(values) {
+        const caption = trim(values.get('caption'));
+        if (!caption) throw new Error('Enter a caption.');
+        closeDialog();
+        edit(() => { card.caption = caption; }, 'Card caption updated');
+      },
+    });
+  }
+
+  function movePlacement(card) {
+    if (!card) return;
+    modal({ title: 'Move placement', body: `<label>Horizontal position<input type="number" name="x" value="${Math.round(card.x)}" required autofocus></label><label>Vertical position<input type="number" name="y" value="${Math.round(card.y)}" required></label>`, footer: submitButton('Move placement'),
+      onSubmit(values) {
+        const x = Number(values.get('x'));
+        const y = Number(values.get('y'));
+        const dx = x - card.x;
+        const dy = y - card.y;
+        closeDialog();
+        selection = new Set([card.id]);
+        moveCardKeyboard(dx, dy);
+        fitView();
+      },
+    });
+  }
+
+  function compareCards(entries) {
+    if (entries.length !== 2 || entries.some(({ revision }) => !revision)) return;
+    const html = entries.map(({ card, revision }) => `<div class="sb-compare-tile">${preview(liveRevision(revision), { controls: true, label: card.caption })}<h3>${esc(card.caption)}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</h3><span class="sb-card-type">${esc(revision.kind)}</span>${button('compare-pick', 'Make preferred', 'check', { css: 'sb-primary', value: `${card.id}:${revision.id}` })}</div>`).join('');
+    modal({ title: 'Compare drafts', description: 'View both options at the same scale.', css: 'sb-wide', id: 'compare',
+      body: `<div class="sb-compare-grid">${html}</div><label class="sb-compare-zoom">Preview zoom<input name="zoom" type="range" min="1" max="3" value="1" step=".05"></label>` });
+    const videos = [...dialog.querySelectorAll('video')];
+    let syncing = false;
+    const syncPlayback = (source, update) => {
+      if (syncing) return;
+      syncing = true;
+      for (const other of videos.filter((v) => v !== source)) update(other);
+      syncing = false;
+    };
+    for (const video of videos) {
+      video.addEventListener('seeking', () => syncPlayback(video, (other) => {
+        if (Number.isFinite(other.duration) && Math.abs(other.currentTime - video.currentTime) > .08) other.currentTime = Math.min(other.duration, video.currentTime);
+      }));
+      video.addEventListener('play', () => syncPlayback(video, (other) => { if (other.paused) void other.play().catch(() => {}); }));
+      video.addEventListener('pause', () => syncPlayback(video, (other) => { if (!other.paused) other.pause(); }));
+    }
+  }
+
+  function compareRevisions(card) {
+    if (!card || card.revisions.length < 2) return;
+    if (card.revisions.length === 2) { compareCards(card.revisions.map((revision) => ({ card, revision }))); return; }
+    const options = (selected) => card.revisions.map((revision, i) => `<option value="${esc(revision.id)}"${revision.id === selected ? ' selected' : ''}>v${i + 1} · ${esc(revision.title)}</option>`).join('');
+    modal({ title: 'Compare revisions', body: `<label>Left revision<select name="left">${options(card.revisions.at(-2).id)}</select></label><label>Right revision<select name="right">${options(card.revisions.at(-1).id)}</select></label>`, footer: submitButton('Compare'),
+      onSubmit(values) {
+        if (values.get('left') === values.get('right')) throw new Error('Choose two different revisions.');
+        compareCards([values.get('left'), values.get('right')].map((id) => ({ card, revision: card.revisions.find((r) => r.id === id) })));
+      },
+    });
+  }
+
+  function dependencies() {
+    const target = board();
+    const stage = activeStage();
+    const prior = stageKeys(target).slice(0, stageKeys(target).indexOf(stage));
+    const pins = prior.flatMap((id) => {
+      const accepted = activeApproval(target.frames[id]);
+      return accepted ? [{ boardId: target.id, stage: id, cardId: accepted.cardId, revisionId: accepted.revisionId }] : [];
+    });
+    return target.parent ? [...pins, { ...target.parent, cardOnly: true }] : pins;
+  }
+
+  async function snapshotAsset(revision, checkOnly = false) {
+    const response = await fetch('/api/snapshot', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ uid: revision.asset.uid, checkOnly }) });
+    const snapshot = await response.json();
+    if (!response.ok) throw new Error(snapshot.error || 'The source cannot be read.');
+    return snapshot;
+  }
+
+  const verifiedHashes = new Map();
+
+  function approvalAssetChanged(approval) {
+    const rev = approval?.snapshot.revision;
+    return !!(rev?.asset && verifiedHashes.has(rev.asset.uid) && rev.sha256 !== verifiedHashes.get(rev.asset.uid)) || assetChanged(rev);
+  }
+
+  function openApproval() {
+    const target = board();
+    const stage = activeStage();
+    const stageInfo = info();
+    const selected = pickedCard();
+    const revision = pickedRevision();
+    if (!selected || !revision) return;
+    if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) return reviewParent();
+    const currentFrame = frame();
+    const pins = dependencies();
+    const next = stageKeys(target)[stageKeys(target).indexOf(stage) + 1];
+    const previous = activeApproval(currentFrame);
+    const changedInputs = previous && stale(previous);
+    const key = JSON.stringify(pins.map(pin => [pin.stage, pin.cardId, pin.revisionId]));
+    const savedFor = currentFrame.checkInputs?.[revision.id];
+    const checkValues = (savedFor ? savedFor !== key : changedInputs) ? {} : currentFrame.evidence[revision.id] || {};
+    const downstream = stageKeys(target).slice(stageKeys(target).indexOf(stage) + 1)
+      .filter(id => activeApproval(target.frames[id]));
+    const impact = downstream.length && previous && previous.revisionId !== revision.id
+      ? `<p class="sb-warning">Changing this choice keeps your existing drafts. Review ${esc(downstream.map(id => STAGES[id].label).join(', '))} again before handoff.</p>` : '';
+    const unresolved = pins.filter((dep) => {
+      if (dep.cardOnly) return false;
+      return stale(activeApproval(target.frames[dep.stage]));
+    });
+    const previewOnly = target.sample && stage === 'whitebox' && revision.url === '/storyboard-art/whitebox.jpg';
+    let captured;
+    const checks = stageInfo.checks.map((check) => `<label class="sb-check"><input type="checkbox" name="check" value="${esc(check)}"${checkValues[check] ? ' checked' : ''}><span>${esc(check)}</span></label>`).join('');
+    modal({ title: stageInfo.accept, description: `${selected.caption} · v${selected.revisions.indexOf(revision) + 1}`,
+      body: `${impact}${checks}${previewOnly ? '<p>This blockout illustrates the layout. Record measured checks against your own working blockout.</p>' : ''}${unresolved.length ? `<p>Review the earlier ${esc(unresolved.map((dep) => STAGES[dep.stage].label.toLowerCase()).join(', '))} decision first.</p>` : ''}<label>${stage === 'concept' ? 'What should stay?' : 'Decision notes and measured evidence'}<textarea name="rationale" maxlength="4000" placeholder="${stage === 'concept' ? 'Keep the doorway visible from the first step.' : 'Record the capture, dimensions and entry points.'}"></textarea></label>${next ? `<p>Approval saves this revision and opens ${esc(STAGES[next].label)}.</p>` : '<p>Approval saves this revision to the storyboard.</p>'}${revision.asset ? '<p>Hoard will fingerprint the source. When copying is available, a retained snapshot keeps the approved file accessible.</p>' : ''}`,
+      footer: `${stageInfo.checks.length ? button('save-checks', 'Save checks') : ''}${submitButton(stage === 'concept' && next === 'whitebox' ? 'Approve and open whitebox' : stageInfo.accept)}`,
+      id: 'approval',
+      async onSubmit(values, form) {
+        const selectedChecks = new Set(values.getAll('check'));
+        if (unresolved.length || earlierBlocker(stage,target)) throw new Error('Review the earlier stage before approving this revision.');
+        if (stageInfo.checks.some((check) => !selectedChecks.has(check))) throw new Error('Complete all required checks before approving.');
+        if (liveRevision(revision).asset?.offline) throw new Error('Reconnect the source before approving this revision.');
+        if (assetChanged(revision)) throw new Error('Add the changed source as a new revision before approving.');
+        if (revision.asset && !captured) {
+          captured = await snapshotAsset(revision);
+          verifiedHashes.set(revision.asset.uid, captured.sha256);
+          const earlier = currentFrame.approvals.find((old) => old.revisionId === revision.id)?.snapshot.revision.sha256;
+          if (earlier && earlier !== captured.sha256) {
+            captured = null;
+            throw new Error('The source has changed. Add its current bytes as a new revision from card Details.');
+          }
+          if (captured.referenceOnly) {
+            form.querySelector('button[type=submit]').textContent = 'Approve fingerprint';
+            throw new Error('Hoard can retain the fingerprint and preview for this source. Click Approve fingerprint to continue with the original file as a dependency.');
+          }
+        }
+        if (!dialog.open || dialogID !== 'approval' || dialog.querySelector('form') !== form ||
+            target !== board() || stage !== activeStage() || revision !== pickedRevision()) return;
+        if (earlierBlocker(stage,target) || JSON.stringify(dependencies()) !== JSON.stringify(pins)) {
+          throw new Error('Inputs changed. Reopen this decision before approving.');
+        }
+        const checks = Object.fromEntries(stageInfo.checks.map((check) => [check, selectedChecks.has(check)]));
+        const rationale = trim(values.get('rationale'));
+        const frozen = duplicate({ ...revision, ...(captured || {}), asset: revision.asset });
+        const notes = currentFrame.cards.filter((card) => card.kind === 'note' && (!card.pin || card.pin.revisionId === revision.id));
+        const approval = { id: uid(), cardId: selected.id, revisionId: revision.id, rationale, checks,
+          dependencies: pins, created: stamp(), snapshot: { caption: selected.caption, revision: frozen,
+            brief: target.brief, notes: duplicate(notes) } };
+        closeDialog();
+        edit(() => {
+          currentFrame.evidence[revision.id] = checks;
+          (currentFrame.checkInputs ??= {})[revision.id] = key;
+          currentFrame.approvals.push(approval);
+          currentFrame.approvalId = approval.id;
+          if (next) {
+            target.stage = next;
+            target.frames[next].collapsed = false;
+            selection = new Set();
+            focusBoard();
+          }
+        }, `${stageInfo.label} decision saved`);
+      },
+    });
+  }
+
+  function saveChecks() {
+    if (dialogID !== 'approval' || !pickedRevision()) return;
+    const target = frame();
+    const revisionID = pickedRevision().id;
+    const values = new FormData(dialog.querySelector('form'));
+    const picked = new Set(values.getAll('check'));
+    closeDialog();
+    edit(() => {
+      (target.checkInputs ??= {})[revisionID] = JSON.stringify(dependencies().map(pin => [pin.stage, pin.cardId, pin.revisionId]));
+      target.evidence[revisionID] = Object.fromEntries(info().checks.map((check) => [check, picked.has(check)]));
+    }, 'Checks saved for this revision');
+  }
+
+  function decisionHistory() {
+    const entries = [...frame().approvals].reverse();
+    const rows = entries.map((entry) => {
+      const current = entry.id === frame().approvalId && frame().pick === entry.cardId && pickedRevision()?.id === entry.revisionId;
+      return `<div class="sb-history-item">${preview(entry.snapshot.revision)}<div class="sb-history-copy"><strong>${esc(entry.snapshot.caption)}</strong><span>${esc(dateLabel(entry.created))}</span>${entry.rationale ? `<span>${esc(entry.rationale)}</span>` : ''}</div>${button('restore-decision', current ? 'Current' : 'Restore', '', { disabled: current, value: entry.id })}</div>`;
+    }).join('');
+    modal({ title: 'Decision history', body: rows || '<p>Stage approvals will appear here.</p>' });
+  }
+
+  function restoreDecision(id) {
+    const source = frame().approvals.find((entry) => entry.id === id);
+    if (!source) return;
+    if (stale(source) || earlierBlocker(activeStage())) throw new Error('Inputs have changed. Choose this revision on the board and review it again.');
+    closeDialog();
+    edit(() => {
+      const restored = { ...duplicate(source), id: uid(), restoredFrom: id, created: stamp() };
+      frame().approvals.push(restored);
+      frame().approvalId = restored.id;
+      let card = named(restored.cardId);
+      if (!card) {
+        card = makeCard(restored.snapshot.revision, placement());
+        card.id = restored.cardId;
+        card.caption = restored.snapshot.caption;
+        currentCards().push(card);
+        view = null;
+      }
+      if (!card.revisions.some(r => r.id === restored.revisionId)) card.revisions.push(duplicate(restored.snapshot.revision));
+      card.revisionId = restored.revisionId;
+      frame().pick = card.id;
+      selection = new Set([card.id]);
+    }, 'Previous decision restored');
+  }
+
+  function handoff() {
+    const target = board();
+    return {
+      format: 'hoard-storyboard-review-v1', board: { id: target.id, title: target.title, recipe: target.recipe, brief: target.brief, parent: target.parent },
+      status: earlierBlocker('review',target) ? 'Needs review' : target.frames.review?.reviewStatus || 'Draft', created: stamp(),
+      decisions: stageKeys(target).flatMap((stage) => {
+        const approval = activeApproval(target.frames[stage]);
+        if (!approval) return [];
+        const snapshot = duplicate(approval.snapshot);
+        snapshot.notes = snapshot.notes.filter((note) => note.private === false);
+        return [{ stage, status: stale(approval) ? 'Needs review' : 'Approved', ...approval, snapshot }];
+      }),
+      reviewEvidence: target.frames.review?.cards.filter((card) => card.kind !== 'note').map((card) => ({ caption: card.caption, revision: activeRevision(card) })) || [],
+    };
+  }
+
+  function downloadJSON(payload, name) {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.download = name;
+    link.href = url;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1200);
+  }
+
+  function openReview() {
+    const reviewed = handoff();
+    const entries = reviewed.decisions.map((record) => `<div class="sb-history-item">${preview(record.snapshot.revision)}<div class="sb-history-copy"><strong>${esc(STAGES[record.stage].label)} · ${esc(record.snapshot.caption)}</strong><span>${esc(record.status)}${record.snapshot.revision.sha256 ? ' · Fingerprinted' : ''}${record.snapshot.revision.referenceOnly ? ' · Fingerprint only' : ''}</span>${record.rationale ? `<span>${esc(record.rationale)}</span>` : ''}</div>${button('stage', 'Open', 'arrow', { value: record.stage })}</div>`).join('');
+    modal({ title: 'Review handoff', description: 'The manifest records the storyboard’s decisions and linked evidence.',
+      body: `${entries || '<p>Approve a stage to include it in the handoff.</p>'}<p>Review status · ${esc(reviewed.status)}</p>`, footer: `${button('request-changes', 'Request changes')}${button('keep-draft', 'Keep as draft')}${button('download-review', 'Download review JSON', 'download', { css: 'sb-primary' })}` });
+  }
+
+  function reviewStatus(status) {
+    const review = board().frames.review;
+    if (!review) return;
+    closeDialog();
+    edit(() => { review.reviewStatus = status; }, status === 'Draft' ? 'Handoff kept as draft' : 'Changes requested');
+  }
+
+  function openAgentForStage() {
+    if (typeof openAgent !== 'function') { announce('Agent connection is unavailable'); return; }
+    const target = board();
+    const stage = activeStage();
+    const pickCard = pickedCard();
+    const selected = selectedCards().find((card) => card.kind !== 'note') || pickCard;
+    const revision = activeRevision(selected);
+    const related = inheritedReference();
+    const shared = currentCards().filter((card) => card.kind === 'note' && card.private === false && (!card.pin || card.pin.revisionId === revision?.id));
+    const pinned = dependencies();
+    const marked = [related?.revision,revision].some(r => r?.markup?.paths?.length);
+    const context = [target.brief, frame().question,
+      marked && 'The storyboard includes a drawing overlay. Shared source files omit the overlay. Ask for the drawn instructions if needed.', related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`, ...shared.map((note) => `${note.caption}: ${note.text}`)].filter(Boolean).join('\n\n');
+    const inputs = [];
+    for (const [name, entry] of [[related?.title, related?.revision], [selected?.caption, revision]]) {
+      if (!name || !entry) continue;
+      const url = safeURL(entry.url) || safeURL(mediaURL(liveRevision(entry)));
+      if (!inputs.some((input) => input.url === url) && url) inputs.push({ name, url });
+    }
+    const revisionID = revision?.id || `stage:${target.id}:${stage}`;
+    const preferredAtStart = pickedRevision()?.id;
+    openAgent({ stage: activeStage(), board: target.id, context, inputs, revision: revisionID, dependencies: pinned,
+      onResult(result) {
+        const current = data.boards.find((entry) => entry.id === target.id);
+        if (!current) return;
+        const active = current.frames[stage];
+        const currentRevision = activeRevision(active.cards.find((card) => card.id === active.pick));
+        const earlier = !!result.earlier || current.stage !== stage || currentRevision?.id !== preferredAtStart;
+        createCandidates([{ ...result, earlier, sourceRevision: result.revision || revisionID, dependencies: result.dependencies ?? pinned }], { toBoard: current, toStage: stage });
+      },
+    });
+  }
+
+  function conflictDialog() {
+    modal({ title: 'Board changed in another tab', body: '<p>Save a copy of your local edits before opening the latest saved workspace.</p>', footer: `${button('save-local', 'Download local edits', 'download')}${button('load-remote', 'Open latest saved boards', 'arrow', { css: 'sb-primary' })}` });
+  }
+
+  function verifySource(card) {
+    if (!card) return;
+    const revision = activeRevision(card);
+    if (!revision?.asset) return;
+    snapshotAsset(revision, true).then((snapshot) => {
+      verifiedHashes.set(revision.asset.uid, snapshot.sha256);
+      const approval = activeApproval(frame());
+      const match = revision.sha256 || (approval?.revisionId === revision.id ? approval.snapshot.revision.sha256 : undefined);
+      announce(match && match !== snapshot.sha256 ? 'Source changed. Add the current source as a new revision.' : match ? 'Source matches the recorded fingerprint.' : 'Source fingerprint verified.');
+      render();
+      openCard(card);
+    }).catch(failDialog);
+  }
+
+  function duplicateBranch() {
+    const source = board();
+    modal({ title:'Duplicate branch', description:'Copy every phase, approval and child storyboard. The original stays available. No agent jobs will run.',
+      body:`<label>Branch name<input name="title" maxlength="100" required autofocus value="${esc(source.title.slice(0,84))} · Alternative"></label>`,
+      footer:submitButton('Duplicate branch'),
+      onSubmit(values) {
+        const name = trim(values.get('title'));
+        if (!name) throw new Error('Name the alternative.');
+        const fork = forkBranch(data, source.id, name);
+        closeDialog();
+        edit(() => {
+          data.boards.push(...fork.boards);
+          data.activeBoard = fork.rootId;
+          overview = false;
+          selection = new Set();
+          focusBoard();
+        }, 'Independent branch created');
+      } });
+  }
+
+  function inspectApproval(value) {
+    const [stage, id] = value.split(':');
+    const entry = board().frames[stage]?.approvals.find(item => item.id === id);
+    if (!entry?.snapshot) return announce('This older decision has no snapshot.');
+    const checks = Object.entries(entry.checks || {}).map(([label, passed]) =>
+      `<p>${passed ? '✓' : '–'} ${esc(label)}</p>`).join('');
+    modal({title:entry.snapshot.caption, description:`${STAGES[stage].label} · ${dateLabel(entry.created)}${stale(entry) ? ' · Needs review' : ''}`,
+      body:`${preview(entry.snapshot.revision,{height:280, controls:true})}${checks}<p>${esc(entry.rationale)}</p>`,
+      footer:button('stage','Open stage','arrow',{value:stage,css:'sb-primary'}) });
+  }
+
+  function toggleFold(stage) {
+    const target = board().frames[stage];
+    if (!activeApproval(target)) return;
+    if (target.collapsed) { activate(stage); return; }
+    const available = stageKeys(board()).filter(k => !locked(k) && !board().frames[k].collapsed);
+    if (available.length < 2) return announce('Keep one stage open. Use Overview to see every decision.');
+    saveViewport();
+    target.collapsed = true;
+    if (activeStage() === stage) {
+      const index = available.indexOf(stage);
+      board().stage = available[index + 1] || available[index - 1];
+      selection = new Set();
+      focusBoard();
+    }
+    enqueueSave();
+    render(true);
+  }
+
+  function drawOnCard(card) {
+    const source = activeRevision(card);
+    const image = liveRevision(source);
+    if (!drawable(image)) return;
+    const owner = board();
+    const stage = activeStage();
+    closeDialog();
+    openMarkup({ root, title:card.caption, url:safeURL(mediaURL(image)), strokes:duplicate(source.markup),
+      onSave(strokes) {
+        if (owner !== board() || stage !== activeStage() || activeRevision(card) !== source) return;
+        if (!source.markup?.paths?.length && !strokes.paths.length) return;
+        if (JSON.stringify(strokes) === JSON.stringify(source.markup)) return;
+        const revision = {...duplicate(source), id:uid(), parent:source.id, created:stamp(), markup:strokes};
+        edit(() => {
+          card.revisions.push(revision);
+          card.revisionId = revision.id;
+          selection = new Set([card.id]);
+        }, 'Markup saved as a new draft');
+      } });
+  }
+
+  function groupSelection() {
+    if (selection.size < 2) return;
+    const members = [...selection];
+    modal({title:'Frame selection',description:'Drag the frame label to move these cards together. Each item stays editable.',
+      body:'<label>Frame name<input name="title" maxlength="70" autofocus required placeholder="Bridge details"></label>',
+      footer:submitButton('Create frame'),
+      onSubmit(values) {
+        const name = trim(values.get('title'));
+        if (!name) throw new Error('Name the frame.');
+        closeDialog();
+        edit(() => { groupCards(frame(), members, name); selection.clear(); }, 'Frame created');
+      }});
+  }
+
+  function toggleArrow(value) {
+    if (connecting) { connecting = null; render(); return; }
+    if (!named(value)) return;
+    connecting = value;
+    selectedLink = null;
+    hand = false;
+    render();
+    announce('Choose a second card in this phase. Esc cancels.');
+  }
+
+  function deleteLink(id) {
+    selectedLink = null;
+    edit(() => unlink(frame(), id), 'Arrow removed');
+  }
+
+  async function handle(action, value, event) {
+    if (action === 'help') {
+      modal({title:'Canvas shortcuts',body:`<dl class="sb-details-list">
+        <dt>Move around</dt><dd>Drag the background to pan. Scroll to move between phases.</dd>
+        <dt>Zoom</dt><dd>Ctrl or Cmd + scroll. F fits this phase. Shift + 1 opens history.</dd>
+        <dt>Select</dt><dd>Shift + click to add cards or Shift + drag a box around them.</dd>
+        <dt>Resize</dt><dd>Drag a selected corner. Hold Shift to keep proportions.</dd>
+        <dt>Arrange</dt><dd>Ctrl or Cmd + G creates a frame. Drag its label to move the group.</dd>
+        <dt>Arrow</dt><dd>Select a card, choose Arrow and click its destination.</dd>
+        <dt>Add</dt><dd>N creates a note. Paste a screenshot with Ctrl or Cmd + V.</dd>
+        <dt>Revisit</dt><dd>Use Overview for approval history and Duplicate branch. Changes stay drafts until approved.</dd>
+      </dl>`});
+      return;
+    }
+    if (action === 'load') { await load(); return; }
+    if (!data) return;
+    if (action === 'stage') { closeDialog(); activate(value); }
+    else if (action === 'review-parent') reviewParent();
+    else if (action === 'fork') duplicateBranch();
+    else if (action === 'inspect-history') inspectApproval(value);
+    else if (action === 'fold') toggleFold(value);
+    else if (action === 'draw') drawOnCard(named(value));
+    else if (action === 'connect') toggleArrow(value);
+    else if (action === 'unlink') deleteLink(value);
+    else if (action === 'group') groupSelection();
+    else if (action === 'ungroup') edit(() => ungroup(frame(), value), 'Frame removed. Cards kept.');
+    else if (action === 'open-board') { closeDialog(); showBoard(value); }
+    else if (action === 'boards') openBoards();
+    else if (action === 'new-board') openNewBoard();
+    else if (action === 'child') { const card = named(value); if (card) openNewBoard(card); }
+    else if (action === 'brief') openBrief();
+    else if (action === 'stage-settings') openStageSettings();
+    else if (action === 'note') openNote();
+    else if (action === 'library') await openLibrary();
+    else if (action === 'close') closeDialog();
+    else if (action === 'undo') reverse();
+    else if (action === 'redo') reverse(redos, undos);
+    else if (action === 'overview') { resetTools(); saveViewport(); overview = !overview; render(); }
+    else if (action === 'upload') openUpload();
+    else if (action === 'sample-blockout') {
+      closeDialog();
+      createCandidates([{ name: 'Crossing blockout', url: '/storyboard-art/whitebox.jpg', kind: 'Illustrative blockout' }]);
+    }
+    else if (action === 'card') openCard(named(value));
+    else if (action === 'compare') compareCards(selectedCards().filter((card) => card.kind !== 'note').map((card) => ({ card, revision: activeRevision(card) })));
+    else if (action === 'compare-revisions') compareRevisions(named(value));
+    else if (action === 'compare-pick' || action === 'use-revision') {
+      closeDialog();
+      pick(...value.split(':'));
+    }
+    else if (action === 'pick') { closeDialog(); pick(value); }
+    else if (action === 'revise') openUpload({ card: named(value) });
+    else if (action === 'verify-source') verifySource(named(value));
+    else if (action === 'refresh-source') {
+      const card = named(value);
+      const rev = liveRevision(activeRevision(card));
+      if (!rev?.asset) return;
+      const snapshot = await snapshotAsset(rev, true);
+      closeDialog();
+      createCandidates([{ name: card.caption, kind: rev.kind, asset: rev.asset, sha256: snapshot.sha256 }], { revisionCardId: card.id });
+    }
+    else if (action === 'move-placement') movePlacement(named(value));
+    else if (action === 'remove') removeCards();
+    else if (action === 'remove-one') { closeDialog(); selection = new Set([value]); removeCards(); }
+    else if (action === 'fit') fitView();
+    else if (action === 'zoom-in') zoomAt(1.2);
+    else if (action === 'zoom-out') zoomAt(1 / 1.2);
+    else if (action === 'hand') { hand = !hand; render(); }
+    else if (action === 'list') { resetTools(); listMode = !listMode; render(); }
+    else if (action === 'select-list') selectCard(value, event.shiftKey);
+    else if (action === 'approval') openApproval();
+    else if (action === 'save-checks') saveChecks();
+    else if (action === 'history') decisionHistory();
+    else if (action === 'restore-decision') restoreDecision(value);
+    else if (action === 'review') openReview();
+    else if (action === 'keep-draft') reviewStatus('Draft');
+    else if (action === 'request-changes') reviewStatus('Changes requested');
+    else if (action === 'download-review') downloadJSON(handoff(), `hoard-${board().title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-review.json`);
+    else if (action === 'agent') openAgentForStage();
+    else if (action === 'inherited') {
+      const ref = inheritedReference();
+      if (ref) modal({ title: ref.title, description: 'Inherited reference', body: preview(ref.revision, { controls: true, height: 245 }),
+        footer: button('open-inherited', 'Open source stage', 'arrow', { value: `${ref.boardId}:${ref.stage}` }) });
+    }
+    else if (action === 'open-inherited') {
+      const [boardId, stage] = value.split(':');
+      closeDialog();
+      showBoard(boardId);
+      activate(stage);
+    }
+    else if (action === 'save-retry') { saveError = null; await flushSave(); }
+    else if (action === 'save-conflict') conflictDialog();
+    else if (action === 'save-local') downloadJSON(data, 'hoard-local-boards.json');
+    else if (action === 'load-remote') { closeDialog(); undos.length = redos.length = 0; saveError = null; rememberLocal(true); await load(); }
+  }
+
+  function paintShapes(cards) {
+    if (!frame().groups?.length && !frame().links?.length) return;
+    const layer = viewport()?.querySelector('.sb-shapes');
+    if (layer) layer.outerHTML = shapesMarkup({...frame(), cards}, activeStage(), {selectedLink});
+  }
+
+  function resizeCard(event, dx, dy) {
+    const {source, resize} = gesture;
+    const west = resize.includes('w'), north = resize.includes('n');
+    const z = view?.z || 1;
+    const width = clamp(Math.round(source.w + (west ? -dx : dx)/z), 134, 6000);
+    const minH = source.kind === 'note' ? 100 : 60;
+    const height = clamp(Math.round(event.shiftKey ? source.h * width / source.w :
+      source.h + (north ? -dy : dy)/z), minH, 6000);
+    gesture.newSize = {w:width, h:height,
+      x:source.x + (west ? source.w-width : 0), y:source.y + (north ? source.h-height : 0)};
+    const node = viewport().querySelector(`[data-sb-card="${CSS.escape(source.id)}"]`);
+    const changed = {...source, ...gesture.newSize};
+    node.style.cssText = position(changed);
+    const visual = node.querySelector('.sb-preview') || node;
+    visual.style.height = height + 'px';
+    paintShapes(currentCards().map(item => item === source ? changed : item));
+  }
+
+  function updateGesture(event) {
+    if (!gesture || event.pointerId !== gesture.pointerId) return;
+    const dx = event.clientX - gesture.clientX;
+    const dy = event.clientY - gesture.clientY;
+    if (!gesture.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+    gesture.moved = true;
+    if (gesture.resize) { resizeCard(event, dx, dy); return; }
+    if (gesture.box) {
+      const p = worldPoint(event.clientX,event.clientY);
+      const start = gesture.box;
+      const left = Math.min(start.x,p.x), top = Math.min(start.y,p.y);
+      const right = Math.max(start.x,p.x), bottom = Math.max(start.y,p.y);
+      gesture.marquee.style.cssText = `left:${left}px;top:${top}px;width:${right-left}px;height:${bottom-top}px`;
+      gesture.selection = new Set(selection);
+      for (const card of currentCards()) {
+        if (card.x < right && card.y < bottom && card.x+card.w > left && card.y+card.h+(card.kind === 'note'?0:55) > top) {
+          gesture.selection.add(card.id);
+        }
+      }
+      return;
+    }
+    if (gesture.pan) {
+      view = { x: gesture.view.x + dx, y: gesture.view.y + dy, z: gesture.view.z };
+      viewport()?.classList.add('is-grabbing');
+      applyView();
+      return;
+    }
+    const scale = view?.z || 1;
+    const slides = gesture.dragging;
+    for (const card of slides) {
+      const node = viewport().querySelector(`[data-sb-card="${CSS.escape(card.id)}"]`);
+      if (node) node.style.translate = `${dx / scale}px ${dy / scale}px`;
+    }
+    paintShapes(currentCards().map(item => slides.includes(item) ? {...item, x:item.x+dx/scale, y:item.y+dy/scale} : item));
+    if (gesture.source?.kind === 'note' && slides.length === 1 && document.elementsFromPoint) {
+      const stack = document.elementsFromPoint(event.clientX, event.clientY);
+      const target = stack.map((el) => el.closest('[data-sb-card]')).find((el) => el && el.dataset.sbCard !== gesture.source.id && named(el.dataset.sbCard)?.kind !== 'note');
+      gesture.pin = target?.dataset.sbCard;
+      root.querySelector('.sb-card.is-pin-target')?.classList.remove('is-pin-target');
+      target?.classList.add('is-pin-target');
+    }
+  }
+
+  function finishGesture(event, cancel = false) {
+    const done = gesture;
+    if (!done || done.pointerId !== event.pointerId) return;
+    gesture = null;
+    viewport()?.classList.remove('is-grabbing');
+    if (cancel) {
+      if (done.pan) view = done.view;
+      render();
+      return;
+    }
+    if (done.box || (done.group && !done.moved)) {
+      selection = done.selection;
+      render();
+      return;
+    }
+    if (done.resize) {
+      if (done.newSize) edit(() => Object.assign(done.source, done.newSize));
+      return;
+    }
+    if (!done.moved) {
+      if (done.source) {
+        if (event.detail > 1 || (lastTap?.id === done.source.id && performance.now() - lastTap.time < 340)) {
+          lastTap = null;
+          openCard(done.source);
+        } else {
+          lastTap = { id: done.source.id, time: performance.now() };
+          selectCard(done.source.id, done.multi, true);
+        }
+      } else if (selection.size) {
+        selection.clear();
+        render();
+      }
+      return;
+    }
+    if (done.pan) {
+      viewportMoved = true;
+      saveViewport();
+      return;
+    }
+    const scale = view?.z || 1;
+    const dx = Math.round((event.clientX - done.clientX) / scale);
+    const dy = Math.round((event.clientY - done.clientY) / scale);
+    edit(() => {
+      for (const card of done.dragging) { card.x += dx; card.y += dy; }
+      const pin = named(done.pin);
+      if (pin) done.source.pin = { cardId: pin.id, revisionId: pin.revisionId };
+      selection = done.selection;
+    });
+    if (!dx && !dy && !done.pin) render();
+  }
+
+  let lastTap;
+  root.addEventListener('pointerdown', (event) => {
+    const area = event.target.closest('.sb-viewport');
+    if (area) focusSection(area.closest('[data-sb-section]'));
+    if (!data || !area || listMode || event.target.closest('button, input, video, .sb-nav, .sb-empty') || (event.button !== 0 && event.button !== 1)) return;
+    if (gesture || (dialog.open && dialogID !== 'library')) return;
+    const source = named(event.target.closest('[data-sb-card]')?.dataset.sbCard);
+    const group = event.target.closest('[data-group-id]')?.dataset.groupId;
+    const link = event.target.closest('[data-link-id]')?.dataset.linkId;
+    const resize = event.target.closest('[data-resize]')?.dataset.resize;
+    if (connecting) {
+      event.preventDefault();
+      const from = connecting;
+      resetTools();
+      if (source && source.id !== from) {
+        let added;
+        edit(() => { added = linkCards(frame(),from,source.id); }, 'Arrow added');
+        if (added) return;
+        announce('These cards are already connected.');
+      }
+      render();
+      return;
+    }
+    if (link) {
+      event.preventDefault();
+      selectedLink = link;
+      selection.clear();
+      render();
+      return;
+    }
+    if (selectedLink) {
+      selectedLink = null;
+      area.querySelector('.sb-link.is-selected')?.classList.remove('is-selected');
+    }
+    if (event.pointerType === 'touch' && !source && !group && !hand) return;
+    const box = event.shiftKey && !source && !group && !hand && !space && event.button === 0;
+    const pan = !resize && (hand || space || event.button === 1 || (!source && !group && !box));
+    const nextSelection = group ? new Set(groupIds(frame(),group)) :
+      !source || selection.has(source.id) ? new Set(selection) : event.shiftKey ? new Set([...selection, source.id]) : new Set([source.id]);
+    const dragging = pan ? [] : currentCards().filter(card => nextSelection.has(card.id) || nextSelection.has(card.pin?.cardId));
+    gesture = { pointerId: event.pointerId, source: pan ? null : source, pan, dragging, group, resize, selection: nextSelection, multi: event.shiftKey,
+      view: { ...(view || DEFAULT_VIEW) }, clientX: event.clientX, clientY: event.clientY, moved: false };
+    if (box) {
+      gesture.box = worldPoint(event.clientX,event.clientY);
+      gesture.marquee = document.createElement('div');
+      gesture.marquee.className = 'sb-marquee';
+      area.querySelector('.sb-world').append(gesture.marquee);
+    }
+    area.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  root.addEventListener('pointermove', (event) => {
+    if (!overview && data && event.target.closest('.sb-viewport') === viewport()) pointer = { x: event.clientX, y: event.clientY };
+    updateGesture(event);
+  });
+  root.addEventListener('pointerup', (event) => finishGesture(event));
+  root.addEventListener('pointercancel', (event) => finishGesture(event, true));
+  root.addEventListener('wheel', (event) => {
+    if (gesture || (!event.ctrlKey && !event.metaKey)) return;
+    if (!event.target.closest('.sb-viewport') || listMode || event.target.closest('.sb-nav, .sb-empty')) return;
+    event.preventDefault();
+    focusSection(event.target.closest('[data-sb-section]'));
+    zoomAt(Math.exp(-clamp(event.deltaY, -150, 150) * .002), event.clientX, event.clientY);
+  }, { passive: false });
+
+  root.addEventListener('dragover', (event) => {
+    const target = event.target.closest('.sb-viewport');
+    if (!target || (!event.dataTransfer.types.includes(ITEM_MIME) && !event.dataTransfer.types.includes('Files'))) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    target.classList.add('is-drop');
+  });
+  root.addEventListener('dragleave', (event) => {
+    const target = event.target.closest('.sb-viewport');
+    if (target && !target.contains(event.relatedTarget)) target.classList.remove('is-drop');
+  });
+  root.addEventListener('drop', (event) => {
+    const target = event.target.closest('.sb-viewport');
+    if (!target) return;
+    target.classList.remove('is-drop');
+    const encoded = event.dataTransfer.getData(ITEM_MIME);
+    const files = Array.from(event.dataTransfer.files);
+    if (!encoded && !files.length) return;
+    event.preventDefault();
+    focusSection(target.closest('[data-sb-section]'));
+    const point = worldPoint(event.clientX, event.clientY);
+    if (encoded) {
+      try {
+        const dropped = JSON.parse(encoded);
+        const items = Array.isArray(dropped) ? dropped : [dropped];
+        items.forEach((item, index) => addItem(item, { x: point.x + index * 300, y: point.y }));
+      } catch { announce('This library item could not be added.'); }
+    } else openUpload({ files, point });
+  });
+
+  root.addEventListener('focusin', event => focusSection(event.target.closest('[data-sb-section]')));
+  root.addEventListener('click', (event) => {
+    const control = event.target.closest('[data-sb-action]');
+    if (!control) return;
+    focusSection(control.closest('[data-sb-section]'));
+    void handle(control.dataset.sbAction, control.dataset.sbValue, event).catch((error) => {
+      if (dialog.open) failDialog(error);
+      else announce(error.message || 'This board action failed.');
+    });
+  });
+  root.addEventListener('error', (event) => {
+    const media = event.target;
+    if (!['IMG', 'VIDEO'].includes(media.tagName)) return;
+    const placeholder = media.parentElement.querySelector('.sb-preview-placeholder');
+    if (!placeholder) return;
+    media.hidden = true;
+    placeholder.hidden = false;
+  }, true);
+
+  dialog.addEventListener('submit', (event) => {
+    if (event.target !== dialog.querySelector('form')) return;
+    event.preventDefault();
+    if (!dialogSubmit) return;
+    const submit = event.submitter || event.target.querySelector('button[type=submit]');
+    const form = event.target;
+    const handler = dialogSubmit;
+    if (submit) submit.disabled = true;
+    const alert = form.querySelector('.sb-error');
+    if (alert) alert.hidden = true;
+    Promise.resolve().then(() => handler(new FormData(form), form)).catch(failDialog).finally(() => { if (submit) submit.disabled = false; });
+  });
+  dialog.addEventListener('input', (event) => {
+    if (dialogID !== 'compare' || event.target.name !== 'zoom') return;
+    for (const media of dialog.querySelectorAll('.sb-compare-tile img, .sb-compare-tile video, .sb-compare-tile .sb-markup-layer')) media.style.transform = `scale(${Number(event.target.value)})`;
+  });
+  dialog.addEventListener('close', () => { if (!dialog.open) closeDialog(); });
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); closeDialog(); });
+
+  function visible() { return !!data && root.getClientRects().length > 0 && !root.closest('[hidden]'); }
+  function typing(target) { return !!target.closest?.('input, textarea, select, [contenteditable=true]'); }
+  function otherDialog() { return document.querySelector('dialog[open]:not(.sb-dialog)'); }
+  document.addEventListener('keydown', (event) => {
+    if (!visible() || dialog.open || otherDialog() || gesture || typing(event.target) || event.defaultPrevented || overview) return;
+    const key = event.key.toLowerCase();
+    if (key === 'delete' || key === 'backspace') {
+      event.preventDefault();
+      if (selectedLink) deleteLink(selectedLink); else removeCards();
+    }
+    else if ((event.metaKey || event.ctrlKey) && key === 'g') { event.preventDefault(); groupSelection(); }
+    else if (key === 'escape' && (connecting || selectedLink)) { event.preventDefault(); resetTools(); render(); }
+    else if (event.shiftKey && event.code === 'Digit1') { event.preventDefault(); saveViewport(); overview = true; render(); }
+    else if ((event.metaKey || event.ctrlKey) && key === 'z') { event.preventDefault(); if (event.shiftKey) reverse(redos, undos); else reverse(); }
+    else if ((event.metaKey || event.ctrlKey) && key === 'y') { event.preventDefault(); reverse(redos, undos); }
+    else if (event.metaKey || event.ctrlKey || event.altKey) return;
+    else if (key === 'n') { event.preventDefault(); openNote(null, pointer && worldPoint(pointer.x, pointer.y)); }
+    else if (key === ' ' && !event.target.closest('button')) { event.preventDefault(); space = true; }
+    else if (key === 'f') { event.preventDefault(); fitView(); }
+    else if (key === '+' || key === '=') { event.preventDefault(); zoomAt(1.2); }
+    else if (key === '-') { event.preventDefault(); zoomAt(1 / 1.2); }
+    else if (key === 'escape' && selection.size) { selection.clear(); render(); }
+    else if (key === 'enter' && event.target.matches('[data-sb-card]')) {
+      event.preventDefault();
+      focusSection(event.target.closest('[data-sb-section]'));
+      const card = named(event.target.dataset.sbCard);
+      if (card) openCard(card);
+    }
+    else if (event.key.startsWith('Arrow') && selection.size) {
+      event.preventDefault();
+      const amount = event.shiftKey ? 10 : 1;
+      moveCardKeyboard(key === 'arrowleft' ? -amount : key === 'arrowright' ? amount : 0,
+        key === 'arrowup' ? -amount : key === 'arrowdown' ? amount : 0);
+      const id = selectedCards()[0]?.id;
+      if (id) host.querySelector(`[data-sb-card="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    }
+  });
+  document.addEventListener('keyup', (event) => { if (event.key === ' ') space = false; });
+  document.addEventListener('paste', async (event) => {
+    if (!visible() || dialog.open || otherDialog() || gesture || typing(event.target) || overview) return;
+    const files = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith('image/'));
+    if (!files.length) return;
+    event.preventDefault();
+    const id = board().id, stage = activeStage();
+    const area = viewport()?.getBoundingClientRect();
+    const point = pointer ? worldPoint(pointer.x, pointer.y) : area && worldPoint(area.left+area.width/2,area.top+area.height/2);
+    if (point) { point.x -= 140; point.y -= 90; }
+    const results = await Promise.allSettled(files.map(readUpload));
+    const added = results.filter(r => r.status === 'fulfilled').map(r => r.value);
+    const destination = data.boards.find(b => b.id === id);
+    if (destination && added.length) createCandidates(added, {point, toBoard:destination, toStage:stage});
+    const failed = results.find(r => r.status === 'rejected');
+    if (failed) announce(failed.reason?.message || 'Could not paste this image.');
+  });
+  window.addEventListener('blur', () => { space = false; });
+  window.addEventListener('hoard-library-changed', () => { if (data) void refreshAssets(); });
+  new ResizeObserver(() => {
+    if (visible() && !overview && !gesture) {
+      if (!frame().viewport) view = null;
+      layoutStages();
+    }
+  }).observe(root);
+  await load();
+  void refreshAssets();
+  return { addItem, refresh() { if (visible() && !view) fitView(false); void refreshAssets(); } };
+}

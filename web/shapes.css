@@ -1,0 +1,76 @@
+.sb-world { isolation: isolate; }
+.sb-shapes { display: contents; }
+
+.sb-group {
+  position: absolute;
+  z-index: -2;
+  pointer-events: none;
+  border: 1px solid #557467;
+  border-radius: 12px;
+  background: #79b69715;
+}
+
+.sb-group-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 4px 7px 4px 12px;
+  border-radius: 10px 0 9px 0;
+  background: #2b3d35;
+  color: var(--sb-mint);
+  font-size: 13px;
+  font-weight: 700;
+  cursor: grab;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+}
+
+.sb-group-header:active { cursor: grabbing; }
+.sb-group-header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-group:has(.sb-group-header:hover, .sb-group-header:focus-within) { border-color: var(--sb-mint); }
+
+.sb-shape-remove {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--sb-dim);
+}
+
+.sb-shape-remove:hover, .sb-shape-remove:focus-visible {
+  border-color: #70877c;
+  background: var(--sb-lift);
+  color: var(--sb-text);
+}
+
+.sb-link {
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  color: #86bc9c;
+}
+
+.sb-link > svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.sb-link-stroke { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.sb-link-arrow { fill: currentColor; }
+.sb-link-hit { fill: none; stroke: transparent; stroke-width: 18; pointer-events: stroke; cursor: pointer; }
+.sb-link:is(:hover, :focus-within, .is-selected) { color: var(--sb-mint); }
+.sb-link > .sb-shape-remove {
+  position: absolute;
+  translate: -50% -50%;
+  opacity: 0;
+  pointer-events: none;
+  border-color: #557467;
+  background: var(--sb-panel);
+  color: var(--sb-mint);
+}
+.sb-link:is(:hover, :focus-within, .is-selected) > .sb-shape-remove { opacity: 1; pointer-events: auto; }
