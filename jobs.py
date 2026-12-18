@@ -1,4 +1,4 @@
-"""Persistent, draft-only jobs. The external bridge only sees one job at a time."""
+"""Persistent, draft-only jobs. MCP access is limited to one job or explicit assignments."""
 
 import base64
 import binascii
@@ -20,6 +20,7 @@ import threading
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
+from connections import AGENTS, executable, model_name
 from workspace import DRAFT_EXTENSIONS, DRAFT_FILENAME
 
 MIB = 1024 * 1024
@@ -74,6 +75,9 @@ class Jobs:
             ("claude", "claude"), ("codex", "codex"), ("antigravity", "agy"),
         )}
         self.tools["antigravity"] |= shutil.which("antigravity") is not None
+        self.connections = None
+        self._direct_lock = threading.Lock()
+        self._direct = {}
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._worker = None
@@ -84,6 +88,18 @@ class Jobs:
                 requested TEXT NOT NULL, data TEXT NOT NULL
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS jobs_next ON jobs(kind, status)")
+        # Recover interrupted direct runs without replaying a provider request.
+        with self._connect(write=True) as db:
+            rows = db.execute("SELECT data FROM jobs WHERE kind='manual' AND status IN ('working','queued')").fetchall()
+            for raw, in rows:
+                job = json.loads(raw)
+                if job.get("launch") and os.name == "posix" and job.get("_launchPid"):
+                    try:
+                        os.kill(job["_launchPid"], 0)
+                    except ProcessLookupError:
+                        self._state(db, job, "failed", "Hoard stopped during the run. Retry to start a new job.")
+                    except PermissionError:
+                        pass
         if start_worker:
             self._worker = threading.Thread(target=self._work, name="hoard-blender-jobs", daemon=True)
             self._worker.start()
@@ -102,8 +118,16 @@ class Jobs:
     def close(self):
         self._stop.set()
         self._wake.set()
+        if self._direct:
+            with self._connect(write=True) as db:
+                for job_id in list(self._direct):
+                    job = self._get(db, job_id)
+                    if job["status"] not in TERMINAL:
+                        self._state(db, job, "failed", "Hoard stopped during the run. Retry to start a new job.")
         if self._worker:
             self._worker.join(timeout=1)
+        for thread in list(self._direct.values()):
+            thread.join(timeout=2)
 
     def _recover(self):
         # A claimed recipe never resumes automatically. Retained alternatives remain available.
@@ -136,6 +160,8 @@ class Jobs:
     def _brief(self, job):
         fields = ("id", "board", "stage", "revision", "context", "request", "inputs", "maxVariants", "status")
         brief = {key: job[key] for key in fields}
+        if job.get("agent"):
+            brief.update(agent=job["agent"], model=job.get("model", ""))
         brief["destination"] = "Hoard job drafts"
         return brief
 
@@ -155,6 +181,7 @@ class Jobs:
                 except OSError:
                     record["unavailable"] = "The shared file is unavailable."
             else:
+                record["textOnly"] = True
                 record["unavailable"] = "Shared as text only."
             snapshots.append(record)
         return snapshots
@@ -239,6 +266,17 @@ class Jobs:
         }
         if parent:
             payload["dependencies"] = parent.get("dependencies", [])
+        route = parent or body
+        agent = route.get("agent")
+        launch = route.get("launch", False)
+        if type(launch) is not bool or (launch and not agent):
+            raise ValueError("Choose a paired agent for direct execution.")
+        if agent:
+            if not isinstance(agent, str) or agent not in AGENTS or payload["kind"] != "manual" or self.connections is None:
+                raise ValueError("Invalid job destination.")
+            fingerprint = self.connections.route(agent, launch)
+            model = route.get("model", self.connections.describe(agent)["model"])
+            payload.update(agent=agent, launch=launch, model=model_name(model), _pair=fingerprint)
         inputs = body.get("inputs", [])
         fingerprint = _digest(json.dumps([payload, inputs, parent and parent["id"]], sort_keys=True).encode())
         with self._connect(write=True) as db:
@@ -261,11 +299,17 @@ class Jobs:
                 "results": [], "message": None,
                 "cost": {"amount": 0, "currency": "USD", "scope": "Hoard"},
                 "activity": [{"at": now, "status": "queued", "message": None}],
-                "bridgeKey": secrets.token_urlsafe(32) if payload["kind"] == "manual" else None,
-                "_fingerprint": fingerprint, "_worker": None,
+                "bridgeKey": secrets.token_urlsafe(32) if payload["kind"] == "manual" and not agent else None,
+                "_fingerprint": fingerprint, "_worker": None, "_launchPid": os.getpid() if launch else None,
             }
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
                        (job["id"], job["board"], job["kind"], job["status"], now, json.dumps(job)))
+        if launch:
+            # Only a new explicit request starts an external process. Queue replay,
+            # idempotent retries, backups and server restarts cannot trigger one.
+            worker = threading.Thread(target=self._run_direct, args=(job,), daemon=True)
+            self._direct[request_id] = worker
+            worker.start()
         self._wake.set()
         return self._public(job)
 
@@ -323,8 +367,11 @@ class Jobs:
 
     def _bridge(self, db, job, body):
         key = body.get("key")
-        if job["kind"] != "manual" or not _token(key) or not hmac.compare_digest(job["bridgeKey"], key):
+        if job.get("agent") or job["kind"] != "manual" or not _token(key) or not hmac.compare_digest(job["bridgeKey"], key):
             raise ValueError("The bridge key does not grant access to this job.")
+        return self._operate(db, job, body)
+
+    def _operate(self, db, job, body):
         op = body.get("op")
         if op == "brief":
             return self._brief(job)
@@ -350,6 +397,87 @@ class Jobs:
             self._finish(db, job)
             return self._brief(job)
         raise ValueError("Unknown job bridge operation.")
+
+    def paired(self, client, signature, body):
+        """Check assignment inside the same transaction used to claim/write."""
+        def permitted(job):
+            return job.get("agent") == client and job.get("_pair") == signature and not job.get("launch")
+
+        op = body.get("op")
+        with self._connect(write=op not in ("list", "read", "brief")) as db:
+            if op == "list":
+                rows = db.execute("SELECT data FROM jobs WHERE status IN ('queued','working') ORDER BY rowid DESC")
+                return {"jobs": [{k: j[k] for k in ("id","stage","status","model","request","created")}
+                                 for (raw,) in rows if permitted(j := json.loads(raw))]}
+            job_id = body.get("job_id")
+            if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
+                raise ValueError("Choose an assigned job ID.")
+            job = self._get(db, job_id)
+            if not permitted(job) or (job["status"] in TERMINAL and not (
+                    job["status"] == "ready" and op == "finish")):
+                raise ValueError("This job is unavailable to this connection.")
+            return self._operate(db, job, body)
+
+    def revoke(self, agent):
+        with self._connect(write=True) as db:
+            for (raw,) in db.execute("SELECT data FROM jobs WHERE status IN ('queued','working')").fetchall():
+                job = json.loads(raw)
+                if job.get("agent") == agent:
+                    self._state(db, job, "cancelled", "Connection revoked. Pair again to retry.")
+
+    def _run_direct(self, requested):
+        job_id = requested["id"]
+        agent = requested["agent"]
+
+        def cancelled():
+            if self._stop.is_set():
+                return True
+            with self._connect() as db:
+                return self._get(db, job_id)["status"] in TERMINAL
+
+        try:
+            from cli_runner import run_client
+            with self._direct_lock:
+                if cancelled():
+                    return
+                if self.connections.route(agent, True) != requested["_pair"]:
+                    raise ValueError("Pairing changed before launch. Submit the request again.")
+                with self._connect(write=True) as db:
+                    job = self._get(db, job_id)
+                    if job["status"] != "queued":
+                        return
+                    self._state(db, job, "working", "Running the selected CLI in a temporary directory.")
+                inputs = []
+                for item in job["inputs"]:
+                    if item.get("textOnly"):
+                        continue
+                    if not item.get("sha256") or item.get("unavailable"):
+                        raise ValueError("A selected file is unavailable or too large. Deselect it or use a smaller file.")
+                    path = (self.workspace.draft(item["draft"]) if item.get("draft") else
+                            self.root / job["inputOrigin"] / "inputs" / str(item["index"]))
+                    with path.open("rb") as file:
+                        content = file.read(MAX_INPUT + 1)
+                    if len(content) > MAX_INPUT or _digest(content) != item["sha256"]:
+                        raise ValueError("A selected snapshot changed. Save a new brief.")
+                    inputs.append((item["name"], content))
+                results = run_client(executable(agent), job, inputs, cancelled)
+                if not results:
+                    raise ValueError("No draft returned. Check client permissions and sign-in.")
+                with self._connect(write=True) as db:
+                    current = self._get(db, job_id)
+                    if current["status"] != "working" or self._stop.is_set():
+                        return
+                    for name, raw in results:
+                        self._submit(db, current, {"name":name, "data":base64.b64encode(raw).decode()})
+                    self._finish(db, current)
+        except Exception as exc:
+            with self._connect(write=True) as db:
+                job = self._get(db, job_id)
+                if job["status"] not in TERMINAL:
+                    message = str(exc) if isinstance(exc, ValueError) else "Agent run failed. Check CLI setup and sign-in."
+                    self._state(db, job, "failed", message)
+        finally:
+            self._direct.pop(job_id, None)
 
     def _finish(self, db, job):
         if job["status"] in TERMINAL:
@@ -398,6 +526,8 @@ class Jobs:
                 return self._read(job, body)
             if op == "cancel" and job["status"] not in TERMINAL:
                 self._state(db, job, "cancelled", "Cancelled. Existing and late drafts are still available for review.")
+            elif job.get("launch") and op in {"result", "finish"}:
+                raise ValueError("This direct run accepts only its own results.")
             elif op == "result" and job["kind"] == "manual":
                 self._submit(db, job, body)
             elif op == "finish" and job["kind"] == "manual":

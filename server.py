@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True   # no __pycache__ next to the scripts
 from localdata import prepare
 from workspace import Workspace, Conflict
 from jobs import Jobs
+from connections import Connections
 from snapshots import snapshot
 import anims  # noqa: E402
 import discover  # noqa: E402
@@ -266,6 +267,8 @@ class Handler(SimpleHTTPRequestHandler):
         url = urlparse(self.path)
         path = unquote(url.path)
         cfg, lib = self.cfg, self.lib
+        if path == "/api/connections":
+            return self.send_json(self.state.connections.summary())
         if path == "/api/lib":
             return self.send_json(self.state.library_view())
         if path == "/api/catalogue":
@@ -359,6 +362,11 @@ class Handler(SimpleHTTPRequestHandler):
             body = json.loads(raw) if raw else {}
         except ValueError:
             return self.send_error(400)
+        if url.path.startswith("/api/connections/"):
+            parts = url.path.split("/")
+            if len(parts) != 5 or self.headers.get_content_type() != "application/json":
+                return self.send_json({"error":"Expected a JSON connection request."}, 400)
+            return self.send_json(self.state.connections.handle(parts[3], parts[4], body))
         if url.path.startswith("/api/workspace/"):
             key = url.path[15:]
             data = body["data"]
@@ -423,6 +431,8 @@ def build_server(cfg, port=8765, workspace=None, watch=True):
         pass
     ProjectHandler.cfg, ProjectHandler.lib, ProjectHandler.state = cfg, state.lib, state
     httpd = ThreadingHTTPServer(("127.0.0.1", port), ProjectHandler)
+    state.connections = Connections(root, httpd.server_port, state.jobs)
+    state.jobs.connections = state.connections
     if watch:
         state.watch()
     return httpd
@@ -447,7 +457,7 @@ def main():
         state = server.RequestHandlerClass.state
         print(f"Workspace: {state.workspace.root} ({len(state.items)} catalogue records)", flush=True)
         url = f"http://127.0.0.1:{server.server_port}/?tab=board&build={UI_PREFIX.split('/')[2]}"
-        print(f"Hoard Canvas 1.3 · {cfg.name} · {HERE}", flush=True)
+        print(f"Hoard Canvas 1.4 · {cfg.name} · {HERE}", flush=True)
         print(url, flush=True)
         if args.open:
             def launch():

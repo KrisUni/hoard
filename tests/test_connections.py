@@ -1,0 +1,184 @@
+"""Integration tests for workspace-scoped MCP and opt-in client runs."""
+import base64
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import tomllib
+import unittest
+from unittest.mock import patch
+from urllib.request import urlopen, Request
+from urllib.error import HTTPError
+from uuid import uuid4
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agent_bridge import PairedBridge
+from config import Config
+from server import build_server
+from workspace_backup import export_workspace
+
+
+class ConnectionTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.project = self.root / "game"
+        self.project.mkdir()
+        self.data = self.root / "private workspace"
+        self.start()
+        self.addCleanup(self.stop)
+
+    def start(self):
+        self.httpd = build_server(Config(None, {}, base=self.project), port=0, workspace=self.data, watch=False)
+        self.url = f"http://127.0.0.1:{self.httpd.server_port}"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        if self.httpd is not None:
+            self.httpd.shutdown()
+            self.httpd.RequestHandlerClass.state.jobs.close()
+            self.httpd.server_close()
+            self.thread.join(3)
+            self.httpd = None
+
+    def request(self, route, payload=None):
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = Request(self.url + "/api/" + route, data=data, headers={"Content-Type":"application/json"})
+        with urlopen(req, timeout=15) as result:
+            return json.load(result)
+
+    def connect(self, client):
+        created = self.request(f"connections/{client}/connect", {"automatic":False})
+        config = created["config"]
+        server = created["client"]["serverName"]
+        entry = (tomllib.loads(config)["mcp_servers"][server] if client == "codex" else
+                 json.loads(config)["mcpServers"][server])
+        path = Path(entry["args"][-1])
+        self.assertNotIn(json.loads(path.read_text())["token"], config)
+        self.assertTrue(path.is_file())
+        if os.name == 'posix':
+            self.assertEqual(path.stat().st_mode & 0o077, 0)
+        return PairedBridge(str(path))
+
+    def brief(self, **kw):
+        return {"board":"bridge","stage":"concept","agent":"codex","request":"Review the bridge",
+                "requestId":uuid4().hex,**kw}
+
+    def test_scope_revocation_and_new_port(self):
+        bridge = self.connect("codex")
+        other = self.connect("claude")
+        self.request("connections/codex/save", {"model":"test-model"})
+        task = self.request("jobs", self.brief())
+        self.assertEqual(task["model"],"test-model")
+        self.assertNotIn("_pair",task)
+        self.assertIsNone(task["bridgeKey"])
+        unassigned = self.request("jobs",self.brief(agent=None))
+        self.assertEqual(other.call("list",{}), {"jobs":[]})
+        with self.assertRaises(ValueError):
+            other.call("brief", {"job_id":task["id"]})
+        with self.assertRaises(ValueError):
+            bridge.call("brief", {"job_id":unassigned["id"]})
+        self.assertEqual([j["id"] for j in bridge.call("list",{})["jobs"]], [task["id"]])
+        self.stop()
+        self.start()
+        self.assertEqual(bridge.call("hello",{})["client"], "codex")
+        self.assertTrue(self.request("connections")["clients"][0]["live"])
+        self.assertEqual(bridge.call("claim", {"job_id":task["id"]})["status"],"working")
+        submitted = bridge.call("submit", {"job_id":task["id"],"name":"test.png",
+                                           "data":base64.b64encode(b"draft").decode()})
+        self.assertEqual(submitted["name"],"test.png")
+        self.assertEqual(bridge.call("finish",{"job_id":task["id"]})["status"],"ready")
+        self.assertEqual(self.request("workspace/boards")["revision"],0)
+        waiting = self.request("jobs",self.brief())
+        self.request("connections/codex/disconnect",{})
+        self.assertEqual(self.request("jobs/"+waiting["id"])["status"],"cancelled")
+        with self.assertRaises(ValueError):
+            bridge.call("list",{})
+        new = self.connect("codex")
+        with self.assertRaises(ValueError):
+            bridge.call("hello",{})
+        self.assertEqual(new.call("list",{}),{"jobs":[]})
+        self.assertFalse(any(self.project.iterdir()))
+
+    def test_probe_is_not_live_and_pairing_excluded_from_backup(self):
+        with patch("connections.executable",return_value=None):
+            self.connect("antigravity")
+            probe = self.request("connections/antigravity/test",{})
+            self.assertFalse(probe["client"]["live"])
+            self.assertIn("passed",probe["message"])
+            self.assertFalse(list((self.data/"connections").glob("probe-*")))
+            with self.assertRaises(HTTPError):
+                self.request("connections/claude/connect",{"automatic":True})
+            self.assertFalse((self.data/"connections/claude.json").exists())
+            with self.assertRaises(HTTPError):
+                self.request("connections/antigravity/save",{"model":"--config=test"})
+            with self.assertRaises(HTTPError):
+                self.request("jobs",self.brief(agent="antigravity",launch=True))
+        self.stop()
+        backup=self.root/"backup.zip"
+        export_workspace(self.data,backup)
+        with ZipFile(backup) as z:
+            self.assertFalse(any(path.startswith("connections/") for path in z.namelist()))
+
+    def test_direct_is_explicit_isolated_and_idempotent(self):
+        with self.assertRaises(HTTPError):
+            self.request("jobs",self.brief(launch=True))
+        with patch("connections.executable",return_value="/fake/client"), patch("jobs.executable",return_value="/fake/client"), \
+                patch("cli_runner.run_client",return_value=[("draft.png",b"draft")]) as run:
+            bridge = self.connect("codex")
+            request = self.brief(launch=True,model="example",inputs=[{"name":"Tower.jpg","url":"/storyboard-art/tower.jpg"}])
+            task=self.request("jobs",request)
+            self.request("jobs",request)
+            for _ in range(120):
+                task=self.request("jobs/"+task["id"])
+                if task["status"] in ("failed","ready"):
+                    break
+                time.sleep(.025)
+            self.assertEqual(task["status"],"ready",task)
+            self.assertEqual(task["results"][0]["name"],"draft.png")
+            self.assertEqual(run.call_count,1)
+            self.assertEqual(run.call_args.args[1]["model"], "example")
+            self.assertEqual(run.call_args.args[2][0][0],"Tower.jpg")
+            self.assertEqual(bridge.call("list",{})["jobs"],[])
+            with self.assertRaises(ValueError):
+                bridge.call("brief",{"job_id":task["id"]})
+            self.stop()
+            self.start()
+            self.assertEqual(run.call_count,1)
+
+    def test_shutdown_marks_direct_run_failed_without_replaying(self):
+        started = threading.Event()
+        def fake_run(exe, job, inputs, cancelled):
+            started.set()
+            while not cancelled():
+                time.sleep(.01)
+            return []
+        with patch("connections.executable", return_value="/fake/client"), patch("jobs.executable", return_value="/fake/client"), \
+                patch("cli_runner.run_client", side_effect=fake_run) as run:
+            self.connect("codex")
+            task = self.request("jobs", self.brief(launch=True, model="Model One", inputs=[{"name":"Bridge"}]))
+            self.assertTrue(started.wait(2))
+            self.stop()
+            self.start()
+            self.assertEqual(self.request("jobs/" + task["id"])["status"], "failed")
+            self.assertEqual(run.call_count, 1)
+
+    def test_user_configuration_commands(self):
+        for agent in ("codex","claude","antigravity"):
+            with patch("connections.executable",return_value="/fake/cli"), patch("connections.subprocess.run") as run:
+                result=self.request("connections/"+agent+"/connect", {"automatic":True})
+                command=run.call_args.args[0]
+                self.assertEqual(command[:3],["/fake/cli","mcp","add"])
+                self.assertIn(result["client"]["serverName"],command)
+                self.assertIn("--connection",command)
+                self.assertNotIn(json.loads(Path(command[-1]).read_text())["token"],command)
+                if agent=="claude":
+                    self.assertIn("user",command)
+                self.request("connections/"+agent+"/disconnect",{})
+                self.assertEqual(run.call_args.args[0][:3],["/fake/cli","mcp","remove"])

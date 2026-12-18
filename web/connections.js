@@ -1,0 +1,246 @@
+let panel;
+
+async function request(path = '', body) {
+  const options = body === undefined ? {cache: 'no-store'} : {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body),
+  };
+  const response = await fetch('/api/connections' + path, options);
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    throw new Error(data?.error || data?.message || `Hoard could not complete the request (${response.status}).`);
+  }
+  return data;
+}
+
+function connectionStatus(client) {
+  if (client.kind === 'engine') return client.detected ? ['Detected', 'ready'] : ['Undetected', ''];
+  if (client.live) return ['Live', 'ready'];
+  if (client.connected) return ['Paired', 'paired'];
+  if (client.detected) return ['CLI detected', ''];
+  return ['Unpaired', ''];
+}
+
+export function openConnections() {
+  if (panel?.open) return;
+
+  const dialog = document.createElement('dialog');
+  panel = dialog;
+  dialog.className = 'hoard-connections';
+  dialog.setAttribute('aria-labelledby', 'connections-title');
+  dialog.innerHTML = `
+    <header class="connections-header">
+      <h2 id="connections-title">Connections</h2>
+      <button type="button" class="connections-close" aria-label="Close connections" autofocus>×</button>
+    </header>
+    <div class="connections-scroll">
+      <div class="connections-workspace">
+        <p hidden>Workspace <span></span></p>
+        <button type="button" class="connections-refresh">Refresh</button>
+      </div>
+      <p class="connections-notice" role="status">Loading connections…</p>
+      <section aria-labelledby="connections-agents" hidden>
+        <h3 id="connections-agents">Agent clients</h3>
+        <p class="connections-description">Live means recent MCP traffic. Paired means Hoard has issued a connection. CLI detected means the client executable is available.</p>
+        <p class="connections-description">Automatic setup uses the client CLI to write a named, user-level MCP entry. Manual setup gives you JSON or TOML to copy into the client once. Pairing requires no agent login or paid run.</p>
+        <div class="connections-list" data-kind="agent"></div>
+      </section>
+      <section aria-labelledby="connections-engines" hidden>
+        <h3 id="connections-engines">Engine tools</h3>
+        <p class="connections-description">Blender uses Hoard’s local recipe. Unreal supports executable detection.</p>
+        <div class="connections-list" data-kind="engine"></div>
+      </section>
+    </div>`;
+  document.body.append(dialog);
+
+  const notice = dialog.querySelector('.connections-notice');
+  const refresh = dialog.querySelector('.connections-refresh');
+  const workspace = dialog.querySelector('.connections-workspace p');
+  const lists = new Map(Array.from(dialog.querySelectorAll('[data-kind]'), (list) => [list.dataset.kind, list]));
+  const cards = new Map();
+  let busy = false;
+  let version = 0;
+
+  function updateCard(client) {
+    let card = cards.get(client.id);
+    if (!card) {
+      const element = document.createElement('article');
+      element.className = 'connections-card';
+      element.innerHTML = `
+        <div class="connections-card-heading"><h4></h4><span class="connections-status"></span></div>
+        <p class="connections-detail"></p>
+        <div class="connections-actions">
+          <button type="button" data-action="connect" class="connections-primary">Connect MCP</button>
+          <button type="button" data-action="manual">Manual setup</button>
+          <button type="button" data-action="config">Configure</button>
+          <button type="button" data-action="test">Test</button>
+          <button type="button" data-action="disconnect" class="connections-danger">Disconnect</button>
+        </div>
+        <form class="connections-model">
+          <label>Default model<input type="text" placeholder="Client default" autocomplete="off" spellcheck="false"></label>
+          <button type="submit">Save model</button>
+        </form>
+        <div class="connections-config" hidden>
+          <label><span></span><textarea rows="5" readonly spellcheck="false"></textarea></label>
+          <button type="button" data-action="copy">Copy configuration</button>
+        </div>
+        <p class="connections-feedback" role="status"></p>`;
+      const buttons = new Map(Array.from(element.querySelectorAll('[data-action]'), (button) => [button.dataset.action, button]));
+      const form = element.querySelector('form');
+      card = {element, buttons, form, model: form.querySelector('input'), config: element.querySelector('.connections-config')};
+      cards.set(client.id, card);
+      lists.get(client.kind).append(element);
+      for (const [action, button] of buttons) {
+        button.addEventListener('click', () => handleAction(card, action));
+      }
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        handleAction(card, 'save');
+      });
+    }
+
+    const previous = card.client;
+    card.client = client;
+    const [label, tone] = connectionStatus(client);
+    const status = card.element.querySelector('.connections-status');
+    status.textContent = label;
+    status.dataset.tone = tone;
+    card.element.querySelector('h4').textContent = client.name;
+    card.element.querySelector('.connections-detail').textContent = client.detail || '';
+    const agent = client.kind === 'agent';
+    const unpaired = agent && !client.connected;
+    card.buttons.get('connect').hidden = !unpaired;
+    card.buttons.get('manual').hidden = !unpaired || !client.automatic;
+    card.buttons.get('config').hidden = !agent || !client.connected;
+    card.buttons.get('disconnect').hidden = !agent || !client.connected;
+    card.form.hidden = !agent || !client.connected;
+    if (!previous || card.model.value === (previous.model || '')) card.model.value = client.model || '';
+    if (!client.connected) clearConfig(card);
+    return card;
+  }
+
+  async function load() {
+    if (busy) return;
+    const reading = ++version;
+    try {
+      const result = await request();
+      if (!dialog.open || reading !== version) return;
+      for (const client of result.clients) {
+        if (lists.has(client.kind)) updateCard(client);
+      }
+      const ids = new Set(result.clients.map((client) => client.id));
+      for (const [id, card] of cards) {
+        if (!ids.has(id)) {
+          card.element.remove();
+          cards.delete(id);
+        }
+      }
+      for (const list of lists.values()) list.parentElement.hidden = !list.childElementCount;
+      workspace.hidden = !result.workspace;
+      workspace.querySelector('span').textContent = result.workspace || '';
+      notice.textContent = cards.size ? '' : 'No connections are available.';
+      notice.classList.remove('has-error');
+    } catch (error) {
+      if (!dialog.open || reading !== version) return;
+      notice.textContent = error.message;
+      notice.classList.add('has-error');
+    }
+  }
+
+  function clearConfig(card) {
+    card.config.hidden = true;
+    card.config.querySelector('textarea').value = '';
+  }
+
+  function showConfig(card, text) {
+    const format = card.client.id === 'codex' ? 'TOML' : 'JSON';
+    card.config.querySelector('span').textContent = `Copy this ${format} into your ${card.client.name} MCP settings. Keep the connection configuration private.`;
+    const textarea = card.config.querySelector('textarea');
+    textarea.value = text;
+    card.config.hidden = false;
+    textarea.focus();
+  }
+
+  function setFeedback(card, message, error = false) {
+    const feedback = card.element.querySelector('.connections-feedback');
+    feedback.textContent = message;
+    feedback.classList.toggle('has-error', error);
+  }
+
+  async function handleAction(card, action) {
+    if (busy) return;
+    if (action === 'copy') {
+      const textarea = card.config.querySelector('textarea');
+      try {
+        await navigator.clipboard.writeText(textarea.value);
+        setFeedback(card, 'Configuration copied.');
+      } catch {
+        textarea.focus();
+        textarea.select();
+        setFeedback(card, 'Configuration selected. Use your keyboard shortcut to copy it.');
+      }
+      return;
+    }
+
+    const client = card.client;
+    const server = client.serverName || 'Hoard';
+    const automatic = action === 'connect' && client.automatic;
+    const model = card.model.value.trim();
+    const confirmation = {
+      connect: automatic
+        ? `Use the ${client.name} CLI to add the “${server}” MCP server to your user configuration and pair it with Hoard?`
+        : `Create a Hoard pairing for ${client.name} and show the configuration to install manually?`,
+      manual: `Create a Hoard pairing for ${client.name} and show the configuration to install manually?`,
+      disconnect: client.managed
+        ? `Revoke the ${client.name} pairing and remove the “${server}” entry from your user configuration? This also revokes its active job grants.`
+        : `Revoke the ${client.name} pairing and revoke its active job grants? Remove any manually installed MCP entry in the client’s settings.`,
+      save: model ? `Set the Hoard default model for ${client.name} to “${model}”?`
+        : `Reset the Hoard model for ${client.name} to the client default?`,
+    }[action];
+    if (confirmation && !window.confirm(confirmation)) return;
+
+    const endpoint = action === 'manual' ? 'connect' : action;
+    const body = endpoint === 'connect' ? {automatic} : endpoint === 'save' ? {model} : {};
+    const controls = [...dialog.querySelectorAll('button:not(.connections-close), input')];
+    const focused = document.activeElement;
+    busy = true;
+    ++version;
+    for (const control of controls) control.disabled = true;
+    setFeedback(card, action === 'test' ? 'Testing…' : 'Working…');
+    try {
+      const result = await request(`/${encodeURIComponent(client.id)}/${endpoint}`, body);
+      if (dialog.open) {
+        if (endpoint === 'save') card.model.value = client.model || '';
+        if (result.client) updateCard(result.client);
+        if (result.config) showConfig(card, result.config);
+        setFeedback(card, result.message || 'Done.');
+      }
+      if (confirmation) window.dispatchEvent(new Event('hoard-connections-changed'));
+    } catch (error) {
+      if (dialog.open) setFeedback(card, error.message, true);
+    } finally {
+      busy = false;
+      for (const control of controls) control.disabled = false;
+      if (dialog.open) {
+        if (document.activeElement === document.body || document.activeElement === dialog) {
+          const mainAction = card.client.connected ? 'config' : 'connect';
+          const next = focused.hidden || focused.closest('[hidden]') ? card.buttons.get(mainAction) : focused;
+          next.focus();
+        }
+        load();
+      }
+    }
+  }
+
+  refresh.addEventListener('click', load);
+  dialog.querySelector('.connections-close').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    clearInterval(timer);
+    window.removeEventListener('hoard-connections-changed', load);
+    if (panel === dialog) panel = null;
+    dialog.remove();
+  }, {once: true});
+  dialog.showModal();
+  const timer = setInterval(load, 5000);
+  window.addEventListener('hoard-connections-changed', load);
+  load();
+}

@@ -80,7 +80,7 @@ class ServerIntegrationTest(unittest.TestCase):
             ("/?tab=board", (prefix + "studio.js").encode()),
             ("/index.html", (prefix + "storyboard.css").encode()),
             (prefix + "studio.js", b"./storyboard.js"),
-            (prefix + "storyboard.js", b"Canvas 1.3"),
+            (prefix + "storyboard.js", b"Canvas 1.4"),
             (prefix + "storyboard.css", b".sb-divider"),
             (prefix + "canvas.css", b".sb-resize"),
             (prefix + "shapes.js", b"shapesMarkup"),

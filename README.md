@@ -4,13 +4,13 @@ A local workspace for game art direction. Requires Python 3.11+ and a modern bro
 
 ## Try it
 
-From the extracted hoard-canvas-1.3 directory run
+From the extracted hoard-canvas-1.4 directory run
 
 ```bash
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.3** beside the board name on desktop or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.4** beside the board name on desktop or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -47,9 +47,9 @@ Each unlocked stage is a separate, unbounded canvas in a vertical storyboard. Cl
 
 For example, after a Whitebox and Build approval, draw a new doorway on the preferred Concept. The approved version stays pinned until you approve the new draft. Approving the change flags dependent decisions for review, keeps the later drafts and requires fresh checks. Rearranging, grouping and resizing cards never require reapproval. Stages that were already open remain editable while review is pending. A missing or outdated preceding decision blocks new approvals. The checks are enforced by the local storyboard interface.
 
-### Upgrade from Vertical 1.2
+### Upgrade from Canvas 1.3
 
-Stop the old server first. Existing boards load directly. For the demo, use the same explicit workspace path as before when running from a new folder. Alternatively, apply the included release's separate incremental patch from inside an unmodified 1.2 directory with `git apply --check /path/to/Hoard-1.2-to-1.3.patch` followed by `git apply /path/to/Hoard-1.2-to-1.3.patch`. Install the full ZIP or apply the patch once. The ZIP already contains the changes.
+Stop the old server first. Existing boards load directly. For the demo, use the same explicit workspace path as before when running from a new folder. Alternatively, apply the separate incremental patch from inside an unmodified 1.3 directory with `git apply --check /path/to/Hoard-1.3-to-1.4.patch` followed by `git apply /path/to/Hoard-1.3-to-1.4.patch`. Install the full ZIP or apply the patch once. The ZIP already contains the changes.
 
 ## Open your project
 
@@ -65,7 +65,22 @@ The server copies recognized legacy metadata once. Pending actions go into quara
 
 ## Agents and review
 
-Save a brief to copy it manually or use the job-specific MCP settings in the drawer with Claude Code, Codex or Antigravity. Configure the client yourself, keep the server running and protect the job key. The bridge exposes one job and limits shared files to 16 MiB each. External clients need their own filesystem and command restrictions. Use a trusted local machine and isolate clients from your game. Hoard does not launch paid AI services.
+### Pair once per workspace
+
+1. Open **Connections** in the top bar or inside **Ask agent**. Hoard looks for `codex`, `claude` and `agy` on PATH. Use a current client signed in to your account.
+2. Click **Connect MCP** for a client. After confirmation, Hoard asks its CLI to register a named user-level MCP server for this workspace. With **Manual setup**, merge the supplied entry into your existing MCP settings. Keep the workspace private.
+3. Keep Hoard running. **Test** checks the local bridge and the CLI version if available. Restart your client and ask it to “Call the Hoard check_connection tool.” **Live** means the client contacted Hoard in the past two minutes. A local test cannot verify sign-in, credit or model access.
+4. Save an optional default model. Each client can see its own assigned, active MCP jobs. **Disconnect** revokes the pairing and cancels outstanding jobs for that client. Remove manual entries in the client. Pairings survive port changes in the same workspace and are excluded from workspace backups. Pair again after restoring.
+
+### Request a draft
+
+Open **Ask agent**, select your paired client, review the shared context and files, and enter your request. Each shared file and returned draft is limited to 16 MiB.
+
+- **Queue for MCP** saves the job. Use **Copy MCP prompt** and paste it into your paired client. Choose the active model there. The model in the queued brief is a preference.
+- **Run with CLI** launches the local client directly with the specified model or its default. This can send the brief and files to your provider and use credits. Hoard stages the selected inputs in a temporary directory, then imports supported files from its output folder. Client permissions still apply. Use trusted clients with filesystem restrictions. A temporary folder alone provides no security boundary. Older clients may lack the required flags. Direct runs on Windows require a native executable. Hoard never automatically retries an interrupted provider run.
+- **Manual brief** still supports copying instructions, importing a draft and setting up a job-specific MCP key. Keep that key private.
+
+Try asking for a simple low-poly bridge as a single Wavefront OBJ file. Results stay in Draft jobs until you add them to the board. Review each stage before approval. Blender detection checks the installed executable and the local whitebox recipe remains available. Unreal detection checks PATH or `UE_ROOT` only. It does not open or control a running editor.
 
 Review files opens local JSON reports. See [isolated review instructions](review_tools/README.md) for Blender inspection, experimental Unreal capture and preparing changes in an independent Git clone. Board approval never writes to the live game. Unreal editor integration and external client configurations need verification on your setup.
 

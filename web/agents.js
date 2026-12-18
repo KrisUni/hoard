@@ -1,10 +1,14 @@
+import {openConnections} from './connections.js';
+
 const STATUS = {
   queued: 'Queued', working: 'Working', ready: 'Ready to review',
   cancelled: 'Cancelled', failed: 'Failed',
 };
-const FILES = '.png,.jpg,.jpeg,.gif,.webp,.bmp,.tga,.exr,.tif,.tiff,.mp4,.webm,.glb,.fbx,.blend,.zip';
+const FILES = '.png,.jpg,.jpeg,.gif,.webp,.bmp,.tga,.exr,.tif,.tiff,.mp4,.webm,.glb,.fbx,.obj,.blend,.zip';
 const ACTIVE = new Set(['queued', 'working']);
-const agentNames = {claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity'};
+const agentNames = new Map([
+  ['codex', 'Codex'], ['claude', 'Claude Code'], ['antigravity', 'Antigravity'],
+]);
 let drawer;
 
 const escape = (value) => String(value ?? '').replace(/[&<>"']/g, (char) =>
@@ -36,12 +40,23 @@ function briefText(job) {
     `- ${input.name}${input.unavailable ? ` (${input.unavailable})` : ` [SHA-256 ${input.sha256}]`}`).join('\n');
   return [
     `Hoard draft job ${job.id}`, `Board ${job.board} · ${job.stage}`,
-    job.revision && `Revision ${job.revision}`, '', job.request, '',
+    job.revision && `Revision ${job.revision}`,
+    job.agent && [agentNames.get(job.agent) || job.agent, job.model].filter(Boolean).join(' · '),
+    '', job.request, '',
     job.context && `Shared context\n${job.context}\n`,
     `Shared inputs\n${selection || 'None selected.'}`, '',
     `Return at most ${job.maxVariants} ${job.maxVariants === 1 ? 'alternative' : 'alternatives'} for draft review.`,
     'Use an isolated workspace. Return draft files to this job in Hoard.',
   ].filter((line) => line !== false).join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+function mcpPrompt(job) {
+  return [
+    'Use the connected Hoard MCP server for this draft job.',
+    `Call list_jobs, then get_brief(job_id="${job.id}") to retrieve the request and shared references.`,
+    `Call claim_job(job_id="${job.id}") before starting work.`,
+    `Use read_input for any shared files you need. Work in an isolated folder, return drafts with submit_result using job_id="${job.id}", and call finish_job(job_id="${job.id}") when done. A person reviews and adds drafts to the board in Hoard.`,
+  ].join('\n');
 }
 
 function styles() {
@@ -68,12 +83,15 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
   dialog.innerHTML = `
     <header class="agent-header">
       <div><p class="agent-eyebrow">${escape(stage)}</p><h2 id="agent-title">Ask agent</h2></div>
-      <button type="button" class="agent-close" aria-label="Close agent drawer">×</button>
+      <div class="agent-header-actions">
+        <button type="button" class="agent-connections">Connections</button>
+        <button type="button" class="agent-close" aria-label="Close agent drawer">×</button>
+      </div>
     </header>
     <div class="agent-scroll">
       <form class="agent-form">
         <label class="agent-label" for="agent-request">What should change?</label>
-        <textarea id="agent-request" name="request" rows="3" maxlength="4000" required
+        <textarea id="agent-request" name="request" rows="3" maxlength="4000" required autofocus
           placeholder="${stage.toLowerCase() === 'whitebox' ? 'Widen the crossing. Keep both landings fixed.' : 'Describe one change to explore.'}"></textarea>
         <fieldset class="agent-inputs">
           <legend>Shared inputs</legend>
@@ -89,7 +107,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
         <div class="agent-fields">
           <label>Tool
             <select name="kind">
-              <option value="manual">Manual brief or MCP</option>
+              <option value="manual">Manual brief</option>
               ${stage.toLowerCase() === 'whitebox' ? '<option value="blender">Blender whitebox</option>' : ''}
             </select>
           </label>
@@ -97,16 +115,23 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
             <select name="maxVariants"><option value="1">1</option><option value="2">2</option></select>
           </label>
         </div>
+        <label class="agent-model" hidden>Model
+          <input name="model" type="text" maxlength="120" spellcheck="false" placeholder="Client default"
+            aria-describedby="agent-model-note" disabled>
+          <small id="agent-model-note">For queued jobs, choose the model in your MCP client.</small>
+        </label>
         <div class="agent-fields agent-dimensions" hidden>
           <label>Crossing width (m)<input name="width" type="number" min="1.5" max="8" step="0.1" value="2.8"></label>
           <label>Crossing length (m)<input name="length" type="number" min="6" max="60" step="0.1" value="16"></label>
           <p>Blender uses these dimensions and fixed landings. The request is kept with the saved brief.</p>
         </div>
-        <div class="agent-boundary">
-          <span><strong>Destination</strong> Hoard drafts</span>
-          <span><strong>Hoard cost</strong> $0</span>
+        <div class="agent-submit-actions">
+          <button type="submit" class="agent-primary agent-submit">Save brief</button>
+          <button type="button" class="agent-launch" aria-describedby="agent-launch-note" hidden>Run with CLI</button>
         </div>
-        <button type="submit" class="agent-primary agent-submit">Save brief</button>
+        <p id="agent-launch-note" class="agent-muted agent-launch-note" hidden>
+          Running sends the instructions and selected files to your provider and may use credits. The CLI starts in a temporary folder with your client’s normal permissions. You review and add drafts to the board yourself.
+        </p>
       </form>
       <div class="agent-message" role="status" aria-live="polite"></div>
       <section class="agent-history">
@@ -122,6 +147,9 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
   const element = (selector) => dialog.querySelector(selector);
   const form = element('.agent-form');
   const submit = element('.agent-submit');
+  const launch = element('.agent-launch');
+  const mode = form.elements.kind;
+  const model = form.elements.model;
   const jobsView = element('.agent-jobs');
   const rendered = new Map();
   const added = new Set();
@@ -136,6 +164,9 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
   let pending;
   let version = 0;
   let appliedVersion = 0;
+  let connectionVersion = 0;
+  let clients = new Map();
+  const models = new Map();
 
   function status(message, error = false) {
     element('.agent-message').textContent = message;
@@ -143,10 +174,39 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
   }
 
   function showMode() {
-    const isBlender = form.elements.kind.value === 'blender';
+    const client = clients.get(mode.value);
+    const isBlender = mode.value === 'blender';
     element('.agent-dimensions').hidden = !isBlender;
-    submit.textContent = isBlender ? 'Queue Blender drafts' : 'Save brief';
+    submit.textContent = client ? 'Queue for MCP' : isBlender ? 'Queue Blender drafts' : 'Save brief';
+    submit.disabled = busy;
+    launch.hidden = !client?.automatic;
+    launch.disabled = busy || !client?.automatic;
+    element('.agent-launch-note').hidden = launch.hidden;
+    element('.agent-model').hidden = !client;
+    model.disabled = !client;
+    if (client) model.value = models.get(client.id) ?? client.model ?? '';
     for (const name of ['width', 'length']) form.elements[name].disabled = !isBlender;
+  }
+
+  async function refreshConnections() {
+    const current = ++connectionVersion;
+    const response = await fetch('/api/connections', {cache: 'no-store'});
+    if (!response.ok) return;
+    const data = await response.json();
+    if (closed || current !== connectionVersion) return;
+    const previous = mode.value;
+    clients = new Map(data.clients
+      .filter(({id, kind, connected}) => kind === 'agent' && connected && agentNames.has(id))
+      .map((client) => [client.id, client]));
+    mode.querySelectorAll('option[data-agent]').forEach((option) => option.remove());
+    for (const [id, name] of agentNames) {
+      if (!clients.has(id)) continue;
+      const option = new Option(name, id);
+      option.dataset.agent = '';
+      mode.add(option);
+    }
+    mode.value = clients.has(previous) || previous === 'blender' ? previous : 'manual';
+    showMode();
   }
 
   function isEarlier(job, result) {
@@ -161,7 +221,9 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
   function jobMarkup(job) {
     const earlier = isEarlier(job);
     const offered = job.kind === 'manual' && (ACTIVE.has(job.status) || job.status === 'cancelled') && job.results.length < job.maxVariants;
-    const jobTag = job.kind === 'blender' ? 'Blender whitebox' : 'Manual or MCP';
+    const jobTag = job.agent ? agentNames.get(job.agent) || job.agent
+      : job.kind === 'blender' ? 'Blender whitebox' : 'Manual or MCP';
+    const prompt = job.kind === 'manual' && job.agent && !job.launch && job.status === 'queued';
     const rows = job.results.map((result, index) => {
       const key = `${job.id}/${index}`;
       const preview = draftURL(result.preview || (/\.(png|jpe?g|gif|webp|bmp)$/i.test(result.name) && result.url));
@@ -181,30 +243,33 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     }).join('');
     const attachments = job.inputs.map((input) => `<li>
       <span>${escape(input.name)} ${input.unavailable ? `<small>${escape(input.unavailable)}</small>` : ''}</span>
-      ${!input.unavailable ? `<button type="button" data-action="input" data-input="${input.index}" title="${escape(input.sha256)}">Save input</button>` : ''}
+      ${!input.unavailable ? `<button type="button" data-action="input" data-input="${escape(input.index)}" title="${escape(input.sha256)}">Save input</button>` : ''}
     </li>`).join('');
     return `
       <summary>
-        <div><strong>${escape(job.request)}</strong><small>${jobTag} · ${escape(timeLabel(job.created))}</small></div>
-        <span class="agent-status" data-status="${escape(job.status)}">${STATUS[job.status] || escape(job.status)}</span>
+        <div><strong>${escape(job.request)}</strong><small>${escape([jobTag, job.model, timeLabel(job.created)].filter(Boolean).join(' · '))}</small></div>
+        <span class="agent-status" data-status="${escape(job.status)}">${escape(STATUS[job.status] || job.status)}</span>
       </summary>
       <div class="agent-job-body">
         ${earlier ? '<p class="agent-earlier">Earlier brief</p>' : ''}
-        ${job.message ? `<p class="agent-muted">${escape(job.message)}</p>` : ''}
-        ${job.kind === 'manual' && job.status === 'queued' ? '<p class="agent-muted">Copy the brief or connect a local MCP client. Import the returned draft here.</p>' : ''}
+        ${job.message ? `<p class="agent-muted agent-job-message">${escape(job.message)}</p>` : ''}
+        ${job.kind === 'manual' && !job.agent && job.status === 'queued' ? '<p class="agent-muted">Copy the brief or connect a local MCP client. Import the returned draft here.</p>' : ''}
+        ${prompt ? `<p class="agent-muted">Paste this prompt into ${escape(jobTag)}.</p>
+          <textarea class="agent-prompt" aria-label="Hoard MCP prompt" rows="5" readonly spellcheck="false"></textarea>` : ''}
         ${rows}
         <div class="agent-actions">
+          ${prompt ? '<button type="button" data-action="prompt">Copy MCP prompt</button>' : ''}
           <button type="button" data-action="brief">Copy brief</button>
           ${offered ? `<label class="agent-file">Import result<input type="file" accept="${FILES}" data-action="import" aria-label="Import result"></label>` : ''}
           ${ACTIVE.has(job.status) ? '<button type="button" data-action="cancel">Cancel job</button>' : ''}
           ${['failed', 'cancelled'].includes(job.status) ? '<button type="button" data-action="retry">Retry</button>' : ''}
           ${job.kind === 'manual' && ACTIVE.has(job.status) && job.results.length ? '<button type="button" data-action="finish">Finish job</button>' : ''}
         </div>
-        ${job.kind === 'manual' && ACTIVE.has(job.status) ? `
+        ${job.kind === 'manual' && !job.agent && ACTIVE.has(job.status) ? `
         <details class="agent-details">
           <summary>Local MCP setup</summary>
           <p>Open the bridge from your isolated client. This job shares only the request and inputs listed below.</p>
-          <p class="agent-muted">${Object.entries(agentNames).map(([key, name]) =>
+          <p class="agent-muted">${[...agentNames].map(([key, name]) =>
             `${name} ${tools[key] ? 'detected' : 'not detected'}`).join(' · ')}</p>
           <div class="agent-actions">
             <button type="button" data-action="bridge">Copy Claude / Antigravity JSON</button>
@@ -256,6 +321,8 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
       if (entry.markup !== markup) {
         const states = [...entry.node.querySelectorAll('.agent-details')].map((detail) => detail.open);
         entry.node.innerHTML = markup;
+        const prompt = entry.node.querySelector('.agent-prompt');
+        if (prompt) prompt.value = mcpPrompt(job);
         entry.node.querySelectorAll('.agent-details').forEach((detail, index) => { detail.open = states[index] || false; });
         entry.markup = markup;
       }
@@ -276,15 +343,19 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     if (option) {
       option.disabled = !tools.blender;
       option.textContent = tools.blender ? 'Blender whitebox' : 'Blender unavailable';
-      if (option.disabled && option.selected) form.elements.kind.value = 'manual';
+      if (option.disabled && option.selected) {
+        mode.value = 'manual';
+        showMode();
+      }
     }
-    showMode();
     mergeJobs(data.jobs, openID);
   }
 
   async function act(callback, control) {
     if (busy) return;
     busy = true;
+    submit.disabled = true;
+    launch.disabled = true;
     if (control) control.disabled = true;
     try {
       await callback();
@@ -293,6 +364,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     } finally {
       if (control && (!control.dataset.action || control.dataset.action !== 'add')) control.disabled = false;
       busy = false;
+      showMode();
     }
   }
 
@@ -329,33 +401,53 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  form.addEventListener('change', showMode);
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
+  function saveJob(runCLI) {
     act(async () => {
       const data = new FormData(form);
-      const kind = data.get('kind');
+      const selection = data.get('kind');
+      const client = clients.get(selection);
+      const kind = client ? 'manual' : selection;
       const payload = {
         board, stage, revision, kind, dependencies: pins, request: data.get('request'),
         maxVariants: Number(data.get('maxVariants')), context: data.get('context') ? context : '',
         inputs: data.getAll('share').map((index) => inputs[index]),
       };
+      if (client) {
+        const selectedModel = data.get('model').trim();
+        if (selectedModel && !/^[a-zA-Z0-9][a-zA-Z0-9._:/+@ -]{0,119}$/.test(selectedModel)) {
+          throw new Error('Enter one model identifier or leave Model blank for the client default.');
+        }
+        Object.assign(payload, {agent: client.id, model: selectedModel, launch: runCLI});
+      }
       if (kind === 'blender') payload.settings = {width: Number(data.get('width')), length: Number(data.get('length'))};
       const snapshot = JSON.stringify(payload);
       if (pending?.snapshot !== snapshot) pending = {snapshot, id: requestID()};
       const job = await json('', {...payload, requestId: pending.id});
       pending = null;
       form.elements.request.value = '';
-      status(kind === 'blender' ? 'Blender job queued.' : 'Brief saved.');
+      status(client ? (runCLI ? 'CLI job submitted.' : 'Job queued for MCP.')
+        : kind === 'blender' ? 'Blender job queued.' : 'Brief saved.');
       await refresh(job.id);
-    }, submit);
+      if (client && !closed) rendered.get(job.id)?.node.scrollIntoView({block: 'nearest'});
+    });
+  }
+  mode.addEventListener('change', showMode);
+  model.addEventListener('input', () => models.set(mode.value, model.value));
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    saveJob(false);
   });
+  launch.addEventListener('click', () => { if (form.reportValidity()) saveJob(true); });
 
   jobsView.addEventListener('click', (event) => {
     const control = event.target.closest('button[data-action]');
-    if (!control) return;
+    if (!control || busy) return;
     const job = rendered.get(control.closest('[data-job]').dataset.job).job;
     const action = control.dataset.action;
+    if (action === 'prompt') {
+      copy('Hoard MCP prompt', mcpPrompt(job));
+      return;
+    }
     if (action === 'brief') {
       copy('Job brief', briefText(job));
       return;
@@ -370,6 +462,8 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
       copy('MCP configuration', value);
       return;
     }
+    if (action === 'retry' && job.launch &&
+        !window.confirm('Retrying runs the CLI again and may use provider credits. Run again?')) return;
     act(async () => {
       if (action === 'add') {
         const index = Number(control.dataset.result);
@@ -412,16 +506,21 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     input.value = '';
   });
 
+  const updateConnections = () => refreshConnections().catch(() => {});
+  element('.agent-connections').onclick = () => openConnections();
   element('.agent-close').onclick = () => dialog.close();
   dialog.addEventListener('click', (event) => { if (event.target === dialog) dialog.close(); });
   dialog.addEventListener('close', () => {
     closed = true;
     clearInterval(timer);
+    window.removeEventListener('hoard-connections-changed', updateConnections);
     dialog.remove();
     if (drawer === dialog) drawer = null;
   });
   const poll = () => refresh().catch((error) => { if (!closed) status(error.message, true); });
   poll();
   timer = setInterval(poll, 1800);
+  window.addEventListener('hoard-connections-changed', updateConnections);
+  updateConnections();
   showMode();
 }
