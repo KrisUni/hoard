@@ -1,0 +1,78 @@
+// Named sample projects use the same editable cards and pinned decisions as user boards.
+const examples = {
+  whitebox: [
+    ['whitebox', 'Crossing blockout', 'Volume study'],
+    ['plan', 'Route & sightline', 'Plan study'],
+    ['Scale', 'Try a 4 m deck. Walk the bend with the camera at shoulder height. Can you still see the arch?'],
+  ],
+  build: [
+    ['kit', 'Modular stone kit', 'Exploded view'],
+    ['span', 'Assembled span', 'Elevation study'],
+    ['Mesh checks', 'Snap two bays together. Check the collision seam and keep the pivot on the deck edge.'],
+  ],
+  surface: [
+    ['stone', 'Wet limestone & moss', 'Material study'],
+    ['ember', 'Lantern pulse', 'VFX timing study'],
+    ['Light', 'Let moss gather in the joints. Keep the brightest amber light inside the doorway.'],
+  ],
+  game: [
+    ['tower', 'Approach · mock player view', 'Concept proxy'],
+    ['plan', 'Camera stops', 'Playtest plan'],
+    ['Playtest', 'Replace the concept proxy with an Unreal capture. Check the arch at all three stops.'],
+  ],
+  review: [
+    ['handoff', 'Handoff checklist', 'Draft only'],
+    ['tower', 'Original art direction', 'Comparison'],
+    ['Pending', 'Compare the capture with the concept. Record traversal and frame time before signing off.'],
+  ],
+};
+
+export function populateExample(board, stages) {
+  board.walkthrough = true;
+  const pins = [];
+  for (const [stage, frame] of Object.entries(board.frames)) {
+    if (examples[stage]) {
+      const [primary, alternate, [caption, text]] = examples[stage];
+      frame.cards = [primary, alternate].map(([name, title, kind], i) => {
+        const id = stage + '-' + name;
+        const revision = {id:id + '-v1', title, kind, url:'/storyboard-art/' + name + '.jpg'};
+        return {id, kind:'draft', caption:title, x:i ? 510 : 0, y:i ? 12 : 0, w:i ? 448 : 486,
+          h:i ? 252 : 273, revisionId:revision.id, revisions:[revision]};
+      });
+      frame.cards.push({id:stage+'-note', kind:'note', caption, text, x:983, y:24, w:227, h:183, private:true});
+      if (stage === 'review') break;
+      frame.pick = frame.cards[0].id;
+    }
+    const card = frame.cards.find(item => item.id === frame.pick);
+    const revision = card.revisions[0];
+    const checks = Object.fromEntries(stages[stage].checks.map(check => [check, true]));
+    const notes = frame.cards.filter(item => item.kind === 'note');
+    frame.approvalId = 'example-' + stage;
+    frame.evidence[revision.id] = {...checks};
+    frame.checkInputs = {[revision.id]:JSON.stringify(pins.map(pin => [pin.stage, pin.cardId, pin.revisionId]))};
+    frame.approvals.push({
+      id:frame.approvalId, cardId:card.id, revisionId:revision.id, checks,
+      rationale:'Illustrative approval only. No engine measurements were taken.',
+      created:new Date().toISOString(), dependencies:[...pins],
+      snapshot:structuredClone({caption:card.caption, revision, brief:board.brief, notes}),
+    });
+    pins.push({boardId:board.id, stage, cardId:card.id, revisionId:revision.id});
+  }
+  return board;
+}
+
+export function demoProjects(sample, stages) {
+  const east = populateExample(sample(), stages);
+  const boards = [east];
+  for (const [id, brief] of [['causeway', 'Explore a sheltered crossing through the roots.'],
+    ['lift', 'Explore a vertical approach to the entrance.']]) {
+    const next = sample();
+    const frame = next.frames.concept;
+    const card = frame.cards.find(item => item.id === id);
+    Object.assign(card, {x:0, y:0, w:510, h:320, option:'A'});
+    Object.assign(frame, {cards:[card], pick:id, question:brief});
+    Object.assign(next, {id:'sample-'+id, title:card.caption, brief});
+    boards.push(next);
+  }
+  return {activeBoard:east.id, boards};
+}

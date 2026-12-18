@@ -1,4 +1,4 @@
-const COVER = { width: 648, height: 416 };
+const COVER = { width: 310, height: 450 };
 const NOTE = { width: 238, height: 184 };
 const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 2.5;
@@ -39,7 +39,7 @@ function coverPreview(board, keys, preview) {
   return `<span class="hm-cover-empty">${icon('map', 86)}</span>`;
 }
 
-export function mountMap(host, {boards, project, stages, recipes, layout = {}, preview, esc, openBoard, newBoard, onChange, status = 'Saved', stale = () => false}) {
+export function mountMap(host, {boards, project, stages, recipes, layout = {}, preview, esc, openBoard, newBoard, addDemo, onChange, status = 'Saved', stale = () => false}) {
   const boardById = new Map(boards.map(board => [board.id, board]));
   const positions = Object.fromEntries(boards.filter(board => Object.hasOwn(layout.positions || {}, board.id) && finitePoint(layout.positions[board.id]))
     .map(board => [board.id, {...layout.positions[board.id]}]));
@@ -78,7 +78,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
   const button = (action, text, glyph, {compact = false, primary = false, pressed, disabled = false} = {}) =>
     `<button type="button" class="hm-btn${compact ? ' hm-btn-icon' : ''}${primary ? ' hm-primary' : ''}" data-map-action="${action}" title="${esc(text)}" aria-label="${esc(text)}"${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}${disabled ? ' disabled' : ''}>${icon(glyph)}${compact ? '' : `<span>${esc(text)}</span>`}</button>`;
 
-  function coverMarkup(board) {
+  function coverMarkup(board, index) {
     const type = recipe(board);
     const keys = type?.stages || [];
     const progress = keys.map(key => {
@@ -91,21 +91,33 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
       return {title, markup: `<i class="hm-pip hm-pip-${state}${current ? ' is-current' : ''}" title="${title}"></i>`};
     });
     const accessibleProgress = progress.length ? `. ${progress.map(item => item.title).join('. ')}` : '';
-    return `<button type="button" class="hm-cover" data-map-board="${esc(board.id)}" style="${positionStyle(positions[board.id])}" aria-label="Open ${esc(label(board))} storyboard${accessibleProgress}">
-      <span class="hm-cover-art">${coverPreview(board, keys, preview)}<span class="hm-folds" aria-hidden="true"><i></i><i></i><i></i></span></span>
-      <span class="hm-cover-footer">
-        <span class="hm-cover-copy"><strong>${esc(label(board))}</strong><span><span class="hm-stage">${esc(stage(board))}</span>${type ? `<span class="hm-recipe">${esc(type.label)}</span>` : ''}</span></span>
-        <span class="hm-cover-side"><span class="hm-progress" aria-hidden="true">${progress.map(item => item.markup).join('')}</span><span class="hm-open" aria-hidden="true">Open ${icon('arrow', 19)}</span></span>
+    const sheet = String(index + 1).padStart(2, '0');
+    return `<button type="button" class="hm-cover hm-ink-${index % 3}" data-map-board="${esc(board.id)}" style="${positionStyle(positions[board.id])}" aria-label="Open ${esc(label(board))} storyboard${accessibleProgress}">
+      <span class="hm-cover-art">
+        <svg class="hm-contours" viewBox="0 0 310 450" fill="none" stroke="currentColor" aria-hidden="true">
+          ${Array.from({length:22}, (_, i) => `<path transform="translate(${i*12} 0)" d="M-25 -5 C-55 67 113 12 65 96 S137 175 62 223 S-4 312 103 330 S135 419 92 460"/>`).join('')}
+          <path stroke-width="2" d="M6 156L67 140 89 146 150 102 222 108 276 68 317 65"/>
+        </svg>
+        <span class="hm-sheet">No. ${sheet} <span>${board.walkthrough ? 'Full demo' : esc(type?.label || 'Storyboard')}</span></span>
+        <strong>${esc(label(board))}</strong>
+        <span class="hm-plate">${coverPreview(board, keys, preview)}</span>
+        <span class="hm-cover-footer">
+          <span class="hm-stage">${esc(stage(board))}</span>
+          <span class="hm-progress" aria-hidden="true">${progress.map(item => item.markup).join('')}</span>
+          <span class="hm-open" aria-hidden="true">${icon('arrow', 20)}</span>
+        </span>
+        <span class="hm-folds" aria-hidden="true"><i></i><i></i><i></i></span>
       </span>
     </button>`;
   }
 
   host.innerHTML = `<section class="hm" aria-label="Storyboard map">
     <header class="hm-header">
-      <div class="hm-heading"><div class="hm-project-line"><span class="hm-project">${icon('map', 15)}<span>${esc(project)}</span></span><span class="hm-version">Canvas 1.9</span></div><h1>Storyboard map</h1></div>
+      <div class="hm-heading"><div class="hm-project-line"><span class="hm-project">${icon('map', 15)}<span>${esc(project)}</span></span><span class="hm-version">Canvas 1.10</span></div><h1>Storyboard map</h1></div>
       <div class="hm-header-actions">
         <span class="sb-status hm-status" role="status">${esc(status)}</span>
         ${button('search', 'Find storyboard', 'search', {compact: true, pressed: false, disabled: !boards.length})}
+        ${addDemo ? button('demo', 'Add full demo', 'map') : ''}
         ${button('new', 'New storyboard', 'plus', {primary: true})}
       </div>
       <div class="hm-search" hidden>
@@ -366,6 +378,10 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     }
     const command = target.closest('[data-map-action]')?.dataset.mapAction;
     if (command === 'search') toggleSearch(search.hidden);
+    else if (command === 'demo' && addDemo) {
+      if (persistTimer) persist();
+      addDemo();
+    }
     else if (command === 'new') {
       if (persistTimer) persist();
       newBoard();

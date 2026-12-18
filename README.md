@@ -4,13 +4,13 @@ A local workspace for game art direction. Requires Python 3.11+ and a modern bro
 
 ## Try it
 
-From the extracted hoard-canvas-1.9 directory run
+From the extracted hoard-canvas-1.10 directory run
 
 ```bash
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.9** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.10** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -20,7 +20,11 @@ python3 -I start_vertical.py --demo --workspace "/path/to/previous/workspace"
 
 For a real project use `python3 -I start_vertical.py ~/Projects/MyGame`. Keep your previous project and workspace paths to continue with the same data. The ordinary `server.py` entry point remains available for a fixed port.
 
-1. Click **East approach** on the map. Move the Archtree concepts, add a note and choose a draft. Click **Open whitebox** and confirm the direction. Whitebox opens below Concept, across a dotted divider. Scroll back up to see the concepts at any time. Approval spends no credits and runs no tools.
+On a fresh demo map, open **East approach** and click **Fit all** to see a single sheet from Concept through Review. Scroll to move down the sheet, or click a card and press **F** to frame that phase. **Overview** folds the sheet back into its named map. If your workspace already contains boards, **Add full demo** adds a separate example and preserves the existing boards.
+
+The first five decisions are illustrative. After Whitebox, Build breaks the crossing into mesh parts, Surface and motion tests stone and lantern light, In game shows a placeholder for gameplay footage, and Review leaves the handoff in draft. Replace the examples and repeat the checks before using them in production.
+
+1. Open **Root causeway** or **Pilgrim’s lift** to start with just Concept. Move a card, add a note and choose a draft. Click **Open whitebox** and confirm the direction. Whitebox opens below Concept, across a dotted divider. Scroll back up to see the concepts at any time. Approval spends no credits and runs no tools.
 2. Open **Ask agent**. Choose **Blender whitebox**, set dimensions and queue drafts. The fixed crossing recipe uses the dimensions. It retains the text as a brief and does not infer a 3D model from art. You can also import your own draft.
 3. Add a result to the board. Compare alternatives, choose one and complete the checks before moving on. Use the board menu to start another board. Material, animation and VFX workflows support human review and external creation.
 4. Use **Library** to rename, tag, group, reorder, archive or restore. One asset can belong to several collections. Changing a card caption affects that placement only.
@@ -59,9 +63,9 @@ Open an image using its three dots or double-click it. **Details** still opens t
 4. Choose **Save revision** to keep an editable draft. **Ask Agent** saves pending edits and opens a brief. Review **Include spatial brief** before submitting. It shares the image used in Focus, an annotated PNG, individual masks as applicable, pinned note text and placement instructions. White pixels indicate selected regions. A moved area has separate source and destination masks.
 5. The receiving tool determines how closely it follows a mask. Compare a returned image with the saved source before adding it. Generated drafts never advance the gate.
 
-### Upgrade from Canvas 1.4
+### Upgrade from Canvas 1.9
 
-Stop the previous server and back up your workspace. Open the same workspace to keep existing boards, source links, drawings and approval history. Hoard uses the last active phase’s saved camera for the new shared canvas. For the demo, use the same explicit workspace path as before when running from a new folder. Alternatively, apply the separate incremental patch from inside an unmodified 1.4 directory with `git apply --check /path/to/Hoard-1.4-to-1.9.patch` followed by `git apply /path/to/Hoard-1.4-to-1.9.patch`. Install the full ZIP or apply the patch once. The ZIP already contains the changes.
+Stop the previous server and back up your workspace. Open the same workspace to keep existing boards, source links, drawings and approval history. Hoard keeps the positions on existing maps. The camera stops at the top of Concept. For the demo, use the same explicit workspace path as before when running from a new folder. Alternatively, apply the separate incremental patch from inside an unmodified 1.9 directory with `git apply --check /path/to/Hoard-1.9-to-1.10.patch` followed by `git apply /path/to/Hoard-1.9-to-1.10.patch`. Install the full ZIP or apply the patch once. The ZIP already contains the changes.
 
 ## Open your project
 

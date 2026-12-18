@@ -201,4 +201,55 @@ assert.equal(current().frames.build.cards.length,beforePaste);
 assert.equal(state.data.boards[1].frames.build.cards.length,beforePaste+1);
 assert.equal(state.data.boards[1].frames.build.approvals.length,1);
 console.log('PASS select without picking, resize, arrows, groups, collapse, markup revisions, protected history, mandatory rechecks, branch, paste');
-console.log('PASS reopen, vertical stage reveal, scroll targeting, shared pan and zoom, cross-phase arrows, storyboard move, undo, notes, approvals, whitebox stop, agent result, blocking checks, library, snapshot and overview');process.exit(0);
+console.log('PASS reopen, vertical stage reveal, scroll targeting, shared pan and zoom, cross-phase arrows, storyboard move, undo, notes, approvals, whitebox stop, agent result, blocking checks, library, snapshot and overview');
+
+
+// Loading the sample into a populated workspace must preserve the original.
+await wait(400);
+const savedBefore = structuredClone(state.data.boards);
+const demoRoot = document.createElement('main');
+document.body.appendChild(demoRoot);
+await mountStoryboard(demoRoot,{demo:true});
+await wait();
+demoRoot.querySelector('[data-map-action=demo]').click();
+await wait(350);
+assert.deepEqual(state.data.boards.slice(0,-1),savedBefore);
+const example = state.data.boards.at(-1);
+assert.ok(example.walkthrough);
+assert.equal(example.frames.build.approvals[0].dependencies.length,2);
+assert.equal(example.frames.review.approvalId,null);
+assert.equal(demoRoot.querySelectorAll('.sb-viewport').length,1);
+assert.equal(demoRoot.querySelectorAll('[data-sb-section]').length,6);
+assert.equal(demoRoot.querySelectorAll('.sb-step-status.is-stale').length,0);
+assert.equal(demoRoot.querySelectorAll('.sb-divider').length,6);
+assert.equal(top('concept',demoRoot),0);
+assert.equal(top('whitebox',demoRoot),154 + 62 + 225 + 55 + 32);
+assert.ok(demoRoot.querySelector('[data-sb-section=whitebox] [data-sb-action=stage]').textContent.includes('Open build'));
+for(const [id, source] of Object.entries(example.frames)){
+ assert.ok(source.cards.length>=3);
+ assert.ok(source.cards.some(c=>c.kind==='note'));
+ for(const card of source.cards.filter(c=>c.kind==='draft')){
+  const url=card.revisions[0].url;
+  assert.ok((await import('node:fs')).existsSync(new URL('../web'+url,import.meta.url)),url);
+ }
+}
+demoRoot.querySelector('[data-sb-action=fit-all]').click();
+const [,origin,scale]=camera(demoRoot);
+assert.equal(origin,0);
+assert.ok((top('review',demoRoot)+514)*scale <= 591);
+const demoArea=demoRoot.querySelector('.sb-viewport');
+dispatch(demoArea,'wheel',{deltaY:-9000});
+assert.equal(camera(demoRoot)[1],0);
+gesture(demoArea,0,500);
+assert.equal(camera(demoRoot)[1],0);
+await wait(500);
+state={revision:0,data:{}};
+const fresh=document.createElement('main');
+document.body.appendChild(fresh);
+await mountStoryboard(fresh,{demo:true});
+assert.equal(fresh.querySelectorAll('[data-map-board]').length,3);
+assert.equal(fresh.querySelector('[data-map-board] strong').textContent,'East approach');
+fresh.querySelector('[data-map-board=sample-lift]').click();
+assert.equal(fresh.querySelectorAll('[data-sb-section]').length,1);
+console.log('PASS three project covers, separate editable walkthrough, six populated phases, demo pins, fit all and top edge');
+process.exit(0);

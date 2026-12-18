@@ -46,7 +46,7 @@ async function navigate(tab) {
     t.setAttribute('aria-pressed', String(t.dataset.tab === tab));
   }
   if (tab === 'board') {
-    board ??= mountStoryboard($('boardRoot'), {openAgent});
+    board ??= mountStoryboard($('boardRoot'), {openAgent, demo:query.get('demo') === '1'});
     await board;
   } else if (tab === 'collections') {
     if (!catalogue) catalogue = mountCollections($('collectionsRoot'), {sendToBoard});

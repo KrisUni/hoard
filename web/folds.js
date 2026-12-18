@@ -1,106 +1,87 @@
-// The map cover opens like an accordion. Each strip shares its neighbour's
-// projected edge, so the art stays continuous while the creases straighten.
+// Each phase is a separate leaf. Project its height onto the screen and
+// carry its lower edge to the next hinge, even with uneven or collapsed rows.
 const running = new WeakMap();
 
 export function coverPosition(host, id) {
   const tile = [...host.querySelectorAll('[data-map-board]')].find(el => el.dataset.mapBoard === id);
   if (!tile) return;
-  const art = tile.querySelector('.hm-cover-art') || tile;
-  const bounds = art.getBoundingClientRect();
-  const image = art.querySelector('img')?.getAttribute('src');
-  return {bounds, image};
+  return {bounds:tile.getBoundingClientRect(), tile:tile.cloneNode(true)};
 }
 
 export function foldMap(host, cover, closing = false, outgoing) {
   running.get(host)?.();
   if (!cover || !host.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
   const area = host.getBoundingClientRect();
-  const {bounds, image} = cover;
-  if (!area.width || !area.height || !bounds?.width || !bounds.height) return;
-  const duration = closing ? 395 : 515;
+  const {bounds, tile} = cover;
+  const canvas = outgoing?.node || host.querySelector('.sb-viewport');
+  if (!canvas || !area.width || !area.height || !bounds?.width || !bounds.height) return;
   const layer = document.createElement('div');
   layer.className = 'sb-paper';
+  layer.inert = true;
   layer.setAttribute('aria-hidden', 'true');
   Object.assign(layer.style, {left:area.left+'px', top:area.top+'px', width:area.width+'px', height:area.height+'px'});
-  // Reuse the outgoing canvas for the closing motion. Removing the old DOM
-  // immediately is important for hit testing, so its temporary parent is inert.
   if (outgoing) {
-    const {node, bounds: rect} = outgoing;
+    const rect = outgoing.bounds;
     const holder = document.createElement('div');
     holder.className = 'sb sb-fold-away';
     holder.inert = true;
     Object.assign(holder.style, {position:'absolute', left:(rect.left-area.left)+'px',
       top:(rect.top-area.top)+'px', width:rect.width+'px', height:rect.height+'px'});
-    holder.append(node);
+    holder.append(canvas);
     layer.append(holder);
   }
-  const leaves = Array.from({length:4}, (_, i) => {
-    const leaf = document.createElement('div');
-    leaf.className = 'sb-paper-leaf';
-    if (image) {
-      const photo = document.createElement('img');
-      photo.src = image;
-      photo.alt = '';
-      photo.style.top = -100 * i + '%';
-      leaf.append(photo);
-    }
-    const shade = document.createElement('div');
-    leaf.append(shade);
-    layer.append(leaf);
-    return {leaf, shade};
-  });
+  const paper = document.createElement('div');
+  paper.className = 'sb hm sb-cover-ghost';
+  Object.assign(paper.style, {left:(bounds.left-area.left)+'px', top:(bounds.top-area.top)+'px',
+    width:bounds.width+'px', height:bounds.height+'px'});
+  tile.removeAttribute('data-map-board');
+  Object.assign(tile.style, {left:'0', top:'0', translate:'none'});
+  paper.append(tile);
+  layer.append(paper);
   document.body.append(layer);
-  const phases = [...(outgoing?.node || host).querySelectorAll('[data-sb-section]')];
-  const animations = [];
-  if (outgoing) animations.push(outgoing.node.animate([{opacity:1}, {opacity:0}], {
-    duration:duration*.75, fill:'both', easing:'ease-in',
+  tile.style.transform = 'scale('+bounds.width/(tile.offsetWidth || bounds.width)+')';
+  const rect = outgoing?.bounds || canvas.getBoundingClientRect();
+  const duration = closing ? 520 : 690;
+  const zoom = 1/(Number(canvas.style.getPropertyValue('--sb-chrome-scale')) || 1);
+  // This is the exact screen-space offset of the dotted rule inside a section.
+  const hinge = canvas.classList.contains('is-distant') ? 15 * Math.min(1, zoom * 4) : 18;
+  const phases = [...canvas.querySelectorAll('[data-sb-section]')].map(node => ({
+    node, top:parseFloat(node.style.top) || 0,
   }));
-  // Phase origins sit on the actual divider, including when a phase is collapsed.
-  const visible = phases.filter(node => {
-    const rect = node.querySelector('.sb-divider')?.getBoundingClientRect();
-    return rect && (rect.top >= area.top && rect.top < area.bottom || node.classList.contains('is-active'));
+  const steps = 32;
+  const timing = {duration, direction:closing ? 'reverse' : 'normal', fill:'both', easing:'ease-in-out'};
+  const effects = [];
+  const play = (node, frames) => effects.push(node.animate(frames, timing));
+  const displacement = Array(steps+1).fill(0);
+  phases.forEach(({node,top}, i) => {
+    const height = (phases[i+1]?.top ?? top) - top;
+    play(node, displacement.map((shift, j) => {
+      const t = j/steps;
+      const delay = .24 * i / Math.max(1, phases.length-1);
+      const f = Math.max(0, Math.min(1, (t-delay)/.74));
+      const angle = 87 * (1-f) * (i%2 ? -1 : 1);
+      displacement[j] += height * (Math.cos(angle*Math.PI/180)-1);
+      return {transformOrigin:'0 '+hinge/zoom+'px',
+        transform:'translateY('+shift+'px) rotateX('+angle+'deg)',
+        filter:'brightness('+(1-(1-f)*(i%2 ? .5 : .12))+')'};
+    }));
   });
-  visible.forEach((phase, i) => {
-    const timing = {duration:duration*.68, delay:duration*(closing ? .02 : .12)
-      + (closing ? visible.length-i-1 : i)*16, fill:'backwards', easing:'cubic-bezier(.15,.55,.35,1)'};
-    animations.push(phase.animate([
-      {transform:'perspective(2200px) rotateX('+(i%2 ? -53 : 53)+'deg)', opacity:.12},
-      {transform:'perspective(2200px) rotateX(0deg)', opacity:1},
-    ], {...timing, direction:closing ? 'reverse' : 'normal'}));
-  });
-  const surface = host.animate(closing ? [{opacity:.28,transform:'scale(1.05)'},{opacity:1,transform:'scale(1)'}]
-    : [{opacity:.08,transform:'scale(.955)'},{opacity:1,transform:'scale(1)'}],
-    {duration, easing:'cubic-bezier(.22,.62,.23,1)'});
-  let raf;
+  const dx = bounds.left + bounds.width/2 - rect.left - rect.width/2;
+  const dy = bounds.top - rect.top;
+  play(canvas, [
+    {transform:'translate('+dx+'px,'+dy+'px) scale('+bounds.width/rect.width+')', opacity:0, transformOrigin:'50% 0'},
+    {transform:'translate(0,0) scale(1)', opacity:1, transformOrigin:'50% 0'},
+  ]);
+  play(paper, [{opacity:1, transform:'rotateX(0deg)'}, {opacity:0, transform:'rotateX(85deg)', offset:.56},
+    {opacity:0, transform:'rotateX(85deg)'}]);
+  for (const link of canvas.querySelectorAll('[data-cross-phase]')) play(link, [{opacity:0,offset:0},{opacity:0,offset:.85},{opacity:1}]);
   function clean() {
-    cancelAnimationFrame(raf);
-    surface.cancel();
-    for (const effect of animations) effect.cancel();
+    for (const effect of effects) effect.cancel();
     layer.remove();
     running.delete(host);
+    for (const type of ['pointerdown','wheel','keydown']) host.removeEventListener(type, clean, true);
   }
   running.set(host, clean);
-  const start = performance.now();
-  function animate(now) {
-    const time = Math.min(1, Math.max(0, (now-start)/duration));
-    const t = closing ? 1-time : time;
-    const p = t*t*(3-2*t);
-    const mix = (a,b) => a+(b-a)*p;
-    const width = mix(bounds.width,area.width);
-    const height = mix(bounds.height,area.height);
-    const left = mix(bounds.left-area.left,0);
-    const top = mix(bounds.top-area.top,0);
-    const edge = Math.sin(Math.PI * p) * .043 * width;
-    const opacity = String(Math.min(1, (1-p)*1.75));
-    leaves.forEach(({leaf,shade}, i) => {
-      const upper = i%2 ? edge : 0;
-      const lower = i%2 ? 0 : edge;
-      Object.assign(leaf.style, {opacity, left:left+'px', top:(top+i*height/4)+'px', width:width+'px', height:(height/4+.5)+'px',
-        clipPath:'polygon('+upper+'px 0, '+(width-upper)+'px 0, '+(width-lower)+'px 100%, '+lower+'px 100%)'});
-      shade.style.opacity = String((1-p) * (i%2 ? .72 : .34));
-    });
-    if (time < 1) raf = requestAnimationFrame(animate);
-    else clean();
-  }
-  animate(start);
+  for (const type of ['pointerdown','wheel','keydown']) host.addEventListener(type, clean, true);
+  effects.at(-1).onfinish = clean;
 }

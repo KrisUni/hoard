@@ -1,3 +1,4 @@
+import {demoProjects, populateExample} from './demo.js';
 import { forkBranch } from './branches.js';
 import { shapesMarkup, groupCards, ungroup, linkCards, unlink, pruneShapes, groupIds,
   linkPhases, phaseLinksMarkup, prunePhaseLinks } from './shapes.js';
@@ -146,7 +147,7 @@ function drawable(revision) {
 
 function position(card) { return `left:${Number(card.x)}px;top:${Number(card.y)}px;width:${Number(card.w)}px`; }
 
-export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {}) {
+export async function mountStoryboard(root, { openAgent, demo = false, project = 'Hoard' } = {}) {
   root.classList.add('sb');
   root.innerHTML = '<div class="sb-host"></div><dialog class="sb-dialog"></dialog><div class="sb-toast" role="status" hidden></div>';
   const host = root.querySelector('.sb-host');
@@ -327,7 +328,8 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       if (!response.ok) throw new Error('Could not load boards');
       const result = await response.json();
       serverRevision = result.revision;
-      data = Array.isArray(result.data?.boards) && result.data.boards.length ? result.data : sampleData();
+      data = Array.isArray(result.data?.boards) && result.data.boards.length ? result.data :
+        demo ? demoProjects(() => sampleData().boards[0], STAGES) : sampleData();
       cameraBoard = null;
       committed = duplicate(data);
       let recovered;
@@ -367,6 +369,14 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       boards:data.boards, project:board().sample ? 'Archtree' : project, stages:STAGES, recipes:RECIPES,
       layout:data.map || {}, preview, esc, status:'Saved', stale,
       newBoard:() => openNewBoard(),
+      addDemo: data.boards.some(item => item.walkthrough) ? null : () => {
+        const example = sampleData().boards[0];
+        example.id = uid();
+        example.title += ' · Full demo';
+        edit(() => data.boards.push(populateExample(example, STAGES)));
+        showBoard(example.id);
+        announce('Example approvals only. Review is still a draft.', true);
+      },
       openBoard(id) {
         const cover = coverPosition(host, id);
         showBoard(id);
@@ -412,7 +422,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
 
   function menuBar() {
     const compact = { css: 'sb-quiet', compact: true };
-    return `<header class="sb-command"><div class="sb-breadcrumb">${button('map', 'Overview', 'overview', {css:'sb-quiet sb-map-back'})}${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.9</span></div><div class="sb-actions">
+    return `<header class="sb-command"><div class="sb-breadcrumb">${button('map', 'Overview', 'overview', {css:'sb-quiet sb-map-back'})}${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.10${board().walkthrough ? ' · Demo' : ''}</span></div><div class="sb-actions">
       ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !undos.length })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !redos.length })}
       ${button('overview', 'History', 'history', { ...compact, pressed: overview })}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button><span class="sb-status" role="status"></span></div></header>`;
   }
@@ -496,7 +506,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   }
 
   function zoomMarkup() {
-    return `<div class="sb-nav" aria-label="Canvas view">${button('hand', 'Hand tool', 'hand', { css: 'sb-quiet', iconOnly: true, pressed: hand })}<span class="sb-separator"></span>${button('zoom-out', 'Zoom out', 'minus', { css: 'sb-quiet', iconOnly: true })}<span class="sb-zoom">100%</span>${button('zoom-in', 'Zoom in', 'plus', { css: 'sb-quiet', iconOnly: true })}${button('fit', 'Fit to view', 'expand', { css: 'sb-quiet', iconOnly: true })}<span class="sb-separator"></span>${button('list', 'List view', 'list', { css: 'sb-quiet', iconOnly: true, pressed: listMode })}</div>`;
+    return `<div class="sb-nav" aria-label="Canvas view">${button('hand', 'Hand tool', 'hand', { css: 'sb-quiet', iconOnly: true, pressed: hand })}<span class="sb-separator"></span>${button('zoom-out', 'Zoom out', 'minus', { css: 'sb-quiet', iconOnly: true })}<span class="sb-zoom">100%</span>${button('zoom-in', 'Zoom in', 'plus', { css: 'sb-quiet', iconOnly: true })}${button('fit', 'Fit to view', 'expand', { css: 'sb-quiet', iconOnly: true })}<span class="sb-separator"></span>${button('fit-all', 'Fit all', '', {css:'sb-quiet'})}${button('list', 'List view', 'list', { css: 'sb-quiet', iconOnly: true, pressed: listMode })}</div>`;
   }
 
   function footerMarkup(stage) {
@@ -564,7 +574,8 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     const accepted = activeApproval(source);
     const draftChanged = accepted && (source.pick !== accepted.cardId ||
       source.cards.find(card => card.id === source.pick)?.revisionId !== accepted.revisionId);
-    const status = accepted ? (stale(accepted) ? 'Needs review' : draftChanged ? 'Approval pinned · Draft changed' : 'Approved') : '';
+    const approvedLabel = accepted?.id === 'example-'+stage ? 'Demo approval' : 'Approved';
+    const status = accepted ? (stale(accepted) ? 'Needs review' : draftChanged ? 'Approval pinned · Draft changed' : approvedLabel) : '';
     const layout = phaseLayout.get(stage);
     const folded = layout.folded;
     const ref = inheritedReference(stage);
@@ -649,7 +660,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       const minY = Math.min(0, ...source.cards.map(card => card.y - (source.groups?.length ? 52 : 0)));
       const y = top + 154 - minY;
       const maxY = Math.max(0, ...source.cards.map(card => card.y + (card.h || 145) + (card.kind === 'note' ? 0 : 55)));
-      const bottom = folded ? top + 72 : Math.max(top + 570, y + maxY + 105);
+      const bottom = folded ? top + 72 : source.cards.length ? y + maxY + 32 : top + 430;
       const layout = { top, y, bottom, folded };
       top = bottom;
       return [stage, layout];
@@ -697,7 +708,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
           {translate: `0 ${before.top - item.top}px`}, {translate: '0 0'},
         ], {duration: 210, easing: 'ease-out'});
         if (before?.folded && !item.folded) section(stage)?.querySelector('.sb-phase-content')?.animate?.([
-          {opacity: .15, translate: '0 -9px'}, {opacity: 1, translate: '0 0'},
+          {opacity: .15, transform:'rotateX(85deg)'}, {opacity: 1, transform:'rotateX(0deg)'},
         ], {duration: 180, easing: 'ease-out'});
         const content = foldingContent.get(stage);
         if (item.folded && content?.animate) {
@@ -705,7 +716,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
           content.inert = true;
           content.setAttribute('aria-hidden', 'true');
           section(stage).append(content);
-          const animation = content.animate([{opacity: 1}, {opacity: 0, translate: '0 -16px'}],
+          const animation = content.animate([{opacity:1, transform:'rotateX(0deg)'}, {opacity:0, transform:'rotateX(-85deg)'}],
             {duration: 140, easing: 'ease-out', fill: 'forwards'});
           animation.onfinish = () => content.remove();
         }
@@ -719,12 +730,15 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     const area = viewport();
     const layer = area?.querySelector('.sb-world');
     if (!area || !layer || !view) return;
+    view = {...view, y: Math.min(0, view.y)};
     const {x, y, z} = view;
     area.style.setProperty('--sb-inverse', String(clamp(1/z, .5, 5)));
     area.style.setProperty('--sb-chrome-scale', String(1/z));
     area.style.setProperty('--sb-chrome-left', `${-x/z}px`);
     area.style.setProperty('--sb-screen-width', `${area.clientWidth}px`);
     area.classList.toggle('is-distant', z < .62);
+    area.classList.toggle('is-miniature', z < .25);
+    area.style.setProperty('--sb-mini-scale', String(Math.min(1, z * 4)));
     area.classList.toggle('is-midzoom', z < .86);
     layer.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
     const dots = Math.max(10, 22 * z);
@@ -750,6 +764,19 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       y: 22 - layout.top * z, z };
   }
 
+  function fitAll() {
+    const area = viewport();
+    const cards = [...phaseLayout].flatMap(([stage, layout]) => layout.folded ? [] : board().frames[stage].cards);
+    const left = cards.length ? Math.min(...cards.map(card => card.x)) - 24 : 0;
+    const right = cards.length ? Math.max(...cards.map(card => card.x + card.w)) + 24 : 800;
+    const height = [...phaseLayout.values()].at(-1).bottom;
+    const z = clamp(Math.min((area.clientWidth - 32)/(right-left), (area.clientHeight - 60)/height), .01, 1);
+    stopCamera();
+    view = {x:(area.clientWidth - (left + right) * z)/2, y:0, z};
+    applyView();
+    rememberView();
+  }
+
   function fitView(remember = true) {
     const fitted = fittedView(activeStage(), viewport());
     if (!fitted) return;
@@ -773,7 +800,11 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   function revealStage(stage) {
     const phase = phaseLayout.get(stage);
     if (!view || !phase) return;
-    const destination = 22 - phase.top * view.z;
+    if (view.z < .25) {
+      const fitted = fittedView(stage, viewport());
+      if (fitted) view = {...fitted, y:view.y};
+    }
+    const destination = Math.min(0, 22 - phase.top * view.z);
     const start = view.y;
     const area = viewport();
     stopCamera();
@@ -802,7 +833,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     stopCamera();
     const x = clientX === undefined ? rect.width / 2 : clientX - rect.left;
     const y = clientY === undefined ? rect.height / 2 : clientY - rect.top;
-    const zoom = clamp(view.z * factor, .12, 5);
+    const zoom = clamp(view.z * factor, Math.min(view.z, .12), 5);
     const ratio = zoom / view.z;
     view = { x: x - (x - view.x) * ratio, y: y - (y - view.y) * ratio, z: zoom };
     applyView();
@@ -820,7 +851,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
       return;
     }
     const target = wheelTarget || view;
-    wheelTarget = {...view, x: target.x - dx, y: target.y - dy};
+    wheelTarget = {...view, x: target.x - dx, y: Math.min(0, target.y - dy)};
     const animation = ++cameraAnimation;
     const start = view;
     const started = performance.now();
@@ -1388,14 +1419,14 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
   function handoff() {
     const target = board();
     return {
-      format: 'hoard-storyboard-review-v1', board: { id: target.id, title: target.title, recipe: target.recipe, brief: target.brief, parent: target.parent },
+      format: 'hoard-storyboard-review-v1', ...(target.walkthrough && {demo:true}), board: { id: target.id, title: target.title, recipe: target.recipe, brief: target.brief, parent: target.parent },
       status: earlierBlocker('review',target) ? 'Needs review' : target.frames.review?.reviewStatus || 'Draft', created: stamp(),
       decisions: stageKeys(target).flatMap((stage) => {
         const approval = activeApproval(target.frames[stage]);
         if (!approval) return [];
         const snapshot = duplicate(approval.snapshot);
         snapshot.notes = snapshot.notes.filter((note) => note.private === false);
-        return [{ stage, status: stale(approval) ? 'Needs review' : 'Approved', ...approval, snapshot }];
+        return [{ stage, status: stale(approval) ? 'Needs review' : approval.id === 'example-'+stage ? 'Demo approval' : 'Approved', ...approval, snapshot }];
       }),
       reviewEvidence: target.frames.review?.cards.filter((card) => card.kind !== 'note').map((card) => ({ caption: card.caption, revision: activeRevision(card) })) || [],
     };
@@ -1659,6 +1690,7 @@ export async function mountStoryboard(root, { openAgent, project = 'Hoard' } = {
     else if (action === 'move-placement') movePlacement(named(value));
     else if (action === 'remove') removeCards();
     else if (action === 'remove-one') { closeDialog(); selection = new Set([value]); removeCards(); }
+    else if (action === 'fit-all') fitAll();
     else if (action === 'fit') fitView();
     else if (action === 'zoom-in') zoomAt(1.2);
     else if (action === 'zoom-out') zoomAt(1 / 1.2);
