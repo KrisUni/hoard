@@ -1,6 +1,6 @@
 """Find a project's libraries by walking its folder, and write a starter library.toml.
 
-    python3 -I server.py ~/Projects/MyGame            # no library.toml there: discovers, serves, keeps nothing
+    python3 -I server.py ~/Projects/MyGame            # no library.toml there: discovers and serves with private storage
     python3 -I discover.py ~/Projects/MyGame          # prints the config it would use
     python3 -I discover.py ~/Projects/MyGame --write  # saves it as ~/Projects/MyGame/library.toml to edit
 
@@ -106,10 +106,8 @@ def to_toml(d, base):
                 v = "~" + str(v)[len(home):]
         return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
-    out = [f"name = {q(d['name'])}", "# the page's lists, picks, actions and proposals, and the browser's cache",
-           'data = ".library"', 'cache = ".library/cache"', 'clipdata = ".library/clips"', "",
-           "[actions]", "# files searched for a texture's name before it is moved or deleted", 'reference_files = ["**/*.blend"]',
-           'backups = ".library/backups"', ""]
+    out = [f"name = {q(d['name'])}", "# Location of pre-storyboard Hoard metadata for first import",
+           'data = ".library"', ""]
     for key in ("animations", "libraries"):
         for e in d[key]:
             out.append(f"[[{key}]]")

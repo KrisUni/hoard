@@ -1,0 +1,189 @@
+"""Regression tests for the draft queue and its one-job MCP boundary."""
+
+from base64 import b64decode, b64encode
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agent_bridge import Bridge
+from config import Config
+from jobs import Jobs, MAX_CHUNK
+import server
+from workspace import Workspace
+
+
+def token():
+    return uuid4().hex
+
+
+def brief(**overrides):
+    return {"board": "archtree", "stage": "Whitebox", "revision": "bell-tower",
+            "request": "Widen the crossing. Keep both landings fixed.",
+            "requestId": token(), **overrides}
+
+
+def file_bytes(data=b"editable draft"):
+    return {"name": "Crossing.blend", "data": b64encode(data).decode()}
+
+
+class JobQueueTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.workspace = Workspace(self.root)
+        self.source = b"reference" * MAX_CHUNK
+        self.jobs = Jobs(self.root, self.workspace, read_input=lambda _: self.source, start_worker=False)
+        self.addCleanup(self.jobs.close)
+
+    def call(self, job, action, body=None):
+        return self.jobs.handle("POST", f"/api/jobs/{job['id']}/{action}", body or {})
+
+    def test_persistence_idempotency_and_manual_result(self):
+        request = brief()
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            jobs = list(executor.map(lambda _: self.jobs.handle("POST", "/api/jobs", request), range(6)))
+        self.assertEqual(len({job["id"] for job in jobs}), 1)
+        self.assertEqual(len({job["bridgeKey"] for job in jobs}), 1)
+        job = jobs[0]
+        with self.assertRaisesRegex(ValueError, "different brief"):
+            self.jobs.handle("POST", "/api/jobs", {**request, "request": "Different"})
+        result = self.call(job, "result", file_bytes())
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["results"], self.call(job, "result", file_bytes())["results"])
+        saved = result["results"][0]
+        self.assertEqual(self.workspace.draft(saved["url"].split("/")[-1]).read_bytes(), b"editable draft")
+        restart = Jobs(self.root, Workspace(self.root), start_worker=False)
+        self.assertEqual(restart.handle("GET", "/api/jobs")["jobs"], [result])
+        self.assertEqual(self.workspace.load("boards"), {"revision": 0, "data": {}})
+
+    def test_bridge_scope_cancel_and_late_results(self):
+        job = self.jobs.handle("POST", "/api/jobs", brief(maxVariants=2))
+        other = self.jobs.handle("POST", "/api/jobs", brief(stage="Build"))
+        worker = token()
+        bridge = {"key": job["bridgeKey"], "worker": worker}
+        with self.assertRaisesRegex(ValueError, "does not grant access"):
+            self.call(other, "bridge", {**bridge, "op": "brief"})
+        with self.assertRaisesRegex(ValueError, "Claim"):
+            self.call(job, "bridge", {**bridge, "op": "submit", **file_bytes()})
+        scoped = self.call(job, "bridge", {**bridge, "op": "claim"})
+        self.assertEqual(scoped["status"], "working")
+        self.assertNotIn("bridgeKey", scoped)
+        self.assertEqual(self.call(job, "bridge", {**bridge, "op": "claim"}), scoped)
+        with self.assertRaisesRegex(ValueError, "already been claimed"):
+            self.call(job, "bridge", {**bridge, "worker": token(), "op": "claim"})
+        with self.assertRaisesRegex(ValueError, "Unknown"):
+            self.call(job, "bridge", {**bridge, "op": "publish"})
+        first = self.call(job, "bridge", {**bridge, "op": "submit", **file_bytes()})
+        self.assertFalse(first["earlier"])
+        cancelled = self.call(job, "cancel")
+        self.assertEqual(cancelled["status"], "cancelled")
+        late = self.call(job, "bridge", {**bridge, "op": "submit", **file_bytes(b"late draft")})
+        self.assertTrue(late["earlier"])
+        stored = self.jobs.handle("GET", f"/api/jobs/{job['id']}")
+        self.assertEqual(stored["status"], "cancelled")
+        self.assertEqual(stored["results"], [first, late])
+        with self.assertRaisesRegex(ValueError, "result limit"):
+            self.call(job, "result", file_bytes(b"extra draft"))
+        self.assertEqual(self.workspace.load("boards")["revision"], 0)
+
+    def test_selected_input_snapshot_and_retry(self):
+        old = self.source
+        artifact = self.workspace.upload("Old crossing.blend", b"selected version")
+        pins = [{"boardId": "archtree", "stage": "concept", "cardId": "tower", "revisionId": "tower-v2"}]
+        job = self.jobs.handle("POST", "/api/jobs", brief(dependencies=pins, inputs=[
+            {"name": "Reference", "url": "/thumb/fixture/reference.png?s=256"},
+            {"name": artifact["name"], "url": artifact["url"]},
+        ]))
+        self.source = b"new source contents"
+        self.call(job, "cancel")
+        retry = self.call(job, "retry", {"requestId": token()})
+        self.assertEqual(retry["parent"], job["id"])
+        self.assertEqual(retry["inputs"], job["inputs"])
+        self.assertEqual(retry["dependencies"], pins)
+        bridge = {"key": retry["bridgeKey"], "worker": token()}
+        data = self.call(retry, "bridge", {**bridge, "op": "read", "index": 0})
+        self.assertEqual(data["sha256"], sha256(old).hexdigest())
+        self.assertEqual(data["nextOffset"], MAX_CHUNK)
+        self.assertEqual(b64decode(data["data"]), old[:MAX_CHUNK])
+        data = self.call(retry, "bridge", {**bridge, "op": "read", "index": 1})
+        self.assertEqual(b64decode(data["data"]), b"selected version")
+        for url in ("file:///tmp/private", "//otherhost/thumb/id", "/thumb/../private", "/file/%2e%2e/private"):
+            with self.subTest(url=url), self.assertRaisesRegex(ValueError, "local asset routes"):
+                self.jobs.handle("POST", "/api/jobs", brief(inputs=[{"name": "Invalid", "url": url}]))
+        with self.assertRaisesRegex(ValueError, "input index"):
+            self.call(retry, "bridge", {**bridge, "op": "read", "index": -1, "path": str(self.root)})
+
+    def test_recover_interrupted_recipe_without_starting_again(self):
+        self.jobs.blender = "blender"
+        job = self.jobs.handle("POST", "/api/jobs", brief(kind="blender"))
+        self.assertEqual(self.jobs._claim_local()["id"], job["id"])
+        self.assertIsNone(self.jobs._claim_local())
+        restart = Jobs(self.root, self.workspace, start_worker=False)
+        restart._recover()
+        restored = restart.handle("GET", f"/api/jobs/{job['id']}")
+        self.assertEqual(restored["status"], "failed")
+        self.assertIsNone(restart._claim_local())
+
+
+class MCPIntegrationTest(unittest.TestCase):
+    def test_stdio_copy_and_return_draft_against_local_server(self):
+        with tempfile.TemporaryDirectory() as root:
+            directory = Path(root)
+            source = directory / "source"
+            source.mkdir()
+            cfg = Config(None, {"name": "Bridge fixture"}, base=source)
+            httpd = server.build_server(cfg, port=0, workspace=directory / "hoard", watch=False)
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            try:
+                self.exercise_bridge(httpd)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                thread.join(timeout=5)
+                httpd.RequestHandlerClass.state.jobs.close()
+
+    def exercise_bridge(self, httpd):
+        endpoint = f"http://127.0.0.1:{httpd.server_port}"
+        request = Request(endpoint + "/api/jobs", data=json.dumps(brief()).encode(),
+                          headers={"Content-Type": "application/json"})
+        with urlopen(request, timeout=5) as response:
+            job = json.load(response)
+        script = Path(__file__).resolve().parents[1] / "agent_bridge.py"
+        messages = [
+            ("initialize", {"protocolVersion": "2025-03-26"}),
+            ("tools/list", {}),
+            ("tools/call", {"name": "get_brief"}),
+            ("tools/call", {"name": "claim_job"}),
+            ("tools/call", {"name": "submit_result", "arguments": file_bytes()}),
+        ]
+        lines = "\n".join(json.dumps({"jsonrpc": "2.0", "id": index, "method": method, "params": params})
+                          for index, (method, params) in enumerate(messages)) + "\n"
+        run = subprocess.run([sys.executable, str(script), "--endpoint", endpoint, "--job", job["id"],
+                              "--key", job["bridgeKey"]], input=lines, text=True, capture_output=True,
+                             timeout=10, check=True)
+        replies = [json.loads(line)["result"] for line in run.stdout.splitlines()]
+        self.assertEqual(replies[0]["protocolVersion"], "2025-03-26")
+        self.assertEqual({tool["name"] for tool in replies[1]["tools"]},
+                         {"get_brief", "read_input", "claim_job", "submit_result", "finish_job"})
+        self.assertEqual(json.loads(replies[2]["content"][0]["text"])["request"], job["request"])
+        self.assertEqual(json.loads(replies[3]["content"][0]["text"])["status"], "working")
+        result = json.loads(replies[4]["content"][0]["text"])
+        with urlopen(endpoint + result["url"], timeout=5) as draft:
+            self.assertEqual(draft.read(), b"editable draft")
+        with self.assertRaisesRegex(ValueError, "endpoint"):
+            Bridge("https://other.invalid:8765", job["id"], job["bridgeKey"])
+
+
+if __name__ == "__main__":
+    unittest.main()

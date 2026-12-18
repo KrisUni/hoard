@@ -1,0 +1,610 @@
+"""Persistent, draft-only jobs. The external bridge only sees one job at a time."""
+
+import base64
+import binascii
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import hmac
+import json
+import math
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import sqlite3
+import subprocess
+import sys
+import threading
+from urllib.parse import unquote, urlsplit
+from uuid import uuid4
+
+from workspace import DRAFT_EXTENSIONS, DRAFT_FILENAME
+
+MIB = 1024 * 1024
+MAX_INPUT = 16 * MIB
+MAX_RESULT = 16 * MIB
+MAX_CHUNK = 256 * 1024
+JOB_ID = re.compile(r"[a-f0-9]{32}")
+TOKEN = re.compile(r"[a-zA-Z0-9_-]{20,128}")
+INPUT_ROUTES = ("/thumb/", "/file/", "/storyboard-art/")
+METHODS = {"manual", "blender"}
+TERMINAL = {"ready", "cancelled", "failed"}
+
+
+def _stamp():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _text(value, label, maximum, optional=False):
+    if not isinstance(value, str) or len(value) > maximum or (not optional and not value.strip()):
+        raise ValueError(f"{label} must contain {'at most' if optional else '1 to'} {maximum} characters.")
+    if "\x00" in value:
+        raise ValueError(f"{label} contains an invalid character.")
+    return value.strip()
+
+
+def _number(value, label, low, high):
+    if type(value) not in (int, float) or not low <= value <= high or not math.isfinite(value):
+        raise ValueError(f"{label} must be between {low} and {high}.")
+    return round(value, 2)
+
+
+def _token(value):
+    return isinstance(value, str) and TOKEN.fullmatch(value) is not None
+
+
+class Jobs:
+    """Store briefs and results independently of board choices and source files."""
+
+    def __init__(self, root, workspace, read_input=None, *, start_worker=True):
+        self.root = Path(root).resolve() / "jobs"
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.workspace = workspace
+        self.read_input = read_input
+        self.database = self.root / "jobs.sqlite3"
+        blender = shutil.which("blender")
+        self.blender = str(Path(blender).resolve()) if blender else None
+        self.tools = {name: shutil.which(command) is not None for name, command in (
+            ("claude", "claude"), ("codex", "codex"), ("antigravity", "agy"),
+        )}
+        self.tools["antigravity"] |= shutil.which("antigravity") is not None
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._worker = None
+        with self._connect() as db:
+            db.execute("PRAGMA journal_mode = WAL")
+            db.execute("""CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY, board TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
+                requested TEXT NOT NULL, data TEXT NOT NULL
+            )""")
+            db.execute("CREATE INDEX IF NOT EXISTS jobs_next ON jobs(kind, status)")
+        if start_worker:
+            self._worker = threading.Thread(target=self._work, name="hoard-blender-jobs", daemon=True)
+            self._worker.start()
+
+    @contextmanager
+    def _connect(self, write=False):
+        db = sqlite3.connect(self.database, timeout=15)
+        try:
+            with db:
+                if write:
+                    db.execute("BEGIN IMMEDIATE")
+                yield db
+        finally:
+            db.close()
+
+    def close(self):
+        self._stop.set()
+        self._wake.set()
+        if self._worker:
+            self._worker.join(timeout=1)
+
+    def _recover(self):
+        # A claimed recipe never resumes automatically. Retained alternatives remain available.
+        with self._connect(write=True) as db:
+            rows = db.execute("SELECT data FROM jobs WHERE kind = 'blender' AND status = 'working'").fetchall()
+            for row in rows:
+                job = json.loads(row[0])
+                self._state(db, job, "failed", "Hoard stopped while Blender was running. Retry to start a new job.")
+
+    def _get(self, db, job_id):
+        row = db.execute("SELECT data FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is None:
+            raise ValueError("This job could not be found.")
+        return json.loads(row[0])
+
+    def _save(self, db, job):
+        job["updated"] = _stamp()
+        db.execute("UPDATE jobs SET status = ?, data = ? WHERE id = ?",
+                   (job["status"], json.dumps(job), job["id"]))
+
+    def _state(self, db, job, status, message=None):
+        job["status"] = status
+        job["message"] = message
+        job["activity"].append({"at": _stamp(), "status": status, "message": message})
+        self._save(db, job)
+
+    def _public(self, job):
+        return {key: value for key, value in job.items() if not key.startswith("_")}
+
+    def _brief(self, job):
+        fields = ("id", "board", "stage", "revision", "context", "request", "inputs", "maxVariants", "status")
+        brief = {key: job[key] for key in fields}
+        brief["destination"] = "Hoard job drafts"
+        return brief
+
+    def _snapshots(self, job_id, inputs):
+        if not isinstance(inputs, list) or len(inputs) > 8:
+            raise ValueError("Share up to eight inputs with a job.")
+        snapshots = []
+        for index, item in enumerate(inputs):
+            if not isinstance(item, dict):
+                raise ValueError("Each shared input requires a name and a Hoard reference.")
+            name = _text(item.get("name"), "Input name", 240)
+            url = _text(item.get("url") or "", "Input URL", 2048, optional=True)
+            record = {"name": name, "index": index, "sha256": None, "bytes": 0}
+            if url:
+                try:
+                    record.update(self._snapshot(job_id, index, url))
+                except OSError:
+                    record["unavailable"] = "The shared file is unavailable."
+            else:
+                record["unavailable"] = "Shared as text only."
+            snapshots.append(record)
+        return snapshots
+
+    def _snapshot(self, job_id, index, url):
+        path = urlsplit(url)
+        decoded = unquote(path.path)
+        if path.scheme or path.netloc or path.fragment or "\\" in decoded or any(
+            part in (".", "..") for part in decoded.split("/")
+        ) or any(ord(char) < 32 for char in decoded):
+            raise ValueError("Shared inputs must use Hoard's local asset routes.")
+        if path.path.startswith("/drafts/") and not path.query:
+            filename = path.path.removeprefix("/drafts/")
+            if not DRAFT_FILENAME.fullmatch(filename):
+                raise ValueError("Invalid local draft reference.")
+            file = self.workspace.draft(filename)
+            digest = filename.split(".", 1)[0]
+            size = file.stat().st_size
+            if size > MAX_INPUT:
+                return {"sha256": digest, "bytes": size, "unavailable": "This file exceeds the 16 MiB sharing limit."}
+            if not file.resolve().is_relative_to(self.workspace.root.resolve()):
+                raise ValueError("The draft is outside the workspace.")
+            return {"sha256": digest, "bytes": size, "draft": filename}
+        if path.path.startswith(INPUT_ROUTES) and self.read_input:
+            data = self.read_input(url)
+            if data and len(data) <= MAX_INPUT:
+                directory = self.root / job_id / "inputs"
+                directory.mkdir(parents=True, exist_ok=True)
+                (directory / str(index)).write_bytes(data)
+                return {"sha256": _digest(data), "bytes": len(data)}
+            if data:
+                return {"bytes": len(data), "unavailable": "This file exceeds the 16 MiB sharing limit."}
+        if path.path.startswith(INPUT_ROUTES):
+            return {"unavailable": "The shared file is unavailable."}
+        raise ValueError("Shared inputs must use Hoard's local asset routes.")
+
+    def _prepare(self, body):
+        method = body.get("kind", "manual")
+        if not isinstance(method, str) or method not in METHODS:
+            raise ValueError("Choose Manual or Blender whitebox.")
+        stage = _text(body.get("stage"), "Stage", 100)
+        if method == "blender" and (stage.lower() != "whitebox" or not self.blender):
+            raise ValueError("The local Blender recipe requires Blender and the Whitebox stage.")
+        variants = body.get("maxVariants", 1)
+        if type(variants) is not int or not 1 <= variants <= 2:
+            raise ValueError("Choose one or two alternatives.")
+        dependencies = body.get("dependencies", [])
+        if not isinstance(dependencies, list) or len(dependencies) > 16:
+            raise ValueError("A brief can pin up to 16 board dependencies.")
+        pins = []
+        for dependency in dependencies:
+            if not isinstance(dependency, dict):
+                raise ValueError("A pinned dependency requires board, stage, card and revision IDs.")
+            pin = {key: _text(dependency.get(key), "Pinned dependency ID", 240)
+                   for key in ("boardId", "stage", "cardId", "revisionId")}
+            if dependency.get("cardOnly") is True:
+                pin["cardOnly"] = True
+            pins.append(pin)
+        settings = {}
+        if method == "blender":
+            spec = body.get("settings", {})
+            if not isinstance(spec, dict):
+                raise ValueError("Provide numeric whitebox settings.")
+            settings = {
+                "width": _number(spec.get("width", 2.8), "Crossing width", 1.5, 8),
+                "length": _number(spec.get("length", 16), "Crossing length", 6, 60),
+            }
+        return {
+            "stage": stage, "board": _text(body.get("board"), "Board", 240),
+            "revision": _text(body.get("revision") or "", "Revision", 240, optional=True),
+            "context": _text(body.get("context") or "", "Shared context", 8000, optional=True),
+            "request": _text(body.get("request"), "Request", 4000), "maxVariants": variants,
+            "kind": method, "settings": settings, "dependencies": pins,
+        }
+
+    def _create(self, body, parent=None):
+        request_id = body.get("requestId")
+        if not isinstance(request_id, str) or not JOB_ID.fullmatch(request_id):
+            raise ValueError("A 32-character request ID is required.")
+        payload = self._prepare(body) if not parent else {
+            key: parent[key] for key in ("stage", "board", "revision", "context", "request", "maxVariants", "kind", "settings")
+        }
+        if parent:
+            payload["dependencies"] = parent.get("dependencies", [])
+        inputs = body.get("inputs", [])
+        fingerprint = _digest(json.dumps([payload, inputs, parent and parent["id"]], sort_keys=True).encode())
+        with self._connect(write=True) as db:
+            row = db.execute("SELECT data FROM jobs WHERE id = ?", (request_id,)).fetchone()
+            if row:
+                previous = json.loads(row[0])
+                if previous["_fingerprint"] != fingerprint:
+                    raise ValueError("This request ID already belongs to a different brief.")
+                return self._public(previous)
+            if parent:
+                snapshots = parent["inputs"]
+                input_origin = parent.get("inputOrigin", parent["id"])
+            else:
+                snapshots = self._snapshots(request_id, inputs)
+                input_origin = request_id
+            now = _stamp()
+            job = {
+                **payload, "id": request_id, "status": "queued", "created": now, "updated": now,
+                "inputs": snapshots, "inputOrigin": input_origin, "parent": parent and parent["id"],
+                "results": [], "message": None,
+                "cost": {"amount": 0, "currency": "USD", "scope": "Hoard"},
+                "activity": [{"at": now, "status": "queued", "message": None}],
+                "bridgeKey": secrets.token_urlsafe(32) if payload["kind"] == "manual" else None,
+                "_fingerprint": fingerprint, "_worker": None,
+            }
+            db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
+                       (job["id"], job["board"], job["kind"], job["status"], now, json.dumps(job)))
+        self._wake.set()
+        return self._public(job)
+
+    def _read(self, job, body):
+        index, offset = body.get("index"), body.get("offset", 0)
+        if type(index) is not int or not 0 <= index < len(job["inputs"]):
+            raise ValueError("Choose an input index listed in this job's brief.")
+        item = job["inputs"][index]
+        if not item["sha256"] or item.get("unavailable"):
+            raise ValueError(item.get("unavailable", "This input has no attached file."))
+        if type(offset) is not int or not 0 <= offset <= item["bytes"]:
+            raise ValueError("Offset is outside the shared input.")
+        path = (self.workspace.draft(item["draft"]) if item.get("draft") else
+                self.root / job["inputOrigin"] / "inputs" / str(index))
+        with path.open("rb") as file:
+            file.seek(offset)
+            data = file.read(MAX_CHUNK)
+        end = offset + len(data)
+        return {"name": item["name"], "sha256": item["sha256"], "offset": offset,
+                "nextOffset": end if end < item["bytes"] else None,
+                "data": base64.b64encode(data).decode("ascii")}
+
+    def _submit(self, db, job, body):
+        name = _text(body.get("name"), "Result filename", 180)
+        if "/" in name or "\\" in name or any(ord(char) < 32 for char in name):
+            raise ValueError("Use a filename without a directory.")
+        if Path(name).suffix.lower().removeprefix(".") not in DRAFT_EXTENSIONS:
+            raise ValueError("This draft file type is unsupported.")
+        encoded = body.get("data")
+        if not isinstance(encoded, str) or len(encoded) > (MAX_RESULT + 2) // 3 * 4:
+            raise ValueError("A draft result must be at most 16 MiB.")
+        try:
+            content = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error):
+            raise ValueError("Result data must be valid base64.") from None
+        if not content or len(content) > MAX_RESULT:
+            raise ValueError("A draft result must be nonempty and at most 16 MiB.")
+        digest = _digest(content)
+        prior = next((result for result in job["results"] if result["sha256"] == digest and result["name"] == name), None)
+        if prior:
+            return prior
+        if job["status"] in {"ready", "failed"} or len(job["results"]) >= job["maxVariants"]:
+            raise ValueError("This job has reached its result limit. Start a new brief to add another alternative.")
+        result = {**self.workspace.upload(name, content), "earlier": job["status"] == "cancelled",
+                  "created": _stamp()}
+        self._record(db, job, result)
+        return result
+
+    def _record(self, db, job, result):
+        job["results"].append(result)
+        if len(job["results"]) >= job["maxVariants"] and job["status"] != "cancelled":
+            self._state(db, job, "ready")
+        else:
+            self._save(db, job)
+
+    def _bridge(self, db, job, body):
+        key = body.get("key")
+        if job["kind"] != "manual" or not _token(key) or not hmac.compare_digest(job["bridgeKey"], key):
+            raise ValueError("The bridge key does not grant access to this job.")
+        op = body.get("op")
+        if op == "brief":
+            return self._brief(job)
+        if op == "read":
+            return self._read(job, body)
+        worker = body.get("worker")
+        if not _token(worker):
+            raise ValueError("A bridge session is required.")
+        owner = job["_worker"]
+        if op == "claim":
+            if job["status"] == "queued" and not owner:
+                job["_worker"] = worker
+                self._state(db, job, "working")
+                return self._brief(job)
+            if job["status"] == "working" and owner == worker:
+                return self._brief(job)
+            raise ValueError("This job has already been claimed, completed or cancelled.")
+        if owner != worker:
+            raise ValueError("Claim the job from this bridge session before submitting.")
+        if op == "submit":
+            return self._submit(db, job, body)
+        if op == "finish":
+            self._finish(db, job)
+            return self._brief(job)
+        raise ValueError("Unknown job bridge operation.")
+
+    def _finish(self, db, job):
+        if job["status"] in TERMINAL:
+            return
+        if not job["results"]:
+            raise ValueError("Add at least one draft result before completing the job.")
+        self._state(db, job, "ready")
+
+    def handle(self, method, path, body=None):
+        parsed = urlsplit(path)
+        parts = parsed.path.strip("/").split("/")
+        if parts[:2] != ["api", "jobs"]:
+            raise ValueError("Unknown job endpoint.")
+        if method == "GET" and len(parts) == 2:
+            with self._connect() as db:
+                rows = db.execute("SELECT data FROM jobs ORDER BY rowid DESC")
+                return {
+                    "jobs": [self._public(json.loads(row[0])) for row in rows],
+                    "tools": {**self.tools, "blender": bool(self.blender)},
+                    "bridge": {"command": sys.executable, "script": str(Path(__file__).with_name("agent_bridge.py"))},
+                }
+        if method == "POST" and not isinstance(body, dict):
+            raise ValueError("Provide a job request object.")
+        if method == "POST" and len(parts) == 2:
+            return self._create(body)
+        if len(parts) < 3 or not JOB_ID.fullmatch(parts[2]):
+            raise ValueError("Unknown job endpoint.")
+        job_id = parts[2]
+        if method == "GET" and len(parts) == 3:
+            with self._connect() as db:
+                return self._public(self._get(db, job_id))
+        if method != "POST" or len(parts) != 4:
+            raise ValueError("Unknown job endpoint.")
+        op = parts[3]
+        if op == "retry":
+            with self._connect() as db:
+                job = self._get(db, job_id)
+            if job["status"] not in {"cancelled", "failed"}:
+                raise ValueError("Only a cancelled or failed job can be retried.")
+            return self._create(body, parent=job)
+        with self._connect(write=True) as db:
+            job = self._get(db, job_id)
+            if op == "bridge":
+                return self._bridge(db, job, body)
+            if op == "input":
+                return self._read(job, body)
+            if op == "cancel" and job["status"] not in TERMINAL:
+                self._state(db, job, "cancelled", "Cancelled. Existing and late drafts are still available for review.")
+            elif op == "result" and job["kind"] == "manual":
+                self._submit(db, job, body)
+            elif op == "finish" and job["kind"] == "manual":
+                self._finish(db, job)
+            elif op != "cancel":
+                raise ValueError("Unknown job action.")
+            return self._public(job)
+
+    def _claim_local(self):
+        with self._connect(write=True) as db:
+            row = db.execute("""SELECT data FROM jobs WHERE kind = 'blender' AND status = 'queued'
+                                ORDER BY rowid LIMIT 1""").fetchone()
+            if not row:
+                return None
+            job = json.loads(row[0])
+            self._state(db, job, "working")
+            return job
+
+    def _work(self):
+        # A second local server may open the same workspace. Only the worker holding
+        # this OS lock can recover interrupted jobs or claim the next recipe.
+        with (self.root / "worker.lock").open("a+b") as lock:
+            while not self._stop.is_set():
+                if self._lock_worker(lock):
+                    self._recover()
+                    self._run_queue()
+                    return
+                self._stop.wait(timeout=2)
+
+    @staticmethod
+    def _lock_worker(lock):
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
+
+    def _run_queue(self):
+        while not self._stop.is_set():
+            claimed = self._claim_local()
+            if not claimed:
+                self._wake.wait(timeout=2)
+                self._wake.clear()
+                continue
+            try:
+                self._run_blender(claimed)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                with self._connect(write=True) as db:
+                    job = self._get(db, claimed["id"])
+                    if job["status"] == "working":
+                        message = str(error) if isinstance(error, ValueError) else "Blender could not finish this draft. See the run log in the jobs folder."
+                        self._state(db, job, "failed", message)
+
+    def _run_blender(self, claimed):
+        if not self.blender:
+            raise ValueError("Blender is unavailable. Install it or create a manual job.")
+        run = self.root / claimed["id"] / "run"
+        run.mkdir(parents=True, exist_ok=False)
+        script = run / "whitebox.py"
+        script.write_text(WHITEBOX_SCRIPT, encoding="utf-8")
+        env = {key: value for key, value in os.environ.items()
+               if key in {"PATH", "SYSTEMROOT", "WINDIR", "LANG", "LC_ALL"}}
+        env.update({"HOME": str(run), "USERPROFILE": str(run), "BLENDER_USER_CONFIG": str(run),
+                    "BLENDER_USER_SCRIPTS": str(run), "BLENDER_USER_DATAFILES": str(run),
+                    "TMPDIR": str(run), "TEMP": str(run), "TMP": str(run)})
+        for variant in range(claimed["maxVariants"]):
+            with self._connect() as db:
+                if self._get(db, claimed["id"])["status"] != "working" or self._stop.is_set():
+                    break
+            folder = run / f"variant-{variant + 1}"
+            folder.mkdir()
+            spec = {**claimed["settings"]}
+            if variant:
+                spec["width"] = round(spec["width"] + (1.2 if spec["width"] <= 6.8 else -1.2), 2)
+            spec["overlay"] = ["A", "B"][variant]
+            (folder / "settings.json").write_text(json.dumps(spec), encoding="utf-8")
+            cmd = [self.blender, "--background", "--factory-startup", "--disable-autoexec", "--threads", "2",
+                   "--python-exit-code", "1", "--python", str(script)]
+            with (folder / "blender.log").open("wb") as log:
+                subprocess.run(cmd, cwd=folder, env=env, stdout=log, stderr=subprocess.STDOUT,
+                               check=True, timeout=180)
+            label = f"Whitebox {spec['overlay']} - {spec['width']:g} m"
+            blend = self.workspace.upload(label + ".blend", (folder / "whitebox.blend").read_bytes())
+            previews = [
+                self.workspace.upload(label + f" - {angle}.png", (folder / f"{angle}.png").read_bytes())
+                for angle in ("overview", "profile")
+            ]
+            with self._connect(write=True) as db:
+                job = self._get(db, claimed["id"])
+                result = {**blend, "kind": "Blender whitebox", "preview": previews[0]["url"],
+                          "previews": previews, "created": _stamp(), "earlier": job["status"] == "cancelled"}
+                self._record(db, job, result)
+
+
+WHITEBOX_SCRIPT = r"""
+import json
+from pathlib import Path
+
+import bpy
+from mathutils import Vector
+
+spec = json.loads(Path("settings.json").read_text())
+width, length = spec["width"], spec["length"]
+half = length / 2
+bpy.ops.object.select_all(action="SELECT")
+bpy.ops.object.delete(use_global=False)
+scene = bpy.context.scene
+scene.unit_settings.system = "METRIC"
+scene.render.engine = "CYCLES"
+scene.cycles.samples = 20
+scene.cycles.device = "CPU"
+scene.cycles.use_denoising = False
+scene.render.resolution_x = 900
+scene.render.resolution_y = 500
+scene.render.resolution_percentage = 100
+scene.render.image_settings.file_format = "PNG"
+scene.world.use_nodes = True
+scene.world.node_tree.nodes["Background"].inputs[0].default_value = (.31, .39, .40, 1)
+scene.world.node_tree.nodes["Background"].inputs[1].default_value = .55
+scene.view_settings.view_transform = "AgX"
+
+def material(name, color):
+    mat = bpy.data.materials.new(name)
+    mat.diffuse_color = (*color, 1)
+    return mat
+
+stone = material("Blockout / chalk", (.68, .75, .74))
+edges = material("Blockout / landings", (.42, .48, .47))
+void = material("Blockout / depth plane", (.21, .29, .30))
+grid = material("Blockout / grid", (.30, .40, .40))
+human = material("Scale / 1.8 metre", (.95, .53, .16))
+
+def block(name, location, dimensions, mat):
+    bpy.ops.mesh.primitive_cube_add(size=1, location=location)
+    item = bpy.context.object
+    item.name = name
+    item.dimensions = dimensions
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    item.data.materials.append(mat)
+    return item
+
+walk = block("Walkable crossing", (0, 0, -.26), (length, width, .52), stone)
+block("Entry landing", (-half - 2.5, 0, -2.35), (5, 9.2, 4.7), edges)
+block("Exit landing", (half + 2.5, 0, -2.35), (5, 9.2, 4.7), edges)
+block("Depth plane", (0, 0, -4.8), (length + 45, 50, .09), void)
+for axis in range(-10, 11):
+    block("Grid / cross", (axis * 2, 0, -4.749), (.022, 38, .006), grid)
+    block("Grid / length", (0, axis * 2, -4.747), (length + 38, .022, .006), grid)
+for offset in (-.26, .08, .39):
+    x = length * offset
+    opening = min(width, 2.8)
+    for side in (-1, 1):
+        block("Portal post", (x, side * (opening / 2 + .14), 1.37), (.38, .28, 2.74), stone)
+    block("Portal lintel", (x, 0, 2.86), (.38, opening + .56, .26), stone)
+block("Scale figure / body", (-half - 1.9, -.33, .71), (.32, .43, 1.42), human)
+block("Scale figure / head", (-half - 1.9, -.33, 1.61), (.29, .29, .38), human)
+proxy = walk.copy()
+proxy.data = walk.data.copy()
+proxy.name = "UCX_Crossing"
+proxy.display_type = "WIRE"
+proxy.hide_render = True
+proxy.hide_viewport = True
+scene.collection.objects.link(proxy)
+scene["crossing_length_m"] = length
+scene["crossing_width_m"] = width
+scene["route_start_m"] = [-half - 2.5, 0, 0]
+scene["route_end_m"] = [half + 2.5, 0, 0]
+
+def aim(item, point):
+    item.rotation_euler = (Vector(point) - item.location).to_track_quat("-Z", "Y").to_euler()
+
+def camera(name, position, target, scale):
+    bpy.ops.object.camera_add(location=position)
+    item = bpy.context.object
+    item.name = name
+    item.data.type = "ORTHO"
+    item.data.ortho_scale = scale
+    aim(item, target)
+    return item
+
+overview = camera("Overview", (-.53 * length, -.95 * length - 10, .61 * length + 8),
+                  (0, 0, -1.0), length + 11)
+profile = camera("Profile", (-.13 * length, -length - 12, 4.2), (0, 0, -.4), length + 12)
+bpy.ops.object.light_add(type="SUN", location=(3, -5, 8))
+light = bpy.context.object
+light.name = "Whitebox lighting"
+light.data.energy = 2.0
+light.data.angle = .16
+aim(light, (0, 0, 0))
+bpy.ops.object.select_all(action="DESELECT")
+walk.select_set(True)
+bpy.context.view_layer.objects.active = walk
+for screen in bpy.data.screens:
+    for area in screen.areas:
+        if area.type == "VIEW_3D":
+            area.spaces.active.region_3d.view_perspective = "CAMERA"
+            area.spaces.active.shading.color_type = "MATERIAL"
+scene.camera = overview
+bpy.ops.wm.save_as_mainfile(filepath=str(Path("whitebox.blend").resolve()))
+for filename, view in (("overview", overview), ("profile", profile)):
+    scene.camera = view
+    scene.render.filepath = str(Path(filename + ".png").resolve())
+    bpy.ops.render.render(write_still=True)
+"""

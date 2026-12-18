@@ -1,25 +1,8 @@
-"""Hoard: one local page with tabs for a game project's Animations, Assets, VFX, Textures and Materials, plus
-Proposals (options shown before a change is applied) and a queue of delete/move actions.
-
-    python3 -I server.py --config <project>/library.toml [--port 8765]
-    python3 -I server.py <project folder>        # its library.toml, or libraries discovered on the fly
-
-The config (config.py) says where everything is; the page's files (lists/, picks.json, library_picks.json,
-actions.json, proposals/) live in its data folder.
-
-API (all JSON unless noted)
-  /api/index, /fbx/<path>         Animations tab: clip list and clip files (anims.py); POST /api/clipdata?file=<n>.json
-                                  stores a clip's bone keys (viewer.js exportClip) in the config's clipdata folder
-  /api/lib                        every library item (library.py); rescanned in the background
-  /api/version                    {lib, proposals, actions} counters; the page polls it and reloads what changed
-  /thumb/<id>?s=<px>, /file/<id>  an item's preview (editor thumbnail in a .uasset, or a cached vipsthumbnail) / file
-  /api/lists                      shortlists in lists/*.json (Claude's picks for the user to look at)
-  /api/picks, /api/libpicks       GET/POST the user's picks (Animations / the library tabs)
-  /api/actions                    GET the queue; POST {"queue": [{op, id, dest}]} | {"cancel": [n]} | {"apply": "files"}
-                                  | {"clear": true} (actions.py)
-  /api/proposals                  GET all; POST /api/proposals/<name>/decide {"option", "note"}; images at
-                                  /proposal/<name>/<file> (proposals.py)
-"""
+"""Serve Hoard on loopback. Keep the workspace separate from all indexed sources."""
+import os
+import threading
+import shutil
+import sqlite3
 import argparse
 import hashlib
 import json
@@ -33,7 +16,10 @@ from urllib.parse import parse_qs, unquote, urlparse
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))    # python3 -I leaves the script's folder off the path
 sys.dont_write_bytecode = True   # no __pycache__ next to the scripts
-import actions  # noqa: E402
+from localdata import prepare
+from workspace import Workspace, Conflict
+from jobs import Jobs
+from snapshots import snapshot
 import anims  # noqa: E402
 import discover  # noqa: E402
 import library  # noqa: E402
@@ -41,9 +27,25 @@ import proposals  # noqa: E402
 from config import Config  # noqa: E402
 
 WEB = HERE / "web"
-STATIC = {"/": "index.html", "/index.html": "index.html", "/viewer.js": "viewer.js", "/library.js": "library.js",
-          "/proposals.js": "proposals.js", "/FBXLoader.js": "FBXLoader.js"}
-MIME = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "bmp": "image/bmp",
+STATIC = {"/": "index.html", **{"/" + p.relative_to(WEB).as_posix(): p.relative_to(WEB).as_posix()
+                            for p in WEB.rglob("*") if p.is_file() and p.suffix in
+                            {".js", ".css", ".jpg", ".html"}}}
+# Make relative module imports share the same content-specific URL prefix.
+def ui_prefix():
+    digest = hashlib.sha256()
+    for name in sorted(set(STATIC.values())):
+        if name.endswith((".html", ".js", ".css")) and not name.startswith("vendor/"):
+            digest.update(name.encode())
+            digest.update((WEB / name).read_bytes())
+    return f"/ui/{digest.hexdigest()[:16]}/"
+
+
+UI_PREFIX = ui_prefix()
+UI_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+            ".css": "text/css; charset=utf-8"}
+
+
+MIME = {"mp4": "video/mp4", "webm": "video/webm", "zip": "application/zip", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "bmp": "image/bmp",
         "gif": "image/gif", "glb": "model/gltf-binary", "gltf": "model/gltf+json", "obj": "text/plain",
         "fbx": "application/octet-stream"}
 BROWSER_IMAGES = ("png", "jpg", "jpeg", "webp", "bmp")
@@ -63,11 +65,13 @@ def make_thumb(cfg, lib, item, size):
     out = thumbs / f"{key}.jpg"
     if not out.exists():
         thumbs.mkdir(parents=True, exist_ok=True)
-        tmp = thumbs / f"{key}.part.jpg"
+        tmp = thumbs / f"{key}.{threading.get_ident()}.part.jpg"
         try:
-            r = subprocess.run(["vipsthumbnail", str(path), "-s", f"{size}x{size}", "-o", f"{tmp}[Q=85]"],
+            r = shutil.which("vipsthumbnail") and subprocess.run(["vipsthumbnail", str(path), "-s", f"{size}x{size}", "-o", f"{tmp}[Q=85]"],
                                capture_output=True, timeout=60)
-            if r.returncode != 0 or not tmp.exists():
+            if not r or r.returncode != 0 or not tmp.exists():
+                if not shutil.which("ffmpeg"):
+                    return (lib.read_file(item["id"]), MIME[item["ext"]]) if item["ext"] in BROWSER_IMAGES else None
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-vf",
                                 f"scale='min({size},iw)':-2,format=yuvj420p", "-frames:v", "1", str(tmp)],
                                capture_output=True, timeout=60)
@@ -79,29 +83,131 @@ def make_thumb(cfg, lib, item, size):
 
 
 class State:
-    """Change counters the page polls: the library index, the proposals folder and the action queue."""
-    def __init__(self, cfg, lib):
-        self.cfg, self.lib = cfg, lib
-        self.prop_sig, self.prop_ver = None, 0
-        self.act_sig, self.act_ver = None, 0
+    """The background scanner owns source facts. Virtual names and order live in SQLite."""
+    def __init__(self, cfg, root):
+        self.cfg = cfg
+        self.workspace = Workspace(root)
+        self.lib = library.Library(cfg)
+        self.lock = threading.RLock()
+        self.version = 0
+        self.scan_lock = threading.Lock()
+        self.anim_index = []
+        self.anim_sources = {}
+        self.items = []
+        self.stopped = threading.Event()
+        self.scan()
+        self.jobs = Jobs(root, self.workspace, read_input=self.read_input)
+
+    def scan(self):
+        with self.scan_lock:
+            changed, _ = self.lib.scan()
+            sources = anims.resolve(self.cfg)
+            clips = anims.build_index(sources)
+            with self.lock:
+                if not changed and self.version and sources == self.anim_sources and clips == self.anim_index:
+                    return
+                self.anim_sources, self.anim_index = sources, clips
+                self.clip_paths = {i["path"] for i in clips}
+                mapped = []
+                for clip in clips:
+                    path = clip["path"]
+                    sid = path.split("/", 1)[0]
+                    mapped.append({**clip, "id": "anim:" + path, "source": "anim:" + sid,
+                                   "tab": "anim", "kind": "Animation", "thumb": False,
+                                   "name": Path(path).name.removesuffix(".json.gz").removesuffix(".fbx")})
+                self.items = self.workspace.reconcile(self.lib.items + mapped)
+                self.version += 1
+
+    def watch(self):
+        def loop():
+            while not self.stopped.wait(10):
+                try:
+                    self.scan()
+                except Exception as e:
+                    print(f"Rescan failed: {e}", file=sys.stderr)
+        threading.Thread(target=loop, daemon=True).start()
 
     def versions(self):
-        sig = proposals.signature(self.cfg)
-        if sig != self.prop_sig:
-            self.prop_sig, self.prop_ver = sig, self.prop_ver + 1
-        p = self.cfg.file("actions.json")
-        sig = p.stat().st_mtime_ns if p.exists() else 0
-        if sig != self.act_sig:
-            self.act_sig, self.act_ver = sig, self.act_ver + 1
-        return {"lib": self.lib.version, "proposals": self.prop_ver, "actions": self.act_ver}
+        revision = self.workspace.load("library")["revision"]
+        proposals_id = hashlib.sha256(proposals.signature(self.cfg).encode()).hexdigest()
+        return {"lib": f"{self.version}-{revision}", "proposals": proposals_id}
+
+    def library_view(self, animation=False):
+        with self.lock:
+            doc = self.workspace.load("library")
+            data = doc["data"]
+            archived = set(data.get("archived", []))
+            aliases = data.get("aliases", {})
+            items = []
+            for item in self.items:
+                if item["offline"] or item.get("aliasOf") or item["uid"] in archived:
+                    continue
+                if (item["tab"] == "anim") != animation:
+                    continue
+                label = aliases.get(item["uid"])
+                items.append({**item, "name": label, "originalName": item["name"]} if label else item)
+            if animation:
+                return {"sources": {k:v["label"] for k,v in self.anim_sources.items()}, "files":items}
+            return {"name":self.cfg.name, "version":f"{self.version}-{doc['revision']}",
+                    "items":items, "sources":self.lib.labels}
+
+    def lookup(self, url):
+        """Read only allowlisted, indexed inputs. Never open caller-provided paths or URLs."""
+        parts = urlparse(url)
+        if parts.scheme or parts.netloc:
+            return None
+        path = unquote(parts.path)
+        if path.startswith("/storyboard-art/") and path in STATIC:
+            return (WEB / STATIC[path]).read_bytes(), "image/jpeg"
+        thumb = path.startswith("/thumb/")
+        if not thumb and not path.startswith("/file/"):
+            return None
+        item = self.lib.find(path[7 if thumb else 6:])
+        if not item:
+            return None
+        if thumb and item.get("thumb"):
+            size = max(64, min(4096, int(parse_qs(parts.query).get("s", ["256"])[0] or 256)))
+            if "ue" in item:
+                return self.lib.thumb_bytes(item["id"])
+            return make_thumb(self.cfg, self.lib, item, size)
+        if not thumb and item.get("file"):
+            data = self.lib.read_file(item["id"])
+            if data:
+                return data, MIME.get(item["ext"], "application/octet-stream")
+
+    def read_input(self, url):
+        result = self.lookup(url)
+        return result[0] if result else None
+
+    def reveal(self, uid):
+        asset = next((a for a in self.items if a["uid"] == uid and not a["offline"]), None)
+        if not asset:
+            raise ValueError("Source unavailable")
+        if asset["tab"] == "anim":
+            sid, rel = asset["path"].split("/", 1)
+            src = self.anim_sources[sid]
+            path = src["path"] if src["kind"] == "zip" else src["path"] / rel
+        else:
+            kind, path = self.lib.path_of(asset["id"])
+            if kind == "zip":
+                path = path[0]
+        if not path or not path.is_file():
+            raise ValueError("Source unavailable")
+        folder = str(path.resolve().parent)
+        command = "explorer" if os.name == "nt" else "open" if sys.platform == "darwin" else "xdg-open"
+        try:
+            subprocess.Popen([command, folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            opened = True
+        except OSError:
+            opened = False
+        return {"path":folder, "opened":opened}
 
 
 class Handler(SimpleHTTPRequestHandler):
     cfg = None
     lib = None
     state = None
-    anim_sources = None
-    anim_index = None
+
 
     def __init__(self, *a, **kw):
         super().__init__(*a, directory=str(WEB), **kw)
@@ -109,16 +215,17 @@ class Handler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
 
-    def send_bytes(self, data, ctype, cache="no-store"):
-        self.send_response(200)
+    def send_bytes(self, data, ctype, cache="no-store", status=200):
+        self.send_response(status)
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", cache)
         self.end_headers()
         self.wfile.write(data)
 
-    def send_json(self, obj):
-        self.send_bytes(json.dumps(obj).encode(), "application/json")
+    def send_json(self, obj, status=200):
+        self.send_bytes(json.dumps(obj).encode(), "application/json", status=status)
 
     def read_data(self, name, default):
         try:
@@ -127,12 +234,51 @@ class Handler(SimpleHTTPRequestHandler):
             return default
 
     def do_GET(self):
+        self.request_handler(self.get)
+
+    def do_POST(self):
+        self.request_handler(self.post)
+
+    def do_HEAD(self):
+        self.send_error(405)
+
+    def request_handler(self, fn):
+        port = self.server.server_port
+        hosts = {f"localhost:{port}", f"127.0.0.1:{port}"}
+        if self.headers.get("Host") not in hosts or self.headers.get("Origin") not in (None, *("http://" + h for h in hosts)):
+            return self.send_json({"error":"Local requests only"}, 403)
+        if self.headers.get("Sec-Fetch-Site") == "cross-site":
+            return self.send_json({"error":"Cross-site requests refused"}, 403)
+        try:
+            fn()
+        except Conflict as e:
+            self.send_json({"error":str(e), "current":e.current}, 409)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except FileNotFoundError:
+            self.send_json({"error":"Not found"}, 404)
+        except (ValueError, KeyError, TypeError, AttributeError) as e:
+            self.send_json({"error":str(e)}, 400)
+        except (OSError, sqlite3.Error, subprocess.SubprocessError) as e:
+            self.send_json({"error":str(e)}, 500)
+
+    def get(self):
         url = urlparse(self.path)
         path = unquote(url.path)
         cfg, lib = self.cfg, self.lib
         if path == "/api/lib":
-            with lib.lock:
-                return self.send_json({"version": lib.version, "name": cfg.name, "sources": lib.labels, "items": lib.items})
+            return self.send_json(self.state.library_view())
+        if path == "/api/catalogue":
+            with self.state.lock:
+                sources = {**lib.labels, **{"anim:"+k:v["label"] for k,v in self.state.anim_sources.items()}}
+                return self.send_json({"items":self.state.items, "sources":sources})
+        if path.startswith("/api/workspace/"):
+            return self.send_json(self.state.workspace.load(path[15:]))
+        if path.startswith("/drafts/"):
+            f = self.state.workspace.draft(path[8:])
+            return self.send_bytes(f.read_bytes(), MIME.get(path.rsplit(".",1)[-1], "application/octet-stream"), "private, max-age=31536000, immutable")
+        if path == "/api/jobs" or path.startswith("/api/jobs/"):
+            return self.send_json(self.state.jobs.handle("GET", self.path, {}))
         if path in ("/api/version", "/api/lib/version"):
             return self.send_json(self.state.versions())
         if path == "/api/libpicks":
@@ -140,7 +286,7 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/picks":
             return self.send_json(self.read_data("picks.json", []))
         if path == "/api/actions":
-            return self.send_json(actions.load(cfg))
+            return self.send_json([])
         if path == "/api/proposals":
             return self.send_json(proposals.load_all(cfg))
         if path.startswith("/proposal/"):
@@ -149,26 +295,15 @@ class Handler(SimpleHTTPRequestHandler):
             if not f:
                 return self.send_error(404)
             return self.send_bytes(f.read_bytes(), MIME.get(f.suffix[1:].lower(), "image/png"), "max-age=60")
-        if path.startswith("/thumb/"):
-            item = lib.find(path[7:])
-            if not item or not item.get("thumb"):
-                return self.send_error(404)
-            size = max(64, min(4096, int(parse_qs(url.query).get("s", ["256"])[0] or 256)))
-            got = lib.thumb_bytes(item["id"]) if "ue" in item else make_thumb(cfg, lib, item, size)
-            if not got:
-                return self.send_error(404)
-            return self.send_bytes(got[0], got[1], "max-age=600")
-        if path.startswith("/file/"):
-            item = lib.find(path[6:])
-            data = item and item.get("file") and lib.read_file(item["id"])
-            if not data:
-                return self.send_error(404)
-            return self.send_bytes(data, MIME.get(item["ext"], "application/octet-stream"), "max-age=600")
+        if path.startswith(("/thumb/", "/file/")):
+            got = self.state.lookup(self.path)
+            return self.send_bytes(*got) if got else self.send_error(404)
         if path == "/api/index":
-            labels = {sid: s["label"] for sid, s in self.anim_sources.items()}
-            return self.send_json({"sources": labels, "files": self.anim_index})
+            return self.send_json(self.state.library_view(animation=True))
         if path.startswith("/fbx/"):
-            data = anims.read_clip(self.anim_sources, path[5:])
+            if path[5:] not in self.state.clip_paths:
+                return self.send_error(404)
+            data = anims.read_clip(self.state.anim_sources, path[5:])
             if data is None:
                 return self.send_error(404)
             if path.endswith(".json.gz"):     # the browser unpacks it
@@ -191,56 +326,70 @@ class Handler(SimpleHTTPRequestHandler):
                 out.append({"name": f.stem, "title": d.get("title", f.stem), "note": d.get("note", ""),
                             "tab": d.get("tab", "anim"), "clips": d.get("clips", []), "items": d.get("items", [])})
             return self.send_json(out)
+        if path.startswith(UI_PREFIX):
+            path = "/" + path[len(UI_PREFIX):]
         if path not in STATIC:
             return self.send_error(404)
+        file = WEB / STATIC[path]
+        if file.suffix in UI_TYPES:
+            content = file.read_bytes()
+            if file.suffix == ".html":
+                content = content.replace(b"/__ui__/", UI_PREFIX.encode())
+            # Ignore conditional requests from older installs, including same-mtime ZIPs.
+            return self.send_bytes(content, UI_TYPES[file.suffix])
         self.path = "/" + STATIC[path]
         return super().do_GET()
 
-    def do_POST(self):
+    def post(self):
         url = urlparse(self.path)
-        raw = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if url.path in ("/api/delete", "/api/actions"):
+            return self.send_json({"error":"Original files are read-only. Use Archive or a collection."}, 403)
+        length = int(self.headers.get("Content-Length", 0))
+        limit = 100 if url.path == "/api/upload" else 32
+        if length < 0 or length > limit * 1024**2:
+            return self.send_json({"error": f"Maximum request is {limit} MiB"}, 413)
+        raw = self.rfile.read(length)
+        if length != len(raw):
+            raise ValueError("Incomplete upload")
+        if url.path == "/api/upload":
+            name = parse_qs(url.query).get("name", [""])[0]
+            return self.send_json(self.state.workspace.upload(name, raw))
         cfg = self.cfg
         try:
             body = json.loads(raw) if raw else {}
         except ValueError:
             return self.send_error(400)
+        if url.path.startswith("/api/workspace/"):
+            key = url.path[15:]
+            data = body["data"]
+            if key == "library":
+                if not isinstance(data.get("aliases", {}), dict) or not isinstance(data.get("archived", []), list):
+                    raise ValueError("Invalid catalogue document")
+                if not all(isinstance(v,str) for v in [*data.get("aliases",{}).values(), *data.get("archived",[])]):
+                    raise ValueError("Invalid alias or archive id")
+            return self.send_json(self.state.workspace.save(key, body["revision"], data))
+        if url.path == "/api/snapshot":
+            return self.send_json(snapshot(self.state, body["uid"], body.get("checkOnly", False)))
+        if url.path == "/api/relink":
+            with self.state.lock:
+                asset = self.state.workspace.relink(body["uid"], body["target_uid"])
+                self.state.items = self.state.workspace.assets()
+                self.state.version += 1
+            return self.send_json(asset)
+        if url.path == "/api/reveal":
+            return self.send_json(self.state.reveal(body["uid"]))
+        if url.path == "/api/rescan":
+            self.state.scan()
+            return self.send_json(self.state.versions())
+        if url.path == "/api/jobs" or url.path.startswith("/api/jobs/"):
+            return self.send_json(self.state.jobs.handle("POST", self.path, body))
         if url.path == "/api/clipdata":
             name = parse_qs(url.query).get("file", [""])[0]
-            if not name or "/" in name or name.startswith(".") or not name.endswith(".json"):
+            if not name or any(ch in name for ch in "/\\:") or name.startswith(".") or not name.endswith(".json"):
                 return self.send_error(400)
             cfg.clipdata.mkdir(parents=True, exist_ok=True)
             (cfg.clipdata / name).write_bytes(raw)
             return self.send_json({"saved": str(cfg.clipdata / name), "bytes": len(raw)})
-        if url.path == "/api/delete":
-            if "ids" in body:
-                return self.send_json(actions.delete_items(cfg, self.lib, body["ids"]))
-            if "folder" in body:
-                f = body["folder"] or {}
-                return self.send_json(actions.delete_folder(cfg, self.lib, f.get("source", ""), f.get("prefix", "")))
-            if "clips" in body:
-                res = anims.delete_clips(self.anim_sources, body["clips"], actions.trash_path, actions._drop_empty)
-                if res["deleted"]:
-                    Handler.anim_sources = anims.resolve(cfg)
-                    Handler.anim_index = anims.build_index(Handler.anim_sources)
-                return self.send_json(res)
-            if "anim_folder" in body:
-                f = body["anim_folder"] or {}
-                res = anims.delete_folder(self.anim_sources, f.get("source", ""), f.get("prefix", ""), actions.trash_path, actions._drop_empty)
-                if "deleted" in res:
-                    Handler.anim_sources = anims.resolve(cfg)
-                    Handler.anim_index = anims.build_index(Handler.anim_sources)
-                return self.send_json(res)
-            return self.send_error(400)
-        if url.path == "/api/actions":
-            if "queue" in body:
-                return self.send_json({"added": actions.queue(cfg, self.lib, body["queue"])})
-            if "cancel" in body:
-                actions.cancel(cfg, set(body["cancel"]))
-            elif body.get("apply") == "files":
-                actions.apply_files(cfg, self.lib)
-            elif body.get("clear"):
-                actions.clear_finished(cfg)
-            return self.send_json(actions.load(cfg))
         if url.path.startswith("/api/proposals/") and url.path.endswith("/decide"):
             name = url.path[len("/api/proposals/"):-len("/decide")]
             d = proposals.decide(cfg, name, body.get("option"), body.get("note", ""))
@@ -251,7 +400,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not isinstance(body, list):
             return self.send_error(400)
         p = cfg.file(target)
-        tmp = p.with_suffix(".tmp")
+        tmp = p.with_suffix(f".{threading.get_ident()}.tmp")
         tmp.write_text(json.dumps(body, indent=1))
         tmp.replace(p)
         self.send_json({"saved": len(body)})
@@ -267,27 +416,56 @@ def load_config(args):
     return Config(None, tomllib.loads(discover.to_toml(discover.discover(folder), folder)), base=folder)
 
 
+def build_server(cfg, port=8765, workspace=None, watch=True):
+    root = prepare(cfg, workspace)
+    state = State(cfg, root)
+    class ProjectHandler(Handler):
+        pass
+    ProjectHandler.cfg, ProjectHandler.lib, ProjectHandler.state = cfg, state.lib, state
+    httpd = ThreadingHTTPServer(("127.0.0.1", port), ProjectHandler)
+    if watch:
+        state.watch()
+    return httpd
+
+
 def main():
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("folder", nargs="?")
     ap.add_argument("--config")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--workspace", help="Private working directory outside the indexed project")
+    ap.add_argument("--demo", action="store_true", help="Use only the bundled Archtree sample")
+    ap.add_argument("--port", type=int, default=8765, help="Local port, or 0 for an available port")
+    ap.add_argument("--open", action="store_true", help="Open this instance in a new browser tab")
     args = ap.parse_args()
-    cfg = load_config(args)
-    cfg.data.mkdir(parents=True, exist_ok=True)
-    Handler.cfg = cfg
-    Handler.anim_sources = anims.resolve(cfg)
-    Handler.anim_index = anims.build_index(Handler.anim_sources)
-    for sid, s in Handler.anim_sources.items():
-        n = sum(1 for f in Handler.anim_index if f["path"].startswith(sid + "/"))
-        print(f"{s['label']}: {n} clips ({s['path']})")
-    Handler.lib = library.Library(cfg)
-    _, took = Handler.lib.scan()
-    print(f"library: {len(Handler.lib.items)} items in {took:.1f} s", flush=True)
-    Handler.lib.watch()
-    Handler.state = State(cfg, Handler.lib)
-    print(f"{cfg.name}: http://127.0.0.1:{args.port}/", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", args.port), Handler).serve_forever()
+    if args.demo:
+        cfg = Config(None, {"name":"Archtree demo", "libraries":[
+            {"id":"examples", "label":"Bridge concepts", "path":str(WEB / "storyboard-art"), "kind":"files"}]},
+            base=WEB / "storyboard-art")
+    else:
+        cfg = load_config(args)
+    with build_server(cfg, args.port, args.workspace) as server:
+        state = server.RequestHandlerClass.state
+        print(f"Workspace: {state.workspace.root} ({len(state.items)} catalogue records)", flush=True)
+        url = f"http://127.0.0.1:{server.server_port}/?tab=board&build={UI_PREFIX.split('/')[2]}"
+        print(f"Hoard Canvas 1.3 · {cfg.name} · {HERE}", flush=True)
+        print(url, flush=True)
+        if args.open:
+            def launch():
+                import webbrowser
+                try:
+                    if webbrowser.open_new_tab(url):
+                        return
+                except (webbrowser.Error, OSError):
+                    pass
+                print("Open the address printed above in your browser.", flush=True)
+            threading.Thread(target=launch, daemon=True).start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            state.stopped.set()
+            state.jobs.close()
 
 
 if __name__ == "__main__":

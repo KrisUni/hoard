@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Hoard</title>
+<title>Hoard · Canvas 1.3</title>
 <style>
   :root {
     --bg: #0b0d12; --panel: #11141c; --panel2: #171c27; --card: #131722; --stage: #090b10;
@@ -377,15 +377,41 @@
 </style>
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  "three": "/vendor/build/three.module.min.js",
+  "three/addons/": "/vendor/examples/jsm/"
 } }
 </script>
+<link rel="stylesheet" href="/__ui__/collections.css">
+<link rel="stylesheet" href="/__ui__/storyboard.css">
+<link rel="stylesheet" href="/__ui__/shapes.css">
+<link rel="stylesheet" href="/__ui__/markup.css">
+<link rel="stylesheet" href="/__ui__/history.css">
+<link rel="stylesheet" href="/__ui__/canvas.css">
+<style>
+  #tabbar { white-space:nowrap; overflow-x:auto; scrollbar-width:thin }
+  #tabbar > * { flex-shrink:0 }
+  #tabbar button[data-tab] { padding:6px 10px }
+  body:is([data-tab="board"],[data-tab="collections"]) #tabbar {
+    --panel:#151b1b; --panel2:#222b2b; --dim:#adbdb9; --accent:#bcf3cd;
+    --accent-soft:#283e35; --accent-border:#496653; --line:#303b39; --text:#f2f6f3;
+    background:var(--panel); color:var(--text);
+  }
+  body:is([data-tab="board"],[data-tab="collections"]) #themeBtn { display:none }
+  #boardPage, #collectionsPage { display:flex; flex-direction:column; min-height:0 }
+  #boardRoot, #collectionsRoot { width:100%;height:100%;min-height:0;min-width:0 }
+  #bar { overflow-x:auto }
+  #bar>* { flex-shrink:0 }
+  #bar #scrub { min-width:70px }
+  #tabbar .brand svg { width:20px; height:20px }
+  .startup { padding:40px;color:var(--dim);font-size:15px }
+</style>
 </head>
-<body data-tab="anim">
+<body data-tab="board">
 <nav id="tabbar">
-  <span class="brand">Hoard</span>
-  <button data-tab="anim" class="on">Animations<span class="n" id="animCount"></span></button>
+  <span class="brand"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 7 12 2l10 5-10 5L2 7Zm0 5 10 5 10-5M2 17l10 5 10-5"/></svg>Hoard</span>
+  <button data-tab="board" class="on">Storyboard</button>
+  <button data-tab="collections">Library</button>
+  <button data-tab="anim">Animations<span class="n" id="animCount"></span></button>
   <button data-tab="assets">Assets<span class="n"></span></button>
   <button data-tab="vfx">VFX<span class="n"></span></button>
   <button data-tab="textures">Textures<span class="n"></span></button>
@@ -394,23 +420,24 @@
   <span class="grow"></span>
   <span class="live" id="lbLive"></span>
   <button id="themeBtn" class="themebtn" title="Toggle light / dark theme">☀</button>
-  <button id="actBtn" class="actbtn" hidden>Queue</button>
+  <button id="evidenceBtn" class="themebtn" title="Inspect a review manifest, Blender report or Unreal capture">Review files</button>
 </nav>
-<div id="actPanel" hidden></div>
+<div id="boardPage" class="page"><div id="boardRoot"><div class="startup">Opening storyboard…</div></div></div>
+<div id="collectionsPage" class="page" hidden><div id="collectionsRoot"></div></div>
 <div id="flash" hidden></div>
 <div id="lightbox" hidden></div>
 <div id="confirmModal" hidden>
   <div id="confirmBox">
-    <h3 id="confirmTitle">Delete from PC?</h3>
+    <h3 id="confirmTitle">Archive in Hoard?</h3>
     <div class="cmsg" id="confirmMsg"></div>
     <div class="cbtns">
       <button class="btn" id="confirmCancel">Cancel</button>
-      <button class="btn danger" id="confirmOk">Delete</button>
+      <button class="btn" id="confirmOk">Archive</button>
     </div>
   </div>
 </div>
 
-<div id="app" class="page nopicks">
+<div id="app" class="page nopicks" hidden>
   <aside>
     <div class="head">
       <input id="search" type="search" placeholder="Search clips…">
@@ -438,7 +465,7 @@
       <label class="tg" title="M"><input type="checkbox" id="mirror"> Mirror</label>
       <button id="pickBtn" title="Pick (P)">☆</button>
       <button id="picksToggle">★ 0</button>
-      <button id="clipDelBtn" class="danger" title="Delete clip from PC (Del)" disabled>🗑</button>
+      <button id="clipDelBtn" title="Archive in Hoard" disabled>Archive</button>
     </div>
   </main>
   <aside id="picks">
@@ -463,7 +490,7 @@
     </div>
     <div id="lbScopeBar">
       <div id="lbScope"></div>
-      <button id="lbDelFolder" class="btn danger" hidden>🗑 Delete folder</button>
+
     </div>
     <div id="lbGridWrap"><div id="lbRichHeader" hidden></div><div id="lbGrid"></div><div id="lbMore"></div></div>
   </section>
@@ -479,8 +506,8 @@
   <section id="propView"></section>
 </div>
 
-<script type="module" src="viewer.js"></script>
-<script type="module" src="library.js"></script>
-<script type="module" src="proposals.js"></script>
+<script type="module" src="/__ui__/studio.js"></script>
+<script type="module" src="/__ui__/library.js"></script>
+<script type="module" src="/__ui__/proposals.js"></script>
 </body>
 </html>

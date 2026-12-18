@@ -55,7 +55,7 @@ def build_index(sources):
 def read_clip(sources, path):
     sid, _, rel = path.partition("/")
     src = sources.get(sid)
-    if not src or not rel.lower().endswith(CLIP_EXT) or ".." in rel.split("/"):
+    if not src or not rel.lower().endswith(CLIP_EXT) or "\\" in rel or rel.startswith("/") or ".." in rel.split("/"):
         return None
     if src["kind"] == "zip":
         with zipfile.ZipFile(src["path"]) as z:
@@ -63,50 +63,7 @@ def read_clip(sources, path):
                 return z.read(src["prefix"] + rel)
             except KeyError:
                 return None
-    target = src["path"] / rel
+    target = (src["path"] / rel).resolve()
+    if not target.is_relative_to(src["path"].resolve()):
+        return None
     return target.read_bytes() if target.is_file() else None
-
-
-def delete_clips(sources, clip_paths, trash_fn, drop_empty_fn):
-    """Delete animation clip files directly from the PC."""
-    deleted, failed = [], []
-    freed = 0
-    for path in clip_paths:
-        sid, _, rel = path.partition("/")
-        src = sources.get(sid)
-        if not src or not rel or ".." in rel.split("/"):
-            failed.append({"path": path, "error": "invalid clip path"})
-            continue
-        if src["kind"] == "zip":
-            failed.append({"path": path, "error": "clip is inside a zip archive"})
-            continue
-        target = src["path"] / rel
-        if not target.is_file():
-            failed.append({"path": path, "error": "file missing on disk"})
-            continue
-        try:
-            freed += trash_fn(target)
-            drop_empty_fn(target.parent, src["path"])
-            deleted.append(path)
-        except OSError as e:
-            failed.append({"path": path, "error": str(e)})
-    return {"deleted": deleted, "failed": failed, "freed_bytes": freed}
-
-
-def delete_folder(sources, sid, prefix, trash_fn, drop_empty_fn):
-    """Delete a subfolder (e.g. a hero or category folder) inside an animation source directly from the PC."""
-    src = sources.get(sid)
-    if not src or src["kind"] == "zip":
-        return {"error": "cannot delete folder in this source"}
-    prefix = (prefix or "").strip("/")
-    if not prefix or ".." in Path(prefix).parts:
-        return {"error": "pick a subfolder to delete"}
-    target = src["path"] / prefix
-    if not target.is_dir():
-        return {"error": "folder not found"}
-    try:
-        freed = trash_fn(target)
-        drop_empty_fn(target.parent, src["path"])
-        return {"deleted": str(target), "freed_bytes": freed}
-    except OSError as e:
-        return {"error": str(e)}

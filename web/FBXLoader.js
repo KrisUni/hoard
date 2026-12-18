@@ -44,8 +44,8 @@ import {
 	SRGBColorSpace,
 	ShapeUtils
 } from 'three';
-import * as fflate from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/libs/fflate.module.js';
-import { NURBSCurve } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/curves/NURBSCurve.js';
+import * as fflate from '/vendor/examples/jsm/libs/fflate.module.js';
+import { NURBSCurve } from '/vendor/examples/jsm/curves/NURBSCurve.js';
 
 /**
  * Loader loads FBX file and generates Group representing FBX scene.

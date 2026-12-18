@@ -1,0 +1,175 @@
+.hoard-agent {
+  --agent-bg: #171d1f;
+  --agent-panel: #202729;
+  --agent-input: #13191b;
+  --agent-line: #343e40;
+  --agent-text: #f0f3f1;
+  --agent-muted: #a7b9b8;
+  --agent-mint: #b7efcc;
+  --agent-warn: #ffe3a9;
+  width: min(460px, 100vw);
+  height: 100dvh;
+  max-width: 100vw;
+  max-height: 100dvh;
+  margin: 0 0 0 auto;
+  inset: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--agent-line);
+  background: var(--agent-bg);
+  color: var(--agent-text);
+  font: 13px/1.5 Inter, system-ui, sans-serif;
+  box-shadow: -16px 0 64px #0005;
+  color-scheme: dark;
+  overflow: hidden;
+}
+
+.hoard-agent[open] { display: flex; flex-direction: column; }
+.hoard-agent::backdrop { background: #070a0a8c; }
+.hoard-agent .agent-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex: 0 0 auto;
+  padding: 24px;
+  border-bottom: 1px solid var(--agent-line);
+}
+
+.hoard-agent .agent-eyebrow {
+  margin: 0 0 3px;
+  color: var(--agent-mint);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .045em;
+}
+
+.hoard-agent h2 { margin: 0; font-size: 25px; line-height: 1.15; font-weight: 675; }
+.hoard-agent h3 { margin: 0; font-size: 15px; font-weight: 670; }
+.hoard-agent .agent-scroll { overflow: auto; overscroll-behavior: contain; padding: 22px 24px 36px; }
+.hoard-agent button, .hoard-agent .agent-file {
+  min-height: 32px;
+  padding: 5px 10px;
+  border: 1px solid var(--agent-line);
+  border-radius: 6px;
+  background: var(--agent-panel);
+  color: var(--agent-text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hoard-agent button:hover:not(:disabled), .hoard-agent .agent-file:hover { border-color: var(--agent-muted); }
+.hoard-agent button:focus-visible, .hoard-agent summary:focus-visible, .hoard-agent a:focus-visible,
+.hoard-agent .agent-file:focus-within { outline: 2px solid var(--agent-mint); outline-offset: 2px; }
+.hoard-agent button:disabled { opacity: .55; cursor: default; }
+.hoard-agent .agent-close { font-size: 20px; font-weight: 400; line-height: 1; background: transparent; padding: 0 9px; }
+.hoard-agent .agent-primary { color: #172620; background: var(--agent-mint); border-color: var(--agent-mint); }
+.hoard-agent .agent-submit { width: 100%; margin-top: 16px; padding: 8px; }
+.hoard-agent .agent-label { display: block; font-size: 13px; font-weight: 670; margin-bottom: 7px; }
+.hoard-agent textarea, .hoard-agent select, .hoard-agent input[type="number"] {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--agent-line);
+  border-radius: 6px;
+  color: var(--agent-text);
+  background: var(--agent-input);
+  font: inherit;
+  padding: 7px 9px;
+}
+
+.hoard-agent textarea { padding: 9px 10px; resize: vertical; }
+.hoard-agent textarea:focus, .hoard-agent select:focus, .hoard-agent input[type="number"]:focus {
+  outline: 1px solid var(--agent-mint);
+  border-color: var(--agent-mint);
+}
+.hoard-agent textarea::placeholder { color: #879a99; }
+.hoard-agent .agent-inputs { border: 0; padding: 0; margin: 15px 0 0; min-width: 0; }
+.hoard-agent .agent-inputs legend { font-weight: 670; padding: 0; margin-bottom: 5px; }
+.hoard-agent .agent-reference {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  min-height: 33px;
+  border-bottom: 1px solid var(--agent-line);
+}
+.hoard-agent .agent-reference input { accent-color: var(--agent-mint); margin: 0; }
+.hoard-agent .agent-reference span { overflow-wrap: anywhere; }
+.hoard-agent .agent-reference small { color: var(--agent-muted); font-size: 11px; }
+.hoard-agent .agent-muted { color: var(--agent-muted); margin: 5px 0 9px; }
+.hoard-agent .agent-context {
+  color: var(--agent-muted);
+  font-size: 12px;
+  overflow: auto;
+  max-height: 90px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 6px 0 0 19px;
+}
+.hoard-agent .agent-fields { display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; margin-top: 15px; }
+.hoard-agent .agent-fields label { font-size: 12px; font-weight: 600; }
+.hoard-agent .agent-fields select, .hoard-agent .agent-fields input { margin-top: 5px; }
+.hoard-agent .agent-fields p { grid-column: 1 / -1; margin: 0; font-size: 12px; color: var(--agent-muted); }
+.hoard-agent .agent-boundary {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 17px;
+  row-gap: 3px;
+  font-size: 12px;
+  color: var(--agent-muted);
+  margin: 14px 0 0;
+}
+.hoard-agent .agent-boundary strong { color: var(--agent-text); margin-right: 3px; font-weight: 600; }
+.hoard-agent .agent-message:not(:empty) { margin-top: 12px; color: var(--agent-mint); overflow-wrap: anywhere; }
+.hoard-agent .agent-message.has-error { color: var(--agent-warn); }
+.hoard-agent .agent-history { margin-top: 23px; border-top: 1px solid var(--agent-line); padding-top: 16px; }
+.hoard-agent .agent-history > header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.hoard-agent .agent-count { color: var(--agent-muted); font-size: 12px; }
+.hoard-agent .agent-job { background: var(--agent-panel); border: 1px solid var(--agent-line); border-radius: 8px; margin-top: 7px; }
+.hoard-agent .agent-job > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 8px;
+  padding: 10px 11px;
+  list-style: none;
+  cursor: pointer;
+}
+.hoard-agent .agent-job > summary::-webkit-details-marker { display: none; }
+.hoard-agent .agent-job > summary::before { content: '›'; color: var(--agent-muted); line-height: 17px; }
+.hoard-agent .agent-job[open] > summary::before { transform: rotate(90deg); }
+.hoard-agent .agent-job > summary div { flex: 1; min-width: 0; }
+.hoard-agent .agent-job > summary strong { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+.hoard-agent .agent-job[open] > summary strong { white-space: normal; overflow-wrap: anywhere; }
+.hoard-agent .agent-job > summary small { display: block; color: var(--agent-muted); font-size: 11px; margin-top: 3px; }
+.hoard-agent .agent-status { color: var(--agent-muted); border: 1px solid var(--agent-line); border-radius: 4px; padding: 1px 5px; font-size: 10px; white-space: nowrap; }
+.hoard-agent .agent-status[data-status="ready"] { color: var(--agent-mint); border-color: #537665; }
+.hoard-agent .agent-status[data-status="failed"], .hoard-agent .agent-earlier, .hoard-agent .agent-result small { color: var(--agent-warn); }
+.hoard-agent .agent-job-body { border-top: 1px solid var(--agent-line); padding: 10px 11px; }
+.hoard-agent .agent-job-body p { margin: 0 0 8px; }
+.hoard-agent .agent-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.hoard-agent .agent-actions button, .hoard-agent .agent-file { font-size: 11px; }
+.hoard-agent a { color: var(--agent-mint); text-underline-offset: 3px; font-size: 11px; padding: 5px; }
+.hoard-agent .agent-file { position: relative; display: inline-flex; align-items: center; overflow: hidden; }
+.hoard-agent .agent-file input { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
+.hoard-agent .agent-result { background: var(--agent-input); border: 1px solid var(--agent-line); border-radius: 6px; margin-bottom: 8px; overflow: hidden; }
+.hoard-agent .agent-result img { display: block; width: 100%; max-height: 174px; object-fit: cover; }
+.hoard-agent .agent-result-body { padding: 7px 8px; overflow-wrap: anywhere; }
+.hoard-agent .agent-result small { margin-left: 6px; font-size: 11px; }
+.hoard-agent .agent-details { margin-top: 9px; font-size: 12px; }
+.hoard-agent .agent-details summary { color: var(--agent-muted); cursor: pointer; }
+.hoard-agent .agent-details[open] summary { margin-bottom: 6px; }
+.hoard-agent .agent-details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 8px; margin: 6px 0; }
+.hoard-agent .agent-details dt, .hoard-agent .agent-activity { color: var(--agent-muted); }
+.hoard-agent .agent-details dd { margin: 0; overflow-wrap: anywhere; }
+.hoard-agent .agent-mono, .hoard-agent .agent-copy textarea { font-family: ui-monospace, monospace; font-size: 11px; }
+.hoard-agent .agent-activity { padding-left: 20px; margin: 6px 0; }
+.hoard-agent .agent-snapshots { list-style: none; padding: 0; margin: 6px 0; }
+.hoard-agent .agent-snapshots li { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin: 4px 0; }
+.hoard-agent .agent-snapshots small { color: var(--agent-muted); }
+.hoard-agent .agent-snapshots button { flex-shrink: 0; font-size: 11px; }
+.hoard-agent .agent-copy { margin-top: 12px; }
+
+@media (max-width: 410px) {
+  .hoard-agent .agent-header, .hoard-agent .agent-scroll { padding-left: 15px; padding-right: 15px; }
+}

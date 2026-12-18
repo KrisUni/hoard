@@ -18,9 +18,8 @@ An item's id is "<source id>/<path inside the source>". Each item lands in one t
   textures   Texture2D, TextureCube, loose images
   materials  Material, MaterialInstanceConstant
 
-Each item also says who can move or delete it ("exec"): "files" (the server, after a reference check), "unreal" (the
-editor, executors/unreal_actions.py), "blender" (headless Blender, executors/blender_run.py) or nothing (Fab downloads,
-zips: read-only). See actions.py.
+Scans and previews are read-only. Source labels, memberships and archive status
+are maintained separately in the Hoard workspace.
 """
 import json
 import os
@@ -78,14 +77,12 @@ def sources(cfg):
                 continue
             sid = lib.get("id") or _slug(root.name)
             label = lib.get("label") or root.name
-            editable = lib.get("editable", True)
             if kind == "unreal":
-                ex = "unreal" if lib.get("project") and editable else None
-                out.append((sid, label, "ue", root, {"mount": lib.get("mount", "/Game"), "project": bool(lib.get("project")), "exec": ex}))
+                out.append((sid, label, "ue", root, {"mount": lib.get("mount", "/Game"), "project": bool(lib.get("project")), "exec": None}))
             elif kind == "blender-kits":
-                out.append((sid, label, "kits", root, {"exec": "blender" if editable else None}))
+                out.append((sid, label, "kits", root, {"exec": None}))
             elif kind == "files":
-                out.append((sid, label, "files", root, {"tab": lib.get("tab"), "exec": "files" if editable else None}))
+                out.append((sid, label, "files", root, {"tab": lib.get("tab"), "exec": None}))
             elif kind == "zip":
                 out.append((sid, label, "zip", root, {"tab": lib.get("tab"), "exec": None}))
     return out
@@ -155,7 +152,7 @@ class Library:
 
     def _scan_ue(self, sid, root, opts, seen_paths):
         items = []
-        for dirpath, dirs, files in os.walk(root, followlinks=True):
+        for dirpath, dirs, files in os.walk(root, followlinks=False):
             dirs[:] = [d for d in dirs if d not in UE_SKIP_DIRS and not d.startswith(".")]
             for f in files:
                 if not f.endswith(".uasset"):
@@ -185,6 +182,7 @@ class Library:
                     if FLIPBOOK.search(name):
                         item["tab"] = "vfx"
                         item["kind"] = "Flipbook texture"
+                item["version"] = str(st.st_mtime_ns)
                 items.append(item)
         return items
 
@@ -196,7 +194,11 @@ class Library:
                 rel = os.path.relpath(os.path.join(dirpath, f), root).replace(os.sep, "/")
                 tab = _tab_for_file(rel, opts.get("tab"))
                 if tab:
-                    items.append(_file_item(sid, rel, os.path.getsize(os.path.join(dirpath, f)), tab) | {"exec": opts["exec"]})
+                    try:
+                        st = os.stat(os.path.join(dirpath, f))
+                    except OSError:
+                        continue
+                    items.append(_file_item(sid, rel, st.st_size, tab) | {"version": str(st.st_mtime_ns)})
         return items
 
     def _scan_zip(self, sid, path, opts):
@@ -207,12 +209,12 @@ class Library:
                     continue
                 tab = _tab_for_file(info.filename, opts.get("tab"))
                 if tab:
-                    items.append(_file_item(sid, info.filename, info.file_size, tab))
+                    items.append(_file_item(sid, info.filename, info.file_size, tab) | {"version": str(info.CRC)})
         return items
 
     def _scan_kits(self, sid, root, opts):
         """Every folder under root holding previews/*.png and a .blend is a kit: each preview is one asset the .blend
-        holds (deleted by headless Blender); the kit's textures/ and source/ files are plain files."""
+        holds (use its preview for browsing); the kit's textures/ and source/ files are plain files."""
         items = []
         for prevdir in sorted(root.rglob("previews")):
             kit = prevdir.parent
@@ -220,18 +222,19 @@ class Library:
             if not prevdir.is_dir() or not blends:
                 continue
             group = kit.relative_to(root).as_posix()
+            kit_version = str(blends[0].stat().st_mtime_ns)
             for prev in sorted(prevdir.glob("*.png")):
                 items.append({"id": f"{sid}/{group}/previews/{prev.name}", "tab": "assets", "source": sid,
                               "group": group, "name": prev.stem, "kind": "Blender asset", "size": prev.stat().st_size,
                               "thumb": True, "file": True, "ext": "png", "exec": opts["exec"],
-                              "blend": blends[0].relative_to(root).as_posix()})
+                              "version": kit_version, "blend": blends[0].relative_to(root).as_posix()})
             for sub in ("textures", "source"):
                 for p in sorted((kit / sub).rglob("*")) if (kit / sub).is_dir() else []:
                     rel = p.relative_to(root).as_posix()
                     tab = _tab_for_file(rel, None)
                     if tab and p.is_file():
                         items.append(_file_item(sid, rel, p.stat().st_size, tab) |
-                                     {"group": group + "/" + sub, "exec": "files" if opts["exec"] else None})
+                                     {"group": group + "/" + sub, "version": str(p.stat().st_mtime_ns)})
         return items
 
     def scan(self):
@@ -251,7 +254,7 @@ class Library:
                     items += self._scan_zip(sid, root, opts)
                 elif kind == "kits":
                     items += self._scan_kits(sid, root, opts)
-            except OSError as e:
+            except (OSError, zipfile.BadZipFile) as e:
                 print(f"scan {sid}: {e}", flush=True)
         # Fab items that are already in the project (same /Game path) are marked, not hidden
         project = {sid for sid, (k, _r, o) in self.opts.items() if o.get("project")} if hasattr(self, "opts") else set()
@@ -267,7 +270,7 @@ class Library:
             tmp = self.cache_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(self.cache))
             tmp.replace(self.cache_file)
-        sig = json.dumps([[i["id"], i["size"], i["thumb"], i.get("inProject")] for i in items])
+        sig = json.dumps([[i["id"], i["size"], i["thumb"], i.get("inProject"), i.get("version")] for i in items])
         with self.lock:
             changed = sig != getattr(self, "_sig", None)
             self.items, self.labels, self.roots, self._sig = items, labels, roots, sig

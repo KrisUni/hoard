@@ -1,0 +1,205 @@
+"""Loopback integration tests for the read-only source boundary."""
+import hashlib
+import json
+import os
+import runpy
+from unittest.mock import patch
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from config import Config
+import server
+
+
+class ServerIntegrationTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        base = Path(self.temp.name)
+        self.source = base / "project"
+        self.source.mkdir()
+        (self.source / "textures").mkdir()
+        (self.source / "animations").mkdir()
+        (self.source / "textures" / "Stone.png").write_bytes(b"stone-original")
+        (self.source / "textures" / "Moss.png").write_bytes(b"moss-original")
+        (self.source / "animations" / "Walk.fbx").write_bytes(b"animation-original")
+        (self.source / "picks.json").write_text('[{"path":"motion/Walk.fbx"}]')
+        (self.source / "library_picks.json").write_text('[{"id":"tex/Stone.png"}]')
+        (self.source / "lists").mkdir()
+        (self.source / "lists" / "old.json").write_text('{"title":"Old"}')
+        (self.source / "actions.json").write_text('[{"n":1,"op":"delete","status":"pending"}]')
+        self.workspace = base / "private"
+        self.cfg = Config(None, {
+            "name": "Fixture",
+            "libraries": [{"id": "tex", "kind": "files", "path": "textures", "tab": "textures"}],
+            "animations": [{"id": "motion", "path": "animations"}],
+        }, base=self.source)
+        self.original = self.snapshot()
+        self.httpd = server.build_server(self.cfg, port=0, workspace=self.workspace, watch=False)
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+        self.addCleanup(self.stop)
+        self.url = "http://127.0.0.1:" + str(self.httpd.server_port)
+
+    def stop(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=5)
+        self.httpd.RequestHandlerClass.state.jobs.close()
+
+    def snapshot(self):
+        return {str(p.relative_to(self.source)): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in self.source.rglob("*") if p.is_file()}
+
+    def request(self, path, body=None, raw=None, headers=None):
+        data = raw if raw is not None else json.dumps(body).encode() if body is not None else None
+        h = {"Content-Type": "application/json", **(headers or {})}
+        req = Request(self.url + path, data=data, headers=h)
+        try:
+            with urlopen(req, timeout=5) as response:
+                return response.status, response.read()
+        except HTTPError as e:
+            return e.code, e.read()
+
+    def json(self, path, body=None, expected=200):
+        status, raw = self.request(path, body)
+        self.assertEqual(status, expected, raw)
+        return json.loads(raw)
+
+    def test_vertical_ui_bypasses_cached_files(self):
+        headers = {"If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT"}
+        prefix = server.UI_PREFIX
+        for path, match in [
+            ("/?tab=board", (prefix + "studio.js").encode()),
+            ("/index.html", (prefix + "storyboard.css").encode()),
+            (prefix + "studio.js", b"./storyboard.js"),
+            (prefix + "storyboard.js", b"Canvas 1.3"),
+            (prefix + "storyboard.css", b".sb-divider"),
+            (prefix + "canvas.css", b".sb-resize"),
+            (prefix + "shapes.js", b"shapesMarkup"),
+            (prefix + "history.js", b"historyMarkup"),
+            (prefix + "markup.js", b"openMarkup"),
+            (prefix + "branches.js", b"forkBranch"),
+            ("/storyboard.js", b"sb-flow"),
+        ]:
+            with self.subTest(path=path):
+                with urlopen(Request(self.url + path, headers=headers), timeout=5) as res:
+                    self.assertEqual(res.status, 200)
+                    self.assertEqual(res.headers["Cache-Control"], "no-store")
+                    content = res.read()
+                    self.assertIn(match, content)
+                    self.assertNotIn(b"/__ui__/", content)
+                    self.assertNotIn(b"sb-steps", content)
+        self.assertEqual(self.request(prefix + "../server.py")[0], 404)
+
+    def test_migration_and_retired_routes(self):
+        legacy = self.workspace / "legacy"
+        for name in ("picks.json", "library_picks.json", "lists/old.json"):
+            self.assertEqual((legacy / name).read_bytes(), (self.source / name).read_bytes())
+        self.assertEqual((self.workspace / "quarantine/actions.json").read_bytes(),
+                         (self.source / "actions.json").read_bytes())
+        self.assertFalse((legacy / "actions.json").exists())
+        self.assertEqual(self.json("/api/actions"), [])
+        for route, payloads in {
+            "/api/actions": [{"queue": [{"op": "move", "id": "tex/Stone.png", "dest": "Else"}]},
+                             {"apply": "files"}, {"cancel": [1]}, {"clear": True}],
+            "/api/delete": [{"ids": ["tex/Stone.png"]}, {"folder": {"source": "tex", "prefix": ""}},
+                            {"clips": ["motion/Walk.fbx"]},
+                            {"anim_folder": {"source": "motion", "prefix": ""}}],
+        }.items():
+            for payload in payloads:
+                with self.subTest(route=route, payload=payload):
+                    self.json(route, payload, expected=403)
+        self.assertEqual(self.snapshot(), self.original)
+        for script in ("blender_actions.py", "blender_run.py", "unreal_actions.py"):
+            p = Path(server.__file__).parent / "executors" / script
+            result = subprocess.run([sys.executable, str(p)], capture_output=True, timeout=5)
+            self.assertNotEqual(result.returncode, 0)
+            namespace = runpy.run_path(str(p))
+            with self.assertRaises(PermissionError):
+                namespace["run"](str(self.source / "actions.json"), apply=True)
+        self.assertEqual(self.snapshot(), self.original)
+
+    def test_default_workspace_and_overlap_protection(self):
+        default_home = Path(self.temp.name) / "xdg"
+        cfg = Config(None, {"libraries": [{"id": "tex", "kind": "files", "path": "textures"}]},
+                     base=self.source)
+        with patch.dict(os.environ, {"XDG_DATA_HOME": str(default_home)}):
+            with server.build_server(cfg, port=0, watch=False) as httpd:
+                state = httpd.RequestHandlerClass.state
+                try:
+                    self.assertTrue(state.workspace.root.is_relative_to(default_home))
+                    self.assertEqual((state.workspace.root / "quarantine/actions.json").read_bytes(),
+                                     (self.source / "actions.json").read_bytes())
+                    self.assertEqual((cfg.data / "picks.json").read_bytes(), (self.source / "picks.json").read_bytes())
+                finally:
+                    state.jobs.close()
+        bad_cfg = Config(None, {}, base=self.source)
+        with self.assertRaises(ValueError):
+            server.build_server(bad_cfg, port=0, workspace=self.source / "private", watch=False)
+        self.assertEqual(self.snapshot(), self.original)
+
+    def test_origin_and_host_restrictions(self):
+        for headers in ({"Origin": "https://evil.example"}, {"Host": "evil.example"},
+                        {"Sec-Fetch-Site": "cross-site"}):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.request("/api/workspace/library", {"revision": 0, "data": {}},
+                                              headers=headers)[0], 403)
+                self.assertEqual(self.request("/api/catalogue", headers=headers)[0], 403)
+        port = self.httpd.server_port
+        self.assertEqual(self.request("/api/catalogue", headers={"Origin": f"http://127.0.0.1:{port}"})[0], 200)
+        self.assertEqual(self.snapshot(), self.original)
+
+    def test_alias_archive_rescan_and_conflict(self):
+        catalogue = self.json("/api/catalogue")["items"]
+        stone = next(x for x in catalogue if x["id"] == "tex/Stone.png")
+        uid = stone["uid"]
+        initial = self.json("/api/workspace/library")
+        data = {"aliases": {uid: "Granite"}, "archived": [uid], "collections": []}
+        saved = self.json("/api/workspace/library", {"revision": initial["revision"], "data": data})
+        conflict = self.json("/api/workspace/library", {"revision": initial["revision"], "data": {}}, expected=409)
+        self.assertEqual(conflict["current"], saved)
+        self.json("/api/rescan", {})
+        self.assertNotIn(uid, [x["uid"] for x in self.json("/api/lib")["items"]])
+        self.assertIn(uid, [x["uid"] for x in self.json("/api/catalogue")["items"]])
+        data["archived"] = []
+        self.json("/api/workspace/library", {"revision": saved["revision"], "data": data})
+        restored = next(x for x in self.json("/api/lib")["items"] if x["uid"] == uid)
+        self.assertEqual(restored["name"], "Granite")
+        self.assertEqual(restored["originalName"], "Stone")
+        self.assertEqual(self.snapshot(), self.original)
+
+    def test_upload_and_relink(self):
+        status, raw = self.request("/api/upload?name=../../draft.png", raw=b"draft-image")
+        self.assertEqual(status, 200, raw)
+        uploaded = json.loads(raw)
+        self.assertEqual(uploaded["name"], "draft.png")
+        self.assertEqual(self.request(uploaded["url"]), (200, b"draft-image"))
+        self.assertEqual(self.request("/api/upload?name=bad.py", raw=b"print(1)")[0], 400)
+        self.assertEqual(self.request("/drafts/../../picks.json")[0], 404)
+        self.assertEqual(self.snapshot(), self.original)
+        items = self.json("/api/catalogue")["items"]
+        stone = next(x for x in items if x["id"] == "tex/Stone.png")
+        # Simulate the external source becoming unavailable.
+        (self.source / "textures/Stone.png").rename(self.source / "textures/NewStone.png")
+        after_external_change = self.snapshot()
+        self.json("/api/rescan", {})
+        items = self.json("/api/catalogue")["items"]
+        self.assertTrue(next(x for x in items if x["uid"] == stone["uid"])["offline"])
+        target = next(x for x in items if x["id"] == "tex/NewStone.png")
+        linked = self.json("/api/relink", {"uid": stone["uid"], "target_uid": target["uid"]})
+        self.assertEqual(linked["uid"], stone["uid"])
+        self.assertFalse(linked["offline"])
+        self.json("/api/rescan", {})
+        self.assertEqual(self.snapshot(), after_external_change)
+
+
+if __name__ == "__main__":
+    unittest.main()
