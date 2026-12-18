@@ -4,13 +4,13 @@ A local workspace for game art direction. Requires Python 3.11+ and a modern bro
 
 ## Try it
 
-From the extracted hoard-canvas-1.4 directory run
+From the extracted hoard-canvas-1.9 directory run
 
 ```bash
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.4** beside the board name on desktop or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.9** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -20,7 +20,7 @@ python3 -I start_vertical.py --demo --workspace "/path/to/previous/workspace"
 
 For a real project use `python3 -I start_vertical.py ~/Projects/MyGame`. Keep your previous project and workspace paths to continue with the same data. The ordinary `server.py` entry point remains available for a fixed port.
 
-1. Move the Archtree concepts, add a note and choose a draft. Click **Open whitebox** and confirm the direction. Whitebox opens below Concept, across a dotted divider. Scroll back up to see the concepts at any time. Approval spends no credits and runs no tools.
+1. Click **East approach** on the map. Move the Archtree concepts, add a note and choose a draft. Click **Open whitebox** and confirm the direction. Whitebox opens below Concept, across a dotted divider. Scroll back up to see the concepts at any time. Approval spends no credits and runs no tools.
 2. Open **Ask agent**. Choose **Blender whitebox**, set dimensions and queue drafts. The fixed crossing recipe uses the dimensions. It retains the text as a brief and does not infer a 3D model from art. You can also import your own draft.
 3. Add a result to the board. Compare alternatives, choose one and complete the checks before moving on. Use the board menu to start another board. Material, animation and VFX workflows support human review and external creation.
 4. Use **Library** to rename, tag, group, reorder, archive or restore. One asset can belong to several collections. Changing a card caption affects that placement only.
@@ -31,25 +31,37 @@ The release ZIP includes these editable examples in examples/whiteboxes. The dem
 
 ## Edit a board without losing an approval
 
-Each unlocked stage is a separate, unbounded canvas in a vertical storyboard. Click a card to select it. **Choose** sets the preferred draft. Approval saves a specific revision and opens the next phase. Stage decisions remain in history even if you remove their cards.
+The map is the home screen. Drag a cover to organise storyboards, add notes, or select the link tool and click two covers. Drag empty space to pan. Scroll to zoom, use search to locate a board, and click its cover to unfold it. **Overview** or Escape returns to the map after any active tool or selection is cleared. The animation respects reduced motion.
+
+Each storyboard shares one camera across all its phases. Dotted creases mark phase boundaries. Click a card to select it. **Choose** sets the preferred draft. Approval saves a specific revision and opens the next phase. Stage decisions remain in history even if you remove their cards.
 
 | Task | Gesture |
 | --- | --- |
-| Move between unlocked phases | Scroll vertically or open **Overview** and pick a stage. Collapse an approved stage with its chevron. |
-| Pan and zoom | Drag blank space or hold Space and drag. Ctrl or Cmd + wheel zooms around the pointer. F fits the stage. Zoom out past the minimum or use Shift + 1 for the full history. |
-| Edit one item | Select and drag its corners to resize. Hold Shift to maintain proportions. Double-click for details or select **Add revision** to replace its contents as a draft. |
+| Move between unlocked phases | Scroll vertically or open **History** and pick a stage. Click the name of an approved phase on its crease to fold or unfold it. |
+| Pan and zoom | Drag blank space or hold Space and drag. Ctrl or Cmd + wheel zooms around the pointer. F fits the stage. Zoom out to see the route from concept to review. Shift + 1 opens the full history. |
+| Edit one item | Select and drag its corners to resize. Hold Shift to maintain proportions. Double-click an image to open Focus. Use **Details** for its revision history or **Add revision** for a new draft. |
 | Select several | Shift + click or Shift + drag a box. Choose **Frame** or Ctrl/Cmd + G to name the group. Drag the label to move all members. The × on the label ungroups them. |
-| Connect an input to an output | Select a card, choose **Arrow**, then click another card in the same stage. Click the line and press Delete to remove it. Arrows are visual and do not bypass approvals. |
-| Draw | Select an image or image preview and choose **Draw**. Saving stores an editable overlay in a new revision. It leaves the source bytes untouched. Agent file attachments contain the original image, so describe important annotations in the brief. |
+| Connect an input to an output | Select a card, choose **Arrow**, then click a card in the same or another open phase. Click the line and press Delete to remove it. Arrows are visual and do not bypass approvals. |
+| Draw | Select an image or image preview and choose **Draw**. Save the overlay as a revision. The source bytes stay untouched. |
 | Paste and annotate | Paste an image with Ctrl/Cmd + V. N creates a note. |
-| Explore another direction | Choose **Duplicate branch** in the board menu or Overview. This copies all phases and nested boards, including pins and approval history. Source files remain shared. Agent jobs are not run or duplicated. |
-| Recover a decision | In Overview, inspect an approval thumbnail. Open the phase and use Stage settings → Decision history to restore a valid earlier approval. |
+| Explore another direction | Choose **Duplicate branch** in the board menu or History. This copies all phases and nested boards, including pins and approval history. Source files remain shared. Agent jobs are not run or duplicated. |
+| Recover a decision | In History, inspect an approval thumbnail. Open the phase and use Stage settings → Decision history to restore a valid earlier approval. |
 
 For example, after a Whitebox and Build approval, draw a new doorway on the preferred Concept. The approved version stays pinned until you approve the new draft. Approving the change flags dependent decisions for review, keeps the later drafts and requires fresh checks. Rearranging, grouping and resizing cards never require reapproval. Stages that were already open remain editable while review is pending. A missing or outdated preceding decision blocks new approvals. The checks are enforced by the local storyboard interface.
 
-### Upgrade from Canvas 1.3
+## Art direction in Focus
 
-Stop the old server first. Existing boards load directly. For the demo, use the same explicit workspace path as before when running from a new folder. Alternatively, apply the separate incremental patch from inside an unmodified 1.3 directory with `git apply --check /path/to/Hoard-1.3-to-1.4.patch` followed by `git apply /path/to/Hoard-1.3-to-1.4.patch`. Install the full ZIP or apply the patch once. The ZIP already contains the changes.
+Open an image using its three dots or double-click it. **Details** still opens the card history. For a model, the editable area is the image preview. No vertices in a 3D file are changed.
+
+1. Choose **Draw** or **Arrow** to mark up the image. Choose **Note** and click a point to attach an instruction. Select any layer to adjust it or drag it to another position.
+2. Choose **Mask** and pick an intent. Green preserves, red removes, blue modifies and violet moves. Paint over the desired area. Use the eraser to refine it.
+3. For a violet mask, select **Move** and drag the painted area. Adjust rotation and scale, or flip the cutout. The preview shows placement and leaves the original location unfilled. Hold **Original** to compare.
+4. Choose **Save revision** to keep an editable draft. **Ask Agent** saves pending edits and opens a brief. Review **Include spatial brief** before submitting. It shares the image used in Focus, an annotated PNG, individual masks as applicable, pinned note text and placement instructions. White pixels indicate selected regions. A moved area has separate source and destination masks.
+5. The receiving tool determines how closely it follows a mask. Compare a returned image with the saved source before adding it. Generated drafts never advance the gate.
+
+### Upgrade from Canvas 1.4
+
+Stop the previous server and back up your workspace. Open the same workspace to keep existing boards, source links, drawings and approval history. Hoard uses the last active phase’s saved camera for the new shared canvas. For the demo, use the same explicit workspace path as before when running from a new folder. Alternatively, apply the separate incremental patch from inside an unmodified 1.4 directory with `git apply --check /path/to/Hoard-1.4-to-1.9.patch` followed by `git apply /path/to/Hoard-1.4-to-1.9.patch`. Install the full ZIP or apply the patch once. The ZIP already contains the changes.
 
 ## Open your project
 
@@ -74,7 +86,7 @@ The server copies recognized legacy metadata once. Pending actions go into quara
 
 ### Request a draft
 
-Open **Ask agent**, select your paired client, review the shared context and files, and enter your request. Each shared file and returned draft is limited to 16 MiB.
+Open **Ask agent**, select your paired client, review the shared context and files, and enter your request. Each shared file and returned draft is limited to 16 MiB. A job accepts up to 16 inputs and 128 MiB of shared data in total.
 
 - **Queue for MCP** saves the job. Use **Copy MCP prompt** and paste it into your paired client. Choose the active model there. The model in the queued brief is a preference.
 - **Run with CLI** launches the local client directly with the specified model or its default. This can send the brief and files to your provider and use credits. Hoard stages the selected inputs in a temporary directory, then imports supported files from its output folder. Client permissions still apply. Use trusted clients with filesystem restrictions. A temporary folder alone provides no security boundary. Older clients may lack the required flags. Direct runs on Windows require a native executable. Hoard never automatically retries an interrupted provider run.
@@ -92,9 +104,9 @@ Stop the server and workers first. Restore to a new directory and use --workspac
 python3 workspace_backup.py --workspace ~/.local/share/hoard/mygame export backup.zip
 python3 workspace_backup.py --workspace ~/.local/share/hoard/restored restore backup.zip
 python3 -m unittest discover -s tests -q
-# Optional DOM checks with recent Node and linkedom installed
-node tests/test-branches.mjs
-node tests/test-shapes.mjs
-node tests/test-board.mjs
-node tests/test-library.mjs
+# Node 22.12+ with linkedom for DOM checks and @napi-rs/canvas for PNG pixel checks
+for suite in tests/test-*.mjs
+do
+    node "$suite" || exit 1
+done
 ```

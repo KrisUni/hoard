@@ -47,6 +47,23 @@ export function linkCards(frame, from, to) {
   return link;
 }
 
+const endpointKey = ({stage, cardId}) => JSON.stringify([stage, cardId]);
+
+export function linkPhases(board, from, to) {
+  const links = board.links ?? [];
+  const exists = ({stage, cardId}) => board.frames[stage]?.cards.some(card => card.id === cardId);
+  if (from.stage === to.stage || !exists(from) || !exists(to) ||
+      links.some(link => endpointKey(link.from) === endpointKey(from) && endpointKey(link.to) === endpointKey(to))) return null;
+  const link = { id: nextID(links, 'link'), from: { ...from }, to: { ...to } };
+  board.links = [...links, link];
+  return link;
+}
+
+export function prunePhaseLinks(board, stage, removed) {
+  if (board.links) board.links = board.links.filter(link =>
+    ![link.from, link.to].some(endpoint => endpoint.stage === stage && removed.has(endpoint.cardId)));
+}
+
 export function unlink(frame, id) {
   if (!frame.links?.some(link => link.id === id)) return false;
   frame.links = frame.links.filter(link => link.id !== id);
@@ -116,7 +133,7 @@ function route(a, b, reciprocal, reverse) {
   return [[reverse ? a.x : a.x + a.w, a.cy], [outside, a.cy], [outside, b.cy], [reverse ? b.x : b.x + b.w, b.cy]];
 }
 
-function linkMarkup(link, boxes, captions, reciprocal, selected) {
+function linkMarkup(link, boxes, captions, reciprocal, selected, crossPhase = false) {
   const a = boxes.get(link.from);
   const b = boxes.get(link.to);
   if (!a || !b || link.from === link.to) return '';
@@ -142,7 +159,7 @@ function linkMarkup(link, boxes, captions, reciprocal, selected) {
   const path = `M ${start.join(' ')} ${points.length === 2 ? 'L' : 'C'} ${points.slice(1).map(point => point.join(' ')).join(' ')}`;
   const label = `Remove arrow from ${captions.get(link.from) || 'card'} to ${captions.get(link.to) || 'card'}`;
   const buttonPosition = ` style="left:${middle[0] - x}px;top:${middle[1] - y}px"`;
-  return `<div class="sb-link${selected ? ' is-selected' : ''}" data-link-id="${escapeHTML(link.id)}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><svg viewBox="${x} ${y} ${w} ${h}" aria-hidden="true"><path class="sb-link-stroke" d="${path}"/><polygon class="sb-link-arrow" points="${arrow.map(point => point.join(',')).join(' ')}"/><path class="sb-link-hit" d="${path}"/></svg>${removeButton('unlink', link.id, label, buttonPosition)}</div>`;
+  return `<div class="sb-link${selected ? ' is-selected' : ''}" data-link-id="${escapeHTML(link.id)}"${crossPhase ? ' data-cross-phase' : ''} style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><svg viewBox="${x} ${y} ${w} ${h}" aria-hidden="true"><path class="sb-link-stroke" d="${path}"/><polygon class="sb-link-arrow" points="${arrow.map(point => point.join(',')).join(' ')}"/><path class="sb-link-hit" d="${path}"/></svg>${removeButton(crossPhase ? 'unlink-phase' : 'unlink', link.id, label, buttonPosition)}</div>`;
 }
 
 export function shapesMarkup(frame, stage, { selectedLink, cardSizes } = {}) {
@@ -154,4 +171,20 @@ export function shapesMarkup(frame, stage, { selectedLink, cardSizes } = {}) {
   const arrows = links.map(link => linkMarkup(link, boxes, captions,
     links.some(other => other.from === link.to && other.to === link.from), selectedLink === link.id)).join('');
   return `<div class="sb-shapes" data-shapes-stage="${escapeHTML(stage)}">${groups}${arrows}</div>`;
+}
+
+export function phaseLinksMarkup(links = [], stages, selectedLink) {
+  const boxes = new Map(), captions = new Map();
+  for (const [stage, { cards, y }] of stages) {
+    for (const card of cards) {
+      const key = endpointKey({stage, cardId: card.id});
+      boxes.set(key, cardBox({...card, y: card.y + y}));
+      captions.set(key, card.caption);
+    }
+  }
+  const endpoints = links.map(link => ({
+    id: link.id, from: endpointKey(link.from), to: endpointKey(link.to),
+  }));
+  return `<div class="sb-board-links">${endpoints.map(link => linkMarkup(link, boxes, captions,
+    endpoints.some(other => other.from === link.to && other.to === link.from), selectedLink === link.id, true)).join('')}</div>`;
 }

@@ -1,0 +1,566 @@
+const COVER = { width: 648, height: 416 };
+const NOTE = { width: 238, height: 184 };
+const MIN_ZOOM = 0.12;
+const MAX_ZOOM = 2.5;
+const ICONS = {
+  map: '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15"/>',
+  arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
+  search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  minus: '<path d="M5 12h14"/>',
+  cursor: '<path d="m5 3 14 10-7 1-3 7-4-18Z"/>',
+  hand: '<path d="M7 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6c0 3-2 6-5 6h-2c-2 0-3-1-4-2l-4-4a1.5 1.5 0 0 1 2-2z"/>',
+  note: '<path d="M5 3h14a2 2 0 0 1 2 2v10l-6 6H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 21v-6h6M7 8h10M7 12h5"/>',
+  link: '<path d="m10 13 4-4m-6 6-2 2a3.5 3.5 0 0 1-5-5l5-5a3.5 3.5 0 0 1 5 0m2 2 2-2a3.5 3.5 0 0 1 5 5l-5 5a3.5 3.5 0 0 1-5 0" transform="translate(1 0)"/>',
+  fit: '<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+};
+
+const icon = (name, size = 17) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+const finitePoint = (value) => Number.isFinite(value?.x) && Number.isFinite(value?.y);
+const limitZoom = (value) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+const uid = () => globalThis.crypto?.randomUUID?.() || `note-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+const positionStyle = ({x, y}) => `left:${x}px;top:${y}px`;
+const editing = (target) => target?.matches('input, textarea, select, [contenteditable=true]');
+const sameLink = (link, from, to) => (link.from === from && link.to === to) || (link.from === to && link.to === from);
+
+function coverPreview(board, keys, preview) {
+  for (const key of new Set(['concept', board.stage, ...keys, ...Object.keys(board.frames || {})])) {
+    const frame = board.frames?.[key];
+    const cards = (frame?.cards || []).filter(card => card.kind !== 'note');
+    const preferred = cards.find(card => card.id === frame?.pick);
+    for (const card of [preferred, ...cards.filter(card => card !== preferred)].filter(Boolean)) {
+      const revisions = card.revisions || [];
+      const revision = revisions.find(item => item.id === card.revisionId) || revisions.at(-1);
+      const artwork = preview(revision, {label: card.caption});
+      if (/<(?:img|video)\b/i.test(artwork)) return artwork;
+    }
+  }
+  return `<span class="hm-cover-empty">${icon('map', 86)}</span>`;
+}
+
+export function mountMap(host, {boards, project, stages, recipes, layout = {}, preview, esc, openBoard, newBoard, onChange, status = 'Saved', stale = () => false}) {
+  const boardById = new Map(boards.map(board => [board.id, board]));
+  const positions = Object.fromEntries(boards.filter(board => Object.hasOwn(layout.positions || {}, board.id) && finitePoint(layout.positions[board.id]))
+    .map(board => [board.id, {...layout.positions[board.id]}]));
+  const occupied = Object.values(positions);
+  const unpositioned = [];
+  let slot = 0;
+  for (const board of boards) {
+    if (Object.hasOwn(positions, board.id)) continue;
+    let point;
+    do {
+      point = {x: (slot % 3) * (COVER.width + 76), y: Math.floor(slot / 3) * (COVER.height + 70)};
+      slot += 1;
+    } while (occupied.some(item => Math.abs(item.x - point.x) < COVER.width + 12 && Math.abs(item.y - point.y) < COVER.height + 12));
+    Object.defineProperty(positions, board.id, {value: point, writable: true, enumerable: true, configurable: true});
+    occupied.push(point);
+    unpositioned.push(board.id);
+  }
+
+  const notes = (Array.isArray(layout.notes) ? layout.notes : []).filter(note => typeof note?.id === 'string' && finitePoint(note))
+    .map(note => ({id: note.id, x: note.x, y: note.y, text: String(note.text || '')}));
+  const links = [];
+  for (const link of Array.isArray(layout.links) ? layout.links : []) {
+    if (boardById.has(link?.from) && boardById.has(link?.to) && link.from !== link.to &&
+      !links.some(item => sameLink(item, link.from, link.to))) links.push({from: link.from, to: link.to});
+  }
+  let camera = finitePoint(layout.camera) && Number.isFinite(layout.camera.z)
+    ? {x: layout.camera.x, y: layout.camera.y, z: limitZoom(layout.camera.z)}
+    : null;
+  let automaticCamera = !camera || unpositioned.length > 0;
+  let pointer, dragged, persistTimer, connectFrom;
+  let mode = 'select';
+  let space = false;
+  const recipe = (board) => recipes[board.recipe] || recipes.location;
+  const stage = (board) => stages[board.stage]?.label || 'Storyboard';
+  const label = (board) => board.title || 'Untitled storyboard';
+  const button = (action, text, glyph, {compact = false, primary = false, pressed, disabled = false} = {}) =>
+    `<button type="button" class="hm-btn${compact ? ' hm-btn-icon' : ''}${primary ? ' hm-primary' : ''}" data-map-action="${action}" title="${esc(text)}" aria-label="${esc(text)}"${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}${disabled ? ' disabled' : ''}>${icon(glyph)}${compact ? '' : `<span>${esc(text)}</span>`}</button>`;
+
+  function coverMarkup(board) {
+    const type = recipe(board);
+    const keys = type?.stages || [];
+    const progress = keys.map(key => {
+      const frame = board.frames?.[key];
+      const approval = frame?.approvals?.find(entry => entry.id === frame.approvalId);
+      const state = approval ? stale(approval) ? 'stale' : 'approved' : 'pending';
+      const current = key === board.stage;
+      const status = state === 'stale' ? 'needs review' : state === 'approved' ? 'approved' : 'pending';
+      const title = esc(`${stages[key]?.label || key}, ${current ? 'current phase, ' : ''}${status}`);
+      return {title, markup: `<i class="hm-pip hm-pip-${state}${current ? ' is-current' : ''}" title="${title}"></i>`};
+    });
+    const accessibleProgress = progress.length ? `. ${progress.map(item => item.title).join('. ')}` : '';
+    return `<button type="button" class="hm-cover" data-map-board="${esc(board.id)}" style="${positionStyle(positions[board.id])}" aria-label="Open ${esc(label(board))} storyboard${accessibleProgress}">
+      <span class="hm-cover-art">${coverPreview(board, keys, preview)}<span class="hm-folds" aria-hidden="true"><i></i><i></i><i></i></span></span>
+      <span class="hm-cover-footer">
+        <span class="hm-cover-copy"><strong>${esc(label(board))}</strong><span><span class="hm-stage">${esc(stage(board))}</span>${type ? `<span class="hm-recipe">${esc(type.label)}</span>` : ''}</span></span>
+        <span class="hm-cover-side"><span class="hm-progress" aria-hidden="true">${progress.map(item => item.markup).join('')}</span><span class="hm-open" aria-hidden="true">Open ${icon('arrow', 19)}</span></span>
+      </span>
+    </button>`;
+  }
+
+  host.innerHTML = `<section class="hm" aria-label="Storyboard map">
+    <header class="hm-header">
+      <div class="hm-heading"><div class="hm-project-line"><span class="hm-project">${icon('map', 15)}<span>${esc(project)}</span></span><span class="hm-version">Canvas 1.9</span></div><h1>Storyboard map</h1></div>
+      <div class="hm-header-actions">
+        <span class="sb-status hm-status" role="status">${esc(status)}</span>
+        ${button('search', 'Find storyboard', 'search', {compact: true, pressed: false, disabled: !boards.length})}
+        ${button('new', 'New storyboard', 'plus', {primary: true})}
+      </div>
+      <div class="hm-search" hidden>
+        <label class="hm-search-box">${icon('search')}<input type="search" placeholder="Find a storyboard…" aria-label="Find a storyboard" aria-controls="hm-results"><kbd>Esc</kbd></label>
+        <div class="hm-search-results" id="hm-results" aria-label="Matching storyboards"></div>
+      </div>
+    </header>
+    <div class="hm-canvas">
+      <div class="hm-viewport" tabindex="0" role="region" aria-label="Storyboard canvas" aria-describedby="hm-instructions" data-mode="select">
+        <div class="hm-world">
+          <svg class="hm-links" width="1" height="1" aria-hidden="true"></svg>
+          <div class="hm-link-controls"></div>
+          <div class="hm-boards">${boards.map(coverMarkup).join('')}</div>
+          <div class="hm-notes"></div>
+        </div>
+      </div>
+      <div class="hm-count">${boards.length} storyboard${boards.length === 1 ? '' : 's'}</div>
+      ${boards.length ? '' : `<div class="hm-empty"><h2>Create a storyboard</h2>${button('new', 'New storyboard', 'plus', {primary: true})}</div>`}
+      <div class="hm-bottom">
+        <div class="hm-tools" role="group" aria-label="Map tools">
+          ${button('select', 'Select and move', 'cursor', {compact: true, pressed: true})}
+          ${button('pan', 'Pan canvas', 'hand', {compact: true, pressed: false})}
+          <span class="hm-tool-rule" aria-hidden="true"></span>
+          ${button('note', 'Add note', 'note')}
+          ${button('link', 'Connect storyboards', 'link', {compact: true, pressed: false, disabled: boards.length < 2})}
+        </div>
+        <div class="hm-instructions" id="hm-instructions" role="status">Drag to pan · Scroll to zoom</div>
+        <div class="hm-tools hm-zoom" role="group" aria-label="Map zoom">
+          ${button('out', 'Zoom out', 'minus', {compact: true})}
+          <output aria-label="Zoom level"></output>
+          ${button('in', 'Zoom in', 'plus', {compact: true})}
+          <span class="hm-tool-rule" aria-hidden="true"></span>
+          ${button('fit', 'Fit to view', 'fit', {compact: true})}
+        </div>
+      </div>
+    </div>
+  </section>`;
+  const root = host.querySelector('.hm');
+  const viewport = root.querySelector('.hm-viewport');
+  const world = root.querySelector('.hm-world');
+  const noteLayer = root.querySelector('.hm-notes');
+  const linkLayer = root.querySelector('.hm-links');
+  const linkControls = root.querySelector('.hm-link-controls');
+  const instructions = root.querySelector('.hm-instructions');
+  const search = root.querySelector('.hm-search');
+  const searchInput = search.querySelector('input');
+  const results = search.querySelector('.hm-search-results');
+  const covers = new Map([...root.querySelectorAll('[data-map-board]')].map(node => [node.dataset.mapBoard, node]));
+  const action = (name) => root.querySelector(`[data-map-action="${name}"]`);
+  const size = () => ({width: viewport.clientWidth, height: viewport.clientHeight});
+  const center = () => { const {width, height} = size(); return {x: width / 2, y: height / 2}; };
+  const zoomLevel = root.querySelector('output');
+
+  function persist() {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+    onChange(structuredClone({...layout, positions, notes, links, camera}));
+  }
+
+  function schedulePersist() {
+    clearTimeout(persistTimer);
+    persistTimer = setTimeout(persist, 160);
+  }
+
+  function fitBounds(bounds, ceiling = 1) {
+    const {width, height} = size();
+    if (!bounds.length) {
+      camera = {x: 0, y: 0, z: 1};
+      return;
+    }
+    const minX = Math.min(...bounds.map(item => item.x));
+    const maxX = Math.max(...bounds.map(item => item.x + item.width));
+    const minY = Math.min(...bounds.map(item => item.y));
+    const maxY = Math.max(...bounds.map(item => item.y + item.height));
+    const heightMargin = Math.min(150, height * .28);
+    const z = limitZoom(Math.min(ceiling, (width - Math.min(140, width * .16)) / (maxX - minX),
+      (height - heightMargin) / (maxY - minY)));
+    camera = {x: -(minX + maxX) / 2 * z, y: -(minY + maxY) / 2 * z - Math.min(18, heightMargin / 4), z};
+  }
+
+  function fit() {
+    const bounds = Object.values(positions).map(point => ({...point, ...COVER}));
+    bounds.push(...notes.map(note => ({...note, ...NOTE})));
+    fitBounds(bounds);
+  }
+
+  function inView(point, dimensions) {
+    const {x, y} = center();
+    const left = point.x * camera.z + camera.x + x;
+    const top = point.y * camera.z + camera.y + y;
+    return left >= 0 && top >= 0 && left + dimensions.width * camera.z <= x * 2 && top + dimensions.height * camera.z <= y * 2;
+  }
+
+  function paintCamera() {
+    const origin = center();
+    world.style.transform = `translate(${origin.x + camera.x}px, ${origin.y + camera.y}px) scale(${camera.z})`;
+    const step = Math.max(12, 24 * camera.z);
+    viewport.style.setProperty('--hm-grid-size', `${step}px`);
+    viewport.style.setProperty('--hm-grid-origin', `${(origin.x + camera.x) % step}px ${(origin.y + camera.y) % step}px`);
+    zoomLevel.textContent = `${Math.round(camera.z * 100)}%`;
+    action('out').disabled = camera.z <= MIN_ZOOM;
+    action('in').disabled = camera.z >= MAX_ZOOM;
+  }
+
+  function zoomTo(z, anchor = center()) {
+    const origin = center();
+    const scale = limitZoom(z);
+    const ratio = scale / camera.z;
+    const x = anchor.x - origin.x;
+    const y = anchor.y - origin.y;
+    automaticCamera = false;
+    camera = {x: x - (x - camera.x) * ratio, y: y - (y - camera.y) * ratio, z: scale};
+    paintCamera();
+    schedulePersist();
+  }
+
+  function paintLinks() {
+    const paths = [];
+    const controls = [];
+    for (const link of links) {
+      const from = positions[link.from];
+      const to = positions[link.to];
+      const left = from.x < to.x;
+      const vertical = Math.abs(to.x - from.x) < COVER.width * 0.7;
+      const below = from.y < to.y;
+      const x1 = from.x + (vertical ? COVER.width / 2 : left ? COVER.width : 0);
+      const y1 = from.y + (vertical ? below ? COVER.height : 0 : COVER.height / 2);
+      const x2 = to.x + (vertical ? COVER.width / 2 : left ? 0 : COVER.width);
+      const y2 = to.y + (vertical ? below ? 0 : COVER.height : COVER.height / 2);
+      const midX = (x1 + x2) / 2;
+      const midY = (y1 + y2) / 2;
+      const curve = vertical ? `${x1} ${midY} ${x2} ${midY}` : `${midX} ${y1} ${midX} ${y2}`;
+      paths.push(`<path d="M ${x1} ${y1} C ${curve} ${x2} ${y2}"/><circle cx="${x1}" cy="${y1}" r="3"/><circle cx="${x2}" cy="${y2}" r="3"/>`);
+      const title = esc(`Remove connection between ${label(boardById.get(link.from))} and ${label(boardById.get(link.to))}`);
+      controls.push(`<button type="button" class="hm-unlink" data-from="${esc(link.from)}" data-to="${esc(link.to)}" title="${title}" aria-label="${title}" style="${positionStyle({x: midX, y: midY})}">${icon('close', 12)}</button>`);
+    }
+    linkLayer.innerHTML = paths.join('');
+    linkControls.innerHTML = controls.join('');
+  }
+
+  function noteMarkup(note) {
+    return `<article class="hm-note" data-map-note="${esc(note.id)}" style="${positionStyle(note)}">
+      <div class="hm-note-head">
+        <button type="button" data-map-note-grip aria-label="Move note" title="Drag or use arrow keys to move note">${icon('note', 15)}<span>Note</span></button>
+        <button type="button" data-map-delete-note aria-label="Delete note" title="Delete note">${icon('close', 15)}</button>
+      </div>
+      <textarea data-map-note-text maxlength="2000" aria-label="Note text" placeholder="Write a note…"></textarea>
+    </article>`;
+  }
+  noteLayer.innerHTML = notes.map(noteMarkup).join('');
+  [...noteLayer.querySelectorAll('textarea')].forEach((field, index) => {
+    field.value = notes[index].text;
+  });
+
+  function addNote() {
+    const offset = (notes.length % 5) * 23;
+    const note = {id: uid(), text: '', x: (-camera.x - NOTE.width * camera.z / 2) / camera.z + offset,
+      y: (-camera.y - NOTE.height * camera.z / 2) / camera.z + offset};
+    // Put the first note beside the illustration when there is room on screen.
+    const {width} = size();
+    const first = positions[boards[0]?.id];
+    if (boards.length === 1 && !notes.length && first) {
+      const right = first.x + COVER.width + 26;
+      if ((right + NOTE.width) * camera.z + camera.x < width / 2 - 20) {
+        note.x = right;
+        note.y = first.y + 48;
+      }
+    }
+    notes.push(note);
+    automaticCamera = false;
+    noteLayer.insertAdjacentHTML('beforeend', noteMarkup(note));
+    noteLayer.lastElementChild.querySelector('textarea').focus({preventScroll: true});
+    persist();
+  }
+
+  function setMode(next, from = null) {
+    mode = next;
+    connectFrom = from;
+    viewport.dataset.mode = mode;
+    for (const name of ['select', 'pan', 'link']) action(name).setAttribute('aria-pressed', String(mode === name));
+    for (const [id, cover] of covers) cover.classList.toggle('is-link-source', id === from);
+    instructions.textContent = mode === 'link' ? (from ? 'Choose a second storyboard · Esc to cancel' : 'Choose a storyboard to connect · Esc to cancel')
+      : 'Drag to pan · Scroll to zoom';
+  }
+
+  function activateBoard(id) {
+    const cover = covers.get(id);
+    if (mode === 'link') {
+      if (!connectFrom || id === connectFrom) {
+        setMode('link', connectFrom ? null : id);
+        return;
+      }
+      if (!links.some(link => sameLink(link, connectFrom, id))) {
+        links.push({from: connectFrom, to: id});
+        paintLinks();
+        persist();
+      }
+      setMode('select');
+      return;
+    }
+    if (persistTimer) persist();
+    openBoard(id, cover.getBoundingClientRect());
+  }
+
+  function paintSearch() {
+    const query = searchInput.value.trim().toLocaleLowerCase();
+    const matches = boards.filter(board => [label(board), stage(board), recipe(board)?.label, board.brief]
+      .some(value => String(value || '').toLocaleLowerCase().includes(query)));
+    results.innerHTML = matches.map(board => `<button type="button" data-map-result="${esc(board.id)}"><span><strong>${esc(label(board))}</strong><small>${esc(stage(board))}</small></span>${icon('arrow', 15)}</button>`).join('')
+      || '<p>No matching storyboards.</p>';
+  }
+
+  function toggleSearch(open, returnFocus = true) {
+    search.hidden = !open;
+    action('search').setAttribute('aria-pressed', String(open));
+    if (open) {
+      searchInput.value = '';
+      paintSearch();
+      searchInput.focus({preventScroll: true});
+    } else if (returnFocus) action('search').focus({preventScroll: true});
+  }
+
+  function locate(id) {
+    automaticCamera = false;
+    fitBounds([{...positions[id], ...COVER}], camera.z);
+    paintCamera();
+    toggleSearch(false, false);
+    covers.get(id).focus({preventScroll: true});
+    persist();
+  }
+
+  function click(event) {
+    const target = event.target;
+    const result = target.closest('[data-map-result]');
+    if (result) return locate(result.dataset.mapResult);
+    const cover = target.closest('[data-map-board]');
+    if (cover) {
+      if ((dragged || mode === 'pan' || space) && event.detail) return;
+      return activateBoard(cover.dataset.mapBoard);
+    }
+    const unlink = target.closest('.hm-unlink');
+    if (unlink) {
+      const index = links.findIndex(link => sameLink(link, unlink.dataset.from, unlink.dataset.to));
+      if (index >= 0) links.splice(index, 1);
+      paintLinks();
+      viewport.focus({preventScroll: true});
+      persist();
+      return;
+    }
+    const remove = target.closest('[data-map-delete-note]');
+    if (remove) {
+      const node = remove.closest('[data-map-note]');
+      notes.splice(notes.findIndex(note => note.id === node.dataset.mapNote), 1);
+      node.remove();
+      action('note').focus({preventScroll: true});
+      persist();
+      return;
+    }
+    const command = target.closest('[data-map-action]')?.dataset.mapAction;
+    if (command === 'search') toggleSearch(search.hidden);
+    else if (command === 'new') {
+      if (persistTimer) persist();
+      newBoard();
+    }
+    else if (command === 'note') addNote();
+    else if (command === 'select' || command === 'pan' || command === 'link') setMode(mode === command ? 'select' : command);
+    else if (command === 'in' || command === 'out') zoomTo(camera.z * (command === 'in' ? 1.24 : 1 / 1.24));
+    else if (command === 'fit') {
+      automaticCamera = false;
+      fit();
+      paintCamera();
+      persist();
+    } else if (!target.closest('.hm-search') && !search.hidden) toggleSearch(false, false);
+  }
+
+  function input(event) {
+    if (event.target === searchInput) {
+      paintSearch();
+      return;
+    }
+    if (!event.target.matches('[data-map-note-text]')) return;
+    const id = event.target.closest('[data-map-note]').dataset.mapNote;
+    const note = notes.find(entry => entry.id === id);
+    note.text = event.target.value;
+    schedulePersist();
+  }
+
+  function movable(target) {
+    const cover = target.closest('[data-map-board]');
+    if (cover) return {node: cover, point: positions[cover.dataset.mapBoard], cover: true};
+    const node = target.closest('[data-map-note-grip]')?.closest('[data-map-note]');
+    if (node) return {node, point: notes.find(note => note.id === node.dataset.mapNote), cover: false};
+    return null;
+  }
+
+  function place(item, x, y) {
+    Object.assign(item.point, {x, y});
+    Object.assign(item.node.style, {left: `${x}px`, top: `${y}px`});
+    if (item.cover) paintLinks();
+  }
+
+  function down(event) {
+    if (pointer || (event.button !== 0 && event.button !== 1)) return;
+    dragged = false;
+    if (event.target.closest('textarea, [data-map-delete-note], .hm-unlink')) return;
+    const picked = movable(event.target);
+    if (mode === 'link' && picked?.cover && event.button === 0 && !space) return;
+    const item = (mode === 'pan' || space || event.button === 1) ? null : picked;
+    pointer = {id: event.pointerId, item, startX: event.clientX, startY: event.clientY,
+      base: {...(item ? item.point : camera)}, capture: viewport};
+    if (!picked) viewport.focus({preventScroll: true});
+    if (event.button === 1) event.preventDefault();
+  }
+
+  function move(event) {
+    if (!pointer || event.pointerId !== pointer.id) return;
+    const dx = event.clientX - pointer.startX;
+    const dy = event.clientY - pointer.startY;
+    if (!dragged && Math.hypot(dx, dy) < 5) return;
+    if (!dragged) {
+      pointer.capture.setPointerCapture?.(event.pointerId);
+      dragged = true;
+      viewport.classList.add('is-dragging');
+      pointer.item?.node.classList.add('is-moving');
+    }
+    if (pointer.item) place(pointer.item, pointer.base.x + dx / camera.z, pointer.base.y + dy / camera.z);
+    else {
+      camera.x = pointer.base.x + dx;
+      camera.y = pointer.base.y + dy;
+      paintCamera();
+    }
+  }
+
+  function end(event) {
+    if (!pointer || event.pointerId !== pointer.id) return;
+    if (dragged) {
+      if (event.type === 'pointerup') {
+        automaticCamera = false;
+        persist();
+      } else if (pointer.item) place(pointer.item, pointer.base.x, pointer.base.y);
+      else {
+        camera = {...pointer.base};
+        paintCamera();
+      }
+    }
+    viewport.classList.remove('is-dragging');
+    pointer.item?.node.classList.remove('is-moving');
+    pointer = null;
+  }
+
+  function wheel(event) {
+    if (editing(event.target) && !event.ctrlKey && !event.metaKey) return;
+    event.preventDefault();
+    const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? size().height : 1;
+    if (event.shiftKey || (Math.abs(event.deltaX) > Math.abs(event.deltaY) && !event.ctrlKey && !event.metaKey)) {
+      automaticCamera = false;
+      camera.x -= (event.deltaX || event.deltaY) * factor;
+      if (event.deltaX) camera.y -= event.deltaY * factor;
+      paintCamera();
+      schedulePersist();
+      return;
+    }
+    const rect = viewport.getBoundingClientRect();
+    zoomTo(camera.z * Math.exp(-event.deltaY * factor * .002), {x: event.clientX - rect.left, y: event.clientY - rect.top});
+  }
+
+  function keydown(event) {
+    if (event.key === 'Escape' && (!search.hidden || mode === 'link')) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!search.hidden) toggleSearch(false);
+      else setMode('select');
+      return;
+    }
+    if (search.contains(event.target) && (event.key === 'ArrowDown' || event.key === 'ArrowUp' || (event.key === 'Enter' && event.target === searchInput))) {
+      const choices = [...results.querySelectorAll('[data-map-result]')];
+      const index = choices.indexOf(event.target);
+      if (!choices.length) return;
+      event.preventDefault();
+      if (event.key === 'Enter') locate(choices[0].dataset.mapResult);
+      else if (event.key === 'ArrowDown') choices[Math.min(choices.length - 1, index + 1)].focus();
+      else if (index > 0) choices[index - 1].focus();
+      else searchInput.focus();
+      return;
+    }
+    if (editing(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === '/' && boards.length) {
+      event.preventDefault();
+      toggleSearch(true);
+    } else if (event.code === 'Space' && event.target === viewport) {
+      event.preventDefault();
+      space = true;
+      viewport.classList.add('is-holding-space');
+    } else if (event.key === '+' || event.key === '=' || event.key === '-') {
+      event.preventDefault();
+      zoomTo(camera.z * (event.key === '-' ? 1 / 1.24 : 1.24));
+    } else if (event.key.startsWith('Arrow')) {
+      const item = movable(event.target);
+      if (!item && event.target !== viewport) return;
+      event.preventDefault();
+      const direction = {ArrowUp: [0, -1], ArrowRight: [1, 0], ArrowDown: [0, 1], ArrowLeft: [-1, 0]}[event.key];
+      const step = event.shiftKey ? 38 : 10;
+      const [x, y] = direction.map(unit => unit * step);
+      automaticCamera = false;
+      if (item) place(item, item.point.x + x, item.point.y + y);
+      else {
+        camera.x -= x;
+        camera.y -= y;
+        paintCamera();
+      }
+      schedulePersist();
+    }
+  }
+
+  function releaseSpace(event) {
+    if (event.type === 'keyup' && event.code !== 'Space') return;
+    space = false;
+    viewport.classList.remove('is-holding-space');
+  }
+
+  function mediaError(event) {
+    const media = event.target;
+    if (!media.matches?.('.hm-cover img, .hm-cover video')) return;
+    media.hidden = true;
+    const placeholder = media.parentElement.querySelector('.sb-preview-placeholder');
+    if (placeholder) placeholder.hidden = false;
+  }
+
+  const listener = new AbortController();
+  const options = {signal: listener.signal};
+  root.addEventListener('click', click, options);
+  root.addEventListener('input', input, options);
+  root.addEventListener('keydown', keydown, options);
+  root.addEventListener('error', mediaError, {...options, capture: true});
+  viewport.addEventListener('pointerdown', down, options);
+  viewport.addEventListener('wheel', wheel, {...options, passive: false});
+  for (const name of ['pointermove', 'pointerup', 'pointercancel']) viewport.addEventListener(name, name === 'pointermove' ? move : end, options);
+  window.addEventListener('keyup', releaseSpace, options);
+  window.addEventListener('blur', releaseSpace, options);
+  const resize = () => {
+    if (automaticCamera) {
+      fit();
+      const latest = positions[unpositioned.at(-1)];
+      if (latest && !inView(latest, COVER)) fitBounds([{...latest, ...COVER}]);
+    }
+    paintCamera();
+  };
+  const observer = globalThis.ResizeObserver ? new ResizeObserver(resize) : null;
+  observer?.observe(viewport);
+  paintLinks();
+  resize();
+
+  return () => {
+    listener.abort();
+    observer?.disconnect();
+    if (persistTimer) persist();
+  };
+}

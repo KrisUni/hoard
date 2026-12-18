@@ -58,7 +58,12 @@ async function navigate(tab) {
     });
   }
 }
-tabs.forEach(t => t.onclick = () => navigate(t.dataset.tab).catch(warn));
+tabs.forEach(t => t.onclick = () => {
+  if (t.dataset.tab === 'board' && active === 'board' && board) {
+    return board.then(controller => controller.goToMap()).catch(warn);
+  }
+  return navigate(t.dataset.tab).catch(warn);
+});
 $('connectionsBtn').onclick = () => openConnections();
 $('evidenceBtn').onclick = () => openEvidence();
 window.addEventListener('hoard-legacy-ready', () => window.__library.setTab(active));

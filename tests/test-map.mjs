@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import {mountMap} from '../web/map.js';
+
+const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
+const {window, document} = parseHTML('<html><body><main></main></body></html>');
+globalThis.window = window;
+globalThis.document = document;
+Object.defineProperties(window.HTMLElement.prototype, {
+  clientWidth: {get: () => 1280},
+  clientHeight: {get: () => 650},
+});
+window.HTMLElement.prototype.getBoundingClientRect = () => ({left: 0, top: 0, width: 1280, height: 650});
+const root = document.querySelector('main');
+const q = (selector) => {
+  const found = root.querySelector(selector);
+  assert.ok(found, `Missing ${selector}`);
+  return found;
+};
+const action = (name) => q(`[data-map-action="${name}"]`);
+const cover = (id) => q(`[data-map-board="${id}"]`);
+const dispatch = (node, type, fields) =>
+  node.dispatchEvent(Object.assign(new window.Event(type, {bubbles: true, cancelable: true}), fields));
+const gesture = (target, dx, dy) => {
+  dispatch(target, 'pointerdown', {pointerId: 1, button: 0, clientX: 100, clientY: 100});
+  dispatch(q('.hm-viewport'), 'pointermove', {pointerId: 1, button: 0, clientX: 100 + dx, clientY: 100 + dy});
+  dispatch(q('.hm-viewport'), 'pointerup', {pointerId: 1, button: 0, clientX: 100 + dx, clientY: 100 + dy});
+};
+const esc = (value) => String(value ?? '').replace(/[&<>"']/g, char =>
+  ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[char]);
+const east = {id: 'east', title: 'East approach', recipe: 'location', stage: 'whitebox', frames: {
+  concept: {pick: 'tower', approvalId: 'approved', approvals: [{id: 'approved'}], cards: [
+    {id: 'first', revisions: [{id: 'first', url: '/causeway.jpg'}]},
+    {id: 'tower', revisionId: 'current', revisions: [{id: 'old', url: '/old.jpg'}, {id: 'current', url: '/tower.jpg'}]},
+  ]},
+  whitebox: {approvalId: 'review', approvals: [{id: 'review'}]},
+}};
+const west = {id: 'west', title: 'West passage', recipe: 'location', stage: 'concept', frames: {}};
+const stages = {concept: {label: 'Concept'}, whitebox: {label: 'Whitebox'}, build: {label: 'Build'}};
+const recipes = {location: {label: 'Location or mesh', stages: ['concept', 'whitebox', 'build']}};
+let saved;
+let created = false;
+const opened = [];
+const mount = (boards, layout) => mountMap(root, {
+  boards, layout, project: 'Archtree', stages, recipes, esc,
+  preview: revision => revision ? `<img src="${esc(revision.url)}">` : '',
+  stale: approval => approval.id === 'review',
+  openBoard: (id, rect) => opened.push({id, rect}),
+  newBoard: () => { created = true; },
+  onChange: state => { saved = state; },
+});
+
+let dispose = mount([east]);
+assert.equal(root.querySelectorAll('[data-map-board]').length, 1);
+assert.equal(q('.hm-version').textContent, 'Canvas 1.9');
+assert.equal(q('.hm-cover img').getAttribute('src'), '/tower.jpg');
+assert.equal(root.querySelectorAll('.hm-folds i').length, 3);
+assert.equal(q('.hm-pip-approved').title, 'Concept, approved');
+assert.equal(q('.hm-pip-stale.is-current').title, 'Whitebox, current phase, needs review');
+assert.equal(action('link').disabled, true);
+cover('east').click();
+assert.equal(opened[0].id, 'east');
+assert.equal(opened[0].rect.width, 1280);
+action('new').click();
+assert.equal(created, true);
+
+action('note').click();
+const note = q('[data-map-note]');
+assert.ok(saved.notes[0].x > saved.positions.east.x + 648);
+const textarea = q('[data-map-note-text]');
+textarea.value = '\nUse the doorway <reference>';
+dispatch(textarea, 'input');
+gesture(q('[data-map-note-grip]'), 50, -20);
+assert.equal(saved.notes[0].text, textarea.value);
+assert.equal(saved.notes[0].x, Number.parseFloat(note.style.left));
+assert.ok(saved.notes[0].x > 700);
+dispose();
+
+const staleCamera = {...saved, camera: {x: 90000, y: 90000, z: 2}};
+dispose = mount([east, west], staleCamera);
+assert.ok(q('.hm-cover-empty'));
+assert.equal(q('[data-map-note-text]').value, '\nUse the doorway <reference>');
+assert.doesNotMatch(q('.hm-world').style.transform, /90000/);
+action('search').click();
+const input = q('.hm-search input');
+input.value = 'not present';
+dispatch(input, 'input');
+assert.equal(q('.hm-search-results p').textContent, 'No matching storyboards.');
+input.value = 'west';
+dispatch(input, 'input');
+assert.equal(root.querySelectorAll('[data-map-result]').length, 1);
+dispatch(input, 'keydown', {key: 'Enter'});
+assert.equal(saved.positions.west.x, 724);
+assert.equal(q('.hm-search').hidden, true);
+assert.ok(saved.camera.x < 0);
+
+action('link').click();
+cover('east').click();
+assert.ok(cover('east').classList.contains('is-link-source'));
+cover('west').click();
+assert.deepEqual(saved.links, [{from: 'east', to: 'west'}]);
+const previousPath = q('.hm-links path').getAttribute('d');
+gesture(cover('west'), 74, 31);
+assert.ok(saved.positions.west.y > 0);
+assert.notEqual(q('.hm-links path').getAttribute('d'), previousPath);
+dispatch(cover('west'), 'click', {detail: 1});
+assert.equal(opened.length, 1, 'Dragging a cover should not open it');
+
+const source = structuredClone(saved);
+dispose();
+dispose = mount([east, west], source);
+assert.equal(Number.parseFloat(cover('west').style.top), source.positions.west.y);
+const zoom = q('output').textContent;
+assert.equal(q('.hm-world').style.transform,
+  `translate(${640 + source.camera.x}px, ${325 + source.camera.y}px) scale(${source.camera.z})`);
+action('in').click();
+assert.notEqual(q('output').textContent, zoom);
+const position = Number.parseFloat(cover('east').style.left);
+const previousCamera = q('.hm-world').style.transform;
+action('pan').click();
+gesture(cover('east'), -90, 60);
+assert.equal(Number.parseFloat(cover('east').style.left), position);
+assert.notEqual(q('.hm-world').style.transform, previousCamera);
+q('.hm-unlink').click();
+assert.deepEqual(saved.links, []);
+q('[data-map-delete-note]').click();
+assert.deepEqual(saved.notes, []);
+action('fit').click();
+assert.equal(saved.camera.z <= 1, true);
+dispose();
+
+dispose = mount([]);
+assert.equal(q('.hm-empty h2').textContent, 'Create a storyboard');
+assert.equal(action('search').disabled, true);
+dispose();
+console.log('Storyboard map covers, search, positioning, notes, links and camera passed');

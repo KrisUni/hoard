@@ -70,11 +70,21 @@ class ConnectionTest(unittest.TestCase):
         return {"board":"bridge","stage":"concept","agent":"codex","request":"Review the bridge",
                 "requestId":uuid4().hex,**kw}
 
+    def spatial_inputs(self):
+        png = b"\x89PNG\r\n\x1a\n"
+        workspace = self.httpd.RequestHandlerClass.state.workspace
+        files = {name: png + name.encode() for name in ("annotated.png", "mask-move-source.png", "mask-move-destination.png")}
+        original = {"name": "Tower", "url": "/storyboard-art/tower.jpg", "role": "spatial-original"}
+        attachments = [{**workspace.upload(name, data), "role": "spatial-attachment"} for name, data in files.items()]
+        return [original, *attachments], files
+
     def test_scope_revocation_and_new_port(self):
         bridge = self.connect("codex")
         other = self.connect("claude")
         self.request("connections/codex/save", {"model":"test-model"})
-        task = self.request("jobs", self.brief())
+        inputs, files = self.spatial_inputs()
+        context = "Spatial brief\nMove the cutout from (20%, 30%) to (50%, 80%)."
+        task = self.request("jobs", self.brief(inputs=inputs, context=context))
         self.assertEqual(task["model"],"test-model")
         self.assertNotIn("_pair",task)
         self.assertIsNone(task["bridgeKey"])
@@ -89,6 +99,13 @@ class ConnectionTest(unittest.TestCase):
         self.start()
         self.assertEqual(bridge.call("hello",{})["client"], "codex")
         self.assertTrue(self.request("connections")["clients"][0]["live"])
+        shared = bridge.call("brief", {"job_id": task["id"]})
+        self.assertEqual(shared["context"], context)
+        self.assertEqual([item["role"] for item in shared["inputs"]], [item["role"] for item in inputs])
+        self.assertEqual(shared["inputs"][0]["mediaType"], "image/jpeg")
+        for item in shared["inputs"][1:]:
+            chunk = bridge.call("read", {"job_id": task["id"], "index": item["index"]})
+            self.assertEqual(base64.b64decode(chunk["data"]), files[item["name"]])
         self.assertEqual(bridge.call("claim", {"job_id":task["id"]})["status"],"working")
         submitted = bridge.call("submit", {"job_id":task["id"],"name":"test.png",
                                            "data":base64.b64encode(b"draft").decode()})
@@ -132,7 +149,8 @@ class ConnectionTest(unittest.TestCase):
         with patch("connections.executable",return_value="/fake/client"), patch("jobs.executable",return_value="/fake/client"), \
                 patch("cli_runner.run_client",return_value=[("draft.png",b"draft")]) as run:
             bridge = self.connect("codex")
-            request = self.brief(launch=True,model="example",inputs=[{"name":"Tower.jpg","url":"/storyboard-art/tower.jpg"}])
+            inputs, files = self.spatial_inputs()
+            request = self.brief(launch=True, model="example", inputs=inputs, context="Compare the draft to Tower.")
             task=self.request("jobs",request)
             self.request("jobs",request)
             for _ in range(120):
@@ -144,7 +162,10 @@ class ConnectionTest(unittest.TestCase):
             self.assertEqual(task["results"][0]["name"],"draft.png")
             self.assertEqual(run.call_count,1)
             self.assertEqual(run.call_args.args[1]["model"], "example")
-            self.assertEqual(run.call_args.args[2][0][0],"Tower.jpg")
+            self.assertEqual(run.call_args.args[1]["context"], request["context"])
+            copied = dict(run.call_args.args[2])
+            self.assertTrue(copied.pop("Tower").startswith(b"\xff\xd8\xff"))
+            self.assertEqual(copied, files)
             self.assertEqual(bridge.call("list",{})["jobs"],[])
             with self.assertRaises(ValueError):
                 bridge.call("brief",{"job_id":task["id"]})

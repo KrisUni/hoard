@@ -62,15 +62,27 @@ class LocalAgentRunnerTest(unittest.TestCase):
                     assert brief["context"] == "private context"
                     assert brief["request"] == "Build the private crossing."
                     assert brief["maxVariants"] == 2
-                    assert brief["inputs"] == [{{"name": "../../Source.PNG", "file": "inputs/input-1.png"}}]
+                    assert brief["inputs"] == [
+                        {{"name": "../../Source.PNG", "file": "inputs/input-1.png"}},
+                        {{"name": "Tower", "file": "inputs/input-2.webp", "role": "spatial-original"}},
+                        {{"name": "mask-preserve.png", "file": "inputs/input-3.png", "role": "spatial-attachment"}},
+                    ]
                     assert Path("inputs/input-1.png").read_bytes() == b"source"
+                    assert Path("inputs/input-2.webp").read_bytes() == b"webp original"
+                    assert Path("inputs/input-3.png").read_bytes() == b"preserve this area"
                     Path("output/crossing.png").write_bytes(b"first variant")
                     Path("output/alternate.blend").write_bytes(b"second variant")
                     Path("output/raw.txt").write_text("no draft")
                 """)
+                job = {**self.job, "agent": agent, "inputs": [
+                    {"name": "../../Source.PNG"},
+                    {"name": "Tower", "role": "spatial-original", "mediaType": "image/webp"},
+                    {"name": "mask-preserve.png", "role": "spatial-attachment"},
+                ]}
+                inputs = [("../../Source.PNG", b"source"), ("Tower", b"webp original"),
+                          ("mask-preserve.png", b"preserve this area")]
                 with patch.dict(os.environ, HOARD_TEST_SECRET="local credential"):
-                    drafts = cli_runner.run_client(client, {**self.job, "agent": agent},
-                                                   [("../../Source.PNG", b"source")], lambda: False)
+                    drafts = cli_runner.run_client(client, job, inputs, lambda: False)
                 self.assertEqual(drafts, [("alternate.blend", b"second variant"), ("crossing.png", b"first variant")])
 
     def test_ignores_unsafe_outputs_and_respects_variant_limit(self):
