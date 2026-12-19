@@ -206,7 +206,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   dialog.className = 'hoard-focus hoard-focus3d';
   dialog.setAttribute('aria-label', '3D Focus');
   const references = others.filter((other) => other.kind === 'image');
-  const option = (other) => `<option value="${esc(other.id)}">${esc(other.label)}</option>`;
+  const option = (other) => `<option value="${esc(other.id)}"${other.kind === 'missing' ? ' disabled' : ''}>${esc(other.label)}</option>`;
   const grouped = (list) => [...new Set(list.map((other) => other.group || 'Board'))]
     .map((group) => `<optgroup label="${esc(group)}">${list.filter((other) => (other.group || 'Board') === group).map(option).join('')}</optgroup>`).join('');
   const segmented = (name, entries) => `<div class="f3-segments" role="group">${entries.map(([value, label]) => `<button ${TOGGLE} class="hf-button" data-f3-${name}="${value}">${esc(label)}</button>`).join('')}</div>`;
@@ -1116,7 +1116,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     const aspect = view.aspect;
     grid.innerHTML = phases.map((phase, index) => `<figure class="f3-phase" data-f3-phase="${index}"><div class="f3-phase-view" style="aspect-ratio:${aspect}">${phase.kind === 'image'
       ? `<img alt="${esc(phase.caption)}" src="${esc(phase.url)}">` : phase.kind === 'model' ? '<span>Rendering…</span>' : '<span>Nothing to show yet</span>'}</div>
-      <figcaption><strong>${esc(phase.label)}</strong><span>${esc([phase.caption, phase.note].filter(Boolean).join(' · '))}</span></figcaption></figure>`).join('');
+      <figcaption><strong>${esc(phase.label)}</strong><span>${esc([phase.caption, phase.note, phase.kind === 'model' && (phase.self ? 'as edited here' : phase.spatial?.transforms?.length ? 'proposal applied' : 'source geometry')].filter(Boolean).join(' · '))}</span></figcaption></figure>`).join('');
     say(`Every phase from ${activeCamera.name}`);
     for (const [index, phase] of phases.entries()) {
       if (phase.kind !== 'model') continue;
@@ -1125,7 +1125,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         engine.retain(phase.url);
         const { root: source } = await engine.load(phase.url);
         if (closed || sheet.hidden) { engine.release(phase.url); return; }
-        slot.replaceChildren(snapshot(source, aspect));
+        // This card shows the review as it is now; other revisions show their saved proposal.
+        slot.replaceChildren(phase.self && model ? snapshot(model, aspect) : snapshot(source, aspect, normalizeSpatial3d(phase.spatial)?.transforms));
         engine.release(phase.url);
       } catch {
         engine.release(phase.url);
@@ -1134,12 +1135,14 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     }
   }
   // Render a model from the active camera into a still image, using the shared renderer.
-  function snapshot(source, aspect) {
+  function snapshot(source, aspect, transforms = []) {
     const width = 480, height = Math.round(480 / aspect);
     const temp = addLights(new THREE.Scene());
     temp.background = new THREE.Color(BACKGROUND);
     const copy = source.clone(true);
     temp.add(copy);
+    copy.updateMatrixWorld(true);
+    if (transforms.length) applyTransforms(copy, transforms);
     const pose = C.cameraPose(activeCamera);
     const shot = pose.projection === 'orthographic'
       ? new THREE.OrthographicCamera(-pose.height * aspect / 2, pose.height * aspect / 2, pose.height / 2, -pose.height / 2, -1e4, 1e4)

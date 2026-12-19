@@ -223,6 +223,14 @@ assert.match(job.context, /Pillar_4\.5 \[node 2\]: moved −2 m along X; rotated
 assert.match(job.context, /Preserve: centre/);
 assert.ok(job.inputs.some(i => i.url === model.url), 'the original model goes along');
 assert.ok(job.inputs.some(i => i.url === `/drafts/${'c'.repeat(64)}.png` && /3D review view/.test(i.name)), 'the annotated view goes along');
+// The exact data goes as its own JSON attachment, not inside the context (1.18.2).
+assert.ok(!job.context.includes('{"'), 'no JSON in the shared context');
+assert.equal(job.spatialData.name, 'Bridge-block-spatial-review.json');
+assert.equal(job.spatialData.document.format, 'hoard-spatial-review-v1');
+assert.equal(job.spatialData.document.model.card, 'block');
+assert.equal(job.spatialData.document.transforms[0].object, 'Pillar_4.5');
+assert.deepEqual(job.spatialData.files, [model.url, `/drafts/${'c'.repeat(64)}.png`]);
+assert.match(job.context, /Exact data: Bridge-block-spatial-review\.json/);
 
 // Reopening shows the saved review; a stale Focus cannot save over a newer draft.
 const stale = focusOptions;

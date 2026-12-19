@@ -1817,7 +1817,14 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     if (record?.cardId === card.id && record.revisionId === revision?.id) return 'approved';
     return record?.cardId === card.id ? 'draft · approved is v' + (card.revisions.findIndex((r) => r.id === record.revisionId) + 1) : 'draft';
   }
+  // The approved revision of a card: on the card, else the frozen copy kept with the approval, else null.
+  function approvedOf(card, approval) {
+    if (!approval || approval.cardId !== card.id) return null;
+    return card.revisions.find((r) => r.id === approval.revisionId) ||
+      (approval.snapshot?.revision?.id === approval.revisionId ? { ...approval.snapshot.revision, snapshot: true } : null);
+  }
   function revisionLabel(owner, stage, card, revision) {
+    if (revision?.snapshot) return 'approved (kept snapshot)';
     const version = card.revisions.indexOf(revision) + 1;
     const state = approvalOf(owner, stage, card, revision);
     return `v${version} ${state === 'approved' ? 'approved' : state}`;
@@ -1848,22 +1855,27 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         if (item.kind === 'note' || item === card) continue;
         const shown = [activeRevision(item)];
         // An approved card whose newer draft is active offers its approved revision too.
-        const approvedRevision = approved?.cardId === item.id ? item.revisions.find((r) => r.id === approved.revisionId) : null;
+        const approvedRevision = approvedOf(item, approved);
         if (approvedRevision && approvedRevision !== shown[0]) shown.push(approvedRevision);
         for (const revision of shown) {
           if (!revision) continue;
           const found = entry(key, item, revision, label(key), `${label(key)} · ${item.caption || 'Untitled'} · ${revisionLabel(owner, key, item, revision)}`);
           if (found) others.push(found);
         }
+        if (approved?.cardId === item.id && !approvedRevision) others.push({ id: `${key}:${item.id}:missing`, kind: 'missing', url: '', group: label(key),
+          label: `${label(key)} · ${item.caption || 'Untitled'} · Approved revision unavailable` });
       }
       // One card per phase for the camera sheet: this card, else the approved one, else the chosen one, else the first visual.
       const pick = phase.cards.includes(card) ? card : phase.cards.find((item) => item.id === approved?.cardId) ||
         phase.cards.find((item) => item.id === phase.pick) || phase.cards.find((item) => item.kind !== 'note' && entry(key, item, activeRevision(item) || {}, '', ''));
-      const revision = !pick ? null : pick === card ? activeRevision(card) : approved?.cardId === pick.id ? (pick.revisions.find((r) => r.id === approved.revisionId) || activeRevision(pick)) : activeRevision(pick);
+      // An approved card shows its approved revision, never a newer draft in its place.
+      const approvedPick = pick && pick !== card && approved?.cardId === pick.id;
+      const revision = !pick ? null : pick === card ? activeRevision(card) : approvedPick ? approvedOf(pick, approved) : activeRevision(pick);
       const found = pick && revision ? entry(key, pick, revision, '', '') : null;
       const state = pick && revision ? approvalOf(owner, key, pick, revision) : '';
-      phases.push({ stage: key, label: label(key), caption: pick?.caption || '', kind: found?.kind || 'empty', url: found?.url || '',
-        note: !pick ? '' : `${pick === card ? 'This card · ' : ''}${revisionLabel(owner, key, pick, revision)}${state !== 'approved' && phase.pick === pick.id && pick !== card ? ' · chosen' : ''}` });
+      phases.push({ stage: key, label: label(key), caption: pick?.caption || '', kind: found?.kind || 'empty', url: found?.url || '', self: pick === card,
+        ...(found?.spatial && { spatial: found.spatial }),
+        note: !pick ? '' : !revision ? 'Approved revision unavailable' : `${pick === card ? 'This card · ' : ''}${revisionLabel(owner, key, pick, revision)}${state !== 'approved' && phase.pick === pick.id && pick !== card ? ' · chosen' : ''}` });
     }
     return { others, phases };
   }

@@ -44,6 +44,13 @@ try {
   frames.whitebox = frame([{ id: 'bridge', kind: 'draft', x: 20, y: 10, w: 400, h: 225, caption: 'Bridge', revisionId: 'b-3', revisions }],
     { pick: 'bridge', approvals: [{ id: 'ap', cardId: 'bridge', revisionId: 'b-1', rationale: '', checks: {}, dependencies: [], created: '2026-12-01',
       snapshot: { caption: 'Bridge', revision: revisions[0], brief: '', notes: [] } }], approvalId: 'ap' });
+  // Build: an approved card whose approved revision was removed but kept in the approval snapshot.
+  // Concept: an approved revision that is gone with no snapshot.
+  const kept = { id: 'k-1', title: 'Kept', url, kind: 'Draft', spatial3d: moved(2) };
+  frames.build = frame([{ id: 'kept', kind: 'draft', x: 20, y: 10, w: 400, h: 225, caption: 'Kept', revisionId: 'k-2', revisions: [{ id: 'k-2', title: 'Kept', url, kind: 'Draft' }] }],
+    { pick: 'kept', approvals: [{ id: 'ak', cardId: 'kept', revisionId: 'k-1', rationale: '', checks: {}, dependencies: [], created: '2026-12-01', snapshot: { caption: 'Kept', revision: kept, brief: '', notes: [] } }], approvalId: 'ak' });
+  frames.concept = frame([{ id: 'lost', kind: 'draft', x: 20, y: 10, w: 400, h: 225, caption: 'Lost', revisionId: 'l-2', revisions: [{ id: 'l-2', title: 'Lost', url, kind: 'Draft' }] }],
+    { pick: 'lost', approvals: [{ id: 'al', cardId: 'lost', revisionId: 'l-1', rationale: '', checks: {}, dependencies: [], created: '2026-12-01', snapshot: { caption: 'Lost', brief: '', notes: [], revision: { id: 'other' } } }], approvalId: 'al' });
   const boards = { activeBoard: 'cmp', boards: [{ id: 'cmp', title: 'Compare', recipe: 'location', stage: 'whitebox', brief: '', frames }] };
   const current = await (await fetch(`${origin}/api/workspace/boards`)).json();
   const saved = await fetch(`${origin}/api/workspace/boards`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: current.revision, data: boards }) });
@@ -68,12 +75,17 @@ try {
   assert.match(v1[1], /v1 approved/);
   assert.match(v2[1], /v2 draft/);
   assert.ok(!/approved/.test(v2[1].replace('approved is v1', '')), `v2 is not labelled approved: ${v2[1]}`);
+  // The approved snapshot stands in for a removed revision; a missing one says so and cannot be chosen.
+  const keptOption = options.find(([, text]) => /Build · Kept · approved \(kept snapshot\)/.test(text));
+  assert.ok(keptOption, options.map(([, t]) => t).join(' | '));
+  assert.ok(options.some(([, text]) => /Build · Kept · v1 draft/.test(text)));
+  assert.equal(await page.$eval('[data-f3-input="compare"] option[value$=":missing"]', (o) => [o.disabled, o.textContent]).then(([d, t]) => d && /Concept · Lost · Approved revision unavailable/.test(t)), true);
   // A shows its proposal: the pillar at X = 5 m.
   assert.equal(Math.round((await api((f) => f.review)).transforms[0].proposed.location[0]), 5);
 
   // 1.18.3: B shows its own revision's transforms.
   await page.keyboard.press('k');
-  for (const [option, x] of [[v1, 0], [v2, 2]]) {
+  for (const [option, x] of [[keptOption, 2], [v1, 0], [v2, 2]]) {
     await page.selectOption('[data-f3-input="compare"]', option[0]);
     await page.waitForFunction(() => /Comparing with/.test(document.querySelector('.f3-status').textContent));
     const compared = await api((f) => f.compared);
@@ -105,6 +117,19 @@ try {
   assert.equal((await api((f) => f.review)).pins.length, 0);
   // The saved review keeps what the measurement was against.
   assert.equal((await api((f) => f.review)).measurements[0].against.ref.revisionId, 'b-2');
+
+  // 1.18.3: the phase sheet names what it shows: this card as edited, a saved proposal, or source geometry.
+  await page.keyboard.press('c');
+  await page.click('[data-f3-action="saveCamera"]');
+  await page.click('[data-f3-action="sheet"]');
+  await page.waitForFunction(() => ![...document.querySelectorAll('.f3-phase-view span')].some((s) => /Rendering/.test(s.textContent)));
+  const captions = await page.$$eval('.f3-phase figcaption', (list) => list.map((c) => c.textContent));
+  assert.ok(captions.some((c) => /Whitebox.*This card · v3 draft · approved is v1 · as edited here/.test(c)), captions.join(' | '));
+  assert.ok(captions.some((c) => /Build.*approved \(kept snapshot\) · proposal applied/.test(c)), captions.join(' | '));
+  assert.ok(captions.some((c) => /Concept.*Approved revision unavailable/.test(c)), captions.join(' | '));
+  assert.equal(await page.$$eval('.f3-phase canvas', (list) => list.length), 2, 'both models rendered');
+  await page.click('[data-f3-action="closeSheet"]');
+  await page.keyboard.press('m');
 
   // 1.18.1: Details with an unsaved review asks first, like Close.
   assert.equal(await api((f) => f.dirty), true);
