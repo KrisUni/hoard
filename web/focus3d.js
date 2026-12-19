@@ -425,6 +425,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   const history = { undo: [], redo: [] };
   let sketch = null;  // the stroke or mask being dragged
   let baseline = '', saving = false, loaded = false;
+  let exitAfter = null, exitWhenSaved = false;  // a pending close, Details or Ask Agent
   const pinsHost = query('.f3-pins');
   const annotations = { strokes: new THREE.Group(), masks: new THREE.Group(), ghosts: new THREE.Group(), sketch: null };
   scenes.helpers.add(annotations.strokes, annotations.masks, annotations.ghosts);
@@ -1652,25 +1653,29 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     say('Saving revision…');
     try {
       const review = reviewData();
+      // What is being saved, captured now: edits made while the save runs stay unsaved.
+      const saved = JSON.stringify(review);
       const image = review ? await captureView() : null;
       await onSave({ spatial: review, camera: poseRecord({ id: 'review', name: 'Review view' }), image });
-      baseline = signature();
-      say('Saved as a new draft revision. The original stays available.');
+      baseline = saved;
+      say(isDirty() ? 'Saved as a new draft revision. Changes made while saving are not saved yet.' : 'Saved as a new draft revision. The original stays available.');
       return true;
     } catch (error) {
       say(error?.message || 'Hoard could not save this review.');
+      exitWhenSaved = false;
       return false;
     } finally {
       saving = false;
       syncDirty();
+      // Close, Details or Ask Agent was asked for during the save: carry on now, asking again if anything is unsaved.
+      if (exitWhenSaved && !closed) { exitWhenSaved = false; exit(exitAfter); }
     }
   }
   async function ask() {
     if (!onAsk || saving || !loaded) return;
     if (!reviewData()) { say('Add a note, drawing, mask or change first.'); return; }
     if (isDirty() && !(await save())) return;
-    finish();
-    onAsk();
+    exit(onAsk);
   }
   // Place the objects of a model where a review proposed them, matched by glTF node, else by name. Returns how many matched.
   function applyTransforms(target, transforms = []) {
@@ -1873,7 +1878,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   });
   function action(name) {
     if (name === 'close') close();
-    else if (name === 'details') { finish(); onDetails?.(); }
+    else if (name === 'details') exit(onDetails);
     else if (name === 'frame') frameObject();
     else if (name === 'side') {
       const open = query('.hf-workspace').classList.toggle('is-side-open');
@@ -1888,9 +1893,9 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (name === 'redo') redo();
     else if (name === 'save') void save();
     else if (name === 'ask') void ask();
-    else if (name === 'confirmSave') void save().then((done) => { if (done) finish(); });
-    else if (name === 'discard') finish();
-    else if (name === 'keepEditing') { query('.f3-confirm').hidden = true; say(''); stage.focus({ preventScroll: true }); }
+    else if (name === 'confirmSave') { query('.f3-confirm').hidden = true; void save().then((done) => { if (done) exit(exitAfter); }); }
+    else if (name === 'discard') { const after = exitAfter; finish(); after?.(); }
+    else if (name === 'keepEditing') { query('.f3-confirm').hidden = true; exitAfter = null; exitWhenSaved = false; say(''); stage.focus({ preventScroll: true }); }
     else if (name === 'resetObject') { if (selected) resetObjects([selected]); }
     else if (name === 'resetAll') resetObjects(objectsOf(model));
     else if (name === 'swap') { compare.showB = !compare.showB; syncCompare(); }
@@ -1990,10 +1995,14 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   });
   dialog.addEventListener('close', () => { if (!closed) finish(); });
 
-  // Closing with an unsaved review asks first.
-  function close() {
+  // Every way out (Close, Esc, Details, Ask Agent) asks first when the review is unsaved, and waits for a
+  // save in progress. after runs once Focus has closed.
+  function close() { exit(null); }
+  function exit(after) {
     if (closed) return;
-    if (onSave && !saving && isDirty()) {
+    exitAfter = after || null;
+    if (saving) { exitWhenSaved = true; say('Saving… 3D Focus closes when the save finishes.'); return; }
+    if (onSave && isDirty()) {
       const bar = query('.f3-confirm');
       bar.hidden = false;
       bar.querySelector('button')?.focus({ preventScroll: true });
@@ -2001,10 +2010,20 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       return;
     }
     finish();
+    after?.();
   }
+  // Leaving the page with an unsaved review or a save in progress asks the browser to confirm.
+  function beforeUnload(event) {
+    if (closed || !(saving || (onSave && isDirty()))) return;
+    event.preventDefault();
+    event.returnValue = '';
+  }
+  globalThis.addEventListener?.('beforeunload', beforeUnload);
   function finish() {
     if (closed) return;
     closed = true;
+    exitAfter = null;
+    globalThis.removeEventListener?.('beforeunload', beforeUnload);
     cancelSketch();
     gizmo.detach();
     gizmo.dispose();

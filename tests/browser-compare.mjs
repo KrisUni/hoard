@@ -105,8 +105,37 @@ try {
   assert.equal((await api((f) => f.review)).pins.length, 0);
   // The saved review keeps what the measurement was against.
   assert.equal((await api((f) => f.review)).measurements[0].against.ref.revisionId, 'b-2');
+
+  // 1.18.1: Details with an unsaved review asks first, like Close.
+  assert.equal(await api((f) => f.dirty), true);
+  await page.click('[data-f3-action="details"]');
+  assert.equal(await page.isVisible('.f3-confirm'), true, 'Details asks before leaving an unsaved review');
+  assert.ok(await page.$('.hoard-focus3d[open]'), 'Focus is still open');
+  await page.click('[data-f3-action="keepEditing"]');
+  // A slow save: an edit made while it runs stays unsaved, and Close waits for the save, then asks.
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await page.route('**/api/upload**', async (route) => { await held; await route.continue(); });
+  await page.click('[data-f3-action="save"]');
+  await page.waitForFunction(() => /Saving/.test(document.querySelector('.f3-status').textContent));
+  await page.evaluate(() => document.querySelector('.f3-stage').focus());
+  await page.keyboard.press('Control+z');
+  await page.click('[data-f3-action="close"]');
+  assert.match(await page.textContent('.f3-status'), /closes when the save finishes/);
+  release();
+  await page.waitForFunction(() => /new draft revision/.test(document.querySelector('.f3-status').textContent) || !document.querySelector('.f3-confirm')?.hidden);
+  await page.waitForSelector('.f3-confirm:not([hidden])');
+  assert.equal(await api((f) => f.dirty), true, 'the undo made during the save is still unsaved');
+  assert.ok(await page.$('.hoard-focus3d[open]'), 'Focus waited and asked instead of closing');
+  await page.unroute('**/api/upload**');
+  await page.waitForTimeout(500);
+  const stored = (await (await fetch(`${origin}/api/workspace/boards`)).json()).data.boards[0].frames.whitebox.cards[0];
+  assert.equal(stored.revisions.length, 4, 'the save before the undo became v4');
+  assert.equal(stored.revisions[3].spatial3d.measurements.length, 1);
+  await page.click('[data-f3-action="discard"]');
+  await page.waitForFunction(() => !document.querySelector('.hoard-focus3d'));
   assert.deepEqual(errors, []);
-  console.log('PASS browser compare: approval labels, per-revision transforms, measuring on B');
+  console.log('PASS browser compare: approval labels, per-revision transforms, measuring on B, exit protection');
 } finally {
   await browser?.close();
   server.kill();

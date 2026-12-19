@@ -276,12 +276,21 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   function updateSave() {
     const display = host.querySelector('.sb-status');
     if (!display) return;
-    const state = saveError ? 'error' : saving || pendingSave ? 'saving' : 'saved';
+    const state = saveError ? 'error' : saving || pendingSave || unsaved() ? 'saving' : 'saved';
     display.dataset.state = state;
     display.innerHTML = state === 'error'
       ? button(saveError.conflict ? 'save-conflict' : 'save-retry', 'Retry', '', { css: 'sb-quiet' })
       : state === 'saving' ? 'Saving' : 'Saved';
   }
+
+  // Board changes the server has not confirmed yet.
+  const unsaved = () => !!data && JSON.stringify(data) !== JSON.stringify(committed);
+  // Closing or reloading the page while changes are unsaved asks the browser to confirm.
+  window.addEventListener('beforeunload', (event) => {
+    if (!root.isConnected || !(saving || pendingSave || saveError || unsaved())) return;
+    event.preventDefault();
+    event.returnValue = '';
+  });
 
   function enqueueSave(delay = 120) {
     clearTimeout(pendingSave);
