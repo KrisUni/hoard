@@ -1,6 +1,7 @@
 import {demoProjects, populateExample} from './demo.js';
 import { forkBranch } from './branches.js';
-import { shapesMarkup, groupCards, ungroup, linkCards, unlink, pruneShapes, groupIds,
+import { arrowObject, endpoint, startArrow } from './arrows.js';
+import { shapesMarkup, arrowHandle, groupCards, ungroup, linkCards, unlink, pruneShapes, groupIds,
   linkPhases, phaseLinksMarkup, prunePhaseLinks } from './shapes.js';
 import { markupLayer } from './markup.js';
 import { mountMap } from './map.js';
@@ -394,6 +395,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   function goToMap() {
     if (mapActive || !data) return;
+    cancelArrow();
     stopCamera();
     saveViewport();
     resetTools();
@@ -431,7 +433,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   function menuBar() {
     const compact = { css: 'sb-quiet', compact: true };
-    return `<header class="sb-command"><div class="sb-breadcrumb">${button('map', 'Overview', 'overview', {css:'sb-quiet sb-map-back'})}${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.12${board().walkthrough ? ' · Demo' : ''}</span></div><div class="sb-actions">
+    return `<header class="sb-command"><div class="sb-breadcrumb">${button('map', 'Overview', 'overview', {css:'sb-quiet sb-map-back'})}${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.13${board().walkthrough ? ' · Demo' : ''}</span></div><div class="sb-actions">
       ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !undos.length })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !redos.length })}
       ${button('overview', 'History', 'history', { ...compact, pressed: overview })}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button><span class="sb-status" role="status"></span></div></header>`;
   }
@@ -450,11 +452,11 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       ['nw','ne','se','sw'].map(dir => `<span data-resize="${dir}" class="sb-resize" title="Drag to resize · Shift keeps proportions"></span>`).join('') : '';
     const open = `<article class="${css}${card.kind === 'note' ? ' sb-note' : ''}" style="${position(card)}${card.kind === 'note' ? ';height:'+Number(card.h || 150)+'px' : ''}" data-sb-card="${esc(card.id)}" tabindex="0" aria-label="${esc(card.caption)}${chosen ? ', preferred' : ''}${approved ? (stale(accepted) ? ', needs review' : ', approved') : ''}">`;
     if (card.kind === 'note') {
-      return `${open}<span class="sb-note-kicker">${esc(card.caption || 'Note')}</span><p class="sb-note-body">${esc(card.text || 'Double-click to write a note.')}</p>${card.pin ? `<span class="sb-pin">${icon('pin', 12)}${esc(source.cards.find(item => item.id === card.pin.cardId)?.caption || 'Pinned revision')}</span>` : ''}${resize}</article>`;
+      return `${open}<span class="sb-note-kicker">${esc(card.caption || 'Note')}</span><p class="sb-note-body">${esc(card.text || 'Double-click to write a note.')}</p>${card.pin ? `<span class="sb-pin">${icon('pin', 12)}${esc(source.cards.find(item => item.id === card.pin.cardId)?.caption || 'Pinned revision')}</span>` : ''}${resize}${arrowHandle}</article>`;
     }
     const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
     return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}<div class="sb-overlays">${chip}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : ''}</div><div class="sb-caption">
-      ${card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div>${button(drawable(revision) ? 'focus' : 'card', `${drawable(revision) ? 'Open in Focus' : 'Details'} · ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id })}</div>${resize}</article>`;
+      ${card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div>${button(drawable(revision) ? 'focus' : 'card', `${drawable(revision) ? 'Open in Focus' : 'Details'} · ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id })}</div>${resize}${arrowHandle}</article>`;
   }
 
   function listMarkup(stage) {
@@ -607,7 +609,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     for (const [stage, layout] of phaseLayout) {
       if (layout.folded) continue;
       const cards = stage === activeStage() && changedCards ? changedCards : board().frames[stage].cards;
-      stages.set(stage, { y: layout.y, cards });
+      stages.set(stage, { y: layout.y, cards, groups:board().frames[stage].groups });
     }
     return phaseLinksMarkup(board().links, stages, selectedLink?.stage === null ? selectedLink.id : undefined);
   }
@@ -678,6 +680,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   function render(reveal) {
     finishFold(host);
+    cancelArrow();
     if (mapActive) { renderMap(); return; }
     if (!data) return;
     const old = viewport();
@@ -1613,18 +1616,43 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         const name = trim(values.get('title'));
         if (!name) throw new Error('Name the frame.');
         closeDialog();
-        edit(() => { groupCards(frame(), members, name); selection.clear(); }, 'Frame created');
+        edit(() => { groupCards(frame(), members, name); pruneShapes(frame()); prunePhaseLinks(board(),activeStage()); selection.clear(); }, 'Frame created');
       }});
+  }
+
+  function connectObjects(from, to) {
+    resetTools();
+    if (!to || (from.stage===to.stage && from.cardId===to.cardId)) { render(); return; }
+    let added;
+    edit(() => {
+      added=from.stage===to.stage
+        ? linkCards(board().frames[from.stage],from.cardId,to.cardId)
+        : linkPhases(board(),from,to);
+    }, 'Arrow added');
+    if (!added) { render(); announce('These objects are already connected.'); }
+  }
+
+  function armArrow(from) {
+    connecting=from;
+    selectedLink=null;
+    hand=false;
+    render();
+    announce('Choose any card, note or frame in an open phase. Esc cancels.');
+  }
+
+  function arrowPan(dx,dy) {
+    const y=Math.min(0,view.y-dy);
+    if (y===view.y && !dx) return false;
+    view={...view,x:view.x-dx,y};
+    applyView();
+    rememberView();
+    return true;
   }
 
   function toggleArrow(value) {
     if (connecting) { connecting = null; render(); return; }
     if (!named(value)) return;
-    connecting = {stage: activeStage(), cardId: value};
-    selectedLink = null;
-    hand = false;
-    render();
-    announce('Choose a destination card in any open phase. Esc cancels.');
+    armArrow({stage:activeStage(),cardId:value});
   }
 
   function deleteLink(id, stage = activeStage()) {
@@ -1642,7 +1670,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         <dt>Select</dt><dd>Shift + click to add cards or Shift + drag a box around them.</dd>
         <dt>Resize</dt><dd>Drag a selected corner. Hold Shift to keep proportions.</dd>
         <dt>Arrange</dt><dd>Ctrl or Cmd + G creates a frame. Drag its label to move the group.</dd>
-        <dt>Arrow</dt><dd>Select a card, choose Arrow and click its destination.</dd>
+        <dt>Arrow</dt><dd>Drag the round arrow handle on a card, note or frame to another object. You can also click the handle and then the destination. Hold near an edge to scroll.</dd>
         <dt>Add</dt><dd>N creates a note. Paste a screenshot with Ctrl or Cmd + V.</dd>
         <dt>Revisit</dt><dd>Use History for approval history and Duplicate branch. Changes stay drafts until approved.</dd>
       </dl>`});
@@ -1662,7 +1690,11 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     else if (action === 'unlink') deleteLink(value);
     else if (action === 'unlink-phase') deleteLink(value, null);
     else if (action === 'group') groupSelection();
-    else if (action === 'ungroup') edit(() => ungroup(frame(), value), 'Frame removed. Cards kept.');
+    else if (action === 'ungroup') edit(() => {
+      ungroup(frame(),value);
+      pruneShapes(frame());
+      prunePhaseLinks(board(),activeStage());
+    }, 'Frame removed. Cards kept.');
     else if (action === 'open-board') { closeDialog(); showBoard(value); }
     else if (action === 'boards') openBoards();
     else if (action === 'new-board') openNewBoard();
@@ -1771,6 +1803,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const dy = event.clientY - gesture.clientY;
     if (!gesture.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
     gesture.moved = true;
+    if (gesture.wire) { gesture.wire.move(event); return; }
     if (gesture.resize) { resizeCard(event, dx, dy); return; }
     if (gesture.box) {
       const p = worldPoint(event.clientX,event.clientY);
@@ -1814,6 +1847,12 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     if (!done || done.pointerId !== event.pointerId) return;
     gesture = null;
     viewport()?.classList.remove('is-grabbing');
+    if (done.wire) {
+      const to=done.wire.finish(cancel ? null : event);
+      if (!cancel && !done.moved) armArrow(done.from);
+      else if (to) connectObjects(done.from,to);
+      return;
+    }
     if (cancel) {
       if (done.pan) view = done.view;
       render();
@@ -1863,7 +1902,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   let lastTap;
   root.addEventListener('pointerdown', (event) => {
     const area = event.target.closest('.sb-viewport');
-    if (!data || !area || listMode || event.target.closest('button, input, video, .sb-nav, .sb-empty') || (event.button !== 0 && event.button !== 1)) return;
+    const handle=event.target.closest('[data-arrow-handle]');
+    if (!data || !area || listMode || (!handle && event.target.closest('button, input, video, .sb-nav, .sb-empty')) || (event.button !== 0 && event.button !== 1)) return;
     if (gesture || (dialog.open && dialogID !== 'library')) return;
     stopCamera();
     const phase = event.target.closest('[data-sb-section]');
@@ -1872,20 +1912,15 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const group = event.target.closest('[data-group-id]')?.dataset.groupId;
     const link = event.target.closest('[data-link-id]');
     const resize = event.target.closest('[data-resize]')?.dataset.resize;
-    if (connecting && source && !space && event.button === 0) {
+    const object=arrowObject(event.target);
+    if (object && !space && event.button===0 && (connecting || handle || event.altKey)) {
       event.preventDefault();
-      const from = connecting;
-      const to = {stage: activeStage(), cardId: source.id};
-      resetTools();
-      if (from.stage !== to.stage || from.cardId !== to.cardId) {
-        let added;
-        edit(() => {
-          added = from.stage === to.stage ? linkCards(frame(),from.cardId,to.cardId) : linkPhases(board(),from,to);
-        }, 'Arrow added');
-        if (added) return;
-        announce('These cards are already connected.');
-      }
-      render();
+      lastTap=null;
+      if (connecting) return connectObjects(connecting,endpoint(object));
+      const from=endpoint(object);
+      gesture={pointerId:event.pointerId,clientX:event.clientX,clientY:event.clientY,
+        from,wire:startArrow(area,object,arrowPan),moved:false};
+      area.setPointerCapture(event.pointerId);
       return;
     }
     if (link && !hand && !space && event.button === 0) {
@@ -1922,13 +1957,30 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   });
   root.addEventListener('pointerup', (event) => finishGesture(event));
   root.addEventListener('pointercancel', (event) => finishGesture(event, true));
+  root.addEventListener('lostpointercapture', event => {
+    if (gesture?.wire && event.target===viewport()) finishGesture(event,true);
+  });
+  function cancelArrow() {
+    if (!gesture?.wire) return;
+    const current=gesture;
+    gesture=null;
+    current.wire.finish(null);
+    const area=viewport();
+    if (area?.hasPointerCapture?.(current.pointerId)) area.releasePointerCapture(current.pointerId);
+  }
+  window.addEventListener('blur',cancelArrow);
   root.addEventListener('wheel', (event) => {
-    if (!view || gesture || listMode || !event.target.closest('.sb-viewport') || (dialog.open && dialogID !== 'library')) return;
+    if (!view || (gesture && !gesture.wire) || listMode || !event.target.closest('.sb-viewport') || (dialog.open && dialogID !== 'library')) return;
     event.preventDefault();
     const mode = event.deltaMode || 0;
     const multiplier = mode === 1 ? 18 : mode === 2 ? viewport().clientHeight : 1;
     const dx = (event.deltaX || 0) * multiplier;
     const dy = (event.deltaY || 0) * multiplier;
+    if (gesture?.wire) {
+      arrowPan(dx,dy);
+      gesture.wire.refresh();
+      return;
+    }
     if (event.ctrlKey || event.metaKey) {
       zoomAt(Math.exp(-clamp(dy, -150, 150) * .002), event.clientX, event.clientY);
     } else {
@@ -1972,6 +2024,12 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     if (!event.target.closest('[data-sb-action=fold]')) focusSection(event.target.closest('[data-sb-section]'));
   });
   root.addEventListener('click', (event) => {
+    if (event.detail===0 && event.target.closest('[data-arrow-handle]')) {
+      const object=arrowObject(event.target);
+      if (connecting) connectObjects(connecting,endpoint(object));
+      else armArrow(endpoint(object));
+      return;
+    }
     const control = event.target.closest('[data-sb-action]');
     if (!control) return;
     if (control.dataset.sbAction !== 'fold') focusSection(control.closest('[data-sb-section]'));
@@ -2012,6 +2070,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   function typing(target) { return !!target.closest?.('input, textarea, select, [contenteditable=true]'); }
   function otherDialog() { return document.querySelector('dialog[open]:not(.sb-dialog)'); }
   document.addEventListener('keydown', (event) => {
+    if (gesture?.wire && event.key==='Escape') {event.preventDefault();cancelArrow();return;}
     if (!visible() || dialog.open || otherDialog() || gesture || typing(event.target) || event.defaultPrevented || mapActive) return;
     if (overview) {
       if (event.key === 'Escape') { event.preventDefault(); overview = false; render(true); }
@@ -2038,6 +2097,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     else if (key === 'enter' && event.target.matches('[data-sb-card]')) {
       event.preventDefault();
       focusSection(event.target.closest('[data-sb-section]'));
+      if (connecting) return connectObjects(connecting,endpoint(event.target));
       const card = named(event.target.dataset.sbCard);
       if (card) focusCard(card);
     }

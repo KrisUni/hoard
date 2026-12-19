@@ -3,6 +3,17 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({
 })[char]);
 
 const cardIDs = frame => new Set(frame.cards.map(card => card.id));
+// User cards have generated IDs. A reserved prefix lets frames participate in
+// existing local and cross-phase arrows without rewriting old board files.
+const frameKey = id => '@frame/' + id;
+const hasObject = (frame, id) => frame?.cards.some(card => card.id === id) ||
+  frame?.groups?.some(group => frameKey(group.id) === id);
+
+export const arrowHandle = `<button type="button" class="sb-arrow-handle" data-arrow-handle
+  aria-label="Connect to another object" title="Drag to connect · Click to pick a destination">
+  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="3" cy="12" r="1.7"/><path d="M4.5 10.5 12 3M6 3h6v6"/></svg></button>`;
+
 const existingIDs = (ids, available) => [...new Set(ids)].filter(id => available.has(id));
 const close = '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m3 3 6 6M9 3 3 9"/></svg>';
 
@@ -38,8 +49,7 @@ export function ungroup(frame, id) {
 }
 
 export function linkCards(frame, from, to) {
-  const cards = cardIDs(frame);
-  if (from === to || !cards.has(from) || !cards.has(to)) return null;
+  if (from === to || !hasObject(frame,from) || !hasObject(frame,to)) return null;
   const links = frame.links ?? [];
   if (links.some(link => link.from === from && link.to === to)) return null;
   const link = { id: nextID(links, 'link'), from, to };
@@ -51,7 +61,7 @@ const endpointKey = ({stage, cardId}) => JSON.stringify([stage, cardId]);
 
 export function linkPhases(board, from, to) {
   const links = board.links ?? [];
-  const exists = ({stage, cardId}) => board.frames[stage]?.cards.some(card => card.id === cardId);
+  const exists = ({stage, cardId}) => hasObject(board.frames[stage],cardId);
   if (from.stage === to.stage || !exists(from) || !exists(to) ||
       links.some(link => endpointKey(link.from) === endpointKey(from) && endpointKey(link.to) === endpointKey(to))) return null;
   const link = { id: nextID(links, 'link'), from: { ...from }, to: { ...to } };
@@ -59,9 +69,9 @@ export function linkPhases(board, from, to) {
   return link;
 }
 
-export function prunePhaseLinks(board, stage, removed) {
+export function prunePhaseLinks(board, stage, removed = new Set()) {
   if (board.links) board.links = board.links.filter(link =>
-    ![link.from, link.to].some(endpoint => endpoint.stage === stage && removed.has(endpoint.cardId)));
+    ![link.from, link.to].some(endpoint => endpoint.stage === stage && (removed.has(endpoint.cardId) || !hasObject(board.frames[stage],endpoint.cardId))));
 }
 
 export function unlink(frame, id) {
@@ -76,7 +86,7 @@ export function pruneShapes(frame) {
     frame.groups = frame.groups.map(group => ({ ...group, cardIds: existingIDs(group.cardIds, cards) }))
       .filter(group => group.cardIds.length);
   }
-  if (frame.links) frame.links = frame.links.filter(link => cards.has(link.from) && cards.has(link.to) && link.from !== link.to);
+  if (frame.links) frame.links = frame.links.filter(link => hasObject(frame,link.from) && hasObject(frame,link.to) && link.from !== link.to);
 }
 
 function dimension(value, fallback) {
@@ -97,15 +107,24 @@ function removeButton(action, id, label, style = '') {
   return `<button type="button" class="sb-shape-remove" data-sb-action="${action}" data-sb-value="${escapeHTML(id)}" aria-label="${escapeHTML(label)}" title="${escapeHTML(label)}"${style}>${close}</button>`;
 }
 
-function groupMarkup(group, boxes) {
+function groupBox(group, boxes) {
   const cards = group.cardIds.map(id => boxes.get(id)).filter(Boolean);
-  if (!cards.length) return '';
+  if (!cards.length) return null;
   const x = Math.min(...cards.map(card => card.x)) - 18;
   const y = Math.min(...cards.map(card => card.y)) - 52;
   const w = Math.max(...cards.map(card => card.x + card.w)) - x + 18;
   const h = Math.max(...cards.map(card => card.y + card.h)) - y + 18;
+  return {x,y,w,h,cx:x+w/2,cy:y+h/2};
+}
+
+function groupMarkup(group, boxes, captions) {
+  const box=groupBox(group,boxes);
+  if (!box) return '';
+  const {x,y,w,h}=box;
   const title = group.title || 'Frame';
-  return `<div class="sb-group" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><div class="sb-group-header" data-group-id="${escapeHTML(group.id)}"><span>${escapeHTML(title)}</span>${removeButton('ungroup', group.id, `Ungroup ${title}`)}</div></div>`;
+  boxes.set(frameKey(group.id),box);
+  captions.set(frameKey(group.id),title);
+  return `<div class="sb-group" data-sb-frame="${escapeHTML(frameKey(group.id))}" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px"><div class="sb-group-header" data-group-id="${escapeHTML(group.id)}"><span>${escapeHTML(title)}</span>${arrowHandle}${removeButton('ungroup', group.id, `Ungroup ${title}`)}</div></div>`;
 }
 
 function edge(box, dx, dy) {
@@ -167,7 +186,7 @@ export function shapesMarkup(frame, stage, { selectedLink, cardSizes } = {}) {
   const boxes = new Map(frame.cards.map(card => [card.id, cardBox(card, cardSizes?.get(card.id))]));
   const captions = new Map(frame.cards.map(card => [card.id, card.caption]));
   const links = frame.links ?? [];
-  const groups = (frame.groups ?? []).map(group => groupMarkup(group, boxes)).join('');
+  const groups = (frame.groups ?? []).map(group => groupMarkup(group, boxes, captions)).join('');
   const arrows = links.map(link => linkMarkup(link, boxes, captions,
     links.some(other => other.from === link.to && other.to === link.from), selectedLink === link.id)).join('');
   return `<div class="sb-shapes" data-shapes-stage="${escapeHTML(stage)}">${groups}${arrows}</div>`;
@@ -175,11 +194,18 @@ export function shapesMarkup(frame, stage, { selectedLink, cardSizes } = {}) {
 
 export function phaseLinksMarkup(links = [], stages, selectedLink) {
   const boxes = new Map(), captions = new Map();
-  for (const [stage, { cards, y }] of stages) {
+  for (const [stage, { cards, groups, y }] of stages) {
+    const local = new Map();
     for (const card of cards) {
       const key = endpointKey({stage, cardId: card.id});
       boxes.set(key, cardBox({...card, y: card.y + y}));
       captions.set(key, card.caption);
+      local.set(card.id,boxes.get(key));
+    }
+    for (const group of groups || []) {
+      const key=endpointKey({stage,cardId:frameKey(group.id)});
+      boxes.set(key,groupBox(group,local));
+      captions.set(key,group.title);
     }
   }
   const endpoints = links.map(link => ({

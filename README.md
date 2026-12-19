@@ -4,13 +4,13 @@ A local workspace for game art direction. Requires Python 3.11+ and a modern bro
 
 ## Try it
 
-From the extracted hoard-canvas-1.12 directory run
+From the extracted hoard-canvas-1.13 directory run
 
 ```bash
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.12** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.13** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -35,7 +35,7 @@ The release ZIP includes these editable examples in examples/whiteboxes. The dem
 
 ## Edit a board without losing an approval
 
-Overview stacks projects as wide, folded strips. Drag a strip up or down to reorder projects, or focus it and use the arrow keys. You can still add notes and link two projects. Scroll to pan and use Ctrl or Cmd with the wheel to zoom. Click a strip to unfold the editable canvas. Each white dotted crease follows the height of that phase, including collapsed sections. The camera travels from the folded stack to your saved view. Use the wheel or click to skip the motion. **Overview** or Escape returns to the map after any active tool or selection is cleared. The animation respects reduced motion.
+Overview stacks projects as wide, folded strips. Drag a strip up or down to reorder projects, or focus it and use the arrow keys. You can still add notes and link two projects. Scroll to pan and use Ctrl or Cmd with the wheel to zoom. Click a strip to unfold the editable canvas. Each dotted crease follows the height of that phase, including collapsed sections. The sheet opens directly to your saved zoom. Lower phases continue below the window. Choose **Fit all** to see all phases together. Use the wheel or click to skip the motion. **Overview** or Escape returns to the map after any active tool or selection is cleared. The animation respects reduced motion.
 
 Each storyboard shares one camera across all its phases. Dotted creases mark phase boundaries. Click a card to select it. **Choose** sets the preferred draft. Approval saves a specific revision and opens the next phase. Stage decisions remain in history even if you remove their cards.
 
@@ -45,7 +45,7 @@ Each storyboard shares one camera across all its phases. Dotted creases mark pha
 | Pan and zoom | Drag blank space or hold Space and drag. Ctrl or Cmd + wheel zooms around the pointer. F fits the stage. Zoom out to see the route from concept to review. Shift + 1 opens the full history. |
 | Edit one item | Select and drag its corners to resize. Hold Shift to maintain proportions. Double-click an image to open Focus. Use **Details** for its revision history or **Add revision** for a new draft. |
 | Select several | Shift + click or Shift + drag a box. Choose **Frame** or Ctrl/Cmd + G to name the group. Drag the label to move all members. The × on the label ungroups them. |
-| Connect an input to an output | Select a card, choose **Arrow**, then click a card in the same or another open phase. Click the line and press Delete to remove it. Arrows are visual and do not bypass approvals. |
+| Draw an arrow | Drag the round arrow handle on a card, note or frame label to another object in any open phase. Hold near the edge to scroll. You can also click the handle and then the destination, or hold Alt and drag the object. Esc cancels. Select the line and press Delete to remove it. Arrows are visual and do not change approvals. |
 | Draw | Select an image or image preview and choose **Draw**. Save the overlay as a revision. The source bytes stay untouched. |
 | Paste and annotate | Paste an image with Ctrl/Cmd + V. N creates a note. |
 | Explore another direction | Choose **Duplicate branch** in the board menu or History. This copies all phases and nested boards, including pins and approval history. Source files remain shared. Agent jobs are not run or duplicated. |
@@ -63,9 +63,9 @@ Open an image using its three dots or double-click it. **Details** still opens t
 4. Choose **Save revision** to keep an editable draft. **Ask Agent** saves pending edits and opens a brief. Review **Include spatial brief** before submitting. It shares the image used in Focus, an annotated PNG, individual masks as applicable, pinned note text and placement instructions. White pixels indicate selected regions. A moved area has separate source and destination masks.
 5. The receiving tool determines how closely it follows a mask. Compare a returned image with the saved source before adding it. Generated drafts never advance the gate.
 
-### Upgrade from Canvas 1.11
+### Upgrade from Canvas 1.12
 
-Stop the previous server and back up your workspace. Open the same workspace to keep existing boards, source links, drawings and approval history. Hoard reads old project positions from top to bottom and left to right, then stacks the projects in a single column. Notes retain their own coordinates. The camera stops at the top of Concept. For the demo, use the same explicit workspace path as before when running from a new folder. Alternatively, apply the separate incremental patch from inside an unmodified 1.11 directory with `git apply --check /path/to/Hoard-1.11-to-1.12.patch` followed by `git apply /path/to/Hoard-1.11-to-1.12.patch`. Install the full ZIP or apply the patch once. The ZIP already contains the changes.
+Stop the previous server and back up your workspace. Open the same workspace to keep existing boards, source links, drawings and approval history. Hoard reads old project positions from top to bottom and left to right, then stacks the projects in a single column. Notes retain their own coordinates. The camera stops at the top of Concept. For the demo, use the same explicit workspace path as before when running from a new folder. Alternatively, apply the separate incremental patch from inside an unmodified 1.12 directory with `git apply --check /path/to/Hoard-1.12-to-1.13.patch` followed by `git apply /path/to/Hoard-1.12-to-1.13.patch`. Install the full ZIP or apply the patch once. The ZIP already contains the changes.
 
 ## Open your project
 

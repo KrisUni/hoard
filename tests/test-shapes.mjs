@@ -80,3 +80,20 @@ prunePhaseLinks(board, 'whitebox', new Set(['b']));
 assert.deepEqual(board.links, []);
 
 console.log('PASS storyboard frame membership, arrow geometry, cross-phase arrows, live movement, safe markup and deletion');
+
+const other={cards:structuredClone(cards)};
+const container=groupCards(other,['b','c'],'Geometry');
+const sample={frames:{concept:other,whitebox:{cards}}};
+const key='@frame/'+container.id;
+assert.ok(linkCards(other,'a',key));
+assert.ok(linkPhases(sample,{stage:'concept',cardId:key},{stage:'whitebox',cardId:'a'}));
+assert.match(shapesMarkup(other,'concept'),/Remove arrow from Start &lt;here&gt; to Geometry/);
+assert.match(phaseLinksMarkup(sample.links,new Map([
+  ['concept',{...other,y:150}],['whitebox',{cards,y:920}],
+])),/Remove arrow from Geometry to Start &lt;here&gt;/);
+ungroup(other,container.id);
+pruneShapes(other);
+prunePhaseLinks(sample,'concept');
+assert.equal(sample.links.length,0);
+assert.equal(other.links.length,0);
+console.log('PASS frame endpoints, group bounds and link cleanup');

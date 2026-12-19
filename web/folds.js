@@ -6,18 +6,21 @@ const ease = t => { t=unit(t); return t*t*(3-2*t); };
 const mix = (a,b,t) => a+(b-a)*t;
 const px = n => n+'px';
 
-export function foldPlan(heights) {
+export function foldPlan(heights, visibleBottom=Infinity) {
   const starts=[];
-  let at=100;
+  let at=100, depth=0;
   const total=heights.reduce((s,n)=>s+n,0);
   for (const h of heights) {
-    const span=heights.length===1 ? 600 : 344+100*Math.min(1.7,h*heights.length/total);
+    // Leaves beneath the window settle together. Keep the full sequence
+    // when the user has chosen Fit all.
+    const offscreen=depth>=visibleBottom;
+    const span=offscreen ? 155 : heights.length===1 ? 600 : 344+100*Math.min(1.7,h*heights.length/total);
+    depth+=h;
     starts.push({at,span});
-    at+=span*.58;
+    at+=offscreen ? 30 : span*.58;
   }
-  const last=starts.at(-1);
-  const flat=last.at+last.span;
-  return {starts,total,flat,duration:flat+525};
+  const flat=Math.max(...starts.map(({at,span})=>at+span));
+  return {starts,total,flat,duration:flat+65};
 }
 
 // Forward kinematics in board units. A little sideways travel gives the
@@ -39,7 +42,7 @@ export function sheetPose(plan, heights, ms) {
     x+=dx; y+=height*dy; z+=height*dz; offset+=height;
     return pose;
   });
-  return {planes,height:y,spread,land:ease((ms-plan.flat+105)/(plan.duration-plan.flat+105))};
+  return {planes,height:y,spread,land:ease((ms-plan.flat+200)/265)};
 }
 
 export function coverPosition(host, id) {
@@ -75,10 +78,10 @@ export function foldMap(host, cover, closing=false) {
   }
 
   const {map,tile,bounds}=cover;
-  const plan=foldPlan(heights);
   const {width:w,height:h}=rect;
   const camera=world.style.transform;
   const [vx,vy,zoom]=world.dataset.camera.split(',').map(Number);
+  const plan=foldPlan(heights,(h-vy)/zoom);
   const inverse=1/zoom;
   const miniature=canvas.classList.contains('is-distant');
   const hinge=(miniature ? 15*Math.min(1,zoom*4) : 18)*inverse;
@@ -142,17 +145,16 @@ export function foldMap(host, cover, closing=false) {
     state.fraction=unit(ms/plan.duration);
     const {planes,height,spread,land}=sheetPose(plan,heights,ms);
     world.classList.toggle('is-flat',ms>=plan.flat);
-    const lift=ease(ms/365);
-    // Keep the entire growing sheet in frame, then continue the same
-    // transform to the exact saved pan and zoom. At rest it is T(v) S(z).
-    // Blend width and height limits smoothly as a panel drops into view.
-    const full=1/Math.pow(Math.pow((right-left)/(w*.90),8)+Math.pow(height/(h*.89),8),1/8);
-    const k=mix(mix(fit,full,lift),zoom,land);
-    const cx=mix(mix(titleX,w/2,lift),vx+center*zoom,land);
+    // One monotonic move from the closed strip to the saved working view.
+    // Keep the first crease anchored even as the sheet grows past the window.
+    const settle=ease(ms/Math.min(650,plan.flat));
+    const k=mix(fit,zoom,settle);
+    const cx=mix(titleX,vx+center*zoom,settle);
     const startY=titleY+bounds.height-2;
-    const top=mix(mix(startY,Math.min(h*.185,(h-height*full)/2),lift),vy+hinge*zoom,land);
-    const mid=height/2;
-    const tilt=(Math.sin(spread*Math.PI)*-2.7+Math.sin(unit(ms/plan.flat)*Math.PI)*1.6)*(1-land);
+    const follow=vy < 0 ? ease(ms/plan.flat) : settle;
+    const top=mix(startY,hinge*zoom,settle)+vy*follow;
+    const mid=Math.min(h/(2*k),height/2);
+    const tilt=Math.sin(spread*Math.PI)*-1.8;
     const focal=Math.max(3600,plan.total*k*6);
     world.style.transform='translate3d('+px(cx)+','+px(top+mid*k)+',0) perspective('+px(focal)+') '+
       'rotateZ('+tilt+'deg) scale3d('+k+','+k+','+k+') translate3d('+px(-center)+','+px(-hinge-mid)+',0)';

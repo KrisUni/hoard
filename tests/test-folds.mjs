@@ -12,7 +12,7 @@ const host=document.querySelector('main');
 const rect={top:100,left:0,width:1200,height:720,bottom:820};
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-6,`${a} vs ${b}`);
 const heights=[528,72,962,378,670,441];
-const plan=foldPlan(heights);
+const plan=foldPlan(heights,(rect.height+160)/.8);
 for(const sizes of [heights,[72],[420,2099,72],[528,511,764,479,663,514]]) {
   const timeline=foldPlan(sizes);
   for(let t=0;t<=timeline.duration;t+=13){
@@ -61,10 +61,14 @@ const check=()=>{
 foldMap(host,project());
 assert.ok(isFolding(host));
 const poses=[];
+let lastScale=0;
 for (const t of [50,400,900,plan.flat,plan.duration-1]){
   tick(t);
   check();
   assert.match(world.style.transform,/perspective/);
+  const scale=Number(world.style.transform.match(/scale3d\(([^,]+)/)[1]);
+  assert.ok(scale>=lastScale && scale<=.800001, 'No zoom-out or overshoot');
+  lastScale=scale;
   const items=[...world.querySelectorAll('.sb-work')];
   const matrices=items.map(node=>node.style.transform.slice(9,-1).split(',').map(Number));
   for(const [i,node] of items.entries()){
