@@ -25,7 +25,7 @@ const ICONS = {
   note: '<path d="M5 3h14a2 2 0 0 1 2 2v10l-6 6H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 21v-6h6M7 8h10M7 12h5"/>',
   undo: '<path d="M9 10 4 5l5-5M4 5h10a7 7 0 0 1 0 14H9" transform="translate(0 2)"/>',
   redo: '<path d="m15 10 5-5-5-5m5 5H10a7 7 0 0 0 0 14h5" transform="translate(0 2)"/>',
-  overview: '<rect x="3" y="4" width="7" height="6" rx="1"/><rect x="14" y="4" width="7" height="6" rx="1"/><rect x="3" y="14" width="7" height="6" rx="1"/><rect x="14" y="14" width="7" height="6" rx="1"/>',
+  map: '<path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/>',
   check: '<path d="m5 12 4 4L19 6"/>', close: '<path d="m6 6 12 12M18 6 6 18"/>',
   image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.3"/><path d="m3 17 5-4 4 3 4-5 5 5"/>',
   cube: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
@@ -433,9 +433,11 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   function menuBar() {
     const compact = { css: 'sb-quiet', compact: true };
-    return `<header class="sb-command"><div class="sb-breadcrumb">${button('map', 'Overview', 'overview', {css:'sb-quiet sb-map-back'})}${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.13${board().walkthrough ? ' · Demo' : ''}</span></div><div class="sb-actions">
+    return `<header class="sb-command" aria-label="Storyboard tools"><div class="sb-actions">
       ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !undos.length })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !redos.length })}
-      ${button('overview', 'History', 'history', { ...compact, pressed: overview })}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button><span class="sb-status" role="status"></span></div></header>`;
+      ${button('overview', 'History', 'history', { ...compact, pressed: overview })}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button>
+      </div><div class="sb-actions"><span class="sb-status" role="status"></span>
+      ${button('map', 'Fold to map', 'map', {css:'sb-quiet sb-map-back'})}</div></header>`;
   }
 
   function cardMarkup(card, stage) {
@@ -1076,11 +1078,6 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     alert.hidden = false;
   }
 
-  function openBoards() {
-    const options = data.boards.map((record) => `<div class="sb-history-item"><div class="sb-history-copy"><strong>${esc(record.title)}</strong><span>${esc(RECIPES[record.recipe]?.label || 'Storyboard')}</span></div>${button('open-board', record.id === board().id ? 'Current' : 'Open', 'arrow', { value: record.id, disabled: record.id === board().id })}</div>`).join('');
-    modal({ title: 'Storyboards', body: options, footer: `${button('fork','Duplicate branch','branch')}${button('new-board', 'New storyboard', 'plus', { css: 'sb-primary' })}` });
-  }
-
   function openNewBoard(parentCard = null) {
     const parentBoard = board();
     const parent = parentCard ? { boardId: parentBoard.id, stage: activeStage(), cardId: parentCard.id,
@@ -1662,8 +1659,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',body:`<dl class="sb-details-list">
-        <dt>Overview</dt><dd>Press Escape to fold this board back into the map.</dd>
+      modal({title:'Canvas shortcuts',description:'Canvas 1.14',body:`<dl class="sb-details-list">
+        <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>Move around</dt><dd>Drag the background to pan. Scroll to move between phases.</dd>
         <dt>Zoom</dt><dd>Ctrl or Cmd + scroll. F fits this phase. Shift + 1 opens history.</dd>
@@ -1696,8 +1693,6 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       prunePhaseLinks(board(),activeStage());
     }, 'Frame removed. Cards kept.');
     else if (action === 'open-board') { closeDialog(); showBoard(value); }
-    else if (action === 'boards') openBoards();
-    else if (action === 'new-board') openNewBoard();
     else if (action === 'child') { const card = named(value); if (card) openNewBoard(card); }
     else if (action === 'brief') openBrief();
     else if (action === 'stage-settings') openStageSettings();

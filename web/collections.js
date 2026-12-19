@@ -75,8 +75,8 @@ export async function mountCollections(root, {sendToBoard, compact=false}={}) {
     const rows=list(), tree=orderTree(), active=[...selected].map(asset).filter(Boolean), a=active[0];
     const sources=[...new Set(items.map(x=>x.source).filter(Boolean))].sort();
     root.innerHTML=`
-      <div class="hc-top"><div class="hc-brand">H / Library</div><input class="hc-search" type="search" aria-label="Search library" placeholder="Search names, filenames and tags" value="${esc(query)}">
-      <button data-act="undo" ${history.length?'':'disabled'}>Undo</button></div>
+      <header class="hc-top workspace-head"><h1>Library</h1><input class="hc-search" type="search" aria-label="Search library" placeholder="Search names, filenames and tags" value="${esc(query)}">
+      <button data-act="undo" ${history.length?'':'disabled'}>Undo</button></header>
       <div class="hc-body"><aside class="hc-side"><div class="hc-section">Collections <button data-act="new" title="New collection">＋</button></div>
       ${nav('all','All assets',0,'▦')}${tree.map(c=>nav(c.id,c.name,c.depth)).join('')}${nav('archive','Archive',0,'▣')}
       <div class="hc-section" style="margin-top:16px">Sources · Read only</div>${sources.map(s=>nav('source:'+s,s,0,'◈')).join('')}</aside>

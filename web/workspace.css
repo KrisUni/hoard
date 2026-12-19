@@ -1,0 +1,160 @@
+/* Shared workspace. Keep neutral backgrounds behind rendered media. */
+:root {
+  color-scheme: dark;
+  --bg:#191e1e; --panel:#171b1b; --panel2:#202727; --card:#242d2d; --stage:#141918;
+  --line:#343e3e; --line2:#52615e; --text:#f3f5ef; --dim:#abb9b6;
+  --accent:#b8efcb; --accent-fg:#192f24; --accent-soft:#283e35; --accent-border:#496653;
+  --pick:#ffe3a8; --pick-soft:#ffe3a81a; --danger:#ffb5a9; --ok:#89dcad; --ok-soft:#89dcad20;
+  --left:var(--accent); --right:#ffbc83; --hover:#ffffff0d; --r:10px;
+  --nav-height:48px; --gutter:clamp(14px,2.45vw,36px); --rail:clamp(210px,18vw,268px);
+  --inspector:clamp(290px,25vw,390px);
+}
+:root.light {
+  color-scheme:light;
+  --bg:#eff4f1; --panel:#fafcfb; --panel2:#e8f0eb; --card:white; --stage:#dce5e1;
+  --line:#d3dfd8; --line2:#8b9f94; --text:#182921; --dim:#52655c;
+  --accent:#176040; --accent-fg:#fff; --accent-soft:#daefe1; --accent-border:#83ae94;
+  --pick:#90500b; --pick-soft:#fae9c9; --danger:#aa3529; --ok:#20663c; --ok-soft:#dbf0e2;
+  --hover:#2149350c;
+}
+body {font:14px/1.5 Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+#tabbar {padding-inline:var(--gutter); background:#151b1b; border-color:#303b39;
+  --panel2:#222b2b; --dim:#adbdb9; --accent:#bcf3cd; --line:#303b39; --text:#f2f6f3;
+  --accent-soft:#283e35; --accent-border:#496653; --hover:#ffffff0d; --pick:#ffe3a8; --ok:#89dcad}
+#tabbar button[data-tab] {font-size:13px; font-weight:600}
+#tabbar .themebtn {margin-left:3px; min-height:32px}
+#tabbar #themeBtn {font-size:17px; padding:2px 8px; line-height:1}
+#tabbar .live {margin-inline:8px}
+#tabbar :focus-visible, .workspace-head :focus-visible, .page:not(#boardPage) button:focus-visible {
+  outline:2px solid var(--accent); outline-offset:2px;
+}
+.sb-command {padding-inline:var(--gutter)}
+.sb-command .sb-map-back {margin-left:10px; color:var(--sb-mint)}
+.sb-command .sb-status {margin-inline:6px}
+#lbPrev canvas ~ .muted, #lbPrev canvas ~ .empty {color:#ebf4ef; text-shadow:0 1px 3px #000}
+.sb-command .sb-actions {flex-shrink:0}
+
+/* All catalogue views share a command row and the same left edge for content. */
+#app, #lib, #prop {
+  display:grid; grid-template-columns:var(--rail) minmax(0,1fr);
+  grid-template-rows:auto minmax(0,1fr);
+}
+#app:not(.nopicks), #lib.inspecting {grid-template-columns:var(--rail) minmax(0,1fr) var(--inspector)}
+#app.nopicks #picks {display:none}
+.workspace-head, .hc .hc-top.workspace-head {
+  grid-column:1/-1; display:flex; flex:none; align-items:center; gap:12px; min-height:59px;
+  padding:10px var(--gutter); background:var(--panel); border-bottom:1px solid var(--line);
+  overflow-x:auto; white-space:nowrap; scrollbar-width:thin;
+}
+.workspace-head h1 {
+  margin:0; flex:0 0 calc(var(--rail) - var(--gutter) - 12px);
+  font-size:21px; font-weight:650; letter-spacing:-.035em; line-height:1.2;
+}
+.workspace-head input[type=search], .hc .workspace-head .hc-search {
+  flex:0 1 420px; width:auto; min-width:155px; margin:0 auto 0 0; padding:7px 12px;
+  background:var(--panel2); color:var(--text); border:1px solid var(--line);
+  border-radius:7px; height:36px; font-size:13px;
+}
+.workspace-head input::placeholder {color:var(--dim)}
+.workspace-head select, .hc .hc-sort, .hc .hc-mobile select {background:var(--panel2); max-width:190px; min-height:34px}
+.workspace-head > span {color:var(--dim); font-size:12px; font-variant-numeric:tabular-nums; margin-left:auto}
+.workspace-head #lbShown {margin-left:0}
+.page > aside, .hc .hc-side {background:var(--panel); min-width:0}
+.page > aside > .head, .hc .hc-section {
+  color:var(--dim); font-size:11px; font-weight:650; text-transform:uppercase; letter-spacing:.09em;
+}
+.page > aside > .head {padding:16px 18px 8px; border:0; gap:3px}
+.page > aside > .head .sub {text-transform:none; letter-spacing:0; font-weight:400}
+#tree, #lbTree, #propList {padding:8px}
+.clip, .lnode > .label, .src > .label, .pitem {min-height:33px; border-radius:6px; margin:1px 0; font-size:13px}
+.pitem {border:0}
+.pitem.sel .pt {color:var(--accent)}
+#lbScopeBar {padding:18px 20px 4px; background:transparent; border:0}
+#lbScope, .hc h2, .phead h2 {margin:0; font-size:22px; color:var(--text); font-weight:650; letter-spacing:-.035em}
+#lbGrid, #lbGrid.grouped-mode {padding:14px 20px 20px}
+#lbGrid:not(.grouped-mode), .rich-group-grid {grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--card-w,164px)),1fr))}
+.card, .hc .hc-tile, .popt {border-color:var(--line2); box-shadow:0 3px 9px #0f141425}
+.card:hover, .hc .hc-tile:hover {border-color:var(--accent-border)}
+.card .nm, .hc .hc-tile-label strong {font-size:13px; font-weight:600}
+.card .im, .hc .hc-art {border-radius:6px; margin:5px 5px 0; background:var(--stage)}
+.card .meta-foot {border:0; padding:10px}
+#lbDetail {min-width:0}
+#lbDetail .head {padding:8px 14px}
+#lbDetail #lbClose {font-size:18px; padding:1px 9px}
+#lbPrev {height:clamp(100px,32vh,340px)}
+#lbInfo {min-height:0}
+#lbInfo h2 {font-size:17px}
+#app main {min-height:0}
+#view {background:#1b1d20; color:#f3f5ef; --dim:#b3c2bc}
+#status {text-align:center; text-shadow:0 1px 4px #000}
+#bar {padding:10px 14px; max-height:40%; overflow:auto}
+#bar button, #lbPrevBar button, #lbDetail button, #propView button, .rich-btn {font-size:13px; min-height:32px}
+#propView .popts {grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}
+#propView button.primary, #propView .chosen .ochoose, .hc button.hc-primary {
+  background:var(--accent); color:var(--accent-fg); border-color:var(--accent);
+}
+.workspace-empty, .hc .hc-empty {
+  grid-column:1/-1; margin:0; padding:28px; color:var(--dim); border:1px dashed var(--line2); border-radius:var(--r);
+}
+.hc {
+  --hc-bg:var(--bg); --hc-panel:var(--panel); --hc-card:var(--card); --hc-line:var(--line);
+  --hc-muted:var(--dim); --hc-text:var(--text); --hc-mint:var(--accent); --hc-active:var(--accent-soft);
+  color-scheme:inherit; font-size:14px;
+}
+.hc .hc-side {width:var(--rail); padding:10px}
+.hc .hc-nav:hover {background:var(--hover)}
+.hc .hc-section {padding:6px 8px}
+.hc .hc-badge {color:#b8efcb}
+.hc .hc-error {color:var(--danger)}
+.hc .hc-detail {max-height:45%; overflow:auto}
+
+/* The optional light theme keeps the same controls and focused media stage. */
+.light .sb-viewport, .light .sb-overview {
+  --sb-text:var(--text); --sb-dim:var(--dim); --sb-soft:var(--dim);
+  --sb-mint:var(--accent); --sb-mint-ink:var(--accent-fg); --sb-bg:var(--bg);
+  --sb-panel:var(--panel); --sb-lift:var(--panel2); --sb-line:var(--line);
+  color-scheme:light; color:var(--text); background-color:var(--bg);
+}
+.light .sb-viewport {background-image:radial-gradient(circle,#b8c8c0 1px, transparent 1.2px)}
+.light .sb-viewport .sb-work::before {background:radial-gradient(circle,#b8c8c0 1px,transparent 1.2px) center / 22px 22px,var(--bg)}
+.light .sb-phase-heading, .light .sb-divider .sb-footer > .sb-actions:not(:empty) {background:var(--bg)}
+.light .sb-work .sb-divider::before {border-color:var(--line2)}
+.light .sb-viewport .sb-card:not(.sb-note), .light .sb-nav, .light .sb-empty {background:var(--card)}
+.light .sb-caption .sb-option, .light .sb-group-header {background:var(--panel2)}
+.light .sb-viewport .sb-step-status {color:var(--accent)}
+.light .sb-viewport .sb-danger, .light .sb-viewport .sb-step-status.is-stale, .light .sb-stagecard-status.is-stale {color:var(--danger)}
+.light .sb-viewport .sb-preview-placeholder {color:#dae6df}
+.light .sb-viewport .sb-btn.sb-primary:hover {background:#205137; border-color:#205137}
+.light .hm:not(.sb-moving-map) .hm-viewport {
+  background-color:var(--bg); background-image:radial-gradient(circle,#b8c8c0 1px,transparent 1.3px);
+}
+.light .chip.open {background:var(--pick-soft); color:var(--pick)}
+.light .card .star {color:#ffe3a8}
+
+@media (max-width:1000px) {
+  #lib.inspecting, #app:not(.nopicks) {grid-template-columns:var(--rail) minmax(0,1fr)}
+  #lbDetail {
+    position:absolute; z-index:4; inset:0 0 0 auto; width:min(var(--inspector),86vw);
+    box-shadow:-8px 0 30px #0004;
+  }
+  #app:not(.nopicks) #picks {grid-column:1/-1; grid-row:3; max-height:28vh; border-top:1px solid var(--line)}
+}
+@media (max-width:740px) {
+  #app, #app:not(.nopicks), #lib, #lib.inspecting, #prop {
+    grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(80px,23%) minmax(0,1fr);
+  }
+  #app:not(.nopicks) #picks {grid-row:4}
+  .page > aside > .head {padding:6px 12px}
+  .page > aside:not(#lbDetail) {border-bottom:1px solid var(--line)}
+  #lbDetail {width:min(380px,92vw)}
+  .workspace-head h1 {flex:0 0 auto; font-size:18px}
+  .workspace-head, .hc .hc-top.workspace-head {gap:8px; padding:8px 12px; min-height:52px}
+  .workspace-head input[type=search], .hc .workspace-head .hc-search {min-width:120px}
+  .hc .hc-side {display:none}
+  .hc .hc-mobile {display:block}
+  .hc .hc-main {padding:12px; gap:10px}
+  #lbGrid, #lbGrid.grouped-mode {padding:12px}
+  #lbScopeBar {padding:10px 12px 0}
+  .sb-command .sb-map-back {margin-left:0}
+  .sb-command {overflow-x:auto; scrollbar-width:thin}
+}

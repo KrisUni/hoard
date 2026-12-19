@@ -102,7 +102,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
 
   host.innerHTML = `<section class="hm" aria-label="Storyboard map">
     <header class="hm-header">
-      <div class="hm-heading"><div class="hm-project-line"><span class="hm-project">${icon('map', 15)}<span>${esc(project)}</span></span><span class="hm-version">Canvas 1.13</span></div><h1>Storyboard map</h1></div>
+      <div class="hm-heading"><div class="hm-project-line"><span class="hm-project">${icon('map', 15)}<span>${esc(project)}</span></span><span class="hm-version">Canvas 1.14</span></div><h1>Storyboard map</h1></div>
       <div class="hm-header-actions">
         <span class="sb-status hm-status" role="status">${esc(status)}</span>
         ${button('search', 'Find storyboard', 'search', {compact: true, pressed: false, disabled: !boards.length})}

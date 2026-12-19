@@ -11,12 +11,13 @@ let all = [], current = null, choice = undefined;
 async function reload() {
   try { all = await fetch('/api/proposals').then((r) => r.json()); } catch { return; }
   const open = all.filter((p) => (p.status || 'open') === 'open').length;
+  $('propSummary').textContent = open + ' open · ' + all.length + ' total';
   $('propCount').textContent = open || '';
   $('propCount').classList.toggle('hot', open > 0);
   if (document.body.dataset.tab !== 'proposals') return;
   renderList();
   const keep = current && all.find((p) => p.name === current.name);
-  if (keep) { current = keep; renderView(); } else if (all.length) pick(all[0]); else renderView();
+  if (keep) { current = keep; renderView(); } else if (all.length) pick(all[0]); else { current = null; renderView(); }
 }
 
 function renderList() {
@@ -52,7 +53,10 @@ function itemCard(id) {
 function renderView() {
   const box = $('propView');
   const p = current;
-  if (!p) { box.innerHTML = ''; return; }
+  if (!p) {
+    box.innerHTML = '<p class="workspace-empty">No proposals to review yet. New proposals will appear here for comparison.</p>';
+    return;
+  }
   const d = p.decision;
   let h = `<div class="phead"><h2>${esc(p.title)}</h2>`;
   if (p.question) h += `<div class="q">${esc(p.question)}</div>`;

@@ -7,7 +7,6 @@
 .hc button:disabled {opacity:.45;cursor:default}
 .hc button.hc-primary {color:#14291c;background:var(--hc-mint);border-color:var(--hc-mint);font-weight:650}
 .hc .hc-top {display:flex;align-items:center;gap:14px;padding:15px 20px;border-bottom:1px solid var(--hc-line)}
-.hc .hc-brand {font-weight:700;font-size:16px;white-space:nowrap;letter-spacing:-.03em}
 .hc .hc-search {background:var(--hc-panel);border:1px solid var(--hc-line);border-radius:8px;padding:9px 12px;min-width:100px;width:min(420px,45%);margin:0 auto}
 .hc .hc-body {display:flex;flex:1;min-height:0}
 .hc .hc-side {width:224px;flex:none;border-right:1px solid var(--hc-line);padding:16px 12px;overflow:auto;display:flex;flex-direction:column;gap:3px}

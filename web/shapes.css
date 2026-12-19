@@ -78,8 +78,8 @@
 /* The socket is a constant screen size at normal zoom levels. */
 .sb-arrow-handle {
   display:grid; place-items:center; padding:0; width:23px; height:23px; flex:none;
-  color:#fff6dd; background:var(--ink,#954325); border:2px solid #fff3d4;
-  border-radius:50%; box-shadow:0 1px 4px #4a2d1370; cursor:crosshair !important;
+  color:var(--sb-mint-ink); background:var(--sb-mint); border:2px solid var(--sb-bg);
+  border-radius:50%; box-shadow:0 1px 4px #0b171680; cursor:crosshair !important;
   touch-action:none; opacity:0; pointer-events:none;
 }
 .sb-card > .sb-arrow-handle {
@@ -95,15 +95,12 @@
   .sb-group-header .sb-arrow-handle { opacity:1; pointer-events:auto; }
 }
 .sb-viewport:is(.is-linking,.is-hand) .sb-arrow-handle { visibility:hidden; }
-.sb-viewport .sb-link { color:var(--ink,#954325); }
-.sb-viewport .sb-link:is(:hover,:focus-within,.is-selected) { color:var(--sb-mint); }
 .sb-link-stroke { vector-effect:non-scaling-stroke; }
 .sb-viewport.is-linking,.sb-viewport.is-linking * { cursor:crosshair; }
-.sb-viewport .is-arrow-start { outline:2px solid var(--ink) !important; }
-.sb-viewport .is-arrow-end { outline:3px solid #2b6555 !important; outline-offset:3px; }
-.sb-arrow-preview { position:absolute; inset:0; pointer-events:none; z-index:10; color:var(--ink); }
+.sb-viewport .is-arrow-start { outline:2px solid var(--sb-mint) !important; }
+.sb-viewport .is-arrow-end { outline:3px solid var(--sb-mint) !important; outline-offset:3px; }
+.sb-arrow-preview { position:absolute; inset:0; pointer-events:none; z-index:10; color:var(--sb-mint); }
 .sb-arrow-preview svg { width:100%; height:100%; overflow:visible; }
 .sb-arrow-preview path { fill:none; stroke:currentColor; stroke-width:2.5; stroke-dasharray:6 4; }
 .sb-arrow-preview polygon { fill:currentColor; }
-.sb-arrow-preview.has-target { color:#215544; }
 .sb-arrow-preview.has-target path { stroke-dasharray:none; }
