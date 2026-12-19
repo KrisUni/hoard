@@ -175,7 +175,9 @@ export function createAlternative(frame, ids, { name, stamp = new Date().toISOSt
   if (!sources.some((card) => card.kind !== 'note')) throw new Error('An alternative needs at least one draft, not only notes.');
   const from = bounds(sources);
   const all = bounds(frame.cards);
-  const { copies, groups, links } = copyCards(frame, sources.map((card) => card.id), { dx: all.right + GAP - from.x, stamp, makeId });
+  // A note marked for every direction already applies to the new lane: copying it would repeat it in every brief (19-C).
+  const copied = sources.filter((card) => !(card.kind === 'note' && card.global === true && !card.pin));
+  const { copies, groups, links } = copyCards(frame, copied.map((card) => card.id), { dx: all.right + GAP - from.x, stamp, makeId });
   const parents = [...new Set(sources.map((card) => branchOf(frame, card)?.id || null))];
   const letter = nextLetter(frame);
   const branch = {

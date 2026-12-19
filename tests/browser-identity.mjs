@@ -81,6 +81,10 @@ try {
   // Remove the original card, wait for the save, undo.
   await page.click('[data-sb-card="bridge"] .sb-card-name');
   await page.keyboard.press('Delete');
+  // The alternative was branched from it, so removal asks first (19-B).
+  await page.waitForSelector('dialog[open] [data-sb-impact]');
+  assert.match(await page.textContent('dialog[open] [data-sb-impact]'), /Wide.*branched from it|branched from it/);
+  await page.click('dialog[open] button[type=submit]');
   await page.waitForTimeout(900);
   assert.ok(!(await concept()).cards.some((c) => c.id === 'bridge'), 'the removal was saved');
   await page.keyboard.press('Control+z');

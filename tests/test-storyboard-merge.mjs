@@ -68,7 +68,7 @@ assert.ok(root.querySelector('dialog').open);
 const body=q('[data-sb-replace]').textContent;
 assert.match(body,/Stone bridge v1/); assert.match(body,/replaces Main's Bridge v1, which moves to A · Stone/);
 const impact=q('[data-sb-impact]').textContent;
-assert.match(impact,/Main's Bridge \(shows v1\) holds the approval of this phase on v1, Whitebox is approved on v1\. Approvals stay with this card in A · Stone\. Whitebox stays valid/);
+assert.match(impact,/Main's Bridge holds the approval of this phase on v1, Whitebox is approved on v1\. Approvals stay with this card in A · Stone\. Whitebox stays valid/);
 assert.ok(q('dialog [name=prefer]').hasAttribute('checked'),'preferred moves only with the box ticked, which it is by default');
 assert.deepEqual(asked.sort(),['bridge','bridge-a'],'locks are checked for both cards');
 const approvals=JSON.stringify(concept().approvals), whitebox=JSON.stringify(state.data.boards[0].frames.whitebox);

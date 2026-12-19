@@ -12,7 +12,8 @@ const DEPENDENCY_LABELS = { approval_input: 'approval input', draft_input: 'draf
   uses: 'uses', material: 'material', other: 'other' };
 
 const safe = (url) => typeof url === 'string' && url.startsWith('/') && !url.startsWith('//') && !url.includes('\\') ? url : '';
-const version = (n) => n ? `V${n}` : '';
+// Asset revisions count every direction of the object; a card's own versions (v1, v2) count that card only (20-E).
+const version = (n) => n ? `Asset V${n}` : '';
 const when = (time) => { const d = time ? new Date(time) : null; return d && !Number.isNaN(+d) ? d.toLocaleDateString(undefined, { dateStyle: 'medium' }) : ''; };
 
 function describeRef(entry) {

@@ -20,7 +20,7 @@ const q = (selector) => {
 };
 
 const digest = 'a'.repeat(64);
-const model = {id:'m1',title:'Bridge whitebox',url:`/drafts/${digest}.glb`,kind:'Whitebox'};
+const model = {id:'m1',title:'Bridge whitebox',url:`/drafts/${digest}.glb`,kind:'Whitebox',jobId:'job-agent-1'};
 const image = {id:'i1',title:'Bridge sketch',url:'/storyboard-art/tower.jpg',kind:'Concept art'};
 const frame = () => ({question:'Bridge?',cards:[],pick:null,evidence:{},approvals:[],approvalId:null});
 const frames = Object.fromEntries(['concept','whitebox','build','surface','game','review'].map(k=>[k,frame()]));
@@ -200,6 +200,7 @@ assert.equal(block().revisions.length, 2);
 const saved = block().revisions[1];
 assert.equal(block().revisionId, saved.id);
 assert.equal(saved.parent, 'm1');
+assert.equal(saved.jobId, undefined, 'a person saving a review on an agent draft is credited, not the job (20-D)');
 assert.equal(saved.url, model.url, 'the model file is unchanged');
 assert.equal(saved.spatial3d.view, `/drafts/${'c'.repeat(64)}.png`);
 assert.equal(saved.spatial3d.camera.name, 'First step');

@@ -24,7 +24,8 @@ const frames=Object.fromEntries(['concept','whitebox','build','surface','game','
 Object.assign(frames.concept,{pick:'gate',approvalId:'a-ok',approvals:[
   snap('a-x1',gx,{url:'/drafts/x1.png',preview:'/drafts/x1.png'}),snap('a-x2',gx,{url:'/drafts/x2.png',preview:'/drafts/x2.png'}),
   snap('a-ok',g2,{url:'/drafts/retained-g2.png',preview:'/drafts/retained-g2.png',sha256:'h2'})],
-  cards:[{id:'gate',kind:'draft',x:0,y:0,w:275,h:155,caption:'Gate',revisionId:'g3',revisions:[g1,g2,g3]}]});
+  cards:[{id:'gate',kind:'draft',x:0,y:0,w:275,h:155,caption:'Gate',revisionId:'g3',revisions:[g1,g2,g3]},
+    {id:'model',kind:'draft',x:400,y:0,w:275,h:155,caption:'Model',revisionId:'m3',revisions:['m1','m2','m3'].map((id,i)=>({id,title:id,kind:'Blockout draft',url:`/drafts/${id}.glb`,...(i&&{parent:'m'+i})}))}]});
 let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
 globalThis.fetch=async(path,opt={})=>{
   let data;
@@ -45,7 +46,8 @@ const gate=()=>concept().cards[0];
 const tap=async id=>{const el=q(`[data-sb-card="${id}"]`),area=el.closest('.sb-viewport');for(const t of ['pointerdown','pointerup'])dispatch(t==='pointerdown'?el:area,t,{pointerId:3,button:0,clientX:50,clientY:50,detail:1});await wait(400);};
 const details=async()=>{await tap('gate');q('.sb-work.is-active .sb-footer [data-sb-action="card"]').click();await wait();};
 const img=(row)=>row.querySelector('img')?.getAttribute('src')||'';
-await mountStoryboard(root,{});
+let focusOptions=null;
+await mountStoryboard(root,{loadFocus3d:async()=>({openFocus3d:o=>{focusOptions=o;return {};}})});
 await wait(50);
 q('[data-map-board="board"]').click();
 await wait();
@@ -88,5 +90,17 @@ q('[data-sb-action="restore-revision"][data-sb-value="gate:gate:gx:a-x1"]').clic
 await wait(250);
 assert.equal(gate().revisions.at(-1).url,'/drafts/x1.png');
 assert.equal(JSON.stringify(concept().approvals),approvals,'approvals never change');
+// 20-C: comparing v1 with v2 while v3 is active opens v2, and the phase sheet shows v2 under v2's label.
+await tap('model');
+q('.sb-work.is-active .sb-footer [data-sb-action="card"]').click();
+await wait();
+for(const key of ['model:m1','model:m2']){const box=q(`[data-sb-timeline-pick][value="${key}"]`);box.checked=true;dispatch(box,'change');}
+q('[data-sb-action="timeline-compare"]').click();
+await wait(100);
+assert.equal(focusOptions.url,'/drafts/m2.glb');
+const own=focusOptions.phases.find(p=>p.self);
+assert.equal(own.url,'/drafts/m2.glb','the sheet renders the revision open in Focus');
+assert.match(own.note,/v2/);
+assert.equal(concept().cards[1].revisionId,'m3','v3 stays current');
 console.log('PASS history media: retained copies in timeline, Compare and Restore; unverified restore refused; exact snapshots');
 process.exit(0);

@@ -151,4 +151,18 @@ assert.throws(() => promoteBranch(frame(), 'missing'), /no longer exists/);
   assert.equal(note2.pin.from, undefined);
   assert.deepEqual(laneNotes(fresh, alt2.branch, alt2.revisionId).map((c) => c.id), [note2.id]);
 }
+// 19-C: branching a layout twice keeps one note for every direction; each lane's brief has it once.
+{
+  const frame = { cards: [{ id: 'b', kind: 'draft', x: 0, y: 0, caption: 'B', revisionId: 'b1', revisions: [{ id: 'b1' }] },
+    { id: 'all', kind: 'note', x: 0, y: 300, caption: 'Scale', text: 'Human scale', global: true },
+    { id: 'same', kind: 'note', x: 300, y: 300, caption: 'Scale', text: 'Human scale' }] };
+  const one = createAlternative(frame, ['b', 'all', 'same'], { stamp: 't', makeId: (() => { let i = 0; return () => `x${++i}`; })() });
+  const two = createAlternative(frame, ['b', 'all', 'same'], { stamp: 't', makeId: (() => { let i = 0; return () => `y${++i}`; })() });
+  assert.equal(frame.cards.filter((c) => c.global).length, 1, 'one phase-wide note');
+  for (const [lane, rev] of [['@main', 'b1'], [one.branch.id, one.copies[0].revisionId], [two.branch.id, two.copies[0].revisionId]]) {
+    const notes = laneNotes(frame, lane, rev);
+    assert.equal(notes.filter((c) => c.global).length, 1, `lane ${lane} sees the global note once`);
+    assert.equal(notes.filter((c) => !c.global && c.text === 'Human scale').length, 1, 'a separate note with the same text stays separate');
+  }
+}
 console.log('alternatives ok');

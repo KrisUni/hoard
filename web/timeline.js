@@ -61,8 +61,13 @@ export function changesOf(frame, card, revision, { summarize = () => '' } = {}) 
     out.push(`${revision.branchedFrom ? 'Alternative of' : 'Duplicate of'} ${source ? caption(source) : 'a removed card'}${v ? ` v${v}` : ''}`);
   }
   if (revision.restoredRevision) {
-    const v = versionOf(card, revision.restoredRevision);
-    out.push(v ? `Restored from v${v}` : 'Restored from an approval snapshot');
+    // restoredFrom names the card and, for a kept snapshot, the approval it came from (20-D); older drafts infer it.
+    const from = revision.restoredFrom || {};
+    const source = from.cardId && from.cardId !== card.id ? findCard(frame, from.cardId) : card;
+    const v = source ? versionOf(source, revision.restoredRevision) : 0;
+    if (from.approvalId) out.push('Restored from an approval snapshot');
+    else if (v) out.push(`Restored from ${source === card ? '' : `${caption(source)} `}v${v}`);
+    else out.push(from.cardId ? 'Restored from a revision no longer on the board' : 'Restored from an approval snapshot');
   }
   const parent = parentOf(card, revision);
   if (revision.spatial3d) out.push(`3D review${summarize(revision.spatial3d) ? ` · ${summarize(revision.spatial3d)}` : ''}`);
@@ -154,9 +159,10 @@ export function cardTimeline(frame, card, { summarize = () => '', stale = () => 
 
 // A revision to restore as a new draft on `card`: a copy of the chosen one, on top of the current draft, without the
 // agent job or branch origin of the original. The caller adds it with undo; approvals are never touched.
-export function restoredDraft(card, revision, { id, stamp }) {
+export function restoredDraft(card, revision, { id, stamp, from = null }) {
   const copy = structuredClone(revision);
-  for (const key of ['jobId', 'earlier', 'branchedFrom', 'copiedFrom', 'restoredRevision', 'snapshot', 'lineage']) delete copy[key];
+  for (const key of ['jobId', 'earlier', 'branchedFrom', 'copiedFrom', 'restoredRevision', 'restoredFrom', 'snapshot', 'lineage']) delete copy[key];
+  if (from?.cardId) copy.restoredFrom = { cardId: from.cardId, revisionId: revision.id, ...(from.approvalId && { approvalId: from.approvalId }) };
   const v = versionOf(card, revision.id);
   return { ...copy, id, created: stamp, parent: card.revisionId || revisionsOf(card).at(-1)?.id, restoredRevision: revision.id,
     notes: v ? `Restored from v${v}` : `Restored from ${revision.title || 'an earlier revision'}` };
@@ -190,5 +196,7 @@ export function timelineMarkup(timeline, { esc, preview = () => '', button, date
   const merged = merges.length ? `<ul class="sb-tl-merges">${merges.map((m) => `<li>${m.role === 'in'
     ? `${m.version ? `v${m.version} brought` : 'Brought'} into Main${m.laneName ? ` from ${esc(m.laneName)}` : ''}${m.other ? `, replacing ${esc(m.otherCaption)}` : ''}`
     : `${m.version ? `v${m.version} moved` : 'Moved'} aside${m.laneName ? ` to ${esc(m.laneName)}` : ''} when ${esc(m.otherCaption)} came into Main`}${m.created ? ` · ${esc(dateLabel(m.created))}` : ''}</li>`).join('')}</ul>` : '';
-  return `<section class="sb-timeline" data-sb-timeline><div class="sb-tl-head"><h3>Revision timeline</h3>${button('timeline-compare', 'Compare selected', 'compare', { disabled: true })}</div>${lanes}${merged}${items}</section>`;
+  // Two numbering scopes meet here once an object has several directions (20-E).
+  const scope = related.length ? '<p class="sb-tl-scope" data-sb-tl-scope>v1, v2… count this card’s revisions. Asset revisions (V1, V2…) count every direction of the object.</p>' : '';
+  return `<section class="sb-timeline" data-sb-timeline><div class="sb-tl-head"><h3>Revision timeline</h3>${button('timeline-compare', 'Compare selected', 'compare', { disabled: true })}</div>${scope}${lanes}${merged}${items}</section>`;
 }

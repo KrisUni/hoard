@@ -60,6 +60,7 @@ const replaceAll = (frame, ids, opts = {}, choices = {}) => { const plan = repla
   const html = timelineMarkup(tl, { esc: (s) => String(s), button: (a, l, i, o = {}) => `<button data-a="${a}" value="${o.value}">${l}</button>`, thisCard: old });
   assert.ok(html.includes('v1 brought into Main from') && html.includes('v1 moved aside to'));
   assert.ok(html.includes(`data-a="replace-main" value="${pillarB.id}"`), 'Use in Main from Also in');
+  assert.ok(html.includes('data-sb-tl-scope'), '20-E: card versions and asset revisions are told apart');
 }
 
 // Prefer moves the pick only when the replaced card holds it; the approval stays.

@@ -1090,6 +1090,14 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     } catch { /* Board drafts remain available if the catalogue cannot refresh. */ }
   }
 
+  // A new revision a person makes from an existing one (a 3D review, image markup): the file and its context carry
+  // over, the credit and origin of the earlier revision do not (20-D).
+  function personRevision(source) {
+    const next = { ...duplicate(source), id: uid(), parent: source.id, created: stamp() };
+    for (const key of ['jobId', 'earlier', 'branchedFrom', 'copiedFrom', 'restoredRevision', 'restoredFrom', 'lineage']) delete next[key];
+    return next;
+  }
+
   function liveRevision(revision) {
     if (!revision?.asset) return revision;
     const linked = catalog.get(revision.asset.uid) || revision.asset;
@@ -1438,7 +1446,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       ? `<dt>3D preview</dt><dd>${esc([model.stats?.triangles != null ? `${model.stats.triangles.toLocaleString()} triangles` : '', size ? `${size.map((v) => (+v).toFixed(2)).join(' × ')} m (W × D × H)` : ''].filter(Boolean).join(' · ') || 'Ready')}${model.glb ? ` · <a href="${esc(safeURL(model.glb))}" target="_blank" rel="noopener" download>GLB</a>` : ''}${boardId === board().id && stage === activeStage() ? ` ${button('focus3d', 'Open in 3D Focus', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>`
       : `<dt>3D preview</dt><dd>${esc({ queued: 'Waiting to generate', working: 'Generating…', unavailable: 'Install Blender and restart Hoard to generate it', failed: model.error || 'Failed' }[model.status] || model.status)}${model.status === 'failed' ? ' <button type="button" class="sb-btn sb-quiet" data-sb-retry-preview>Retry</button>' : ''}</dd>`;
     const views = model?.status === 'ready' ? Object.entries(model.views || {}).map(([name, url]) => `<figure><img alt="${esc(name)} view" src="${esc(safeURL(url))}"><figcaption>${esc(name[0].toUpperCase() + name.slice(1))}</figcaption></figure>`).join('') : '';
-    slot.innerHTML = `<div class="sb-asset-head"><strong>${esc(asset.name)}</strong><span class="sb-asset-status" data-status="${esc(asset.status)}">${esc(states[asset.status] || asset.status)}</span></div><dl class="sb-details-list"><dt>Asset type</dt><dd>${esc(asset.type)}</dd><dt>Current revision</dt><dd>${version(asset.currentRevision)}</dd><dt>Approved revision</dt><dd>${version(asset.approvedRevision)}</dd>${asset.phaseLabel ? `<dt>Production phase</dt><dd>${esc(asset.phaseLabel)}</dd>` : ''}${asset.representationList.length ? `<dt>Representations</dt><dd>${esc([...new Set(asset.representationList.map((r) => roles[r.role] || r.role))].join(', '))}</dd>` : ''}${branches.length ? `<dt>Also on</dt><dd>${esc(branches.map((p) => `${p.boardTitle || 'Board'} · ${p.stageLabel || p.stage}`).join(', '))}</dd>` : ''}${asset.dependencies.length ? `<dt>Depends on</dt><dd>${esc(asset.dependencies.map((d) => d.name).join(', '))}</dd>` : ''}${previewRow}</dl>${views ? `<div class="sb-asset-views">${views}</div>` : ''}${asset.locked ? '<p class="sb-asset-note">Locked · Unlock in Library → Hoard assets</p>' : `<div class="sb-inline"><input type="text" name="assetName" maxlength="120" aria-label="Asset name" value="${esc(asset.name)}"><button type="button" class="sb-btn" data-sb-rename-asset>Rename asset</button></div>`}`;
+    slot.innerHTML = `<div class="sb-asset-head"><strong>${esc(asset.name)}</strong><span class="sb-asset-status" data-status="${esc(asset.status)}">${esc(states[asset.status] || asset.status)}</span></div><dl class="sb-details-list"><dt>Asset type</dt><dd>${esc(asset.type)}</dd><dt>Current asset revision</dt><dd>${version(asset.currentRevision)}</dd><dt>Approved asset revision</dt><dd>${version(asset.approvedRevision)}</dd>${asset.phaseLabel ? `<dt>Production phase</dt><dd>${esc(asset.phaseLabel)}</dd>` : ''}${asset.representationList.length ? `<dt>Representations</dt><dd>${esc([...new Set(asset.representationList.map((r) => roles[r.role] || r.role))].join(', '))}</dd>` : ''}${branches.length ? `<dt>Also on</dt><dd>${esc(branches.map((p) => `${p.boardTitle || 'Board'} · ${p.stageLabel || p.stage}`).join(', '))}</dd>` : ''}${asset.dependencies.length ? `<dt>Depends on</dt><dd>${esc(asset.dependencies.map((d) => d.name).join(', '))}</dd>` : ''}${previewRow}</dl>${views ? `<div class="sb-asset-views">${views}</div>` : ''}${asset.locked ? '<p class="sb-asset-note">Locked · Unlock in Library → Hoard assets</p>' : `<div class="sb-inline"><input type="text" name="assetName" maxlength="120" aria-label="Asset name" value="${esc(asset.name)}"><button type="button" class="sb-btn" data-sb-rename-asset>Rename asset</button></div>`}`;
     slot.hidden = false;
     slot.querySelector('[data-sb-retry-preview]')?.addEventListener('click', async () => {
       try {
@@ -1575,8 +1583,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     closeDialog();
     let made;
     edit(() => {
-      made = restoredDraft(card, revision, { id: uid(), stamp: stamp() });
-      if (entry.card !== card) made.notes = `Restored from ${entry.card.caption || 'the source'} v${versionOf(entry.card, revisionId)}`;
+      made = restoredDraft(card, revision, { id: uid(), stamp: stamp(), from: { cardId: entry.card.id, ...(entry.approvalId && { approvalId: entry.approvalId }) } });
+      if (entry.card !== card) made.notes = entry.approvalId ? `Restored from the approval snapshot of ${entry.card.caption || 'the source'}` : `Restored from ${entry.card.caption || 'the source'} v${versionOf(entry.card, revisionId)}`;
       card.revisions.push(made);
       card.revisionId = made.id;
       selection = new Set([card.id]);
@@ -1964,7 +1972,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       }
       if (!markup || JSON.stringify(markup) === JSON.stringify(source.markup)) return;
       if (!markup.layers.length && !source.markup) return;
-      const revision = {...duplicate(source), id:uid(), parent:source.id, created:stamp(), markup:duplicate(markup)};
+      const revision = {...personRevision(source), markup:duplicate(markup)};
       edit(() => {
         card.revisions.push(revision);
         card.revisionId = revision.id;
@@ -1993,7 +2001,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   function approvedOf(card, approval) {
     if (!approval || approval.cardId !== card.id) return null;
     return card.revisions.find((r) => r.id === approval.revisionId) ||
-      (approval.snapshot?.revision?.id === approval.revisionId ? { ...approval.snapshot.revision, snapshot: true } : null);
+      (approval.snapshot?.revision?.id === approval.revisionId ? { ...approval.snapshot.revision, snapshot: true, approvalId: approval.id } : null);
   }
   function revisionLabel(owner, stage, card, revision) {
     if (revision?.snapshot) return revision.approvalId && revision.approvalId === owner.frames[stage]?.approvalId ? 'approved (kept snapshot)' : 'approved earlier (kept snapshot)';
@@ -2059,7 +2067,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         phase.cards.find((item) => item.id === phase.pick) || phase.cards.find((item) => item.kind !== 'note' && entry(key, item, activeRevision(item) || {}, '', ''));
       // An approved card shows its approved revision, never a newer draft in its place.
       const approvedPick = pick && pick !== card && approved?.cardId === pick.id;
-      const revision = !pick ? null : pick === card ? activeRevision(card) : approvedPick ? approvedOf(pick, approved) : activeRevision(pick);
+      // This card shows the revision open in Focus, not its active draft (20-C).
+      const revision = !pick ? null : pick === card ? shownRevision : approvedPick ? approvedOf(pick, approved) : activeRevision(pick);
       const found = pick && revision ? entry(key, pick, revision, '', '') : null;
       const state = pick && revision ? approvalOf(owner, key, pick, revision) : '';
       phases.push({ stage: key, label: label(key), caption: pick?.caption || '', kind: found?.kind || 'empty', url: found?.url || '', self: pick === card,
@@ -2114,7 +2123,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
           const name = `${(card.caption || 'model').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'model'}-review.png`;
           const view = image ? safeURL((await readUpload(new File([image], name, { type: 'image/png' }))).url) : '';
           if (!unchanged()) throw new Error('The active draft changed while saving. Reopen this card.');
-          const next = { ...duplicate(source), id: uid(), parent: source.id, created: stamp() };
+          const next = personRevision(source);
           delete next.spatial3d;
           const review = spatial && normalizeSpatial3d({ ...spatial, camera, ...(view && { view }) });
           if (review) next.spatial3d = review;
@@ -2274,7 +2283,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       const options = pair.candidates.map((card) => `<option value="${esc(card.id)}">Replace ${esc(main)}'s ${esc(card.caption || 'Untitled')} ${v(card)}</option>`).join('');
       return `<dt>${esc(incoming.caption || 'Untitled')} ${v(incoming)}</dt><dd><span class="sb-progress-reason">${esc(pair.reason)}.</span><label>What should it do?<select name="target:${esc(incoming.id)}" required data-sb-replace-target><option value="">Choose…</option>${options}<option value="${NEW}">Add to ${esc(main)} as a separate object</option><option value="${SKIP}">Leave it out</option></select></label></dd>`;
     }).join('');
-    const describe = (entry, side) => `<li>${side} <b>${esc(entry.caption)}</b> (shows v${entry.shown}) ${esc(impactWords(entry).join(', '))}.${entry.approved || entry.earlierApprovals ? ` Approvals stay with this card${side.startsWith(main) ? ` in ${esc(lane)}` : ''}.` : ''}${entry.pins.length && side.startsWith(main) ? ` ${esc(entry.downstream.join(', '))} stay${entry.downstream.length === 1 ? 's' : ''} valid until you approve this phase again.` : ''}</li>`;
+    const describe = (entry, side) => `<li>${side} <b>${esc(entry.caption)}</b> ${esc(impactWords(entry).join(', '))}.${entry.approved || entry.earlierApprovals ? ` Approvals stay with this card${side.startsWith(main) ? ` in ${esc(lane)}` : ''}.` : ''}${entry.pins.length && side.startsWith(main) ? ` ${esc(entry.downstream.join(', '))} stay${entry.downstream.length === 1 ? 's' : ''} valid until you approve this phase again.` : ''}</li>`;
     const notes = involved(plan).map((card) => by.get(card.id)).filter((entry) => entry && holdsSomething(entry))
       .map((entry) => describe(entry, laneOf(frame(), entry.card) === MAIN ? `${main}'s` : `${lane}'s`)).join('');
     const pickable = involved(plan).find((card) => laneOf(frame(), card) === MAIN && frame().pick === card.id);
