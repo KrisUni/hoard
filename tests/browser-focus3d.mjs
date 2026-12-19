@@ -30,7 +30,7 @@ function glb(boxes) {
     const positions = new Float32Array(corners.flat());
     // Corner index = ix*4 + iy*2 + iz (Z-up). Twelve outward triangles.
     const faces = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]];
-    const indices = new Uint16Array(faces.flatMap(([a, b, c, d]) => [a, c, b, a, d, c]));
+    const indices = new Uint16Array(faces.flatMap(([a, b, c, d]) => [a, b, c, a, c, d]));
     const lo = [0, 1, 2].map((i) => Math.min(...corners.map((c) => c[i])));
     const hi = [0, 1, 2].map((i) => Math.max(...corners.map((c) => c[i])));
     accessors.push({ bufferView: push(positions, 34962), componentType: 5126, count: 8, type: 'VEC3', min: lo, max: hi });
@@ -96,7 +96,7 @@ try {
 
   // Front view, then measure the deck's front top edge corner to corner: vertices snap, so it is exact.
   await page.keyboard.press('1');
-  await page.keyboard.press('m');
+  await page.keyboard.press('t');
   // Click just inside each corner; the point snaps to the corner vertex.
   for (const [point, inward] of [[[-3, -1, .65], 4], [[3, -1, .65], -4]]) {
     const [x, y] = await focus((p) => document.querySelector('.hoard-focus3d').focus3d.project(p), point);
@@ -125,6 +125,79 @@ try {
   assert.equal(stored[0].projection, 'orthographic');
   assert.ok(stored[0].position[1] < 0, 'front cameras sit at -Y');
   stored[0].euler.forEach((value, i) => assert.ok(Math.abs(value - [90, 0, 0][i]) < .01, `euler ${stored[0].euler}`));
+
+  // Spatial review (1.18): move and turn the pillar by typing, pin a note, draw, mask, undo and redo.
+  const api = (body, arg) => page.evaluate(`(${body})(document.querySelector('.hoard-focus3d').focus3d, ${JSON.stringify(arg ?? null)})`);
+  await page.keyboard.press('g');
+  assert.ok(await api((f) => f.selectObject('Pillar')));
+  assert.equal(await page.isVisible('.f3-transform'), true);
+  await page.fill('[data-f3-tf="location"][data-axis="0"]', '2');
+  await page.keyboard.press('Enter');
+  await page.fill('[data-f3-tf="rotation"][data-axis="2"]', '30');
+  await page.keyboard.press('Enter');
+  let review = await api((f) => f.review);
+  assert.equal(review.transforms.length, 1);
+  assert.equal(review.transforms[0].object, 'Pillar');
+  assert.deepEqual(review.transforms[0].proposed.location, [2, 0, 0]);
+  assert.ok(Math.abs(review.transforms[0].proposed.euler[2] - 30) < .01, `euler ${review.transforms[0].proposed.euler}`);
+  assert.match(await page.textContent('.f3-changes'), /moved \+2 m along X; rotated \+30° about Z/);
+  await page.evaluate(() => document.querySelector('.f3-stage').focus());
+  await page.keyboard.press('p');
+  const [nx, ny] = await api((f, p) => f.project(p), [-1.5, -1, .5]);
+  await page.mouse.click(nx, ny);
+  await page.fill('[data-f3-pin-text="0"]', 'Widen the deck here');
+  await page.evaluate(() => { document.querySelector('[data-f3-pin-text="0"]').blur(); document.querySelector('.f3-stage').focus(); });
+  await page.keyboard.press('d');
+  const [ax, ay] = await api((f, p) => f.project(p), [-2.5, -1, .5]);
+  const [bx, by] = await api((f, p) => f.project(p), [-.8, -1, .5]);
+  await page.mouse.move(ax, ay);
+  await page.mouse.down();
+  for (let i = 1; i <= 12; i++) await page.mouse.move(ax + (bx - ax) * i / 12, ay + Math.sin(i / 2) * 10);
+  await page.mouse.up();
+  await page.keyboard.press('m');
+  const [mx, my] = await api((f, p) => f.project(p), [2.5, -1, .5]);
+  await page.mouse.move(mx, my);
+  await page.mouse.down();
+  await page.mouse.move(mx + 30, my, { steps: 4 });
+  await page.mouse.up();
+  review = await api((f) => f.review);
+  assert.equal(review.pins.length, 1);
+  assert.equal(review.pins[0].object, 'Deck');
+  assert.equal(review.pins[0].text, 'Widen the deck here');
+  assert.ok(Math.abs(review.pins[0].point[1] + 1) < 1e-3, `the note sits on the deck front: ${review.pins[0].point}`);
+  assert.equal(review.strokes.length, 1);
+  assert.ok(review.strokes[0].points.length > 5);
+  assert.deepEqual(review.strokes[0].objects, ['Deck']);
+  assert.equal(review.masks.length, 1);
+  assert.ok(review.masks[0].radius > .1, `radius ${review.masks[0].radius}`);
+  assert.equal(review.measurements.length, 1, 'measurements are part of the review');
+  await page.keyboard.press('Control+z');
+  assert.equal((await api((f) => f.review)).masks.length, 0, 'undo removes the mask');
+  await page.keyboard.press('Control+Shift+z');
+  assert.equal((await api((f) => f.review)).masks.length, 1, 'redo restores it');
+  // Closing with unsaved changes asks first.
+  await page.keyboard.press('Escape');
+  assert.equal(await page.isVisible('.f3-confirm'), true);
+  await page.click('[data-f3-action="keepEditing"]');
+  await page.screenshot({ path: process.env.HOARD_SHOT || join(workspace, 'review.png') });
+  await page.click('[data-f3-action="save"]');
+  await page.waitForFunction(() => /Saved as a new draft/.test(document.querySelector('.f3-status').textContent));
+  await page.waitForTimeout(600);
+  const white = (await (await fetch(`${origin}/api/workspace/boards`)).json()).data.boards[0].frames.whitebox.cards[0];
+  assert.equal(white.revisions.length, 2);
+  const draft = white.revisions[1];
+  assert.equal(white.revisionId, draft.id);
+  assert.equal(draft.parent, 'white-1');
+  assert.equal(draft.url, whiteURL, 'the model file is unchanged');
+  assert.equal(white.revisions[0].spatial3d, undefined);
+  assert.equal(draft.spatial3d.transforms[0].node, 1, 'objects are identified by glTF node');
+  assert.equal(draft.spatial3d.camera.projection, 'orthographic');
+  assert.match(draft.spatial3d.view, /^\/drafts\/[0-9a-f]{64}\.png$/);
+  const view = await fetch(`${origin}${draft.spatial3d.view}`);
+  assert.equal(view.headers.get('content-type'), 'image/png');
+  assert.ok((await view.arrayBuffer()).byteLength > 5000, 'the annotated view is a real image');
+  assert.equal(await api((f) => f.dirty), false);
+  await page.evaluate(() => document.querySelector('.f3-stage').focus());
 
   // Compare with the build draft in every mode.
   await page.keyboard.press('k');

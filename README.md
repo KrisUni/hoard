@@ -4,13 +4,13 @@ A local workspace for game art direction. Requires Python 3.11+ and a modern bro
 
 ## Try it
 
-From the extracted hoard-canvas-1.17 directory run
+From the extracted hoard-canvas-1.18 directory run
 
 ```bash
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.17** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.18** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -110,17 +110,31 @@ Only the card you are exploring renders live. Every other card keeps its static 
 
 ### 3D Focus
 
-Click the three dots on a 3D card, or **Focus** on a live card, to open the model in 3D Focus. It inspects the model and never changes it, its card or any approval.
+Click the three dots on a 3D card, or **Focus** on a live card, to open the model in 3D Focus. Inspecting never changes the model, its card or any approval. Changes you propose are saved as a new draft revision only when you choose **Save revision** (see 3D review below).
 
 | Tool | Key | What it does |
 | --- | --- | --- |
 | Select | V | Click an object to see its name, triangles, size, origin and materials. The object list can hide objects to look behind them. |
-| Measure | M | Click two points. Points snap to nearby vertices. Each measurement gives the distance, the horizontal distance and the height difference. |
-| Section | S | Cut the model along X, Y or Z to look inside. Flip chooses the side that stays. |
+| Move, Rotate, Scale | G, R, S | Drag the handles or type values. See 3D review. |
+| Measure | T | Click two points. Points snap to nearby vertices. Each measurement gives the distance, the horizontal distance and the height difference. |
+| Draw | D | Drag on the model to draw on its surface. Right-drag orbits. |
+| Pin note | P | Click the model to pin a numbered note to that spot. |
+| Mask | M | Drag from a point on the model to mark a sphere to modify, preserve or remove. |
+| Section | X | Cut the model along X, Y or Z to look inside. Flip chooses the side that stays. |
 | Camera | C | Save the current view as a board camera, with lens, aspect and perspective or orthographic projection. |
-| Compare | K | Compare with another revision, a model from another phase or concept art: slider, side by side, overlay, difference or A/B (X switches). |
+| Compare | K | Compare with another revision, a model from another phase or concept art: slider, side by side, overlay, difference or A/B (B switches). |
 
 **View** adds a 1 m grid, bounds with width, depth and height, object origins, a 1.8 m human and a player capsule you can size. Shading can show wireframe, face orientation (blue front, red back) or walkable slope (green up to the angle you choose). **Place figures on the model** stands the figures where you click. The keys 1, 3 and 7 give front, right and top views, as in Blender. 5 switches between perspective and orthographic, 0 returns to the selected camera, F frames the selection or the model and Esc closes.
+
+### 3D review
+
+Move, Rotate and Scale change objects in 3D Focus only. Select an object, then drag a handle or type its location, rotation (Blender's XYZ Euler degrees) and scale. Values are world space, Z up, in metres, as Blender shows them for objects without a parent. **Snap** steps by 0.1 m, 15° and 0.1. **Show originals** draws a wireframe where each changed object started. **Proposed changes** lists every changed object, for example "moved −2 m along X; rotated +12° about Y". Reset puts an object back.
+
+Drawings, notes, masks and measurements stay where you put them on the model. Ctrl or Cmd + Z undoes and Ctrl + Shift + Z redoes any of them, including moves. Delete removes the last item of the current tool.
+
+**Save revision** (Ctrl or Cmd + S) adds a new draft revision to the card. It keeps the same model file and carries the review: proposed transforms, notes, drawings, masks, measurements, the camera you were looking through and an annotated view of the camera frame. The earlier revision and every approval stay as they are. Closing with unsaved changes asks first. Reopening the card shows the review again. Objects are identified by their Blender name and glTF node, so the proposal can be applied to the source later.
+
+**Ask Agent** saves the review and opens the agent with it. The agent receives the original model, the written brief (each proposed transform with its original and proposed values, the notes with their positions, the masked regions and the measurements, plus the exact data as JSON), the annotated view and the inherited reference, such as approved concept art. Whatever the agent returns enters as a new draft for review.
 
 ### Board cameras
 
@@ -128,9 +142,9 @@ Cameras saved in 3D Focus belong to the board, so the same view works for every 
 
 Cameras use Blender's convention: Z up, metres, a 36 mm sensor fitted to the wider side. Each camera stores its position, rotation as a quaternion (w, x, y, z) and as XYZ Euler degrees, lens in millimetres, field of view, aspect, projection, orthographic scale and the orbit target. Recreated in Blender with those values, a camera frames the model as Hoard does. Undo on the board restores a deleted camera.
 
-### Upgrade from Canvas 1.14, 1.15 or 1.16
+### Upgrade from Canvas 1.14 to 1.17
 
-Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time Hoard 1.15 or later starts. Existing 3D drafts receive previews in the background after the first start. Canvas 1.17 adds no schema changes over 1.15.
+Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time Hoard 1.15 or later starts. Existing 3D drafts receive previews in the background after the first start. Canvas 1.18 adds no schema changes over 1.15. A 3D review is stored on its revision in the board document (`spatial3d`), and older versions ignore it. In 3D Focus, Measure moved from M to T, Section from S to X and the A/B switch from X to B, so that G, R and S match Blender.
 
 ## Browsing the workspace
 

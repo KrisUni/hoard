@@ -7,7 +7,7 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 | 1.15 | Architecture refactoring and asset identities | In progress |
 | 1.16 | Interactive 3D storyboard cards | Done, LOD pending |
 | 1.17 | 3D Focus, measurements and cameras | In progress |
-| 1.18 | Spatial annotations and transform drafts | Planned, first major milestone |
+| 1.18 | Spatial annotations and transform drafts | In progress, first major milestone |
 | 1.19 | Object and phase branching | Planned |
 | 1.20 | Revision timeline and comparison | Planned |
 | 1.21 | Selective merging and dependency validation | Planned |
@@ -74,14 +74,31 @@ Done so far
 - Spatial QA overlays: 1 m grid, bounds with W × D × H labels, object origins in Blender colours, a 1.8 m human, a sizable player capsule (kept in browser storage), and wireframe, face orientation and walkable-slope shading. Figures can be placed on the model.
 - Board cameras (`board.cameras` in the storyboard document): Z-up metres, position, quaternion (w, x, y, z), XYZ Euler degrees, lens on a 36 mm sensor with Auto fit, field of view, aspect, projection, orthographic scale, orbit target and an optional concept-art reference. The camera frame (gate) shows the saved aspect. A reference image sets the aspect and overlays the frame for matching. Saving, renaming and deleting go through the board's undo. Checked against Blender 4.0: the saved Euler angles and framing match.
 - `web/coords.js` holds the convention (glTF Y-up to Hoard Z-up, quaternions, lens and FOV, orthographic scale, gate) and is tested in `tests/test-coords.mjs` against known Blender values.
-- Compare with other revisions of the card, models in other phases or concept art: slider, side by side, overlay with opacity, difference (mint only in A, coral only in B) and A/B with X. **Phases from this camera** renders each phase's approved or chosen model from a saved camera next to the concept art.
+- Compare with other revisions of the card, models in other phases or concept art: slider, side by side, overlay with opacity, difference (mint only in A, coral only in B) and A/B with B (X until 1.18). **Phases from this camera** renders each phase's approved or chosen model from a saved camera next to the concept art.
 - Blender's numpad views: 1 front, 3 right, 7 top, 5 perspective or orthographic, 0 the selected camera.
 - Tests: `tests/test-coords.mjs`, 3D Focus wiring in `tests/test-live3d.mjs`, and the optional browser check `tests/browser-focus3d.mjs`.
 
 Still to do for 1.17
 
 - Export and import cameras for Blender (arrives with the 1.22 extension) and Unreal (1.24). The stored values already follow their conventions.
-- Persisting measurements. They last for the Focus session today. Spatial annotations that persist arrive with 1.18.
 - Camera roll. Orbit controls keep the horizon level, so a camera imported with roll loses it when moved.
 
-Planned for 1.18 in the same view: Move, Rotate and Scale as transform drafts, Draw and Pin annotations, Mask, and Ask Agent with the selected object, transforms, annotated camera view and notes.
+Measurements persist with the 1.18 review.
+
+## 1.18 spatial annotations and transform drafts
+
+Done so far
+
+- Move (G), Rotate (R) and Scale (S) in 3D Focus with handles coloured as in Blender (`TransformControls`, vendored from Three.js r160), world or local axes, snapping (0.1 m, 15°, 0.1) and typed world values in Z-up metres and XYZ Euler degrees. **Show originals** draws wireframes where changed objects started, and **Proposed changes** describes each change in words. The model file and the cached model are never changed.
+- Objects are identified by glTF node index (stamped at load from the loader's associations) and the original Blender name (`userData.name`; Three.js sanitizes `name`).
+- Draw (D) with screen-width lines on the surface (`Line2`, vendored), Pin note (P) with numbered markers that dim when hidden, and Mask (M) as spheres with Modify, Preserve or Remove intent and the objects they touch.
+- Undo and redo across transforms, notes, drawings, masks and measurements. Closing with unsaved changes asks first.
+- **Save revision** adds a new draft revision with the same model file and a `spatial3d` record: version, Z-up axes, metres, transforms (`node`, `object`, `original` and `proposed`, each with location, rotation as w, x, y, z, Euler degrees and scale), pins, strokes, masks, measurements, the review camera and an annotated view PNG of the camera frame in drafts. Earlier revisions and approvals are untouched. `web/spatial3d.js` validates the record, summarizes it and writes the agent brief.
+- **Ask Agent** saves, then opens the agent with the brief and exact JSON in the shared context, the original model, the annotated view and the inherited reference such as approved concept art.
+- Checked against Blender 4.0: a saved proposal and review camera recreated in Blender give the same picture as the annotated view.
+- Tests: `tests/test-spatial3d.mjs`, object transforms in `tests/test-coords.mjs`, the storyboard side in `tests/test-live3d.mjs` and the whole flow in `tests/browser-focus3d.mjs`.
+
+Still to do for 1.18
+
+- Applying a proposal back to the Blender source. This arrives with the 1.22 extension; the stored transforms already follow Blender's convention.
+- Annotations that follow an object when it is moved. They stay in world space today.

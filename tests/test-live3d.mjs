@@ -33,6 +33,7 @@ Object.assign(frames.whitebox,{cards:[
   {id:'block',kind:'draft',x:20,y:10,w:400,h:225,caption:'Bridge block',revisionId:model.id,revisions:[model]},
   {id:'sketch',kind:'draft',x:460,y:10,w:400,h:225,caption:'Sketch',revisionId:image.id,revisions:[image]},
 ],viewport:{x:24,y:70,z:.9}});
+const uploads = [];
 let db={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'West tower',recipe:'location',stage:'whitebox',brief:'Keep the route visible.',frames}]}};
 globalThis.fetch = async (url,options={})=>{
   if(url==='/api/workspace/boards'){
@@ -41,6 +42,7 @@ globalThis.fetch = async (url,options={})=>{
   }
   if(url==='/api/catalogue'||url==='/api/workspace/library')return {ok:true,json:async()=>({items:[],data:{}})};
   if(url==='/api/previews')return {ok:true,json:async()=>({sources:{},previews:{},blender:false})};
+  if(url.startsWith('/api/upload?name=')){ uploads.push(decodeURIComponent(url.slice(17))); return {ok:true,json:async()=>({url:`/drafts/${'c'.repeat(64)}.png`,sha256:'c'.repeat(64),name:'x.png'})}; }
   throw Error('Unexpected request '+url);
 };
 
@@ -55,7 +57,8 @@ const fake = {
 };
 const root = q('main');
 let focusOptions = null, focusLoads = 0;
-await mountStoryboard(root,{openAgent(){}, loadLive3d: async () => { loads++; return {createLiveView: options => { hooks = options; return fake; }}; },
+const agentCalls = [];
+await mountStoryboard(root,{openAgent(options){ agentCalls.push(options); }, loadLive3d: async () => { loads++; return {createLiveView: options => { hooks = options; return fake; }}; },
   loadFocus3d: async () => { focusLoads++; return {openFocus3d: options => { focusOptions = options; return {}; }}; }});
 await wait();
 q('[data-map-action="in"]').click();
@@ -182,4 +185,52 @@ hooks.onFocus();
 await wait(20);
 assert.equal(focusOptions?.url, model.url);
 assert.ok(!card('block').classList.contains('is-live3d'), 'the live view closes when Focus opens');
+assert.equal(focusOptions.spatial, null, 'a model without a review opens empty');
+
+// A 3D review is saved as a new draft revision of the same model file. Approvals stay as they were.
+const approvalsBefore = structuredClone(db.data.boards[0].frames.concept.approvals);
+const review = {transforms:[{node:2,object:'Pillar_4.5',original:{location:[4.5,0,-1],rotation:[1,0,0,0],euler:[0,0,0],scale:[1,1,1]},
+  proposed:{location:[2.5,0,-1],rotation:[.994522,0,.104528,0],euler:[0,12,0],scale:[1,1,1]}}],
+  pins:[{id:'p1',point:[0,0,1],node:0,object:'Deck',text:'Widen the deck here'}], strokes:[], masks:[{id:'k1',intent:'preserve',center:[0,0,0],radius:1,objects:['Deck']}], measurements:[]};
+await focusOptions.onSave({spatial:review, camera:shot, image:new Blob(['png'],{type:'image/png'})});
+await wait(250);
+assert.match(uploads.at(-1), /^Bridge-block-review\.png$/);
+const block = () => db.data.boards[0].frames.whitebox.cards.find(c => c.id === 'block');
+assert.equal(block().revisions.length, 2);
+const saved = block().revisions[1];
+assert.equal(block().revisionId, saved.id);
+assert.equal(saved.parent, 'm1');
+assert.equal(saved.url, model.url, 'the model file is unchanged');
+assert.equal(saved.spatial3d.view, `/drafts/${'c'.repeat(64)}.png`);
+assert.equal(saved.spatial3d.camera.name, 'First step');
+assert.equal(saved.spatial3d.transforms[0].object, 'Pillar_4.5');
+assert.equal(saved.preview, undefined, 'the card stays a model card');
+assert.match(saved.notes, /1 proposed transform · 1 note · 1 mask/);
+assert.equal(block().revisions[0].spatial3d, undefined, 'the original revision is untouched');
+assert.deepEqual(db.data.boards[0].frames.concept.approvals, approvalsBefore, 'approvals are untouched');
+// A second save in the same Focus builds on the first.
+await focusOptions.onSave({spatial:{...review, pins:[]}, camera:shot, image:new Blob(['png'])});
+await wait(250);
+assert.equal(block().revisions.length, 3);
+assert.equal(block().revisions[2].parent, saved.id);
+
+// Ask Agent: the brief and the annotated view go to the agent with the model file.
+focusOptions.onAsk();
+const job = agentCalls.at(-1);
+assert.ok(job, 'the agent opens');
+assert.match(job.context, /3D spatial brief for Bridge block/);
+assert.match(job.context, /Pillar_4\.5 \[node 2\]: moved −2 m along X; rotated \+12° about Y/);
+assert.match(job.context, /Preserve: centre/);
+assert.ok(job.inputs.some(i => i.url === model.url), 'the original model goes along');
+assert.ok(job.inputs.some(i => i.url === `/drafts/${'c'.repeat(64)}.png` && /3D review view/.test(i.name)), 'the annotated view goes along');
+
+// Reopening shows the saved review; a stale Focus cannot save over a newer draft.
+const stale = focusOptions;
+focusOptions = null;
+card('block').querySelector('[data-sb-action="focus3d"]').click();
+await wait(20);
+assert.equal(focusOptions.spatial.transforms[0].object, 'Pillar_4.5');
+await focusOptions.onSave({spatial:review, camera:shot, image:null});
+await wait(250);
+await assert.rejects(stale.onSave({spatial:review, camera:shot, image:null}), /active draft changed/);
 console.log('live3d ok');

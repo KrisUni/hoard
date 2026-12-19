@@ -8,6 +8,7 @@ import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
 import { openFocus } from './focus.js';
 import { spatialLayer } from './spatial.js';
+import { normalizeSpatial3d, spatial3dBrief, spatial3dSummary } from './spatial3d.js';
 import { historyMarkup } from './history.js';
 import { mountCollections } from './collections.js';
 
@@ -1303,7 +1304,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const asset = rev.asset;
     const restoreLabel = frame().pick === card.id ? 'Preferred' : 'Make preferred';
     modal({ title: card.caption, description: 'Card details and revision history', id: 'card',
-      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><section class="sb-asset" data-sb-asset hidden></section><dl class="sb-details-list"><dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id, disabled: frame().pick === card.id })}${button('revise', 'Add revision', 'plus', { value: card.id })}${card.revisions.length > 1 ? button('compare-revisions', 'Compare revisions', 'compare', { value: card.id }) : ''}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
+      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><section class="sb-asset" data-sb-asset hidden></section><dl class="sb-details-list"><dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}${rev.spatial3d ? `<dt>3D review</dt><dd>${esc(spatial3dSummary(rev.spatial3d) || 'Empty')}${safeURL(rev.spatial3d.view) ? ` · <a href="${esc(safeURL(rev.spatial3d.view))}" target="_blank" rel="noopener">Annotated view</a>` : ''}${modelURL(rev) ? ` ${button('focus3d', 'Open review', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id, disabled: frame().pick === card.id })}${button('revise', 'Add revision', 'plus', { value: card.id })}${card.revisions.length > 1 ? button('compare-revisions', 'Compare revisions', 'compare', { value: card.id }) : ''}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
       footer: `${button('remove-one', 'Remove from board', '', { css: 'sb-danger', value: card.id })}${submitButton('Save caption')}`,
       onSubmit(values) {
         const caption = trim(values.get('caption'));
@@ -1625,8 +1626,13 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       url:safeURL(mediaURL(liveRevision(annotated))), markup:duplicate(annotated.markup),
       name:annotated === revision ? selected.caption : related.title,
     } : undefined;
-    const context = [target.brief, frame().question,
-      related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`, ...shared.map((note) => `${note.caption}: ${note.text}`)].filter(Boolean).join('\n\n');
+    // A 3D review travels as a written brief plus its annotated view; the model file itself is the original.
+    const review = normalizeSpatial3d(revision?.spatial3d);
+    const reviewView = review && safeURL(review.view);
+    const brief = review ? spatial3dBrief(review, { title: selected.caption, file: safeURL(revision.url) || modelURL(liveRevision(revision)), view: reviewView }) : '';
+    let context = [target.brief, frame().question,
+      related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`, ...shared.map((note) => `${note.caption}: ${note.text}`), brief].filter(Boolean).join('\n\n');
+    if (context.length > 27000) context = `${context.slice(0, 26900)}\n… (shortened; see the annotated view)`;
     const inputs = [];
     for (const [name, entry] of [[related?.title, related?.revision], [selected?.caption, revision]]) {
       if (!name || !entry) continue;
@@ -1634,6 +1640,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       if (!inputs.some((input) => input.url === url) && url) inputs.push({ name, url });
     }
     if (spatial && !inputs.some(input => input.url === spatial.url)) inputs.push({name:spatial.name, url:spatial.url});
+    if (reviewView && !inputs.some((input) => input.url === reviewView)) inputs.push({ name: `${selected.caption} · 3D review view`, url: reviewView });
     const revisionID = revision?.id || `stage:${target.id}:${stage}`;
     const preferredAtStart = pickedRevision()?.id;
     const sourceAtStart = selected?.id;
@@ -1788,6 +1795,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   async function openFocus3d(card) {
     if (!card) return;
     const revision = activeRevision(card);
+    let source = revision;
     const url = modelURL(liveRevision(revision));
     if (!url) { focusCard(card); return; }
     const owner = board(), stage = activeStage();
@@ -1806,6 +1814,31 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         onCameras(list) {
           if (!data.boards.includes(owner)) throw new Error('This board is no longer open. Cameras were not saved.');
           edit(() => { owner.cameras = duplicate(list); });
+        },
+        spatial: duplicate(revision.spatial3d || null),
+        // A 3D review becomes a new draft revision of the same model file. Approvals and the original stay as they are.
+        async onSave({ spatial, camera, image }) {
+          const unchanged = () => data.boards.includes(owner) && owner.frames[stage]?.cards.includes(card) && activeRevision(card) === source;
+          if (!unchanged()) throw new Error('The active draft changed. Reopen this card before saving.');
+          const name = `${(card.caption || 'model').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'model'}-review.png`;
+          const view = image ? safeURL((await readUpload(new File([image], name, { type: 'image/png' }))).url) : '';
+          if (!unchanged()) throw new Error('The active draft changed while saving. Reopen this card.');
+          const next = { ...duplicate(source), id: uid(), parent: source.id, created: stamp() };
+          delete next.spatial3d;
+          const review = spatial && normalizeSpatial3d({ ...spatial, camera, ...(view && { view }) });
+          if (review) next.spatial3d = review;
+          next.notes = review ? `3D review · ${spatial3dSummary(review)}` : '3D review cleared';
+          edit(() => {
+            card.revisions.push(next);
+            card.revisionId = next.id;
+            selection = new Set([card.id]);
+          }, '3D review saved as a new draft');
+          source = next;
+        },
+        onAsk() {
+          if (board() !== owner || activeStage() !== stage) return;
+          selection = new Set([card.id]);
+          openAgentForStage(card);
         },
         onDetails: () => openCard(card),
         onClose() {
@@ -1875,11 +1908,12 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Canvas 1.17',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Canvas 1.18',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>3D cards</dt><dd>Double-click a card marked 3D to explore it in place. Drag to orbit, middle-drag or right-drag to pan, scroll to zoom, F frames the model and Escape returns to the board.</dd>
         <dt>3D Focus</dt><dd>Click the three dots on a 3D card to measure, cut sections, save board cameras and compare drafts. 1, 3 and 7 give front, right and top views. 5 switches perspective and orthographic.</dd>
+        <dt>3D review</dt><dd>In 3D Focus, G, R and S move, rotate and scale objects as proposals. D draws, P pins a note and M marks a region. Save revision keeps the review as a new draft. The model file is never changed.</dd>
         <dt>Move around</dt><dd>Drag the background to pan. Scroll to move between phases.</dd>
         <dt>Zoom</dt><dd>Ctrl or Cmd + scroll. F fits this phase. Shift + 1 opens history.</dd>
         <dt>Select</dt><dd>Shift + click to add cards or Shift + drag a box around them.</dd>

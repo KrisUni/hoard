@@ -36,6 +36,35 @@ function normalize(q) {
 export const quaternionToZup = (q) => normalize(multiply(Y_TO_Z, q));
 export const quaternionFromZup = (q) => normalize(multiply(Z_TO_Y, q));
 
+// Object transforms (not cameras): Blender's exporter conjugates by the axis change, and swaps Y and Z scale.
+export const objectQuaternionToZup = (q) => normalize(multiply(multiply(Y_TO_Z, q), Z_TO_Y));
+export const objectQuaternionFromZup = (q) => normalize(multiply(multiply(Z_TO_Y, q), Y_TO_Z));
+export function transformToZup({ position, quaternion, scale }) {
+  const rotation = objectQuaternionToZup(quaternion);
+  return {
+    location: toZup(position).map((value) => round(value)),
+    rotation: [rotation[3], rotation[0], rotation[1], rotation[2]].map((value) => round(value, 6)),  // w, x, y, z
+    euler: eulerXYZ(rotation),
+    scale: [scale[0], scale[2], scale[1]].map((value) => round(value)),
+  };
+}
+export function transformFromZup({ location, rotation, scale }) {
+  const [w, x, y, z] = rotation;
+  return { position: fromZup(location), quaternion: objectQuaternionFromZup([x, y, z, w]), scale: [scale[0], scale[2], scale[1]] };
+}
+// XYZ Euler degrees (Blender) to a Z-up quaternion [x, y, z, w].
+export function quaternionFromEuler([ex, ey, ez]) {
+  const [x, y, z] = [ex, ey, ez].map((value) => rad(value) / 2);
+  const [cx, cy, cz, sx, sy, sz] = [Math.cos(x), Math.cos(y), Math.cos(z), Math.sin(x), Math.sin(y), Math.sin(z)];
+  // Rz · Ry · Rx
+  return normalize([
+    sx * cy * cz - cx * sy * sz,
+    cx * sy * cz + sx * cy * sz,
+    cx * cy * sz - sx * sy * cz,
+    cx * cy * cz + sx * sy * sz,
+  ]);
+}
+
 // Blender's rotation_euler in XYZ order (matrix Rz · Ry · Rx), in degrees.
 export function eulerXYZ([x, y, z, w]) {
   const m00 = 1 - 2 * (y * y + z * z), m10 = 2 * (x * y + w * z);

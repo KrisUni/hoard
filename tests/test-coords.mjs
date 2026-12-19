@@ -67,4 +67,19 @@ assert.equal(c.metres(3.14159), '3.14 m');
 assert.equal(c.metres(.456), '45.6 cm');
 assert.equal(c.metres(.004), '4 mm');
 assert.equal(c.aspectLabel(16 / 9), '16:9');
+
+// Object transforms, checked against nodes Blender 4.0 exported to GLB.
+// Pillar_4.5: Blender location (4.5, 0, -1), rotation (0°, 12°, 0°).
+const pillar = c.transformToZup({ position: [4.5, -1, 0], quaternion: [0, 0, -0.10452848672866821, 0.994521975517273], scale: [1, 1, 1] });
+near(pillar.location, [4.5, 0, -1]);
+near(pillar.euler, [0, 12, 0], 1e-3, 'pillar euler');
+near(pillar.scale, [1, 1, 1]);
+// Deck: Blender scale (6, 2.5, 0.3). Rail_L: Blender location (0, -1.15, 1.15).
+near(c.transformToZup({ position: [0, .5, 0], quaternion: [0, 0, 0, 1], scale: [6, .3, 2.5] }).scale, [6, 2.5, .3]);
+near(c.transformToZup({ position: [0, 1.15, 1.15], quaternion: [0, 0, 0, 1], scale: [1, 1, 1] }).location, [0, -1.15, 1.15]);
+// Round trip, and Euler entry as in Blender's N panel.
+const back = c.transformFromZup(pillar);
+near(back.position, [4.5, -1, 0]);
+near(back.quaternion, [0, 0, -0.10452848672866821, 0.994521975517273], 1e-6);
+for (const euler of [[0, 12, 0], [30, -20, 75], [90, 0, 90]]) near(c.eulerXYZ(c.quaternionFromEuler(euler)), euler, 1e-3, `euler ${euler}`);
 console.log('coords ok');

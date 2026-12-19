@@ -69,6 +69,11 @@ export function sharedEngine() {
     }
     const pending = loader.loadAsync(url).then((gltf) => {
       const root = gltf.scene;
+      // Keep each object's glTF node index: with its Blender name (userData.name) it identifies the object in reviews.
+      root.traverse((node) => {
+        const index = gltf.parser?.associations?.get(node)?.nodes;
+        if (Number.isInteger(index)) node.userData.node = index;
+      });
       root.updateMatrixWorld(true);
       return { root, info: stats(root) };
     });

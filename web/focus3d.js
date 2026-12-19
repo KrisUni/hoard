@@ -1,10 +1,17 @@
 // 3D Focus: a lightweight spatial review environment for one model.
 // Select objects, measure, cut sections, save board cameras and compare against other drafts or concept art.
-// It never edits the model or its card. Cameras are saved to the board through onCameras.
+// Move, rotate and scale objects, draw on the model, pin notes and mask regions as a spatial review.
+// It never edits the model file or the card it came from: a review is saved as a new draft revision through
+// onSave, and cameras are saved to the board through onCameras.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { sharedEngine, addLights, modelStats } from './live3d.js';
 import * as C from './coords.js';
+import { INTENTS, LIMITS, normalizeSpatial3d, describeChange } from './spatial3d.js';
 
 const ICONS = {
   back: 'M15 18l-6-6 6-6',
@@ -21,16 +28,41 @@ const ICONS = {
   plus: 'M12 5v14M5 12h14',
   swap: 'M7 7h13l-4-4m4 14H4l4 4',
   sheet: 'M3 5h8v6H3zm10 0h8v6h-8zM3 13h8v6H3zm10 0h8v6h-8z',
+  move: 'M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3m12-6l3 3-3 3',
+  rotate: 'M20 12a8 8 0 11-2.3-5.7M20 4v5h-5',
+  scale: 'M4 14v6h6M4 20l7-7M14 4h6v6M20 4l-7 7',
+  draw: 'M4 20l5-.8L20 8l-4-4L4.8 15 4 20zM13 7l4 4',
+  pin: 'M12 21s-6-6.2-6-11a6 6 0 0112 0c0 4.8-6 11-6 11zM12 12a2 2 0 100-4 2 2 0 000 4z',
+  mask: 'M12 20a8 8 0 100-16 8 8 0 000 16zM12 15a3 3 0 100-6 3 3 0 000 6z',
+  undo: 'M9 6L4 11l5 5m-5-5h10a5 5 0 010 10',
+  redo: 'M15 6l5 5-5 5m5-5H10a5 5 0 000 10',
+  ask: 'M12 3l1.9 6.1L20 11l-6.1 1.9L12 19l-1.9-6.1L4 11l6.1-1.9L12 3zm7 13v5m-2.5-2.5h5',
+  reset: 'M4 11a8 8 0 118 9M4 6v5h5',
 };
 const TOOLS = [
   ['select', 'Select', 'V'],
-  ['measure', 'Measure', 'M'],
-  ['section', 'Section', 'S'],
+  ['move', 'Move', 'G'],
+  ['rotate', 'Rotate', 'R'],
+  ['scale', 'Scale', 'S'],
+  ['measure', 'Measure', 'T'],
+  ['draw', 'Draw', 'D'],
+  ['pin', 'Pin note', 'P'],
+  ['mask', 'Mask', 'M'],
+  ['section', 'Section', 'X'],
   ['camera', 'Camera', 'C'],
   ['compare', 'Compare', 'K'],
 ];
+const TRANSFORM_TOOLS = { move: 'translate', rotate: 'rotate', scale: 'scale' };
+const SELECTION_TOOLS = new Set(['select', 'measure', 'move', 'rotate', 'scale']);
+const PANELS = { move: 'transform', rotate: 'transform', scale: 'transform' };
 const HINTS = {
   select: 'Click an object to inspect it. Drag to orbit, middle-drag or right-drag to pan, scroll to zoom.',
+  move: 'Select an object, then drag an arrow or type a location. The model file is never changed: moves are saved as a proposal.',
+  rotate: 'Select an object, then drag a ring or type angles. Angles are Blender\'s XYZ Euler degrees.',
+  scale: 'Select an object, then drag a handle or type factors.',
+  draw: 'Drag on the model to draw. Right-drag orbits, middle-drag pans.',
+  pin: 'Click the model to pin a note to that spot.',
+  mask: 'Drag from a point on the model to size a region. Right-drag orbits.',
   measure: 'Click two points on the model. Points snap to nearby vertices. Esc cancels the first point.',
   section: 'Cut the model along an axis to look inside. Nothing is changed.',
   camera: 'Frame a view and save it. Saved cameras belong to this board and work for every model on it.',
@@ -47,6 +79,10 @@ const OVERLAYS = [
 const MODES = [['slider', 'Slider'], ['side', 'Side by side'], ['overlay', 'Overlay'], ['difference', 'Difference'], ['ab', 'A/B']];
 const VIEWS = [['perspective', 'Persp', '5'], ['front', 'Front', '1'], ['right', 'Right', '3'], ['top', 'Top', '7']];
 const MINT = 0x8ef0b9, CORAL = 0xff6b73, AMBER = 0xffdb70, BACKGROUND = 0x161c1c;
+const COLORS = [['#ff6b73', 'Red'], ['#ffdb70', 'Yellow'], ['#8ef0b9', 'Mint'], ['#78baff', 'Blue'], ['#ffffff', 'White'], ['#171b1b', 'Black']];
+const MASK_COLORS = { modify: '#79baff', preserve: '#83e7a5', remove: '#f7757e' };
+// Blender's axis colours. Three's Y is Blender's Z (up) and Three's Z is Blender's −Y.
+const GIZMO_COLORS = { 0xff0000: 0xff5c6c, 0x00ff00: 0x5b9dff, 0x0000ff: 0x7ee08e };
 const CAPSULE_KEY = 'hoard-focus3d-capsule';
 const TOGGLE = 'type="button" aria-pressed="false"';
 
@@ -137,7 +173,7 @@ function describe(object) {
   });
   const box = new THREE.Box3().setFromObject(object);
   const origin = object.getWorldPosition(new THREE.Vector3());
-  return { name: object.name || 'Unnamed object', triangles: tris, materials: [...materials], box, origin: C.toZup(origin.toArray()) };
+  return { name: object.userData?.name || object.name || 'Unnamed object', triangles: tris, materials: [...materials], box, origin: C.toZup(origin.toArray()) };
 }
 
 function figure(color) {
@@ -151,7 +187,8 @@ function figure(color) {
   return group;
 }
 
-export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras = [], others = [], phases = [], initialTool = 'select', onCameras, onDetails, onClose } = {}) {
+export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras = [], others = [], phases = [], initialTool = 'select', spatial = null,
+  onCameras, onDetails, onSave, onAsk, onClose } = {}) {
   const existing = root.querySelector('.hoard-focus3d[open]');
   if (existing) return existing.focus3d;
   const engine = sharedEngine();  // throws a friendly error without WebGL
@@ -173,7 +210,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       </div>
       <p class="f3-status" role="status"></p>
       <div class="hf-header-actions">
+        <button type="button" class="hf-button hf-icon" data-f3-action="undo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled>${icon('undo')}</button>
+        <button type="button" class="hf-button hf-icon" data-f3-action="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled>${icon('redo')}</button>
         ${onDetails ? `<button type="button" class="hf-button" data-f3-action="details" title="Card details">${icon('details')}<span>Details</span></button>` : ''}
+        ${onAsk ? `<button type="button" class="hf-button hf-ask" data-f3-action="ask" title="Save this review and ask an agent for a new revision">${icon('ask')}<span>Ask Agent</span></button>` : ''}
+        ${onSave ? '<button type="button" class="hf-button hf-save" data-f3-action="save" title="Save this review as a new draft revision (Ctrl+S)" disabled>Save revision</button>' : ''}
       </div>
     </header>
     <div class="hf-workspace">
@@ -184,10 +225,19 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         <div class="f3-view"></div>
         <div class="f3-gate" hidden><img class="f3-reference" alt="" hidden></div>
         <div class="f3-labels" aria-hidden="true"></div>
+        <div class="f3-pins"></div>
         <div class="f3-cursor" hidden></div>
         <div class="f3-split" hidden role="slider" aria-label="Comparison divider" aria-valuemin="0" aria-valuemax="100" tabindex="0"><span>A</span><span>B</span></div>
         <div class="f3-badge" hidden></div>
         <p class="hf-stage-message" role="status">Loading model…</p>
+        <div class="f3-confirm" role="alertdialog" aria-label="Unsaved review" hidden>
+          <p>This review has unsaved changes.</p>
+          <div class="f3-row">
+            ${onSave ? '<button type="button" class="hf-button hf-save" data-f3-action="confirmSave">Save revision</button>' : ''}
+            <button type="button" class="hf-button" data-f3-action="discard">Discard</button>
+            <button type="button" class="hf-button" data-f3-action="keepEditing">Keep editing</button>
+          </div>
+        </div>
         <section class="f3-sheet" hidden aria-label="Phases from this camera">
           <header><h3>Phases from <span></span></h3><button type="button" class="hf-button" data-f3-action="closeSheet">Close</button></header>
           <div class="f3-sheet-grid"></div>
@@ -201,6 +251,38 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
             <div class="f3-object" hidden></div>
             <h4>Objects <span class="f3-count"></span></h4>
             <div class="f3-objects" role="group" aria-label="Objects"></div>
+          </div>
+          <div class="f3-panel" data-panel="transform" hidden>
+            <p class="hf-layer-empty f3-transform-empty">Select an object to change it.</p>
+            <div class="f3-transform" hidden>
+              <strong class="f3-transform-name"></strong>
+              <div class="f3-xyz"><span>Location (m)</span>${['X', 'Y', 'Z'].map((axis, i) => `<label><i class="is-${axis.toLowerCase()}">${axis}</i><input type="number" step="0.01" data-f3-tf="location" data-axis="${i}" aria-label="Location ${axis}"></label>`).join('')}</div>
+              <div class="f3-xyz"><span>Rotation (°)</span>${['X', 'Y', 'Z'].map((axis, i) => `<label><i class="is-${axis.toLowerCase()}">${axis}</i><input type="number" step="1" data-f3-tf="rotation" data-axis="${i}" aria-label="Rotation ${axis}"></label>`).join('')}</div>
+              <div class="f3-xyz"><span>Scale</span>${['X', 'Y', 'Z'].map((axis, i) => `<label><i class="is-${axis.toLowerCase()}">${axis}</i><input type="number" step="0.01" data-f3-tf="scale" data-axis="${i}" aria-label="Scale ${axis}"></label>`).join('')}</div>
+              <button type="button" class="hf-button" data-f3-action="resetObject">${icon('reset', 16)}Reset object</button>
+            </div>
+            <label class="f3-check" title="Steps of 0.1 m, 15° and 0.1"><input type="checkbox" data-f3-input="snap"> Snap</label>
+            <label class="f3-check"><input type="checkbox" data-f3-input="local"> Local axes</label>
+            <label class="f3-check" title="Wireframes where changed objects started"><input type="checkbox" data-f3-input="ghosts"> Show originals</label>
+            <h4>Proposed changes <span class="f3-count" data-f3-out="changed"></span></h4>
+            <div class="f3-changes"></div>
+            <button type="button" class="hf-button" data-f3-action="resetAll" hidden>Reset all objects</button>
+          </div>
+          <div class="f3-panel" data-panel="draw" hidden>
+            <label>Colour</label>
+            <div class="hf-swatches" role="group" aria-label="Colour">${COLORS.map(([color, label]) => `<button ${TOGGLE} data-f3-color="${color}" style="--swatch:${color}" title="${label}" aria-label="${label}"></button>`).join('')}</div>
+            <label class="hf-range">Width <output data-f3-out="width"></output><input type="range" min="1" max="16" value="4" data-f3-input="width"></label>
+            <h4>Drawings <span class="f3-count" data-f3-out="strokes"></span></h4>
+            <div class="f3-strokes"></div>
+          </div>
+          <div class="f3-panel" data-panel="pin" hidden>
+            <div class="f3-pin-list"></div>
+          </div>
+          <div class="f3-panel" data-panel="mask" hidden>
+            <label>Intent</label>
+            <div class="hf-intents f3-intents" role="group" aria-label="Mask intent">${INTENTS.map(([intent, label]) => `<button ${TOGGLE} class="hf-button" data-f3-intent="${intent}"><i style="--dot:${MASK_COLORS[intent]}"></i>${label}</button>`).join('')}</div>
+            <h4>Masks <span class="f3-count" data-f3-out="masks"></span></h4>
+            <div class="f3-masks"></div>
           </div>
           <div class="f3-panel" data-panel="measure" hidden>
             <div class="f3-measures"></div>
@@ -290,13 +372,22 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   controls.zoomSpeed = .9;
   controls.rotateSpeed = .7;
   renderer.localClippingEnabled = true;
+  // Move, rotate and scale handles, coloured as in Blender.
+  const gizmo = new TransformControls(camera, canvas);
+  gizmo.traverse((node) => {
+    for (const material of [node.material].flat().filter(Boolean)) {
+      const swap = material.color && GIZMO_COLORS[material.color.getHex()];
+      if (swap) material.color.setHex(swap);
+    }
+  });
+  gizmo.setSize(.85);
   const raycaster = new THREE.Raycaster();
   const materials = { orientation: orientationMaterial(), slope: slopeMaterial(),
     diffA: new THREE.MeshLambertMaterial({ color: 0x3fc47c, blending: THREE.AdditiveBlending, transparent: true }),
     diffB: new THREE.MeshLambertMaterial({ color: 0xc8405a, blending: THREE.AdditiveBlending, transparent: true }) };
   const helpers = { grid: null, bounds: null, origins: new THREE.Group(), human: figure(0xd9e4df), capsule: null, selection: null,
     measures: new THREE.Group(), section: null };
-  scenes.helpers.add(helpers.origins, helpers.measures, helpers.human);
+  scenes.helpers.add(helpers.origins, helpers.measures, helpers.human, gizmo);
 
   let model = null, info = null, fitBox = null, fitSphere = null;
   let tool = TOOLS.some(([key]) => key === initialTool) ? initialTool : 'select';
@@ -319,6 +410,20 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   let closed = false;
   const retained = new Set();
   const labels = [];  // { element, point: Vector3, key }
+  // Spatial review. Points are kept in glTF world space and stored Z-up.
+  const originals = new Map();  // object -> { position, quaternion, scale, matrixWorld, world (Z-up) }
+  let pins = [];      // { id, point, normal, node, object, text }
+  let strokes = [];   // { id, color, width, points: [[x, y, z]], objects: [name] }
+  let masks = [];     // { id, intent, center, radius, objects: [name] }
+  const brush = { color: COLORS[0][0], width: 4, intent: 'modify' };
+  const transformOptions = { snap: false, local: false, ghosts: false };
+  const history = { undo: [], redo: [] };
+  let sketch = null;  // the stroke or mask being dragged
+  let baseline = '', saving = false, loaded = false;
+  const pinsHost = query('.f3-pins');
+  const annotations = { strokes: new THREE.Group(), masks: new THREE.Group(), ghosts: new THREE.Group(), sketch: null };
+  scenes.helpers.add(annotations.strokes, annotations.masks, annotations.ghosts);
+  const lineMaterials = new Set();
 
   function say(text) { status.textContent = text; }
   function request() { if (!frameRequest && !closed) frameRequest = requestAnimationFrame(draw); }
@@ -353,6 +458,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   function resize() {
     const { width, height } = size();
     renderer.setSize(width, height, false);
+    for (const material of lineMaterials) material.resolution.set(width, height);
     updateProjection();
     placeGate();
     request();
@@ -380,6 +486,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     }
     view.projection = projection;
     controls.object = camera;
+    gizmo.camera = camera;
     updateProjection();
     controls.update();
     syncCameraPanel();
@@ -453,6 +560,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     camera = pose.projection === 'orthographic' ? orthographic : perspective;
     view.projection = pose.projection;
     controls.object = camera;
+    gizmo.camera = camera;
     camera.position.fromArray(pose.position);
     camera.quaternion.fromArray(pose.quaternion);
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
@@ -740,11 +848,13 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     selected = object || null;
     if (helpers.selection) { scenes.helpers.remove(helpers.selection); helpers.selection.geometry.dispose(); helpers.selection.material.dispose(); helpers.selection = null; }
     const panel = query('.f3-object');
+    syncGizmo();
+    syncTransformPanel();
     if (!selected) { panel.hidden = true; renderObjects(); request(); return; }
     helpers.selection = new THREE.BoxHelper(selected, MINT);
     helpers.selection.material.depthTest = false;
     helpers.selection.renderOrder = 6;
-    helpers.selection.visible = tool === 'select' || tool === 'measure';
+    helpers.selection.visible = SELECTION_TOOLS.has(tool);
     scenes.helpers.add(helpers.selection);
     const facts = describe(selected);
     panel.hidden = false;
@@ -762,7 +872,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     const list = objectsOf(model);
     query('.f3-count').textContent = list.length;
     query('.f3-objects').innerHTML = list.map((object, index) => {
-      const name = object.name || `Object ${index + 1}`;
+      const name = object.userData?.name || object.name || `Object ${index + 1}`;
       const hidden = hiddenObjects.has(object);
       return `<div class="f3-object-row${hidden ? ' is-hidden' : ''}"><button type="button" class="hf-layer" data-f3-object="${index}" aria-pressed="${object === selected}"><span>${esc(name)}</span></button><button type="button" class="hf-button hf-icon f3-eye" data-f3-visibility="${index}" aria-pressed="${!hidden}" title="${hidden ? 'Show' : 'Hide'} ${esc(name)}" aria-label="${hidden ? 'Show' : 'Hide'} ${esc(name)}">${icon(hidden ? 'hidden' : 'eye', 16)}</button></div>`;
     }).join('');
@@ -849,14 +959,16 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (!found) { say('Click on the model to measure.'); return; }
     const { point } = snapped(found, event);
     if (!pending) { pending = point; hover = null; renderMeasures(); return; }
+    remember();
     measures.push({ id: uid(), a: pending, b: point });
     pending = hover = null;
     renderMeasures();
     const result = C.measure(C.toZup(measures.at(-1).a.toArray()), C.toZup(point.toArray()));
     say(`Distance ${C.metres(result.distance)}, height ${C.metres(result.vertical)}`);
+    syncDirty();
   }
   function moveCursor(event) {
-    if (tool !== 'measure' && !placing) { cursor.hidden = true; return; }
+    if (tool !== 'measure' && tool !== 'pin' && !placing) { cursor.hidden = true; return; }
     const found = hit(event);
     if (!found) { cursor.hidden = true; if (pending && hover) { hover = null; renderMeasures(); } return; }
     const { point, snapped: onVertex } = snapped(found, event);
@@ -996,6 +1108,552 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     return target;
   }
 
+  // ----- spatial review: identity, transforms, drawings, notes and masks -----
+  const nameOf = (object) => object?.userData?.name || object?.name || 'Object';
+  const nodeOf = (object) => Number.isInteger(object?.userData?.node) ? object.userData.node : null;
+  const toVector = (list) => new THREE.Vector3(...list);
+  function worldOf(object) {
+    object.updateWorldMatrix(true, false);
+    const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
+    object.matrixWorld.decompose(position, quaternion, scale);
+    return C.transformToZup({ position: position.toArray(), quaternion: quaternion.toArray(), scale: scale.toArray() });
+  }
+  // Place an object by its world transform (glTF space); its parent keeps its own.
+  function setWorldMatrix(object, world) {
+    object.parent.updateWorldMatrix(true, false);
+    new THREE.Matrix4().copy(object.parent.matrixWorld).invert().multiply(world).decompose(object.position, object.quaternion, object.scale);
+    object.updateMatrixWorld(true);
+  }
+  function setWorld(object, zup) {
+    const { position, quaternion, scale } = C.transformFromZup(zup);
+    setWorldMatrix(object, new THREE.Matrix4().compose(toVector(position), new THREE.Quaternion(...quaternion), toVector(scale)));
+  }
+  function captureOriginals() {
+    originals.clear();
+    for (const object of objectsOf(model)) {
+      originals.set(object, { position: object.position.clone(), quaternion: object.quaternion.clone(), scale: object.scale.clone(),
+        matrixWorld: object.matrixWorld.clone(), world: worldOf(object) });
+    }
+  }
+  function isChanged(object) {
+    const start = originals.get(object);
+    return !!start && (start.position.distanceTo(object.position) > 1e-5 || Math.abs(start.quaternion.dot(object.quaternion)) < 1 - 1e-8 ||
+      start.scale.distanceTo(object.scale) > 1e-5);
+  }
+  const changedObjects = () => model ? objectsOf(model).filter(isChanged) : [];
+  // The review in Hoard's Z-up metres, or null when it is empty.
+  function reviewData() {
+    if (!model) return null;
+    return normalizeSpatial3d({
+      transforms: changedObjects().map((object) => ({ node: nodeOf(object), object: nameOf(object), original: originals.get(object).world, proposed: worldOf(object) })),
+      pins: pins.map((pin) => ({ ...pin, point: C.toZup(pin.point), normal: pin.normal ? C.toZup(pin.normal) : undefined })),
+      strokes: strokes.map((stroke) => ({ ...stroke, points: stroke.points.map(C.toZup) })),
+      masks: masks.map((mask) => ({ ...mask, center: C.toZup(mask.center) })),
+      measurements: measures.map((entry) => ({ id: entry.id, a: C.toZup(entry.a.toArray()), b: C.toZup(entry.b.toArray()) })),
+    });
+  }
+  const signature = () => JSON.stringify(reviewData());
+  const isDirty = () => loaded && signature() !== baseline;
+
+  // Undo and redo cover transforms, notes, drawings, masks and measurements.
+  function state() {
+    return {
+      locals: model ? objectsOf(model).map((object) => [object.position.toArray(), object.quaternion.toArray(), object.scale.toArray()]) : [],
+      pins: structuredClone(pins), strokes: structuredClone(strokes), masks: structuredClone(masks),
+      measures: measures.map((entry) => ({ id: entry.id, a: entry.a.toArray(), b: entry.b.toArray() })),
+    };
+  }
+  function restore(saved) {
+    if (model) objectsOf(model).forEach((object, index) => {
+      const local = saved.locals[index];
+      if (!local) return;
+      object.position.fromArray(local[0]);
+      object.quaternion.fromArray(local[1]);
+      object.scale.fromArray(local[2]);
+      object.updateMatrixWorld(true);
+    });
+    pins = saved.pins;
+    strokes = saved.strokes;
+    masks = saved.masks;
+    measures.length = 0;
+    measures.push(...saved.measures.map((entry) => ({ id: entry.id, a: toVector(entry.a), b: toVector(entry.b) })));
+    pending = hover = null;
+    refreshReview();
+  }
+  function remember(saved = state()) {
+    history.undo.push(saved);
+    if (history.undo.length > 100) history.undo.shift();
+    history.redo.length = 0;
+  }
+  function undo() {
+    if (!history.undo.length || sketch || gizmo.dragging) return;
+    history.redo.push(state());
+    restore(history.undo.pop());
+    say('Undone');
+  }
+  function redo() {
+    if (!history.redo.length || sketch || gizmo.dragging) return;
+    history.undo.push(state());
+    restore(history.redo.pop());
+    say('Redone');
+  }
+  function refreshReview() {
+    renderStrokes();
+    renderMasks();
+    renderPins();
+    renderMeasures();
+    syncTransformPanel();
+    renderGhosts();
+    if (overlays.origins) rebuildOverlays();
+    syncDirty();
+  }
+  function syncDirty() {
+    const dirty = isDirty();
+    const save = query('[data-f3-action="save"]');
+    if (save) save.disabled = !dirty || saving;
+    query('[data-f3-action="undo"]').disabled = !history.undo.length;
+    query('[data-f3-action="redo"]').disabled = !history.redo.length;
+    const ask = query('[data-f3-action="ask"]');
+    if (ask) ask.disabled = saving || !loaded || (!dirty && !reviewData());
+  }
+
+  // Move, rotate and scale. The model file is never changed; moves are kept as proposed world transforms.
+  let dragStart = null;
+  gizmo.addEventListener('change', request);
+  gizmo.addEventListener('objectChange', () => syncTransformPanel());
+  gizmo.addEventListener('dragging-changed', (event) => {
+    controls.enabled = !event.value;
+    if (event.value) { dragStart = state(); return; }
+    const before = dragStart;
+    dragStart = null;
+    if (before && JSON.stringify(before.locals) !== JSON.stringify(state().locals)) {
+      remember(before);
+      if (selected && isChanged(selected)) say(`${nameOf(selected)}: ${describeChange(originals.get(selected).world, worldOf(selected))}`);
+    }
+    afterTransform();
+  });
+  function syncGizmo() {
+    const mode = TRANSFORM_TOOLS[tool];
+    if (mode && selected && model && isVisible(selected)) {
+      gizmo.setMode(mode);
+      if (gizmo.object !== selected) gizmo.attach(selected);
+    } else if (gizmo.object) gizmo.detach();
+    gizmo.setSpace(transformOptions.local ? 'local' : 'world');
+    gizmo.setTranslationSnap(transformOptions.snap ? .1 : null);
+    gizmo.setRotationSnap(transformOptions.snap ? THREE.MathUtils.degToRad(15) : null);
+    gizmo.setScaleSnap(transformOptions.snap ? .1 : null);
+    request();
+  }
+  function afterTransform() {
+    syncTransformPanel();
+    renderGhosts();
+    if (overlays.origins) rebuildOverlays();
+    syncDirty();
+    request();
+  }
+  function syncTransformPanel() {
+    if (!model) return;
+    const editor = query('.f3-transform');
+    editor.hidden = !selected;
+    query('.f3-transform-empty').hidden = !!selected;
+    if (selected) {
+      query('.f3-transform-name').textContent = nameOf(selected);
+      const now = worldOf(selected);
+      const values = { location: now.location, rotation: now.euler, scale: now.scale };
+      for (const field of all('[data-f3-tf]')) {
+        if (doc.activeElement === field) continue;
+        field.value = String(+values[field.dataset.f3Tf][Number(field.dataset.axis)].toFixed(field.dataset.f3Tf === 'rotation' ? 2 : 4));
+      }
+      query('[data-f3-action="resetObject"]').disabled = !isChanged(selected);
+    }
+    const objects = objectsOf(model);
+    const changed = objects.filter(isChanged);
+    out('changed').textContent = changed.length || '';
+    query('[data-f3-action="resetAll"]').hidden = !changed.length;
+    query('.f3-changes').innerHTML = changed.length ? changed.map((object) => `<button type="button" class="hf-layer f3-change" data-f3-changed="${objects.indexOf(object)}" aria-pressed="${object === selected}"><span>${esc(nameOf(object))}</span><small>${esc(describeChange(originals.get(object).world, worldOf(object)))}</small></button>`).join('')
+      : '<p class="hf-layer-empty">No objects changed.</p>';
+  }
+  // Typed values are world space, Z up, as Blender shows them for objects without a parent.
+  function setField(field) {
+    if (!selected) return;
+    const kind = field.dataset.f3Tf, axis = Number(field.dataset.axis), value = Number(field.value);
+    if (field.value === '' || !Number.isFinite(value) || kind === 'scale' && Math.abs(value) < 1e-4) { syncTransformPanel(); return; }
+    selected.updateWorldMatrix(true, false);
+    const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
+    selected.matrixWorld.decompose(position, quaternion, scale);
+    const before = state();
+    if (kind === 'location') {
+      const location = C.toZup(position.toArray());
+      location[axis] = value;
+      position.fromArray(C.fromZup(location));
+    } else if (kind === 'scale') {
+      const factors = [scale.x, scale.z, scale.y];
+      factors[axis] = value;
+      scale.set(factors[0], factors[2], factors[1]);
+    } else {
+      const euler = C.eulerXYZ(C.objectQuaternionToZup(quaternion.toArray()));
+      euler[axis] = value;
+      quaternion.fromArray(C.objectQuaternionFromZup(C.quaternionFromEuler(euler)));
+    }
+    setWorldMatrix(selected, new THREE.Matrix4().compose(position, quaternion, scale));
+    if (JSON.stringify(before.locals) !== JSON.stringify(state().locals)) remember(before);
+    afterTransform();
+  }
+  function resetObjects(list) {
+    const targets = list.filter(isChanged);
+    if (!targets.length) return;
+    remember();
+    for (const object of targets) {
+      const start = originals.get(object);
+      object.position.copy(start.position);
+      object.quaternion.copy(start.quaternion);
+      object.scale.copy(start.scale);
+      object.updateMatrixWorld(true);
+    }
+    afterTransform();
+    say(targets.length === 1 ? `${nameOf(targets[0])} is back where it started` : 'Every object is back where it started');
+  }
+  // Wireframes where changed objects started. They share the model's geometry.
+  const ghostMaterial = new THREE.MeshBasicMaterial({ color: MINT, wireframe: true, transparent: true, opacity: .32, depthWrite: false });
+  function renderGhosts() {
+    for (const child of [...annotations.ghosts.children]) annotations.ghosts.remove(child);
+    if (transformOptions.ghosts && model) {
+      for (const object of changedObjects()) {
+        const inverse = new THREE.Matrix4().copy(object.matrixWorld).invert();
+        object.traverse((node) => {
+          if (!node.isMesh) return;
+          const ghost = new THREE.Mesh(node.geometry, ghostMaterial);
+          ghost.matrixAutoUpdate = false;
+          ghost.matrix.copy(originals.get(object).matrixWorld).multiply(new THREE.Matrix4().multiplyMatrices(inverse, node.matrixWorld));
+          annotations.ghosts.add(ghost);
+        });
+      }
+    }
+    request();
+  }
+
+  // Drawings: screen-width lines on the model's surface, in world space.
+  function lineFor(points, color, width) {
+    const geometry = new LineGeometry();
+    geometry.setPositions(points.flat());
+    const material = new LineMaterial({ color: new THREE.Color(color).getHex(), linewidth: width, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+    material.resolution.set(size().width, size().height);
+    lineMaterials.add(material);
+    const line = new Line2(geometry, material);
+    line.renderOrder = 7;
+    return line;
+  }
+  function disposeLine(line) {
+    line.geometry.dispose();
+    line.material.dispose();
+    lineMaterials.delete(line.material);
+    line.parent?.remove(line);
+  }
+  const row = (kind, index, label, detail, dot) => `<div class="f3-measure"><div><strong>${dot ? `<i class="f3-dot" style="--dot:${esc(dot)}"></i>` : ''}${esc(label)}</strong><small>${esc(detail)}</small></div><button type="button" class="hf-button hf-icon" data-f3-remove="${kind}:${index}" title="Remove ${esc(label)}" aria-label="Remove ${esc(label)}">${icon('remove', 16)}</button></div>`;
+  function renderStrokes() {
+    for (const line of [...annotations.strokes.children]) disposeLine(line);
+    for (const stroke of strokes) annotations.strokes.add(lineFor(stroke.points, stroke.color, stroke.width));
+    out('strokes').textContent = strokes.length || '';
+    query('.f3-strokes').innerHTML = strokes.length ? strokes.map((stroke, index) => row('strokes', index, `Drawing ${index + 1}`, stroke.objects.join(', ') || 'Beside the model', stroke.color)).join('')
+      : '<p class="hf-layer-empty">No drawings yet.</p>';
+    request();
+  }
+  // A point under the pointer: on the model, or on a plane facing the view through the anchor.
+  function surfacePoint(event, anchor) {
+    const found = hit(event);
+    if (found) return { point: found.point.clone(), object: objectOf(found.object, model) };
+    const ndc = pointerNDC(event);
+    if (!ndc) return null;
+    raycaster.setFromCamera(ndc, camera);
+    const facing = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), anchor);
+    const point = raycaster.ray.intersectPlane(facing, new THREE.Vector3());
+    return point ? { point, object: null } : null;
+  }
+  function startSketch(event) {
+    const found = hit(event);
+    if (tool === 'mask') {
+      if (!found) { say('Start a mask on the model.'); return; }
+      if (masks.length >= LIMITS.masks) { say('This review has as many masks as it can keep.'); return; }
+      sketch = { kind: 'mask', center: found.point.clone(), radius: 0, start: [event.clientX, event.clientY], moved: false, pointer: event.pointerId };
+      annotations.sketch = maskMesh(sketch.center, 1e-4, brush.intent, true);
+      scenes.helpers.add(annotations.sketch);
+    } else {
+      if (strokes.length >= LIMITS.strokes) { say('This review has as many drawings as it can keep.'); return; }
+      sketch = { kind: 'draw', anchor: found ? found.point.clone() : controls.target.clone(), last: [event.clientX, event.clientY], points: [], objects: new Set(), pointer: event.pointerId };
+      addSketchPoint(event);
+    }
+    canvas.setPointerCapture?.(event.pointerId);
+  }
+  function addSketchPoint(event) {
+    const found = surfacePoint(event, sketch.anchor);
+    if (!found || sketch.points.length >= LIMITS.points) return;
+    if (found.object) { sketch.objects.add(nameOf(found.object)); sketch.anchor = found.point.clone(); }
+    sketch.points.push(found.point.toArray());
+    clearSketch();
+    if (sketch.points.length > 1) {
+      annotations.sketch = lineFor(sketch.points, brush.color, brush.width);
+      scenes.helpers.add(annotations.sketch);
+    }
+    request();
+  }
+  function clearSketch() {
+    const shown = annotations.sketch;
+    annotations.sketch = null;
+    if (!shown) return;
+    if (shown.isLine2) disposeLine(shown); else disposeGroup(shown);
+  }
+  function continueSketch(event) {
+    if (sketch.kind === 'draw') {
+      if (Math.hypot(event.clientX - sketch.last[0], event.clientY - sketch.last[1]) < 3) return;
+      sketch.last = [event.clientX, event.clientY];
+      addSketchPoint(event);
+      return;
+    }
+    sketch.moved ||= Math.hypot(event.clientX - sketch.start[0], event.clientY - sketch.start[1]) > 4;
+    const ndc = pointerNDC(event);
+    if (!ndc) return;
+    raycaster.setFromCamera(ndc, camera);
+    const facing = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()).negate(), sketch.center);
+    const point = raycaster.ray.intersectPlane(facing, new THREE.Vector3());
+    if (!point) return;
+    sketch.radius = point.distanceTo(sketch.center);
+    annotations.sketch.scale.setScalar(Math.max(sketch.radius, 1e-4));
+    say(`Radius ${C.metres(sketch.radius)}`);
+    request();
+  }
+  function finishSketch() {
+    const done = sketch;
+    sketch = null;
+    canvas.releasePointerCapture?.(done.pointer);
+    clearSketch();
+    if (done.kind === 'draw') {
+      if (done.points.length < 2) { request(); return; }
+      remember();
+      strokes.push({ id: uid(), color: brush.color, width: brush.width, objects: [...done.objects], points: done.points });
+      renderStrokes();
+      say(`Drawing ${strokes.length} added`);
+    } else {
+      const radius = done.moved && done.radius > 1e-4 ? done.radius : Math.max((fitSphere?.radius || 1) * .08, .05);
+      const sphere = new THREE.Sphere(done.center, radius);
+      const objects = objectsOf(model).filter((object) => isVisible(object) && new THREE.Box3().setFromObject(object).intersectsSphere(sphere)).map(nameOf);
+      remember();
+      masks.push({ id: uid(), intent: brush.intent, center: done.center.toArray(), radius, objects });
+      renderMasks();
+      say(`${INTENTS.find(([key]) => key === brush.intent)[1]} mask added, radius ${C.metres(radius)}`);
+    }
+    syncDirty();
+  }
+  function cancelSketch() {
+    if (!sketch) return;
+    canvas.releasePointerCapture?.(sketch.pointer);
+    sketch = null;
+    clearSketch();
+    say('Cancelled');
+    request();
+  }
+
+  // Masks: spheres that mark a region to modify, preserve or remove.
+  function maskMesh(center, radius, intent, preview = false) {
+    const color = new THREE.Color(MASK_COLORS[intent] || MASK_COLORS.modify);
+    const group = new THREE.Group();
+    const fill = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: preview ? .14 : .2, depthWrite: false }));
+    const wire = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8), new THREE.MeshBasicMaterial({ color, wireframe: true, transparent: true, opacity: .3, depthWrite: false }));
+    fill.renderOrder = wire.renderOrder = 4;
+    group.add(fill, wire);
+    group.position.copy(center);
+    group.scale.setScalar(radius);
+    return group;
+  }
+  function renderMasks() {
+    for (const child of [...annotations.masks.children]) disposeGroup(child);
+    for (const mask of masks) annotations.masks.add(maskMesh(toVector(mask.center), mask.radius, mask.intent));
+    out('masks').textContent = masks.length || '';
+    query('.f3-masks').innerHTML = masks.length ? masks.map((mask, index) => `<div class="f3-measure"><div><strong><i class="f3-dot" style="--dot:${MASK_COLORS[mask.intent]}"></i>Mask ${index + 1} · r ${esc(C.metres(mask.radius))}</strong><small>${esc(mask.objects.join(', ') || 'No objects inside')}</small>
+      <select data-f3-mask-intent="${index}" aria-label="Intent of mask ${index + 1}">${INTENTS.map(([key, label]) => `<option value="${key}"${key === mask.intent ? ' selected' : ''}>${label}</option>`).join('')}</select></div>
+      <button type="button" class="hf-button hf-icon" data-f3-remove="masks:${index}" title="Remove mask" aria-label="Remove mask ${index + 1}">${icon('remove', 16)}</button></div>`).join('')
+      : '<p class="hf-layer-empty">No masks yet.</p>';
+    request();
+  }
+
+  // Notes pinned to the model: numbered markers that dim when the model hides them.
+  function pinClick(event) {
+    const found = hit(event);
+    if (!found) { say('Click on the model to pin a note.'); return; }
+    if (pins.length >= LIMITS.pins) { say('This review has as many notes as it can keep.'); return; }
+    const object = objectOf(found.object, model);
+    const normal = found.face ? found.face.normal.clone().transformDirection(found.object.matrixWorld).toArray() : null;
+    remember();
+    pins.push({ id: uid(), point: found.point.toArray(), normal, node: nodeOf(object), object: nameOf(object), text: '' });
+    renderPins();
+    syncDirty();
+    query(`[data-f3-pin-text="${pins.length - 1}"]`)?.focus({ preventScroll: true });
+    say(`Note ${pins.length} pinned to ${nameOf(object)}. Type what should change.`);
+  }
+  function renderPins() {
+    pinsHost.innerHTML = pins.map((pin, index) => `<button type="button" class="f3-pin" data-f3-pin="${index}" title="${esc(pin.text || `Note ${index + 1}`)}" aria-label="Note ${index + 1}">${index + 1}</button>`).join('');
+    query('.f3-pin-list').innerHTML = pins.length ? pins.map((pin, index) => `<div class="f3-pin-row"><div class="f3-pin-head"><span class="f3-pin-number">${index + 1}</span><small>${esc(pin.object || 'Model')}</small>
+      <button type="button" class="hf-button hf-icon" data-f3-remove="pins:${index}" title="Remove note" aria-label="Remove note ${index + 1}">${icon('remove', 16)}</button></div>
+      <textarea data-f3-pin-text="${index}" rows="2" maxlength="${LIMITS.text}" placeholder="What should change here?" aria-label="Note ${index + 1}">${esc(pin.text)}</textarea></div>`).join('')
+      : '<p class="hf-layer-empty">No notes yet.</p>';
+    request();
+  }
+  function occluded(point) {
+    if (!model || pins.length > 40) return false;
+    const projected = point.clone().project(camera);
+    raycaster.setFromCamera(new THREE.Vector2(projected.x, projected.y), camera);
+    const reach = raycaster.ray.origin.distanceTo(point) - Math.max((fitSphere?.radius || 1) * .01, 1e-3);
+    const found = raycaster.intersectObject(model, true).find((entry) => isVisible(entry.object) && (section.axis === 'off' || plane.distanceToPoint(entry.point) >= -1e-6));
+    return !!found && found.distance < reach;
+  }
+  function placePins(width, height, side) {
+    const markers = pinsHost.children;
+    pins.forEach((pin, index) => {
+      const element = markers[index];
+      if (!element) return;
+      const point = toVector(pin.point);
+      const [x, y, z] = side ? [-1, -1, 2] : screenOf(point);
+      element.hidden = z > 1 || x < 0 || y < 0 || x > width || y > height;
+      element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+      if (!element.hidden) element.classList.toggle('is-behind', occluded(point));
+    });
+  }
+  function syncBrush() {
+    for (const button of all('[data-f3-color]')) button.setAttribute('aria-pressed', String(button.dataset.f3Color === brush.color));
+    for (const button of all('[data-f3-intent]')) button.setAttribute('aria-pressed', String(button.dataset.f3Intent === brush.intent));
+    input('width').value = String(brush.width);
+    out('width').textContent = `${brush.width} px`;
+    input('snap').checked = transformOptions.snap;
+    input('local').checked = transformOptions.local;
+    input('ghosts').checked = transformOptions.ghosts;
+  }
+  function removeItem(spec) {
+    const [kind, index] = spec.split(':');
+    const lists = { pins, strokes, masks, measures };
+    const list = lists[kind];
+    if (!list || !list[Number(index)]) return;
+    remember();
+    list.splice(Number(index), 1);
+    refreshReview();
+  }
+
+  // The annotated view: what the camera frame shows, with numbered notes and measurements, as a PNG.
+  async function captureView() {
+    const aspect = view.aspect;
+    const width = aspect >= 1 ? 1600 : Math.round(1600 * aspect), height = Math.round(width / aspect);
+    const shot = camera.clone();
+    if (shot.isPerspectiveCamera) { shot.fov = C.fovFromLens(view.lens, aspect); shot.aspect = aspect; }
+    else { const half = view.orthoHeight / 2; Object.assign(shot, { top: half, bottom: -half, left: -half * aspect, right: half * aspect, zoom: orthographic.zoom }); }
+    shot.updateProjectionMatrix();
+    shot.updateMatrixWorld(true);
+    const frameBox = currentGate();
+    const hide = [gizmo, helpers.selection, helpers.grid, annotations.ghosts].filter(Boolean);
+    const visible = hide.map((node) => node.visible);
+    for (const node of hide) node.visible = false;
+    for (const material of lineMaterials) material.resolution.set(frameBox.width, frameBox.height);
+    const previous = renderer.getSize(new THREE.Vector2());
+    renderer.setScissorTest(false);
+    renderer.setSize(width, height, false);
+    renderer.autoClear = true;
+    renderer.render(scenes.a, shot);
+    renderer.autoClear = false;
+    renderer.render(scenes.helpers, shot);
+    renderer.autoClear = true;
+    const target = doc.createElement('canvas');
+    target.width = width;
+    target.height = height;
+    const context = target.getContext('2d');
+    context.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, width, height);
+    renderer.setSize(previous.x, previous.y, false);
+    hide.forEach((node, index) => { node.visible = visible[index]; });
+    for (const material of lineMaterials) material.resolution.set(size().width, size().height);
+    const scale = width / 1000;
+    const onImage = (point) => {
+      const projected = point.clone().project(shot);
+      return projected.z > 1 ? null : [(projected.x + 1) / 2 * width, (1 - projected.y) / 2 * height];
+    };
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.font = `600 ${Math.round(13 * scale)}px system-ui, sans-serif`;
+    for (const entry of measures) {
+      const at = onImage(entry.a.clone().lerp(entry.b, .5));
+      if (!at) continue;
+      const text = C.metres(entry.a.distanceTo(entry.b));
+      const w = context.measureText(text).width + 14 * scale;
+      context.fillStyle = 'rgba(14, 20, 19, .86)';
+      context.fillRect(at[0] - w / 2, at[1] - 11 * scale, w, 22 * scale);
+      context.fillStyle = '#8ef0b9';
+      context.fillText(text, at[0], at[1]);
+    }
+    pins.forEach((pin, index) => {
+      const at = onImage(toVector(pin.point));
+      if (!at) return;
+      context.beginPath();
+      context.arc(at[0], at[1], 12 * scale, 0, Math.PI * 2);
+      context.fillStyle = '#ffdb70';
+      context.fill();
+      context.lineWidth = 2 * scale;
+      context.strokeStyle = '#151b1a';
+      context.stroke();
+      context.fillStyle = '#151b1a';
+      context.fillText(String(index + 1), at[0], at[1] + scale);
+    });
+    request();
+    return new Promise((resolve, reject) => target.toBlob((blob) => blob ? resolve(blob) : reject(new Error('Hoard could not capture this view.')), 'image/png'));
+  }
+  async function save() {
+    if (!onSave || saving || !loaded) return false;
+    saving = true;
+    syncDirty();
+    say('Saving revision…');
+    try {
+      const review = reviewData();
+      const image = review ? await captureView() : null;
+      await onSave({ spatial: review, camera: poseRecord({ id: 'review', name: 'Review view' }), image });
+      baseline = signature();
+      say('Saved as a new draft revision. The original stays available.');
+      return true;
+    } catch (error) {
+      say(error?.message || 'Hoard could not save this review.');
+      return false;
+    } finally {
+      saving = false;
+      syncDirty();
+    }
+  }
+  async function ask() {
+    if (!onAsk || saving || !loaded) return;
+    if (!reviewData()) { say('Add a note, drawing, mask or change first.'); return; }
+    if (isDirty() && !(await save())) return;
+    finish();
+    onAsk();
+  }
+  // A review saved earlier: proposed transforms, notes, drawings, masks, measurements and its camera.
+  function loadReview(value) {
+    const review = normalizeSpatial3d(value);
+    if (!review) return;
+    const used = new Set();
+    for (const object of objectsOf(model)) {
+      const node = nodeOf(object);
+      const entry = review.transforms.find((item) => !used.has(item) && (item.node != null && node != null ? item.node === node : item.object === nameOf(object)));
+      if (!entry) continue;
+      used.add(entry);
+      setWorld(object, entry.proposed);
+    }
+    pins = review.pins.map((pin) => ({ ...pin, point: C.fromZup(pin.point), normal: pin.normal ? C.fromZup(pin.normal) : null }));
+    strokes = review.strokes.map((stroke) => ({ ...stroke, points: stroke.points.map(C.fromZup) }));
+    masks = review.masks.map((mask) => ({ ...mask, center: C.fromZup(mask.center) }));
+    measures.push(...review.measurements.map((entry) => ({ id: entry.id, a: toVector(C.fromZup(entry.a)), b: toVector(C.fromZup(entry.b)) })));
+    if (review.camera) {
+      applyCamera(review.camera);
+      activeCamera = null;
+      syncCameraPanel();
+      showReference();
+      placeGate();
+    }
+    refreshReview();
+    if (used.size < review.transforms.length) say(`${review.transforms.length - used.size} proposed transform${review.transforms.length - used.size === 1 ? '' : 's'} did not match an object in this model.`);
+  }
+
   // ----- drawing -----
   function draw() {
     frameRequest = 0;
@@ -1035,28 +1693,38 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       }
       helpersPass();
     }
+    const side = !!compare.model && compare.mode === 'side';
     for (const { element, point } of labels) {
-      const [x, y, z] = compare.model && compare.mode === 'side' ? [-1, -1, 2] : screenOf(point);
+      const [x, y, z] = side ? [-1, -1, 2] : screenOf(point);
       element.hidden = z > 1 || x < 0 || y < 0 || x > width || y > height;
       element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -125%)`;
     }
+    placePins(width, height, side);
     if (helpers.selection) helpers.selection.update();
   }
 
   // ----- tools and events -----
   function setTool(next) {
     if (!TOOLS.some(([key]) => key === next)) return;
+    cancelSketch();
     tool = next;
     stage.dataset.tool = tool;
     for (const button of all('[data-f3-tool]')) button.setAttribute('aria-pressed', String(button.dataset.f3Tool === tool));
-    for (const panel of all('.f3-panel')) panel.hidden = panel.dataset.panel !== tool;
+    const panelName = PANELS[tool] || tool;
+    for (const panel of all('.f3-panel')) panel.hidden = panel.dataset.panel !== panelName;
+    // Drawing and masks take the left button; the right button orbits instead.
+    const sketching = tool === 'draw' || tool === 'mask';
+    controls.mouseButtons = sketching ? { LEFT: -1, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE } : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+    controls.touches.ONE = sketching ? -1 : THREE.TOUCH.ROTATE;
     query('.f3-panel-title').textContent = TOOLS.find(([key]) => key === tool)[1];
     query('.hf-hint').textContent = HINTS[tool];
     if (tool !== 'measure') { pending = hover = null; cursor.hidden = true; renderMeasures(); }
     if (tool === 'camera') syncCameraPanel();
     if (tool === 'compare') syncCompare();
     showReference();
-    if (helpers.selection) helpers.selection.visible = tool === 'select' || tool === 'measure';
+    if (helpers.selection) helpers.selection.visible = SELECTION_TOOLS.has(tool);
+    syncGizmo();
+    if (panelName === 'transform') syncTransformPanel();
     placeGate();
     request();
   }
@@ -1065,10 +1733,24 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointermove', onPointerMove);
-  function onPointerDown(event) { if (!closed) press = { x: event.clientX, y: event.clientY, button: event.button, time: performance.now() }; }
-  function onPointerMove(event) { if (!closed && !event.buttons) moveCursor(event); }
+  canvas.addEventListener('pointercancel', onPointerCancel);
+  function onPointerDown(event) {
+    if (closed) return;
+    // A press on a transform handle belongs to the handle.
+    if (gizmo.dragging || gizmo.axis) { press = null; return; }
+    press = { x: event.clientX, y: event.clientY, button: event.button, time: performance.now() };
+    if (event.button === 0 && model && !sketch && !placing && (tool === 'draw' || tool === 'mask')) startSketch(event);
+  }
+  function onPointerMove(event) {
+    if (closed) return;
+    if (sketch) { continueSketch(event); return; }
+    if (!event.buttons) moveCursor(event);
+  }
+  function onPointerCancel() { if (sketch) cancelSketch(); press = null; }
   function onPointerUp(event) {
-    if (closed || !press) return;
+    if (closed) return;
+    if (sketch) { finishSketch(); press = null; return; }
+    if (!press) return;
     const click = press.button === 0 && event.button === 0 && Math.hypot(event.clientX - press.x, event.clientY - press.y) < 5 && performance.now() - press.time < 700;
     press = null;
     if (!click || !model) return;
@@ -1084,7 +1766,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       return;
     }
     if (tool === 'measure') { measureClick(event); return; }
-    if (tool === 'select') {
+    if (tool === 'pin') { pinClick(event); return; }
+    if (SELECTION_TOOLS.has(tool)) {
       const found = hit(event);
       select(found ? objectOf(found.object, model) : null);
     }
@@ -1116,8 +1799,13 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   dialog.addEventListener('click', (event) => {
     const target = event.target.closest('button');
     if (!target || target.disabled) return;
-    const { f3Tool, f3Action, f3Axis, f3Projection, f3Mode, f3View, f3Camera, f3Object, f3Visibility, f3Measure } = target.dataset;
+    const { f3Tool, f3Action, f3Axis, f3Projection, f3Mode, f3View, f3Camera, f3Object, f3Visibility, f3Measure, f3Remove, f3Changed, f3Pin, f3Color, f3Intent } = target.dataset;
     if (f3Tool) setTool(f3Tool);
+    else if (f3Remove) removeItem(f3Remove);
+    else if (f3Changed !== undefined) { const object = objectsOf(model)[Number(f3Changed)]; if (object) select(object); }
+    else if (f3Pin !== undefined) { setTool('pin'); query(`[data-f3-pin-text="${Number(f3Pin)}"]`)?.focus({ preventScroll: true }); }
+    else if (f3Color) { brush.color = f3Color; syncBrush(); }
+    else if (f3Intent) { brush.intent = f3Intent; syncBrush(); }
     else if (f3Axis) { section.axis = f3Axis; updateSection(); }
     else if (f3Projection) useProjection(f3Projection);
     else if (f3Mode) { compare.mode = f3Mode; compare.showB = false; syncCompare(); }
@@ -1130,12 +1818,12 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       if (hiddenObjects.has(object)) { hiddenObjects.delete(object); object.visible = true; } else { hiddenObjects.add(object); object.visible = false; if (selected === object) select(null); }
       renderObjects();
       request();
-    } else if (f3Measure !== undefined) { measures.splice(Number(f3Measure), 1); renderMeasures(); }
+    } else if (f3Measure !== undefined) removeItem(`measures:${Number(f3Measure)}`);
     else if (f3Action) action(f3Action);
   });
   function action(name) {
     if (name === 'close') close();
-    else if (name === 'details') { close(); onDetails?.(); }
+    else if (name === 'details') { finish(); onDetails?.(); }
     else if (name === 'frame') frameObject();
     else if (name === 'side') {
       const open = query('.hf-workspace').classList.toggle('is-side-open');
@@ -1145,7 +1833,16 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (name === 'saveCamera') saveCamera();
     else if (name === 'updateCamera') updateCamera();
     else if (name === 'deleteCamera') deleteCamera();
-    else if (name === 'clearMeasures') { measures.length = 0; pending = hover = null; renderMeasures(); }
+    else if (name === 'clearMeasures') { remember(); measures.length = 0; pending = hover = null; renderMeasures(); syncDirty(); }
+    else if (name === 'undo') undo();
+    else if (name === 'redo') redo();
+    else if (name === 'save') void save();
+    else if (name === 'ask') void ask();
+    else if (name === 'confirmSave') void save().then((done) => { if (done) finish(); });
+    else if (name === 'discard') finish();
+    else if (name === 'keepEditing') { query('.f3-confirm').hidden = true; say(''); stage.focus({ preventScroll: true }); }
+    else if (name === 'resetObject') { if (selected) resetObjects([selected]); }
+    else if (name === 'resetAll') resetObjects(objectsOf(model));
     else if (name === 'swap') { compare.showB = !compare.showB; syncCompare(); }
     else if (name === 'sheet') void phaseSheet();
     else if (name === 'closeSheet') { query('.f3-sheet').hidden = true; say(''); }
@@ -1162,11 +1859,37 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (name === 'opacity') { compare.opacity = Number(event.target.value) / 100; syncCompare(); }
     else if (name === 'refOpacity') { applyImageCompare(); }
     else if (name === 'slope') { shading.slope = Number(event.target.value); applyShading(); }
+    else if (name === 'width') { brush.width = Number(event.target.value); syncBrush(); }
+    else if (event.target.dataset.f3PinText !== undefined) {
+      const pin = pins[Number(event.target.dataset.f3PinText)];
+      if (!pin) return;
+      pin.text = event.target.value.slice(0, LIMITS.text);
+      const marker = pinsHost.children[Number(event.target.dataset.f3PinText)];
+      if (marker) marker.title = pin.text || marker.getAttribute('aria-label');
+      syncDirty();
+    }
   });
+  // A note's text is one undo step, taken when the field is left.
+  let noteBefore = null;
+  dialog.addEventListener('focusin', (event) => { if (event.target.dataset?.f3PinText !== undefined) noteBefore = state(); });
   dialog.addEventListener('change', (event) => {
     const target = event.target;
     const name = target.dataset.f3Input;
     if (target.dataset.f3Overlay) { overlays[target.dataset.f3Overlay] = target.checked; rebuildOverlays(); }
+    else if (target.dataset.f3Tf) setField(target);
+    else if (target.dataset.f3PinText !== undefined) {
+      if (noteBefore && JSON.stringify(noteBefore.pins) !== JSON.stringify(pins)) remember(noteBefore);
+      noteBefore = state();
+      syncDirty();
+    } else if (target.dataset.f3MaskIntent !== undefined) {
+      const mask = masks[Number(target.dataset.f3MaskIntent)];
+      if (!mask || !MASK_COLORS[target.value]) return;
+      remember();
+      mask.intent = target.value;
+      renderMasks();
+      syncDirty();
+    }
+    else if (name === 'snap' || name === 'local' || name === 'ghosts') { transformOptions[name] = target.checked; syncGizmo(); renderGhosts(); }
     else if (name === 'aspect') { view.aspect = Number(target.value); updateProjection(); placeGate(); syncCameraPanel(); markCameraMoved(); request(); }
     else if (name === 'gate') { view.gate = target.checked; placeGate(); }
     else if (name === 'cameraName') renameCamera(target.value);
@@ -1182,10 +1905,15 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     }
   });
   dialog.addEventListener('keydown', (event) => {
+    const command = (event.metaKey || event.ctrlKey) && !event.altKey;
+    if (command && event.key.toLowerCase() === 's' && onSave) { event.preventDefault(); void save(); return; }
     if (event.target.closest?.('select, textarea, input:not([type="checkbox"]):not([type="range"])')) {
       if (event.key === 'Enter' && event.target.dataset.f3Input === 'cameraName') { event.preventDefault(); renameCamera(event.target.value); stage.focus({ preventScroll: true }); }
+      if (event.key === 'Enter' && event.target.dataset.f3Tf) { event.preventDefault(); setField(event.target); }
       return;
     }
+    if (command && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); return; }
+    if (command && event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); return; }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key.toLowerCase();
     const shortcut = TOOLS.find(([, , letter]) => letter.toLowerCase() === key);
@@ -1195,27 +1923,52 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (key === '5') { event.preventDefault(); useProjection(view.projection === 'perspective' ? 'orthographic' : 'perspective'); }
     else if (key === '0' && activeCamera) { event.preventDefault(); applyCamera(activeCamera); }
     else if (key === 'f') { event.preventDefault(); frameObject(); }
-    else if (key === 'x' && compare.other) { event.preventDefault(); compare.mode = 'ab'; compare.showB = !compare.showB; syncCompare(); }
-    else if ((key === 'delete' || key === 'backspace') && tool === 'measure' && measures.length) { event.preventDefault(); measures.pop(); renderMeasures(); }
+    else if (key === 'b' && compare.other) { event.preventDefault(); compare.mode = 'ab'; compare.showB = !compare.showB; syncCompare(); }
+    else if (key === 'delete' || key === 'backspace') {
+      const list = { measure: ['measures', measures], pin: ['pins', pins], draw: ['strokes', strokes], mask: ['masks', masks] }[tool];
+      if (list?.[1].length) { event.preventDefault(); removeItem(`${list[0]}:${list[1].length - 1}`); }
+    }
   });
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
+    if (sketch) { cancelSketch(); return; }
+    if (!query('.f3-confirm').hidden) { action('keepEditing'); return; }
     if (pending) { pending = hover = null; renderMeasures(); say('Measurement cancelled'); return; }
     if (placing) { action('place'); return; }
     if (!query('.f3-sheet').hidden) { action('closeSheet'); return; }
     close();
   });
-  dialog.addEventListener('close', () => { if (!closed) close(); });
+  dialog.addEventListener('close', () => { if (!closed) finish(); });
 
+  // Closing with an unsaved review asks first.
   function close() {
     if (closed) return;
+    if (onSave && !saving && isDirty()) {
+      const bar = query('.f3-confirm');
+      bar.hidden = false;
+      bar.querySelector('button')?.focus({ preventScroll: true });
+      say('Save this review before closing?');
+      return;
+    }
+    finish();
+  }
+  function finish() {
+    if (closed) return;
     closed = true;
+    cancelSketch();
+    gizmo.detach();
+    gizmo.dispose();
+    for (const line of [...annotations.strokes.children]) disposeLine(line);
+    for (const group of [...annotations.masks.children]) disposeGroup(group);
+    annotations.ghosts.clear();
+    ghostMaterial.dispose();
     cancelAnimationFrame(frameRequest);
     observer.disconnect();
     controls.dispose();
     canvas.removeEventListener('pointerdown', onPointerDown);
     canvas.removeEventListener('pointerup', onPointerUp);
     canvas.removeEventListener('pointermove', onPointerMove);
+    canvas.removeEventListener('pointercancel', onPointerCancel);
     if (canvas.parentElement === viewHost) canvas.remove();
     renderer.setScissorTest(false);
     renderer.autoClear = true;
@@ -1238,6 +1991,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   canvas.className = 'f3-canvas';
   observer.observe(viewHost);
   setTool(tool);
+  syncBrush();
+  syncDirty();
   syncCameraPanel();
   syncCompare();
   updateSection();
@@ -1258,10 +2013,16 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     camera.position.set(1, .7, 1.25);
     controls.target.set(0, 0, 0);
     frameObject(model);
+    captureOriginals();
+    loadReview(spatial);
+    loaded = true;
+    baseline = signature();
     renderObjects();
     rebuildOverlays();
     updateSection();
     applyShading();
+    syncTransformPanel();
+    syncDirty();
     stage.focus({ preventScroll: true });
   }).catch(() => {
     if (closed) return;
@@ -1275,7 +2036,12 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     get cameras() { return structuredClone(cameraList); },
     get measurements() { return measures.map((entry) => ({ a: C.toZup(entry.a.toArray()), b: C.toZup(entry.b.toArray()), ...C.measure(C.toZup(entry.a.toArray()), C.toZup(entry.b.toArray())) })); },
     get pose() { return poseRecord({ id: 'current', name: 'Current view' }); },
-    get selected() { return selected?.name || null; },
+    get selected() { return selected ? nameOf(selected) : null; },
+    // Select an object by its Blender name (tests and tools).
+    selectObject(name) { const object = model && objectsOf(model).find((entry) => nameOf(entry) === name || entry.name === name); select(object || null); return !!object; },
+    get review() { return reviewData(); },
+    get dirty() { return isDirty(); },
+    save, undo, redo,
     // Screen position (client pixels) of a Z-up point, for tests and tools.
     project(point) {
       const rect = canvas.getBoundingClientRect();
