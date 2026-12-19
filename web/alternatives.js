@@ -53,14 +53,15 @@ function noteLane(frame, note) {
   return laneOf(frame, target || note);
 }
 // Notes that apply to work in one lane: that lane's notes and notes marked global (note.global). Notes pinned to another
-// revision are left out. Main's notes never reach an alternative, nor the reverse.
+// revision, or copied from a note about an earlier revision of the source (pin.from), are left out. Main's notes never reach an alternative, nor the reverse.
 export function laneNotes(frame, lane, revisionId) {
-  return (frame?.cards || []).filter((card) => card.kind === 'note' && (!card.pin || card.pin.revisionId === revisionId) &&
+  return (frame?.cards || []).filter((card) => card.kind === 'note' && (!card.pin || (card.pin.revisionId === revisionId && !card.pin.from)) &&
     (card.global === true || noteLane(frame, card) === lane));
 }
 // Where a draft returned to a lane goes: under that lane's cards, so lanes keep their width and order.
 export function lanePlacement(frame, lane) {
-  const box = bounds(laneCards(frame, lane).filter((card) => card.kind !== 'note')) || bounds(laneCards(frame, lane));
+  // Below everything in the lane, notes included, so nothing is covered.
+  const box = bounds(laneCards(frame, lane));
   if (!box) return null;
   return { x: box.x, y: box.bottom + 30 };
 }
@@ -99,8 +100,8 @@ function copyCards(frame, ids, { dx = 0, dy = 0, stamp, makeId = newId, track = 
     if (card.kind !== 'note') {
       const source = activeRevision(card);
       const revision = { ...structuredClone(source), id: makeId(), created: stamp };
-      delete revision.jobId;
-      delete revision.earlier;
+      // Only this copy's own origin is recorded: never the source revision's branch, copy or restore origin (1.19.4).
+      for (const key of ['jobId', 'earlier', 'branchedFrom', 'copiedFrom', 'restoredRevision']) delete revision[key];
       if (track) { revision.parent = source.id; revision.branchedFrom = { cardId: card.id, revisionId: source.id }; }
       else { delete revision.parent; revision.copiedFrom = { cardId: card.id, revisionId: source.id }; }
       revisions.set(source.id, revision.id);
@@ -110,8 +111,16 @@ function copyCards(frame, ids, { dx = 0, dy = 0, stamp, makeId = newId, track = 
     }
     return copy;
   });
+  // A copied note pins the copy's revision. A note about an earlier revision of the source, which the copy does not
+  // carry, keeps that as `from` (card, revision, version) and stays out of agent context, as it did on the source.
   for (const copy of copies) {
-    if (copy.pin && map.has(copy.pin.cardId)) copy.pin = { cardId: map.get(copy.pin.cardId), revisionId: revisions.get(copy.pin.revisionId) || copy.pin.revisionId };
+    if (!copy.pin || !map.has(copy.pin.cardId)) continue;
+    const source = sources.find((card) => card.id === copy.pin.cardId);
+    const target = copies.find((card) => card.id === map.get(copy.pin.cardId));
+    const mapped = revisions.get(copy.pin.revisionId);
+    const pinned = (source?.revisions || []).findIndex((r) => r.id === copy.pin.revisionId);
+    const from = copy.pin.from || (!mapped && pinned >= 0 ? { cardId: source.id, revisionId: copy.pin.revisionId, version: pinned + 1 } : null);
+    copy.pin = { cardId: target.id, revisionId: mapped || target.revisionId, ...(from && { from }) };
   }
   // Frames whose members are all copied, and arrows between copied objects.
   const groups = [], links = [];

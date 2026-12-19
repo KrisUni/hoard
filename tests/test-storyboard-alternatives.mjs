@@ -119,6 +119,7 @@ await brief.onResult(result('wide-a'));
 await wait(250);
 const returned=concept().cards.find(c=>c.revisions?.[0]?.url==='/drafts/wide-a.png');
 assert.equal(returned.branch,branch.id,'the draft joins lane A');
+assert.ok(!returned.revisions[0].earlier,'judged against its own source, not the Main card the drawer was opened from');
 assert.equal(concept().pick,'bridge');
 assert.equal(JSON.stringify(concept().approvals),approvals);
 
@@ -156,6 +157,11 @@ await wait();
 // Make it the main direction: lanes swap, approvals and pick do not move.
 q(`[data-sb-action="lane-main"][data-sb-value="${branch.id}"]`).click();
 await wait(250);
+// 1.19.5: a preview lists both sides first; nothing moves until confirmed.
+assert.equal(concept().mainName,undefined);
+assert.match(q('[data-sb-make-main]').textContent,/Becomes main.*wide-a.*Moves to alternative A.*Bridge/s);
+await submit();
+await wait(250);
 assert.equal(concept().mainName,'Ancient stone');
 assert.equal(card(copy.id).branch,undefined);
 const demoted=concept().branches[0];
@@ -173,6 +179,8 @@ assert.match(q('.sb-toast, [role=status]').textContent+root.textContent,/holds t
 
 // Promote it back, then branch the whole phase with nothing selected.
 q(`[data-sb-action="lane-main"][data-sb-value="${demoted.id}"]`).click();
+await wait(250);
+await submit();
 await wait(250);
 assert.equal(concept().mainName,'Previous main');
 q('.sb-work.is-active').click();

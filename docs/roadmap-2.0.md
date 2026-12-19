@@ -8,8 +8,8 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 | 1.16 | Interactive 3D storyboard cards | Done, LOD pending |
 | 1.17 | 3D Focus, measurements and cameras | In progress |
 | 1.18 | Spatial annotations and transform drafts | In progress, first major milestone |
-| 1.19 | Object and phase branching | In progress |
-| 1.20 | Revision timeline and comparison | Planned |
+| 1.19 | Object and phase branching | In progress · stabilization released as 1.19.1 |
+| 1.20 | Revision timeline and comparison | In progress |
 | 1.21 | Selective merging and dependency validation | Planned |
 | 1.22 | Blender extension and export | Planned |
 | 1.23 | Bidirectional Blender editing | Planned |
@@ -54,7 +54,7 @@ Done so far
 - The asset browser edits manual references in place through `POST /api/assets/<id>/representations/<rid>`. Generated and revision-derived links remain read-only.
 - Dependency edits show downstream impact. The server rejects new manual cycles across both explicit and derived edges. Approval-derived inputs survive manual removal. Merge-time validation belongs to 1.21.
 
-### 1.15–1.19 stabilization (before 1.20)
+### 1.15–1.19 stabilization (released as 1.19.1)
 
 Fixes from an external review of 1.19 and two reported canvas issues. Each has a regression test.
 
@@ -137,8 +137,28 @@ Done so far
 Still to do for 1.19
 
 - Alternatives across phases: an alternative of an approved whitebox that carries through Build. Each phase branches on its own today.
-- Branch-aware 3D Focus comparison (A/B between lanes in one click).
 - After **Make main** the main lane can sit on the right, because cards keep their positions.
-- Promoting a whole lane versus replacing one object (1.19.5) needs a design decision; replacing may belong to 1.21.
-- Copied notes pinned to an earlier revision, and duplicates of alternatives keeping both `branchedFrom` and `copiedFrom` (1.19.4).
+- 1.19.5, decided: **Make main** keeps promoting the whole lane and will show which cards it moves before it does. Replacing a single object belongs to 1.21.
+- 1.19.2, decided: an approved whitebox alternative reaches Build only through an explicit **Carry to Build**, never automatically.
 - Lane discard versus card deletion and dependency protection (1.19.6), and lifecycle tests (1.19.7).
+
+## 1.20 revision timeline and comparison
+
+Built on data the board already has: revisions with `parent`, `branchedFrom` and `copiedFrom`, agent `jobId`s, `spatial3d` reviews, every approval with its snapshot, and lanes. No new storage and no registry schema step. `web/timeline.js` derives the timeline and never writes to the board.
+
+Done so far
+
+- **Timeline in Details.** Newest first: version, who made it (you or the agent job), when, lane, what changed (new file, 3D review, review cleared, restore, alternative or duplicate origin) and the exact approval state (approved, approved earlier, needs review). Approved revisions no longer on the card appear from their approval snapshot. An alternative shows its source's revisions up to the branch point, through chains of alternatives. **Also in** lists the same object in other lanes.
+- **Compare two revisions.** Tick two; models open in 3D Focus with the newer as A, already comparing with B; images open side by side. Both sides carry version, lane and approval. A revision other than the active draft opens read-only (no Save or Ask Agent).
+- **Restore as new draft.** A copy of the chosen revision (also from before a branch or from an approval snapshot) goes on top with `restoredRevision`; it drops the agent job and branch origin of the original. Earlier revisions and approvals never change; undo removes it. **Show this version** (formerly Choose) only switches the displayed revision and no longer changes the preferred card.
+- **1.19.3 lane compare.** In 3D Focus the same object in the other lanes comes first under **Other lanes**; **Compare** in **Also in** opens A/B between lanes in one click.
+- **1.19.4 ancestry.** A copy records only its own origin, so a duplicate of an alternative keeps `copiedFrom` without `branchedFrom`. A note pinned to an earlier revision of a copied card pins the copy's revision with `pin.from` (card, revision, version), shows "from v1 of the source" and stays out of agent context, as on the source.
+- **1.19.5 Make main preview.** Make main lists the cards on both sides and waits for confirmation.
+- Tests: `tests/test-timeline.mjs`, `tests/test-storyboard-timeline.mjs`, the copy cases in `tests/test-alternatives.mjs`, the Make main confirmation in `tests/test-storyboard-alternatives.mjs` and `tests/browser-alternatives.mjs`, and `tests/browser-timeline.mjs` in Chromium.
+
+Still to do for 1.20
+
+- A cross-phase timeline for an asset (the asset browser lists its recent revisions today).
+- Timeline entry points from the asset browser and from 3D Focus itself.
+- Agent names on agent revisions (the job id is shown today).
+

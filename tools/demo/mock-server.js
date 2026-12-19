@@ -1,0 +1,218 @@
+// Hoard demo: a stand-in for Hoard's Python server, running in the browser.
+// The UI is the real Hoard front end. This file answers its /api calls, keeps the board in this browser,
+// stores uploads in memory, and plays a demo agent that returns a draft a few seconds after a job is queued.
+(() => {
+  const FIXTURES = /*FIXTURES*/null;
+  const STORE = 'hoard-demo-v1';
+  const BASE = new URL('.', location.href);
+  const STATIC = ['/storyboard-art/', '/thumb/', '/drafts/', '/file/', '/vendor/'];
+  const realFetch = window.fetch.bind(window);
+  const clone = (value) => JSON.parse(JSON.stringify(value));
+  const now = () => new Date().toISOString().replace(/\.\d+Z$/, '+00:00');
+  const hex = (n = 16) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+  // ----- state, kept in this browser -----
+  let state;
+  function fresh() {
+    return { boards: { revision: 1, data: clone(FIXTURES.boards) }, library: { revision: 1, data: { aliases: {}, archived: [] } },
+      jobs: [], assets: clone(FIXTURES.assets), details: clone(FIXTURES.details) };
+  }
+  try { state = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch { state = null; }
+  if (!state?.boards?.data?.boards) state = fresh();
+  const persist = () => { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch { /* storage full: keep in memory */ } };
+  window.hoardDemoReset = () => { try { localStorage.removeItem(STORE); } catch {} location.reload(); };
+
+  // Uploads live in memory for this visit (a reload keeps the board, not files you added).
+  const uploads = new Map();  // '/drafts/<sha>.<ext>' -> { bytes: Uint8Array, type }
+  const dataURLs = new Map();
+  const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', glb: 'model/gltf-binary', json: 'application/json', obj: 'text/plain' };
+
+  function staticURL(path) {
+    // /thumb/examples%2Fspan.jpg -> thumb/examples/span.jpg beside this page
+    const clean = decodeURIComponent(path.replace(/[?#].*$/, '')).replace(/^\/+/, '');
+    return new URL(clean, BASE).href;
+  }
+  function fixURL(value) {
+    if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return value;
+    const path = value.replace(/[?#].*$/, '');
+    if (uploads.has(path)) return dataURL(path);
+    return STATIC.some((prefix) => value.startsWith(prefix)) ? staticURL(value) : value;
+  }
+  function dataURL(path) {
+    if (dataURLs.has(path)) return dataURLs.get(path);
+    const { bytes, type } = uploads.get(path);
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const url = `data:${type};base64,${btoa(text)}`;
+    dataURLs.set(path, url);
+    return url;
+  }
+
+  // Images and links the UI writes with server paths.
+  const srcDescriptor = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+  Object.defineProperty(HTMLImageElement.prototype, 'src', { ...srcDescriptor, set(value) { srcDescriptor.set.call(this, fixURL(value)); } });
+  const setAttribute = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (name, value) {
+    if ((name === 'src' || name === 'href') && typeof value === 'string') value = fixURL(value);
+    return setAttribute.call(this, name, value);
+  };
+  const fixNode = (node) => {
+    if (node.nodeType !== 1) return;
+    for (const element of [node, ...node.querySelectorAll('img[src^="/"],source[src^="/"],a[href^="/"],[style*="url("]')]) {
+      for (const name of ['src', 'href']) {
+        const value = element.getAttribute?.(name);
+        if (value && value.startsWith('/') && fixURL(value) !== value) setAttribute.call(element, name, fixURL(value));
+      }
+      const style = element.getAttribute?.('style');
+      if (style && /url\(["']?\//.test(style)) setAttribute.call(element, 'style', style.replace(/url\((["']?)(\/[^"')]+)\1\)/g, (_, q, url) => `url(${q}${fixURL(url)}${q})`));
+    }
+  };
+  new MutationObserver((records) => {
+    for (const record of records) {
+      if (record.type === 'attributes') fixNode(record.target);
+      else record.addedNodes.forEach(fixNode);
+    }
+  }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['src', 'href', 'style'] });
+
+  // ----- the API -----
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+  const notHere = (what = 'This') => json({ error: `${what} is not available in the demo. It needs Hoard running on your computer.` }, 501);
+  async function body(init, request) {
+    if (init?.body !== undefined) return init.body;
+    return request ? await request.clone().arrayBuffer() : undefined;
+  }
+  async function bytesOf(value) {
+    if (value instanceof Uint8Array) return value;
+    if (value instanceof ArrayBuffer) return new Uint8Array(value);
+    if (value instanceof Blob) return new Uint8Array(await value.arrayBuffer());
+    if (typeof value === 'string') return new TextEncoder().encode(value);
+    return new Uint8Array(0);
+  }
+  async function jsonBody(init, request) {
+    const raw = await body(init, request);
+    if (raw === undefined) return {};
+    return JSON.parse(typeof raw === 'string' ? raw : new TextDecoder().decode(await bytesOf(raw)));
+  }
+  async function storeUpload(name, bytes) {
+    const ext = (name.split('.').pop() || '').toLowerCase();
+    if (!TYPES[ext] && !['fbx', 'blend', 'zip', 'mp4', 'webm', 'tga', 'exr', 'tif', 'tiff', 'bmp'].includes(ext)) return json({ error: 'This draft file type is unsupported.' }, 400);
+    if (ext === 'json') { try { const doc = JSON.parse(new TextDecoder().decode(bytes)); if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw 0; } catch { return json({ error: 'Shared data must be a JSON object.' }, 400); } }
+    const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (b) => b.toString(16).padStart(2, '0')).join('');
+    const url = `/drafts/${digest}.${ext}`;
+    uploads.set(url, { bytes, type: TYPES[ext] || 'application/octet-stream' });
+    return json({ url, sha256: digest, name });
+  }
+
+  // The demo agent: queued -> working -> ready with one draft, the wide-deck model.
+  function advance(job) {
+    const step = (status, message, extra = () => {}) => {
+      const current = state.jobs.find((item) => item.id === job.id);
+      if (!current || !['queued', 'working'].includes(current.status)) return;
+      extra(current);
+      current.status = status; current.updated = now();
+      current.activity.push({ at: now(), status, message });
+      persist();
+    };
+    setTimeout(() => step('working', 'Demo agent is working on this brief'), 2500);
+    setTimeout(() => step('ready', 'Demo agent returned one draft', (current) => {
+      current.results.push({ url: FIXTURES.agentDraft, sha256: FIXTURES.agentDraft.slice(8, 72), name: `${(current.route?.cardName || 'Draft').replace(/\W+/g, '-')}-agent-draft.glb`, earlier: false, created: now() });
+    }), 6000);
+  }
+  function makeJob(payload, parent) {
+    const id = hex();
+    const job = { stage: payload.stage, board: payload.board, revision: payload.revision || '', context: payload.context || '', request: payload.request || '',
+      maxVariants: payload.maxVariants || 1, kind: payload.kind || 'manual', settings: payload.settings || {}, dependencies: payload.dependencies || [],
+      route: payload.route || {}, id, status: 'queued', created: now(), updated: now(),
+      inputs: (payload.inputs || []).map((input, index) => ({ name: input.name, index, sha256: hex(32), bytes: 0, ...(input.role && { role: input.role }) })),
+      inputOrigin: id, parent: parent?.id || null, results: [], message: null, cost: { amount: 0, currency: 'USD', scope: 'Hoard' },
+      activity: [{ at: now(), status: 'queued', message: 'Queued in the demo. A demo agent picks it up in a moment.' }], bridgeKey: `k${hex(20)}` };
+    state.jobs.unshift(job);
+    persist();
+    advance(job);
+    return job;
+  }
+
+  async function api(method, url, init, request) {
+    const path = url.pathname;
+    if (path === '/api/workspace/boards' || path === '/api/workspace/library') {
+      const key = path.endsWith('boards') ? 'boards' : 'library';
+      if (method === 'GET') return json(state[key]);
+      const { revision, data } = await jsonBody(init, request);
+      if (revision !== state[key].revision) return json({ error: 'This workspace changed in another tab.', current: state[key] }, 409);
+      state[key] = { revision: revision + 1, data };
+      persist();
+      return json(state[key]);
+    }
+    if (path === '/api/upload' && method === 'POST') return storeUpload(url.searchParams.get('name') || 'upload.bin', await bytesOf(await body(init, request)));
+    if (path === '/api/jobs' && method === 'GET') return json({ ...FIXTURES.jobsMeta, jobs: state.jobs });
+    if (path === '/api/jobs' && method === 'POST') {
+      const payload = await jsonBody(init, request);
+      return json(makeJob(payload));
+    }
+    const jobMatch = path.match(/^\/api\/jobs\/([0-9a-f]+)(?:\/(\w+))?$/);
+    if (jobMatch) {
+      const job = state.jobs.find((item) => item.id === jobMatch[1]);
+      if (!job) return json({ error: 'Not found' }, 404);
+      const action = jobMatch[2];
+      if (method === 'GET' && !action) return json(job);
+      if (action === 'cancel') { job.status = 'cancelled'; job.activity.push({ at: now(), status: 'cancelled', message: null }); }
+      else if (action === 'finish') { job.status = 'ready'; job.activity.push({ at: now(), status: 'ready', message: null }); }
+      else if (action === 'retry') { persist(); return json(makeJob(job, job)); }
+      else if (action === 'result') {
+        const { name, data } = await jsonBody(init, request);
+        const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+        const stored = await (await storeUpload(name, bytes)).json();
+        if (!stored.url) return json(stored, 400);
+        job.results.push({ url: stored.url, sha256: stored.sha256, name, earlier: false, created: now() });
+        job.status = 'ready';
+      } else if (action === 'input') return notHere('Downloading shared inputs');
+      job.updated = now();
+      persist();
+      return json(job);
+    }
+    if (path === '/api/assets' && method === 'GET') return json({ ...FIXTURES.assetsMeta, assets: state.assets });
+    const assetMatch = path.match(/^\/api\/assets\/([^/]+)(\/.*)?$/);
+    if (assetMatch) {
+      const id = decodeURIComponent(assetMatch[1]);
+      const detail = state.details[id];
+      if (!detail) return json({ error: 'Not found' }, 404);
+      if (method === 'POST' && !assetMatch[2]) {
+        const change = await jsonBody(init, request);
+        for (const key of ['name', 'type']) if (typeof change[key] === 'string') { detail[key] = change[key]; const row = state.assets.find((a) => a.id === id); if (row) row[key] = change[key]; }
+        persist();
+      } else if (method === 'POST') return notHere('Editing asset links');
+      return json(detail);
+    }
+    if (path === '/api/clipdata' || path === '/api/snapshot' || path === '/api/reveal' || path === '/api/relink' || path === '/api/rescan') return notHere();
+    if (path.startsWith('/api/connections/')) return notHere('Pairing an agent');
+    if (path.startsWith('/api/previews/')) return notHere('Generating previews (needs Blender)');
+    const recorded = FIXTURES.get[path + url.search] || FIXTURES.get[path];
+    if (method === 'GET' && recorded) return json(recorded.body, recorded.status);
+    return method === 'GET' ? json({}) : notHere();
+  }
+
+  window.fetch = async function (input, init) {
+    const request = input instanceof Request ? input : null;
+    const url = new URL(request ? request.url : String(input), location.href);
+    const method = (init?.method || request?.method || 'GET').toUpperCase();
+    if (url.origin === location.origin && url.pathname.startsWith('/api/')) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      try { return await api(method, url, init, request); } catch (error) { return json({ error: error.message || 'Demo server error' }, 500); }
+    }
+    if (url.origin === location.origin && uploads.has(url.pathname)) {
+      const { bytes, type } = uploads.get(url.pathname);
+      return new Response(bytes.slice(), { headers: { 'Content-Type': type } });
+    }
+    // Models ship as base64 text beside the page (the host serves no .glb files).
+    const model = url.pathname.match(/\/drafts\/([0-9a-f]{64}\.glb)$/);
+    if (url.origin === location.origin && model) {
+      const text = await (await realFetch(new URL(`drafts/${model[1]}.txt`, BASE))).text();
+      const bytes = Uint8Array.from(atob(text.trim()), (c) => c.charCodeAt(0));
+      return new Response(bytes, { headers: { 'Content-Type': 'model/gltf-binary' } });
+    }
+    if (url.origin === location.origin && STATIC.some((prefix) => url.pathname.startsWith(prefix)) && !url.href.startsWith(BASE.href)) {
+      return realFetch(staticURL(url.pathname), request ? undefined : init);
+    }
+    return realFetch(input, init);
+  };
+})();

@@ -122,8 +122,8 @@ assert.throws(() => promoteBranch(frame(), 'missing'), /no longer exists/);
     { id: 'deck', kind: 'draft', x: 0, y: 0, w: 275, h: 155, revisionId: 'd1', revisions: [{ id: 'd1' }] },
     { id: 'deckA', kind: 'draft', branch: 'a', x: 500, y: 0, w: 275, h: 155, revisionId: 'a1', revisions: [{ id: 'a1' }] },
     { id: 'narrow', kind: 'note', text: 'Keep the deck narrow' },
-    { id: 'widen', kind: 'note', text: 'Widen the deck', pin: { cardId: 'deckA', revisionId: 'a1' } },
-    { id: 'oldA', kind: 'note', text: 'For an earlier A revision', branch: 'a', pin: { cardId: 'deckA', revisionId: 'a0' } },
+    { id: 'widen', kind: 'note', text: 'Widen the deck', branch: 'a', x: 520, y: 260, w: 220, h: 120, pin: { cardId: 'deckA', revisionId: 'a1' } },
+    { id: 'oldA', kind: 'note', text: 'For an earlier A revision', branch: 'a', x: 760, y: 260, w: 220, h: 120, pin: { cardId: 'deckA', revisionId: 'a0' } },
     { id: 'all', kind: 'note', text: 'Human scale', global: true },
     { id: 'gone', kind: 'note', text: 'Lane removed', branch: 'zz' },
   ] };
@@ -132,7 +132,23 @@ assert.throws(() => promoteBranch(frame(), 'missing'), /no longer exists/);
   assert.equal(laneOf(phase, phase.cards[6]), MAIN, 'a note of a removed lane falls back to Main');
   assert.deepEqual(ids(laneNotes(phase, 'a', 'a1')), ['widen', 'all']);
   assert.deepEqual(ids(laneNotes(phase, MAIN, 'd1')), ['narrow', 'all', 'gone']);
-  assert.deepEqual(lanePlacement(phase, 'a'), { x: 500, y: 240 }, 'below the lane\'s cards');
+  assert.deepEqual(lanePlacement(phase, 'a'), { x: 500, y: 410 }, 'below the lane\'s cards and notes, covering nothing');
   assert.equal(lanePlacement(phase, 'missing'), null);
+}
+// 1.19.4: a note pinned to an earlier revision of the source. The copy carries only the active revision, so the note
+// pins the copy's revision, remembers the version it was about and stays out of agent context there, as on the source.
+{
+  const phase = frame();
+  phase.cards[2].pin = { cardId: 'pillar', revisionId: 'pillar-v1' };
+  assert.deepEqual(laneNotes(phase, MAIN, 'pillar-v2').map((c) => c.id), [], 'on the source it is not context for v2');
+  const { copies: [alt, note] } = createAlternative(phase, ['pillar'], { stamp, makeId });
+  assert.ok(alt.revisions.some((r) => r.id === note.pin.revisionId), 'the copied note pins a revision the copy has');
+  assert.deepEqual(note.pin, { cardId: alt.id, revisionId: alt.revisionId, from: { cardId: 'pillar', revisionId: 'pillar-v1', version: 1 } });
+  assert.deepEqual(laneNotes(phase, alt.branch, alt.revisionId).map((c) => c.id), []);
+  // A note on the active revision is still context on the copy.
+  const fresh = frame();
+  const { copies: [alt2, note2] } = createAlternative(fresh, ['pillar'], { stamp, makeId });
+  assert.equal(note2.pin.from, undefined);
+  assert.deepEqual(laneNotes(fresh, alt2.branch, alt2.revisionId).map((c) => c.id), [note2.id]);
 }
 console.log('alternatives ok');

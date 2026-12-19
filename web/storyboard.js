@@ -11,6 +11,7 @@ import { openFocus } from './focus.js';
 import { spatialLayer } from './spatial.js';
 import { normalizeSpatial3d, spatial3dBrief, spatial3dData, spatial3dSummary } from './spatial3d.js';
 import { historyMarkup } from './history.js';
+import { cardTimeline, timelineMarkup, restoredDraft, versionOf, relatedCards } from './timeline.js';
 import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollapsed, pruneBranches, visibleCards,
   laneCards, laneLabel, nextLetter, lanesMarkup, headroom, branchOf, branchById, mainName, MAIN, laneOf, laneNotes, lanePlacement } from './alternatives.js';
 import { mountCollections } from './collections.js';
@@ -525,7 +526,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       ['nw','ne','se','sw'].map(dir => `<span data-resize="${dir}" class="sb-resize" title="Drag to resize · Shift keeps proportions"></span>`).join('') : '';
     const open = `<article class="${css}${card.kind === 'note' ? ' sb-note' : ''}" style="${position(card)}${card.kind === 'note' ? ';height:'+Number(card.h || 150)+'px' : ''}" data-sb-card="${esc(card.id)}" tabindex="0" aria-label="${esc(card.caption)}${chosen ? ', preferred' : ''}${approved ? (stale(accepted) ? ', needs review' : ', approved') : ''}">`;
     if (card.kind === 'note') {
-      return `${open}<span class="sb-note-kicker">${esc(card.caption || 'Note')}</span><p class="sb-note-body">${esc(card.text || 'Double-click to write a note.')}</p>${card.pin ? `<span class="sb-pin">${icon('pin', 12)}${esc(source.cards.find(item => item.id === card.pin.cardId)?.caption || 'Pinned revision')}</span>` : ''}${resize}${arrowHandle}</article>`;
+      return `${open}<span class="sb-note-kicker">${esc(card.caption || 'Note')}</span><p class="sb-note-body">${esc(card.text || 'Double-click to write a note.')}</p>${card.pin ? `<span class="sb-pin">${icon('pin', 12)}${esc(source.cards.find(item => item.id === card.pin.cardId)?.caption || 'Pinned revision')}${card.pin.from ? ` · from v${Number(card.pin.from.version) || '?'} of the source` : ''}</span>` : ''}${resize}${arrowHandle}</article>`;
     }
     const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
     return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}<div class="sb-overlays">${chip}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? '<span class="sb-chip sb-3d" title="Double-click to explore in 3D">3D</span>' : ''}</div><div class="sb-caption">
@@ -1371,17 +1372,13 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const changed = assetChanged(savedRevision) || approvalAssetChanged(pinnedRevision ? pinned : null) ||
       !!(savedRevision.asset && savedRevision.sha256 && verifiedHashes.has(savedRevision.asset.uid) &&
         savedRevision.sha256 !== verifiedHashes.get(savedRevision.asset.uid));
-    const revisionRows = [...card.revisions].reverse().map((entry) => {
-      const i = card.revisions.indexOf(entry) + 1;
-      const chosen = entry.id === card.revisionId;
-      const approved = pinned?.cardId === card.id && pinned.revisionId === entry.id;
-      return `<div class="sb-history-item">${preview(liveRevision(entry))}<div class="sb-history-copy"><strong>v${i} · ${esc(entry.title)}</strong><span>${esc([approved ? 'Approved' : '', entry.earlier ? 'Earlier brief' : '', dateLabel(entry.created)].filter(Boolean).join(' · ') || entry.kind)}</span>${entry.notes ? `<span>${esc(entry.notes)}</span>` : ''}</div>${button('use-revision', chosen ? 'Current' : 'Choose', '', { value: `${card.id}:${entry.id}`, disabled: chosen })}</div>`;
-    }).join('');
+    const revisionRows = timelineMarkup(cardTimeline(frame(), card, { summarize: spatial3dSummary, stale }),
+      { esc, button, dateLabel, thisCard: card, preview: (revision) => preview(liveRevision(revision)) });
     const source = safeURL(rev.url);
     const asset = rev.asset;
     const restoreLabel = frame().pick === card.id ? 'Preferred' : 'Make preferred';
     modal({ title: card.caption, description: 'Card details and revision history', id: 'card',
-      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><section class="sb-asset" data-sb-asset hidden></section><dl class="sb-details-list">${laneDetail(card)}<dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}${rev.spatial3d ? `<dt>3D review</dt><dd>${esc(spatial3dSummary(rev.spatial3d) || 'Empty')}${safeURL(rev.spatial3d.view) ? ` · <a href="${esc(safeURL(rev.spatial3d.view))}" target="_blank" rel="noopener">Annotated view</a>` : ''}${modelURL(rev) ? ` ${button('focus3d', 'Open review', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id, disabled: frame().pick === card.id })}${button('revise', 'Add revision', 'plus', { value: card.id })}${card.revisions.length > 1 ? button('compare-revisions', 'Compare revisions', 'compare', { value: card.id }) : ''}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
+      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><section class="sb-asset" data-sb-asset hidden></section><dl class="sb-details-list">${laneDetail(card)}<dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}${rev.spatial3d ? `<dt>3D review</dt><dd>${esc(spatial3dSummary(rev.spatial3d) || 'Empty')}${safeURL(rev.spatial3d.view) ? ` · <a href="${esc(safeURL(rev.spatial3d.view))}" target="_blank" rel="noopener">Annotated view</a>` : ''}${modelURL(rev) ? ` ${button('focus3d', 'Open review', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id, disabled: frame().pick === card.id })}${button('revise', 'Add revision', 'plus', { value: card.id })}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
       footer: `${button('remove-one', 'Remove from board', '', { css: 'sb-danger', value: card.id })}${submitButton('Save caption')}`,
       onSubmit(values) {
         const caption = trim(values.get('caption'));
@@ -1462,9 +1459,9 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     });
   }
 
-  function compareCards(entries) {
+  function compareCards(entries, { labels } = {}) {
     if (entries.length !== 2 || entries.some(({ revision }) => !revision)) return;
-    const html = entries.map(({ card, revision }) => `<div class="sb-compare-tile">${preview(liveRevision(revision), { controls: true, label: card.caption })}<h3>${esc(card.caption)}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</h3><span class="sb-card-type">${esc(revision.kind)}</span>${button('compare-pick', 'Make preferred', 'check', { css: 'sb-primary', value: `${card.id}:${revision.id}` })}</div>`).join('');
+    const html = entries.map(({ card, revision }, i) => `<div class="sb-compare-tile">${preview(liveRevision(revision), { controls: true, label: card.caption })}<h3>${labels ? esc(labels[i]) : `${esc(card.caption)}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}`}</h3><span class="sb-card-type">${esc(revision.kind)}</span>${button('compare-pick', 'Make preferred', 'check', { css: 'sb-primary', value: `${card.id}:${revision.id}` })}</div>`).join('');
     modal({ title: 'Compare drafts', description: 'View both options at the same scale.', css: 'sb-wide', id: 'compare',
       body: `<div class="sb-compare-grid">${html}</div><label class="sb-compare-zoom">Preview zoom<input name="zoom" type="range" min="1" max="3" value="1" step=".05"></label>` });
     const videos = [...dialog.querySelectorAll('video')];
@@ -1484,16 +1481,59 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     }
   }
 
-  function compareRevisions(card) {
-    if (!card || card.revisions.length < 2) return;
-    if (card.revisions.length === 2) { compareCards(card.revisions.map((revision) => ({ card, revision }))); return; }
-    const options = (selected) => card.revisions.map((revision, i) => `<option value="${esc(revision.id)}"${revision.id === selected ? ' selected' : ''}>v${i + 1} · ${esc(revision.title)}</option>`).join('');
-    modal({ title: 'Compare revisions', body: `<label>Left revision<select name="left">${options(card.revisions.at(-2).id)}</select></label><label>Right revision<select name="right">${options(card.revisions.at(-1).id)}</select></label>`, footer: submitButton('Compare'),
-      onSubmit(values) {
-        if (values.get('left') === values.get('right')) throw new Error('Choose two different revisions.');
-        compareCards([values.get('left'), values.get('right')].map((id) => ({ card, revision: card.revisions.find((r) => r.id === id) })));
-      },
-    });
+  // ----- revision timeline (1.20) -----
+  let timelineOrder = [];
+  // A timeline key `card:revision` as { card, revision }: a revision on a card of this phase, else the copy kept with
+  // one of its approvals (marked snapshot).
+  function timelineEntry(key) {
+    const [cardId, revisionId] = String(key).split(':');
+    const card = named(cardId);
+    if (!card || card.kind === 'note') return null;
+    const revision = card.revisions.find((r) => r.id === revisionId) ||
+      frame().approvals.find((a) => a.cardId === cardId && a.revisionId === revisionId && a.snapshot?.revision?.id === revisionId)?.snapshot.revision;
+    return revision ? { card, revision: card.revisions.includes(revision) ? revision : { ...revision, snapshot: true } } : null;
+  }
+  // Version, lane and approval for either side of a comparison.
+  function timelineLabel({ card, revision }) {
+    const lane = frame().branches?.length ? ` (${laneLabel(frame(), card)})` : '';
+    return `${card.caption || 'Untitled'}${lane} · ${revisionLabel(board(), activeStage(), card, revision)}`;
+  }
+  // Compare two revisions: models in 3D Focus (the newer one as A), images side by side.
+  function compareTimeline(first, second) {
+    const a = timelineEntry(first), b = timelineEntry(second);
+    if (!a || !b) throw new Error('One of these revisions is no longer on the board.');
+    const model = (entry) => !!modelURL(liveRevision(entry.revision));
+    if (model(a) || model(b)) {
+      const [left, right] = model(a) ? [a, b] : [b, a];
+      closeDialog();
+      void openFocus3d(left.card, { revision: left.revision, compareWith: right });
+      return;
+    }
+    compareCards([a, b], { labels: [timelineLabel(a), timelineLabel(b)] });
+  }
+  // Show an earlier revision on the card. Approvals and the preferred card stay as they are.
+  function showVersion(cardId, revisionId) {
+    const card = named(cardId);
+    if (!card || !card.revisions.some((r) => r.id === revisionId)) return;
+    closeDialog();
+    edit(() => { card.revisionId = revisionId; selection = new Set([card.id]); }, `v${versionOf(card, revisionId)} shown on ${card.caption}`);
+  }
+  // Restore a revision (of this card, kept with an approval, or from before a branch) as a new draft on top.
+  function restoreRevision(cardId, sourceId, revisionId) {
+    const card = named(cardId);
+    const entry = timelineEntry(`${sourceId}:${revisionId}`);
+    if (!card || !entry) throw new Error('This revision is no longer on the board.');
+    const { snapshot, ...revision } = entry.revision;
+    closeDialog();
+    let made;
+    edit(() => {
+      made = restoredDraft(card, revision, { id: uid(), stamp: stamp() });
+      if (entry.card !== card) made.notes = `Restored from ${entry.card.caption || 'the source'} v${versionOf(entry.card, revisionId)}`;
+      card.revisions.push(made);
+      card.revisionId = made.id;
+      selection = new Set([card.id]);
+    }, 'Restored as a new draft. Earlier revisions and approvals are unchanged');
+    return made;
   }
 
   function dependencies() {
@@ -1747,9 +1787,16 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         const active = current.frames[stage];
         const back = result.route || (result.jobId ? {} : route);
         const toLane = await resultLane(active, back);
-        const currentRevision = activeRevision(active.cards.find((card) => card.id === active.pick));
-        const sourceChanged = sourceAtStart && activeRevision(active.cards.find(card => card.id === sourceAtStart))?.id !== revisionID;
-        const earlier = !!result.earlier || !!sourceChanged || current.stage !== stage || currentRevision?.id !== preferredAtStart;
+        // A routed job is judged against its own source card and revision, not the card the drawer was opened from.
+        let earlier;
+        if (back.card) {
+          const source = active.cards.find((card) => card.id === back.card);
+          earlier = !!result.earlier || !source || activeRevision(source)?.id !== back.revision || current.stage !== stage;
+        } else {
+          const currentRevision = activeRevision(active.cards.find((card) => card.id === active.pick));
+          const sourceChanged = sourceAtStart && activeRevision(active.cards.find(card => card.id === sourceAtStart))?.id !== revisionID;
+          earlier = !!result.earlier || !!sourceChanged || current.stage !== stage || currentRevision?.id !== preferredAtStart;
+        }
         createCandidates([{ ...result, earlier, sourceRevision: result.revision || revisionID, dependencies: result.dependencies ?? pinned }], { toBoard: current, toStage: stage, lane: toLane });
         const branch = toLane !== MAIN && branchById(active, toLane);
         if (branch?.collapsed) announce(`Draft added to ${branch.letter} · ${branch.name}, which is collapsed`, true);
@@ -1894,21 +1941,37 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const state = approvalOf(owner, stage, card, revision);
     return `v${version} ${state === 'approved' ? 'approved' : state}`;
   }
-  function focusTargets(owner, stage, card) {
+  // Something 3D Focus can compare with: a model or an image of one revision.
+  function focusEntry(owner, key, item, revision, group, text) {
+    const live = liveRevision(revision);
+    const model = modelURL(live);
+    const image = !model && drawable(live) ? safeURL(mediaURL(live)) : '';
+    if (!model && !image) return null;
+    return { id: `${key}:${item.id}:${revision.id}`, kind: model ? 'model' : 'image', url: model || image, label: text, group,
+      ref: { stage: key, cardId: item.id, revisionId: revision.id }, approved: approvalOf(owner, key, item, revision) === 'approved',
+      ...(model && revision.spatial3d && { spatial: duplicate(revision.spatial3d) }) };
+  }
+  const laneText = (phase, card) => phase?.branches?.length ? ` (${laneLabel(phase, card)})` : '';
+  // A without editing: a revision other than the active draft is only looked at and compared.
+  function readOnlyFocus(readOnly, options) {
+    if (!readOnly) return options;
+    const { onSave, onAsk, ...rest } = options;
+    return rest;
+  }
+  function focusTargets(owner, stage, card, shownRevision = activeRevision(card)) {
     const others = [], phases = [];
     const stages = stageKeys(owner);
     const label = (key) => STAGES[key]?.label || key;
-    const entry = (key, item, revision, group, text) => {
-      const live = liveRevision(revision);
-      const model = modelURL(live);
-      const image = !model && drawable(live) ? safeURL(mediaURL(live)) : '';
-      if (!model && !image) return null;
-      return { id: `${key}:${item.id}:${revision.id}`, kind: model ? 'model' : 'image', url: model || image, label: text, group,
-        ref: { stage: key, cardId: item.id, revisionId: revision.id }, approved: approvalOf(owner, key, item, revision) === 'approved',
-        ...(model && revision.spatial3d && { spatial: duplicate(revision.spatial3d) }) };
-    };
+    const entry = (key, item, revision, group, text) => focusEntry(owner, key, item, revision, group, text);
+    // The same object in the other lanes of this phase comes first (1.19.3): one pick for A/B between lanes.
+    const related = new Set(relatedCards(owner.frames[stage], card));
+    for (const item of related) {
+      const revision = activeRevision(item);
+      const found = revision && entry(stage, item, revision, 'Other lanes', `${laneLabel(owner.frames[stage], item)} · ${item.caption || 'Untitled'} · ${revisionLabel(owner, stage, item, revision)}`);
+      if (found) others.push(found);
+    }
     card.revisions.forEach((revision) => {
-      if (revision === activeRevision(card)) return;
+      if (revision === shownRevision) return;
       const found = entry(stage, card, revision, 'This card', `${revisionLabel(owner, stage, card, revision)} · ${revision.title || card.caption}`);
       if (found) others.push(found);
     });
@@ -1918,13 +1981,14 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       const approved = activeApproval(phase);
       for (const item of phase.cards) {
         if (item.kind === 'note' || item === card) continue;
-        const shown = [activeRevision(item)];
+        const shown = key === stage && related.has(item) ? [] : [activeRevision(item)];
         // An approved card whose newer draft is active offers its approved revision too.
         const approvedRevision = approvedOf(item, approved);
-        if (approvedRevision && approvedRevision !== shown[0]) shown.push(approvedRevision);
+        if (approvedRevision && approvedRevision !== activeRevision(item)) shown.push(approvedRevision);
         for (const revision of shown) {
           if (!revision) continue;
-          const found = entry(key, item, revision, label(key), `${label(key)} · ${item.caption || 'Untitled'} · ${revisionLabel(owner, key, item, revision)}`);
+          const lane = phase.branches?.length ? ` (${laneLabel(phase, item)})` : '';
+          const found = entry(key, item, revision, label(key), `${label(key)} · ${item.caption || 'Untitled'}${lane} · ${revisionLabel(owner, key, item, revision)}`);
           if (found) others.push(found);
         }
         if (approved?.cardId === item.id && !approvedRevision) others.push({ id: `${key}:${item.id}:missing`, kind: 'missing', url: '', group: label(key),
@@ -1945,9 +2009,12 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     return { others, phases };
   }
 
-  async function openFocus3d(card) {
+  // A is the active draft, or another revision from the timeline (read-only: reviews save from the active draft).
+  // compareWith ({ card, revision }) opens Compare with that revision as B.
+  async function openFocus3d(card, { revision: chosen, compareWith } = {}) {
     if (!card) return;
-    const revision = activeRevision(card);
+    const revision = chosen || activeRevision(card);
+    const readOnly = revision !== activeRevision(card);
     let source = revision;
     const url = modelURL(liveRevision(revision));
     if (!url) { focusCard(card); return; }
@@ -1958,11 +2025,21 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     render();
     let module;
     try { module = await loadFocus3d(); } catch { announce('3D Focus could not start.'); return; }
-    const { others, phases } = focusTargets(owner, stage, card);
+    const { others, phases } = focusTargets(owner, stage, card, revision);
+    let compareId = '';
+    if (compareWith) {
+      const ref = `${stage}:${compareWith.card.id}:${compareWith.revision.id}`;
+      const found = others.find((entry) => entry.id === ref) ||
+        focusEntry(owner, stage, compareWith.card, compareWith.revision, 'Timeline', `${compareWith.card === card ? 'This card' : compareWith.card.caption || 'Untitled'}${laneText(owner.frames[stage], compareWith.card)} · ${revisionLabel(owner, stage, compareWith.card, compareWith.revision)}`);
+      if (found && !others.includes(found)) others.unshift(found);
+      compareId = found?.id || '';
+    }
+    const lane = laneText(owner.frames[stage], card);
     let unconfirmed = null;  // a saved review revision the server has not accepted yet
     try {
-      module.openFocus3d({
-        root, url, title: card.caption, subtitle: `${STAGES[stage]?.label || stage} · ${revisionLabel(owner, stage, card, revision)}`,
+      module.openFocus3d(readOnlyFocus(readOnly, {
+        root, url, title: card.caption, compareWith: compareId,
+        subtitle: `${STAGES[stage]?.label || stage}${lane} · ${revisionLabel(owner, stage, card, revision)}${readOnly ? ' · read only' : ''}`,
         cameras: duplicate(owner.cameras || []), others, phases,
         onCameras(list) {
           if (!data.boards.includes(owner)) throw new Error('This board is no longer open. Cameras were not saved.');
@@ -2009,7 +2086,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
           render();
           section()?.querySelector(`[data-sb-card="${CSS.escape(card.id)}"]`)?.focus({ preventScroll: true });
         },
-      });
+      }));
     } catch (error) {
       announce(error?.message || '3D Focus could not start.');
     }
@@ -2065,10 +2142,22 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     });
   }
 
+  // Make main moves the whole lane (1.19.5). The dialog lists the cards on both sides first; replacing a single object
+  // belongs to selective merging (1.21).
   function makeMain(id) {
     const branch = branchById(frame(), id);
     if (!branch) return;
-    edit(() => { promoteBranch(frame(), id, { stamp: stamp() }); }, `${branch.letter} · ${branch.name} is now the main direction. Approvals are unchanged`);
+    const list = (cards) => cards.filter((card) => card.kind !== 'note').map((card) => esc(card.caption || 'Untitled')).join(', ') || 'No drafts';
+    const main = laneCards(frame(), MAIN);
+    modal({ title: `Make ${branch.letter} · ${branch.name} the main direction?`, id: 'make-main',
+      description: 'Whole lanes swap. Cards keep their positions, revisions and approvals.',
+      body: `<dl class="sb-details-list" data-sb-make-main><dt>Becomes main</dt><dd>${list(laneCards(frame(), id))}</dd><dt>${main.length ? `Moves to alternative ${esc(branch.letter)}` : 'Main direction'}</dt><dd>${main.length ? list(main) : 'Empty'}</dd></dl><p>To swap in one object only, wait for selective merging.</p>`,
+      footer: submitButton('Make main'),
+      onSubmit() {
+        if (!branchById(frame(), id)) throw new Error('This alternative no longer exists.');
+        closeDialog();
+        edit(() => { promoteBranch(frame(), id, { stamp: stamp() }); }, `${branch.letter} · ${branch.name} is now the main direction. Approvals are unchanged`);
+      } });
   }
 
   function renameAlternative(id) {
@@ -2168,7 +2257,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Canvas 1.19',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Canvas 1.20',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>3D cards</dt><dd>Double-click a card marked 3D to explore it in place. Drag to orbit, middle-drag or right-drag to pan, scroll to zoom, F frames the model and Escape returns to the board.</dd>
@@ -2228,10 +2317,22 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     }
     else if (action === 'card') openCard(named(value));
     else if (action === 'compare') compareCards(selectedCards().filter((card) => card.kind !== 'note').map((card) => ({ card, revision: activeRevision(card) })));
-    else if (action === 'compare-revisions') compareRevisions(named(value));
-    else if (action === 'compare-pick' || action === 'use-revision') {
+    else if (action === 'compare-pick') {
       closeDialog();
       pick(...value.split(':'));
+    }
+    else if (action === 'use-revision') showVersion(...value.split(':'));
+    else if (action === 'restore-revision') restoreRevision(...value.split(':'));
+    else if (action === 'timeline-compare') {
+      // In timeline order, newest first, so A is the newer revision whichever was ticked first.
+      const keys = [...dialog.querySelectorAll('[data-sb-timeline-pick]')].filter((input) => timelineOrder.includes(input) && input.checked).map((input) => input.value);
+      if (keys.length !== 2) throw new Error('Choose two revisions to compare.');
+      compareTimeline(...keys);
+    }
+    else if (action === 'timeline-lane') {
+      const [cardId, otherId, revisionId] = value.split(':');
+      const card = named(cardId);
+      if (card) compareTimeline(`${card.id}:${card.revisionId}`, `${otherId}:${revisionId}`);
     }
     else if (action === 'pick') { closeDialog(); pick(value); }
     else if (action === 'revise') openUpload({ card: named(value) });
@@ -2579,6 +2680,15 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const alert = form.querySelector('.sb-error');
     if (alert) alert.hidden = true;
     Promise.resolve().then(() => handler(new FormData(form), form, submit)).catch(failDialog).finally(() => { if (submit) submit.disabled = false; });
+  });
+  dialog.addEventListener('change', (event) => {
+    if (!event.target.matches?.('[data-sb-timeline-pick]')) return;
+    const picks = [...dialog.querySelectorAll('[data-sb-timeline-pick]')];
+    if (event.target.checked) timelineOrder = [...timelineOrder.filter((input) => input !== event.target && input.checked), event.target];
+    while (timelineOrder.filter((input) => input.checked).length > 2) timelineOrder.shift().checked = false;
+    timelineOrder = timelineOrder.filter((input) => input.checked && picks.includes(input));
+    const compareButton = dialog.querySelector('[data-sb-action="timeline-compare"]');
+    if (compareButton) compareButton.disabled = timelineOrder.length !== 2;
   });
   dialog.addEventListener('input', (event) => {
     if (dialogID !== 'compare' || event.target.name !== 'zoom') return;

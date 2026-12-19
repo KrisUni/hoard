@@ -164,7 +164,9 @@ export function spatial3dBrief(value, { title = 'Model', file = '', view = '', d
     lines.push('', `Measurements (${spatial.measurements.length}):`);
     more(lines, spatial.measurements, (entry) => {
       const dx = entry.b[0] - entry.a[0], dy = entry.b[1] - entry.a[1], dz = entry.b[2] - entry.a[2];
-      const where = entry.against ? ` (${entry.against.ends.map((end) => end === 'b' ? `on ${entry.against.label}` : 'on this model').join(' to ')})` : '';
+      const [from, to] = entry.against?.ends || [];
+      const where = !entry.against ? '' : from === 'b' && to === 'b' ? ` (measured on ${entry.against.label})`
+        : ` (from ${from === 'b' ? entry.against.label : 'this model'} to ${to === 'b' ? entry.against.label : 'this model'})`;
       return `- ${point(entry.a)} to ${point(entry.b)}: ${metres(Math.hypot(dx, dy, dz))}, height ${metres(Math.abs(dz))}${where}.`;
     });
   }

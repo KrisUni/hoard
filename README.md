@@ -4,13 +4,13 @@ A local workspace for game art direction. Requires Python 3.11+ and a modern bro
 
 ## Try it
 
-From the extracted hoard-canvas-1.19 directory run
+From the extracted hoard-canvas-1.20 directory run
 
 ```bash
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.19** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.20** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -43,7 +43,7 @@ Each storyboard shares one camera across all its phases. Dotted creases mark pha
 | --- | --- |
 | Move between unlocked phases | Scroll vertically or open **History** and pick a stage. Click the name of an approved phase on its crease to fold or unfold it. |
 | Pan and zoom | Drag blank space or hold Space and drag. A two-finger scroll that is mostly vertical or mostly horizontal stays on that axis until you pause; a diagonal swipe pans freely. Ctrl or Cmd + wheel or a trackpad pinch zooms around the pointer. + and − (keys or buttons) zoom 1.5× per step. F fits the stage. Zoom out to see the route from concept to review. Shift + 1 opens the full history. |
-| Edit one item | Select and drag its corners to resize. Hold Shift to maintain proportions. Double-click an image to open Focus. Use **Details** for its revision history or **Add revision** for a new draft. |
+| Edit one item | Select and drag its corners to resize. Hold Shift to maintain proportions. Double-click an image to open Focus. Use **Details** for its revision timeline or **Add revision** for a new draft. |
 | Select several | Shift + click or Shift + drag a box. Choose **Frame** or Ctrl/Cmd + G to name the group. Drag the label to move all members. The × on the label ungroups them. |
 | Draw an arrow | Drag the round arrow handle on a card, note or frame label to another object in any open phase. Hold near the edge to scroll. You can also click the handle and then the destination, or hold Alt and drag the object. Esc cancels. Select the line and press Delete to remove it. Arrows are visual and do not change approvals. |
 | Draw | Select an image or image preview and choose **Draw**. Save the overlay as a revision. The source bytes stay untouched. |
@@ -68,12 +68,23 @@ Ctrl/Cmd + D asks whether to duplicate or to **Create alternative**. Enter creat
 
 Edit, draw on, revise and approve any alternative independently. The storyboard continues vertically. Alternatives expand horizontally within their phase. Drag a lane's header to move it. Its tools appear on hover:
 
-- **Make main** turns the alternative into the main direction. The former main direction becomes an alternative with the same letter. Cards keep their positions, revisions and approvals.
+- **Make main** turns the alternative into the main direction. Hoard first lists the cards that become main and the cards that move to an alternative, and changes nothing until you confirm. The former main direction becomes an alternative with the same letter. Cards keep their positions, revisions and approvals. Make main always swaps whole lanes; replacing a single object arrives with selective merging in 1.21.
 - **Collapse** folds the lane into a small stack of cards. Click the stack to expand it.
 - **Rename** names the lane. The main direction can be renamed too.
 - **Discard** removes the lane's cards. Undo brings them back. A lane holding the pick or the approval cannot be discarded.
 
 **Details** shows the direction a card belongs to, and **Ask agent** tells the agent which alternative it works on. An agent working on an alternative reads only that lane's shared notes and notes marked **Applies to every direction**; Main's notes stay out of an alternative's job, and the reverse. A new note belongs to the lane of the card it is pinned to. The job remembers its lane, so its drafts return there after a rename, a collapse or a restart, whichever lane you open the drawer from. If the lane has been discarded, Hoard asks where the draft goes. In the asset browser each placement shows its direction, and an asset shows its **Active branch**: the direction of its approved, picked or main placement in its latest phase. Merging parts of alternatives arrives with 1.21.
+
+## Revision timeline
+
+**Details** on a card shows its revision timeline, newest first. Each revision says who made it (you, or the agent job), when, in which direction, what it changed (a new file, a 3D review and its proposed transforms, a restore, where an alternative or duplicate came from) and exactly which revision is approved: **Approved** for the active approval, **Approved earlier** for an approval that was later replaced. A revision that is no longer on the card but was approved appears as **Kept with approval**, from the copy stored with that approval. An alternative also lists the revisions of the card it branched from, up to the branch point, and **Also in** names the same object in the other lanes.
+
+- Tick two revisions and choose **Compare selected**. Models open in 3D Focus with the newer revision as A and the other as B, already in Compare; images open side by side. Both sides name their version, direction and approval. When A is not the card's current draft, 3D Focus is read-only: reviews are saved from the current draft.
+- **Compare** next to a lane in **Also in** opens this card and that lane's version of the same object as A and B. In 3D Focus, the same object in the other lanes is listed first under **Other lanes**.
+- **Show this version** puts an earlier revision back on the card. The preferred card and approvals stay as they are.
+- **Restore as new draft** adds a new revision on top that copies the chosen one, including a revision from before a branch or one kept only with an approval. It records which version it restored. Earlier revisions and approvals never change. Undo removes it.
+
+The timeline reads the board as it is: nothing new is stored apart from `restoredRevision` on a restored draft.
 
 ## Art direction in Focus
 
@@ -177,7 +188,7 @@ Cameras use Blender's convention: Z up, metres, a 36 mm sensor fitted to the wid
 
 **Before the first launch, stop Hoard and its workers and back up the workspace.** For a trial, restore the backup to a new directory and use `--workspace` to open that copy. The first launch upgrades the registry to schema 5. Steps 4 and 5 retain removed card identities and asset locks. Earlier registry builds reject the newer schema. To roll back, restore the pre-upgrade backup into a fresh directory and open that with the older build.
 
-Cards from Canvas 1.14 receive identities and revision numbers in their saved order. Existing boards, drawings and approval history stay intact. Existing 3D drafts receive previews in the background. Canvas 1.18 stores 3D reviews on revisions (`spatial3d`). Canvas 1.19 stores alternatives on phases (`branches`, `mainName`) and cards (`branch`, `alternativeOf`). In 3D Focus, Measure moved from M to T, Section from S to X and the A/B switch from X to B, so G, R and S match Blender.
+Cards from Canvas 1.14 receive identities and revision numbers in their saved order. Existing boards, drawings and approval history stay intact. Existing 3D drafts receive previews in the background. Canvas 1.18 stores 3D reviews on revisions (`spatial3d`). Canvas 1.19 stores alternatives on phases (`branches`, `mainName`) and cards (`branch`, `alternativeOf`). Canvas 1.20 adds no storage and no registry schema step: a restored draft records `restoredRevision`, and a note copied with an alternative that was pinned to an earlier revision of its source records `pin.from` and stays out of agent context, as it was on the source. In 3D Focus, Measure moved from M to T, Section from S to X and the A/B switch from X to B, so G, R and S match Blender.
 
 ## Browsing the workspace
 
@@ -235,7 +246,7 @@ do
 done
 ```
 
-`tests/browser-focus3d.mjs` and `tests/browser-alternatives.mjs` are optional checks of 3D Focus and alternatives in a real browser. It needs Playwright with Chromium, starts its own server on a temporary workspace and skips itself when Playwright is missing.
+`tests/browser-focus3d.mjs`, `tests/browser-alternatives.mjs`, `tests/browser-compare.mjs`, `tests/browser-timeline.mjs` and the other `tests/browser-*.mjs` files are optional checks in a real browser. Each needs Playwright with Chromium, starts its own server on a temporary workspace and skips itself when Playwright is missing.
 
 ```bash
 node tests/browser-focus3d.mjs
@@ -243,4 +254,8 @@ node tests/browser-focus3d.mjs
 
 ```bash
 node tests/browser-alternatives.mjs
+```
+
+```bash
+node tests/browser-timeline.mjs
 ```
