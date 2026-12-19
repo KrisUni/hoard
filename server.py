@@ -536,7 +536,7 @@ def main():
         url = f"http://127.0.0.1:{server.server_port}/?tab=board&build={UI_PREFIX.split('/')[2]}"
         if args.demo:
             url += "&demo=1"
-        print(f"Hoard Canvas 1.15 · {cfg.name} · {HERE}", flush=True)
+        print(f"Hoard Canvas 1.16 · {cfg.name} · {HERE}", flush=True)
         print(url, flush=True)
         if args.open:
             def launch():

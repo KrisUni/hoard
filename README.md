@@ -4,13 +4,13 @@ A local workspace for game art direction. Requires Python 3.11+ and a modern bro
 
 ## Try it
 
-From the extracted hoard-canvas-1.15 directory run
+From the extracted hoard-canvas-1.16 directory run
 
 ```bash
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.15** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.16** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -91,9 +91,26 @@ When a card holds a `.blend`, `.fbx`, `.obj` or `.glb` draft, or a mesh from the
 
 Previews are keyed by file content, so identical files share one preview and a changed file gets a new one. Hoard copies each source into a private folder in the workspace and runs Blender with factory settings and auto-run scripts disabled. Scripts embedded in a .blend never run, and the original file is never opened in place or written. If a preview fails, **Details** gives the reason and a **Retry** button. The Blender log stays under `previews/logs` in the workspace. Dimensions use Blender's Z-up metres. Blender treats OBJ and glTF files as Y-up and converts them.
 
-### Upgrade from Canvas 1.14
+### 3D cards
 
-Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time 1.15 starts. Existing 3D drafts receive previews in the background after the first start.
+Cards holding a GLB draft or a ready 3D preview show a **3D** badge. Double-click one, or select it and press Enter, to explore the model inside the card. The card gets a mint border, and its label shows the triangle count and width × depth × height in metres.
+
+| Action | Result |
+| --- | --- |
+| Click | Select the card |
+| Drag the card border | Move the card |
+| Double-click the model | Explore in 3D |
+| Drag | Orbit |
+| Middle-drag or right-drag | Pan |
+| Scroll | Zoom |
+| F | Frame the model |
+| Escape or **Done** | Return to the storyboard |
+
+Only the card you are exploring renders live. Every other card keeps its static thumbnail. One WebGL viewport is shared across the board, and the three most recent models stay loaded so switching back is instant. Older ones are released. The 3D view is only loaded the first time you explore a model. Orbiting never moves, edits or approves the card.
+
+### Upgrade from Canvas 1.14 or 1.15
+
+Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time Hoard 1.15 or later starts. Existing 3D drafts receive previews in the background after the first start. Canvas 1.16 adds no schema changes over 1.15.
 
 ## Browsing the workspace
 

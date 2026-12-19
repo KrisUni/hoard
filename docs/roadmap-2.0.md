@@ -5,7 +5,7 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 | Release | Deliverable | Status |
 | --- | --- | --- |
 | 1.15 | Architecture refactoring and asset identities | In progress |
-| 1.16 | Interactive 3D storyboard cards | Planned |
+| 1.16 | Interactive 3D storyboard cards | In progress |
 | 1.17 | 3D Focus, measurements and cameras | Planned |
 | 1.18 | Spatial annotations and transform drafts | Planned, first major milestone |
 | 1.19 | Object and phase branching | Planned |
@@ -50,3 +50,18 @@ Still to do for 1.15
 
 - Incremental backups. Whole-workspace export already includes the registry because it lives in the same database.
 - Locked state for assets, and editing representations and dependencies in the interface.
+
+## 1.16 interactive 3D cards
+
+Done so far
+
+- `web/live3d.js` holds one shared WebGL renderer, scene and orbit camera (Three.js r160, vendored). It renders on demand and loads only the first time a model is explored. The three most recent GLBs stay in an LRU cache and evicted models release their geometry and textures.
+- A card whose revision has a ready generated GLB, or is itself a `.glb` draft, shows a **3D** chip. Double-click or Enter mounts the live view inside the card. The active card gets a mint border. Left drag orbits, middle or right drag pans, scroll zooms, F frames and Escape or Done returns to the board with the card still selected. Other cards keep their static thumbnails.
+- The view leaves on its own when the card is removed, its revision changes, the board changes or the map opens. Load failures keep the thumbnail and say so.
+- The readout gives triangles and width × depth × height in metres. It matches Blender's Z-up report.
+- `tests/test-live3d.mjs` covers the interaction with a stand-in 3D module.
+
+Still to do for 1.16
+
+- The three dots open full 3D Focus. That arrives with 1.17.
+- LOD for heavy models and pausing the live view when the card scrolls out of sight.
