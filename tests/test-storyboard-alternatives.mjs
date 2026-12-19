@@ -119,6 +119,7 @@ await brief.onResult(result('wide-a'));
 await wait(250);
 const returned=concept().cards.find(c=>c.revisions?.[0]?.url==='/drafts/wide-a.png');
 assert.equal(returned.branch,branch.id,'the draft joins lane A');
+assert.ok(!returned.revisions[0].earlier,'judged against its own source, not the Main card the drawer was opened from');
 assert.equal(concept().pick,'bridge');
 assert.equal(JSON.stringify(concept().approvals),approvals);
 

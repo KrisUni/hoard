@@ -1747,9 +1747,16 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         const active = current.frames[stage];
         const back = result.route || (result.jobId ? {} : route);
         const toLane = await resultLane(active, back);
-        const currentRevision = activeRevision(active.cards.find((card) => card.id === active.pick));
-        const sourceChanged = sourceAtStart && activeRevision(active.cards.find(card => card.id === sourceAtStart))?.id !== revisionID;
-        const earlier = !!result.earlier || !!sourceChanged || current.stage !== stage || currentRevision?.id !== preferredAtStart;
+        // A routed job is judged against its own source card and revision, not the card the drawer was opened from.
+        let earlier;
+        if (back.card) {
+          const source = active.cards.find((card) => card.id === back.card);
+          earlier = !!result.earlier || !source || activeRevision(source)?.id !== back.revision || current.stage !== stage;
+        } else {
+          const currentRevision = activeRevision(active.cards.find((card) => card.id === active.pick));
+          const sourceChanged = sourceAtStart && activeRevision(active.cards.find(card => card.id === sourceAtStart))?.id !== revisionID;
+          earlier = !!result.earlier || !!sourceChanged || current.stage !== stage || currentRevision?.id !== preferredAtStart;
+        }
         createCandidates([{ ...result, earlier, sourceRevision: result.revision || revisionID, dependencies: result.dependencies ?? pinned }], { toBoard: current, toStage: stage, lane: toLane });
         const branch = toLane !== MAIN && branchById(active, toLane);
         if (branch?.collapsed) announce(`Draft added to ${branch.letter} · ${branch.name}, which is collapsed`, true);
@@ -1924,7 +1931,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         if (approvedRevision && approvedRevision !== shown[0]) shown.push(approvedRevision);
         for (const revision of shown) {
           if (!revision) continue;
-          const found = entry(key, item, revision, label(key), `${label(key)} · ${item.caption || 'Untitled'} · ${revisionLabel(owner, key, item, revision)}`);
+          const lane = phase.branches?.length ? ` (${laneLabel(phase, item)})` : '';
+          const found = entry(key, item, revision, label(key), `${label(key)} · ${item.caption || 'Untitled'}${lane} · ${revisionLabel(owner, key, item, revision)}`);
           if (found) others.push(found);
         }
         if (approved?.cardId === item.id && !approvedRevision) others.push({ id: `${key}:${item.id}:missing`, kind: 'missing', url: '', group: label(key),

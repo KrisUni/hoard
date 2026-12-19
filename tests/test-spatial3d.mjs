@@ -54,7 +54,7 @@ assert.ok(brief.length < 28000);
   ] });
   assert.deepEqual(measured.measurements[0].against, { label: 'v2 draft · Bridge', ends: ['b', 'b'], ref: { stage: 'whitebox', cardId: 'bridge', revisionId: 'b-2' } });
   assert.equal(measured.measurements[1].against, undefined, 'both ends on A is a plain measurement');
-  assert.match(spatial3dBrief(measured), /on v2 draft · Bridge to on v2 draft · Bridge/);
+  assert.match(spatial3dBrief(measured), /height 2\.7 m \(measured on v2 draft · Bridge\)/);
 }
 // 1.18.2: the complete review travels as JSON next to a readable brief. A review at every limit (200 transforms,
 // 200 strokes of 500 points, 100 measurements, 100 notes, 50 masks) keeps every entry and every stroke point.

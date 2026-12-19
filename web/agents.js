@@ -259,7 +259,8 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     element('.agent-model').hidden = !client;
     model.disabled = !client;
     if (client) model.value = models.get(client.id) ?? client.model ?? '';
-    for (const name of ['width', 'length']) form.elements[name].disabled = !isBlender;
+    // By selector: form.elements.length is the control count, not the input named length.
+    for (const name of ['width', 'length']) form.querySelector(`[name="${name}"]`).disabled = !isBlender;
   }
 
   function showSpatial() {
@@ -298,7 +299,8 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
         ['boardId', 'stage', 'cardId', 'revisionId'].some((key) => pin[key] !== pins[index]?.[key]))
     );
     return Boolean(result?.earlier || job.status === 'cancelled' || changed ||
-      (job.revision && revision && job.revision !== revision));
+      // A job that knows its route is checked against its own source by the board, wherever the drawer was opened.
+      (!job.route?.card && job.revision && revision && job.revision !== revision));
   }
 
   function jobMarkup(job) {

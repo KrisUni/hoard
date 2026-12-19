@@ -60,7 +60,8 @@ export function laneNotes(frame, lane, revisionId) {
 }
 // Where a draft returned to a lane goes: under that lane's cards, so lanes keep their width and order.
 export function lanePlacement(frame, lane) {
-  const box = bounds(laneCards(frame, lane).filter((card) => card.kind !== 'note')) || bounds(laneCards(frame, lane));
+  // Below everything in the lane, notes included, so nothing is covered.
+  const box = bounds(laneCards(frame, lane));
   if (!box) return null;
   return { x: box.x, y: box.bottom + 30 };
 }
