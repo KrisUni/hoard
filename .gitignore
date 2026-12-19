@@ -3,3 +3,4 @@ __pycache__/
 *.tmp
 .library/
 .library-cache/
+tools/demo/build/
