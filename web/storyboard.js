@@ -4,7 +4,7 @@ import { shapesMarkup, groupCards, ungroup, linkCards, unlink, pruneShapes, grou
   linkPhases, phaseLinksMarkup, prunePhaseLinks } from './shapes.js';
 import { markupLayer } from './markup.js';
 import { mountMap } from './map.js';
-import { foldMap, coverPosition } from './folds.js';
+import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
 import { openFocus } from './focus.js';
 import { spatialLayer } from './spatial.js';
 import { historyMarkup } from './history.js';
@@ -363,9 +363,9 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     render(true);
   }
 
-  function renderMap() {
+  function renderMap(target = host) {
     disposeMap?.();
-    disposeMap = mountMap(host, {
+    disposeMap = mountMap(target, {
       boards:data.boards, project:board().sample ? 'Archtree' : project, stages:STAGES, recipes:RECIPES,
       layout:data.map || {}, preview, esc, status:'Saved', stale,
       newBoard:() => openNewBoard(),
@@ -401,14 +401,20 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     selectedByStage.clear();
     hand = listMode = overview = false;
     if (!viewport()) render();
-    const previous = viewport();
-    const outgoing = previous && {node:previous, bounds:previous.getBoundingClientRect()};
+    // Lay out the destination underneath the live board. Destroy the board
+    // only when the last crease has returned to the project strip.
     mapActive = true;
-    renderMap();
-    const id = board().id;
-    const tile = [...host.querySelectorAll('[data-map-board]')].find(el => el.dataset.mapBoard === id);
-    tile?.focus?.({preventScroll:true});
-    foldMap(host, coverPosition(host, id), true, outgoing);
+    const mount = document.createElement('div');
+    mount.style.cssText = 'display:flex;position:absolute;inset:0';
+    host.append(mount);
+    renderMap(mount);
+    const cover = coverPosition(mount, board().id);
+    const map = mount.querySelector('.hm');
+    foldMap(host, cover, true);
+    if (map.parentNode === mount) host.append(map);
+    mount.remove();
+    updateSave();
+    cover?.tile.focus?.({preventScroll:true});
   }
 
   function showBoard(id) {
@@ -425,7 +431,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   function menuBar() {
     const compact = { css: 'sb-quiet', compact: true };
-    return `<header class="sb-command"><div class="sb-breadcrumb">${button('map', 'Overview', 'overview', {css:'sb-quiet sb-map-back'})}${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.11${board().walkthrough ? ' · Demo' : ''}</span></div><div class="sb-actions">
+    return `<header class="sb-command"><div class="sb-breadcrumb">${button('map', 'Overview', 'overview', {css:'sb-quiet sb-map-back'})}${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.12${board().walkthrough ? ' · Demo' : ''}</span></div><div class="sb-actions">
       ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !undos.length })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !redos.length })}
       ${button('overview', 'History', 'history', { ...compact, pressed: overview })}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button><span class="sb-status" role="status"></span></div></header>`;
   }
@@ -585,7 +591,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const reference = ref ? `<button type="button" class="sb-lock" data-sb-action="inherited" title="Open inherited reference: ${esc(ref.title)}">${preview(ref.revision, { label: ref.title })}<span class="sb-lock-label">${esc(ref.title)}</span>${icon('lock', 12)}</button>` : '';
     const title = accepted ? `<button type="button" class="sb-btn sb-quiet sb-fold-title" data-sb-action="fold" data-sb-value="${stage}" aria-expanded="${!folded}" title="${folded ? 'Expand' : 'Collapse'} ${esc(details.label)}">${icon(folded ? 'chevron' : 'down', 14)}${esc(details.label)}</button>` : `<span class="sb-phase-label">${esc(details.label)}</span>`;
     const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
-    return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
+    return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" data-sheet-height="${layout.bottom - layout.top}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
       <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
       ${folded ? '' : `<div class="sb-phase-content">${shapesMarkup(source, stage, {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined})}${source.cards.map(card => cardMarkup(card, stage)).join('')}</div>`}</section>`;
   }
@@ -671,6 +677,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   }
 
   function render(reveal) {
+    finishFold(host);
     if (mapActive) { renderMap(); return; }
     if (!data) return;
     const old = viewport();
@@ -743,6 +750,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     area.classList.toggle('is-miniature', z < .25);
     area.style.setProperty('--sb-mini-scale', String(Math.min(1, z * 4)));
     area.classList.toggle('is-midzoom', z < .86);
+    layer.dataset.camera = [x,y,z].join(',');
     layer.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
     const dots = Math.max(10, 22 * z);
     area.style.setProperty('--sb-dots', `${dots}px`);
@@ -910,7 +918,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       const [assetResponse, metadataResponse] = await Promise.all([fetch('/api/catalogue'), fetch('/api/workspace/library')]);
       if (assetResponse.ok) catalog = new Map((await assetResponse.json()).items.map((item) => [item.uid, item]));
       if (metadataResponse.ok) archived = new Set((await metadataResponse.json()).data?.archived || []);
-      if (data && !mapActive && !gesture && !otherDialog()) render();
+      if (data && !mapActive && !gesture && !otherDialog() && !isFolding(host)) render();
     } catch { /* Board drafts remain available if the catalogue cannot refresh. */ }
   }
 
@@ -2062,7 +2070,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   window.addEventListener('blur', () => { space = false; });
   window.addEventListener('hoard-library-changed', () => { if (data) void refreshAssets(); });
   new ResizeObserver(() => {
-    if (visible() && !mapActive && !overview && !gesture) {
+    if (visible() && !mapActive && !overview && !gesture && !isFolding(host)) {
       if (!view) fitView(false);
       else applyView();
     }

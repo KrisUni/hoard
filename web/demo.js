@@ -27,6 +27,14 @@ const examples = {
   ],
 };
 
+// Give the examples different compositions using ordinary, editable placements.
+const placements = {
+  whitebox:[[0,0,538,270],[567,53,382,215],[976,3,234,178]],
+  build:[[38,104,448,252],[518,0,660,371],[106,443,332,135]],
+  surface:[[0,0,368,207],[396,5,414,233],[841,32,292,150]],
+  game:[[0,8,737,414],[768,0,426,240],[785,320,350,145]],
+};
+
 export function populateExample(board, stages) {
   board.walkthrough = true;
   const pins = [];
@@ -40,6 +48,7 @@ export function populateExample(board, stages) {
           h:i ? 252 : 273, revisionId:revision.id, revisions:[revision]};
       });
       frame.cards.push({id:stage+'-note', kind:'note', caption, text, x:983, y:24, w:227, h:183, private:true});
+      placements[stage]?.forEach(([x,y,w,h],i) => Object.assign(frame.cards[i], {x,y,w,h}));
       if (stage === 'review') break;
       frame.pick = frame.cards[0].id;
     }
