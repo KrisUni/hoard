@@ -192,7 +192,11 @@ class ServerIntegrationTest(unittest.TestCase):
         boards = {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "concept",
                               "frames": {"concept": {"cards": cards, "approvals": [], "approvalId": None}}}]}
         self.json("/api/workspace/boards", {"revision": 0, "data": boards})
-        listed = self.json("/api/assets")["assets"]
+        response = self.json("/api/assets")
+        self.assertIn("Environment", response["types"])
+        self.assertEqual(response["stages"]["whitebox"], "Whitebox")
+        listed = response["assets"]
+        self.assertIsNone(listed[0]["thumbnail"])  # a GLB draft has no image until its preview is rendered
         self.assertEqual([(a["name"], a["currentRevision"], a["representations"]) for a in listed],
                          [("Bridge", 1, ["preview_3d"])])
         asset = self.json("/api/assets?board=east&stage=concept&card=bridge")

@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE))    # python3 -I leaves the script's folder off the
 sys.dont_write_bytecode = True   # no __pycache__ next to the scripts
 from localdata import prepare
 from workspace import Workspace, Conflict
-from registry import Registry
+from registry import Registry, STAGES, STATUSES, TYPES
 from previews import Previews, blender_path
 from jobs import Jobs
 from connections import Connections
@@ -194,6 +194,18 @@ class State:
             return None
         return {"path": path, "ext": item.get("ext", ""), "url": "/file/" + quote(item["id"])}
 
+    def asset_list(self):
+        """Registry summaries with the best available thumbnail for each current revision."""
+        generated = self.previews.current_thumbs()
+        with self.lock:
+            catalogue = {a["uid"]: a for a in self.items if not a["offline"]}
+        assets = self.registry.list()
+        for asset in assets:
+            item = catalogue.get(asset.pop("sourceUid"))
+            fallback = "/thumb/" + quote(item["id"]) + "?s=512" if item and item.get("thumb") else None
+            asset["thumbnail"] = generated.get(asset["id"]) or asset["thumbnail"] or fallback
+        return assets
+
     def asset_detail(self, detail):
         previews = self.previews.for_revisions(detail["id"])
         for revision in detail["revisionHistory"]:
@@ -308,7 +320,8 @@ class Handler(SimpleHTTPRequestHandler):
             if "card" in query:
                 return self.send_json(self.state.asset_detail(self.state.registry.placement(
                     query.get("board", [""])[0], query.get("stage", [""])[0], query["card"][0])))
-            return self.send_json({"assets": self.state.registry.list()})
+            return self.send_json({"assets": self.state.asset_list(), "types": TYPES, "stages": STAGES,
+                                   "statuses": STATUSES})
         if path.startswith("/api/assets/") and path.count("/") == 3:
             return self.send_json(self.state.asset_detail(self.state.registry.get(path[12:])))
         if path == "/api/previews":

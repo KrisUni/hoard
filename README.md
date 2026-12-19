@@ -81,6 +81,10 @@ Revision numbers (V1, V2 and so on) belong to the asset and never change. An ass
 
 The registry lives in the workspace database beside the boards. It follows each board save and never edits the board, its approvals or any source file. The local API exposes it at `/api/assets` for the coming Blender and Unreal extensions. You can attach a Blender object or Unreal path to an asset with `POST /api/assets/<id>/representations`.
 
+### Browse assets
+
+Open **Library** and choose **Hoard assets** to see every asset across your storyboards. Filter by type, phase or state, or search by name, board or what represents the asset. **Needs attention** sorts assets that need review and draft changes first. Select an asset to see the boards and phases it appears on, its representations, what it depends on and what uses it, its latest revisions and its 3D preview. **Open on board** opens the storyboard at that phase with the card selected. **Rename asset** and **Change type** edit the asset only. Card captions, files and approvals stay as they are.
+
 ### 3D previews
 
 When a card holds a `.blend`, `.fbx`, `.obj` or `.glb` draft, or a mesh from the catalogue, Hoard prepares a portable preview in the background. With Blender on PATH, or named under `[tools] blender` in library.toml, it exports a GLB and renders a thumbnail with front, side and top views. It also records triangle and vertex counts, dimensions, objects and materials. The card shows the thumbnail as soon as it is ready, and **Details** shows the counts, dimensions in metres, the views and a GLB download. A GLB source is used as it is and never re-exported. Without Blender, a GLB is still its own preview, and other files wait until Blender is found on a later start.

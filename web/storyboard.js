@@ -2218,5 +2218,18 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   }).observe(root);
   await load();
   void refreshAssets();
-  return { addItem, goToMap, refresh() { if (visible() && !mapActive && !view) fitView(false); void refreshAssets(); } };
+  // Open a board at the phase that holds a card and select it, for Library's Hoard assets.
+  function reveal({ board: boardId, stage, card: cardId } = {}) {
+    const target = data?.boards.find((entry) => entry.id === boardId);
+    const card = target?.frames[stage]?.cards.find((entry) => entry.id === cardId);
+    if (!card) throw new Error('This card is no longer on its storyboard.');
+    closeDialog();
+    showBoard(boardId);
+    if (stage !== activeStage()) activate(stage);
+    selection = new Set([card.id]);
+    render();
+    showAddedCard(card);
+  }
+
+  return { addItem, goToMap, reveal, refresh() { if (visible() && !mapActive && !view) fitView(false); void refreshAssets(); } };
 }

@@ -113,6 +113,10 @@ MIGRATIONS = [
         PRIMARY KEY (digest, recipe)
     );
     """,
+    # 3: the image a revision shows on its card, for asset browsing
+    """
+    ALTER TABLE hoard_revisions ADD COLUMN preview TEXT;
+    """,
 ]
 
 TYPES = ("Environment", "Prop", "Character", "Material", "Texture", "Animation", "VFX",
@@ -249,6 +253,23 @@ class _Boards:
         return False
 
 
+def _preview_image(revision):
+    """The image a card shows for a revision, as storyboard.js mediaURL chooses it."""
+    if _text(revision.get("preview")):
+        return revision["preview"]
+    first = (revision.get("previews") or [None])[0]
+    if isinstance(first, dict):
+        first = first.get("url")
+    if _text(first):
+        return first
+    url = _text(revision.get("url"))
+    return url if url and _extension(url) in IMAGE_EXTENSIONS else None
+
+
+def _safe_url(url):
+    return url if isinstance(url, str) and url.startswith("/") and not url.startswith("//") and "\\" not in url else None
+
+
 def _current_revision(card):
     if not isinstance(card, dict):
         return None
@@ -360,7 +381,8 @@ class Registry:
         return {"assets": len(set(bound.values())), "created": created, "revisions": new_revisions}
 
     def _revisions(self, db, boards, current, bound):
-        known = {(r["asset_id"], r["revision_id"]) for r in db.execute("SELECT asset_id, revision_id FROM hoard_revisions")}
+        known = {(r["asset_id"], r["revision_id"]): r["preview"]
+                 for r in db.execute("SELECT asset_id, revision_id, preview FROM hoard_revisions")}
         numbers = {r["asset_id"]: r["n"] for r in db.execute(
             "SELECT asset_id, MAX(number) AS n FROM hoard_revisions GROUP BY asset_id")}
         added = 0
@@ -368,18 +390,25 @@ class Registry:
         for key, card in current.items():
             asset = bound[key]
             for revision in card["revisions"]:
-                if not isinstance(revision, dict) or not _text(revision.get("id")) or (asset, revision["id"]) in known:
+                if not isinstance(revision, dict) or not _text(revision.get("id")):
+                    continue
+                image = _safe_url(_preview_image(revision))
+                if (asset, revision["id"]) in known:
+                    if known[(asset, revision["id"])] != image:
+                        db.execute("UPDATE hoard_revisions SET preview = ? WHERE asset_id = ? AND revision_id = ?",
+                                   (image, asset, revision["id"]))
+                        known[(asset, revision["id"])] = image
                     continue
                 source = revision.get("asset") if isinstance(revision.get("asset"), dict) else {}
                 numbers[asset] = numbers.get(asset, 0) + 1
                 digest = _text(revision.get("sha256")) or _text(source.get("digest")) or _text(source.get("sha256"))
                 db.execute("""
                     INSERT INTO hoard_revisions (asset_id, revision_id, number, parent_id, board_id, title, kind,
-                        digest, url, source_uid, job_id, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        digest, url, source_uid, job_id, created, preview) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, (asset, revision["id"], numbers[asset], _text(revision.get("parent")), key[0],
                       _text(revision.get("title")), _text(revision.get("kind")), digest, _text(revision.get("url")),
-                      _text(source.get("uid")), _text(revision.get("jobId")), _text(revision.get("created"))))
-                known.add((asset, revision["id"]))
+                      _text(source.get("uid")), _text(revision.get("jobId")), _text(revision.get("created")), image))
+                known[(asset, revision["id"])] = image
                 touched.add(asset)
                 added += 1
         for asset in touched:
@@ -475,6 +504,8 @@ class Registry:
 
     def _summary(self, db, row, titles):
         numbers = self._numbers(db, row["id"])
+        current = db.execute("SELECT preview, source_uid, url FROM hoard_revisions WHERE asset_id = ? AND revision_id = ?",
+                             (row["id"], row["current_revision"])).fetchone()
         placements = db.execute("SELECT COUNT(*) FROM hoard_placements WHERE asset_id = ?", (row["id"],)).fetchone()[0]
         roles = sorted({r["role"] for r in db.execute(
             "SELECT role FROM hoard_representations WHERE asset_id = ?", (row["id"],))})
@@ -486,6 +517,8 @@ class Registry:
             "revisions": len(numbers), "placements": placements, "representations": roles,
             "board": row["active_board"], "boardTitle": titles.get(row["active_board"]),
             "created": row["created"], "updated": row["updated"],
+            "thumbnail": current["preview"] if current else None,
+            "sourceUid": current["source_uid"] if current else None,
         }
 
     def list(self):
@@ -512,7 +545,7 @@ class Registry:
                 "id": r["revision_id"], "number": r["number"], "title": r["title"], "kind": r["kind"],
                 "parent": numbers.get(r["parent_id"]), "board": r["board_id"], "boardTitle": titles.get(r["board_id"]),
                 "sha256": r["digest"], "url": r["url"], "sourceUid": r["source_uid"], "jobId": r["job_id"],
-                "author": "agent" if r["job_id"] else "person", "created": r["created"],
+                "author": "agent" if r["job_id"] else "person", "created": r["created"], "image": r["preview"],
             } for r in db.execute("SELECT * FROM hoard_revisions WHERE asset_id = ? ORDER BY number", (asset_id,))]
             result["representationList"] = [{
                 "id": r["id"], "role": r["role"], "ref": json.loads(r["ref"]), "label": r["label"],

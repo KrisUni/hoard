@@ -46,6 +46,11 @@ async function sendToBoard(item) {
   const controller = await board;
   await controller.addItem(item);
 }
+async function openOnBoard(placement) {
+  await navigate('board');
+  const controller = await board;
+  controller.reveal(placement);
+}
 async function navigate(tab) {
   if (!tabs.some(t => t.dataset.tab === tab)) tab = 'board';
   active = tab;
@@ -69,7 +74,7 @@ async function navigate(tab) {
     board ??= mountStoryboard($('boardRoot'), {openAgent, demo:query.get('demo') === '1'});
     await board;
   } else if (tab === 'collections') {
-    if (!catalogue) catalogue = mountCollections($('collectionsRoot'), {sendToBoard});
+    if (!catalogue) catalogue = mountCollections($('collectionsRoot'), {sendToBoard, openOnBoard});
     else await (await catalogue).refresh();
   } else if (tab === 'anim') {
     viewer ??= import('./viewer.js').catch(e => {

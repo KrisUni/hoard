@@ -60,3 +60,27 @@
 .hc .hc-foot {flex:none}
 .hc .hc-mobile select {max-width:85%}
 .hc .hc-pages {display:flex;align-items:center;justify-content:center;gap:12px;padding:14px 0}
+.hc .ha-tile {padding:0;text-align:left;display:block;width:100%;white-space:normal}
+.hc .ha-state {font-size:10px;padding:2px 7px;border-radius:999px;border:1px solid currentColor;color:var(--hc-muted);white-space:nowrap;background:#1a2221e8}
+.hc .hc-art .ha-state {position:absolute;top:7px;left:7px}
+.hc .ha-state[data-status="approved"] {color:var(--hc-mint)}
+.hc .ha-state[data-status="changes_pending"] {color:#ffe3a8}
+.hc .ha-state[data-status="needs_review"] {color:#ec9a52}
+.hc .hc-heading select {background:var(--hc-panel);border:1px solid var(--hc-line);border-radius:7px;padding:6px 8px}
+.hc .ha-head {display:flex;align-items:center;gap:10px}
+.hc .ha-detail p {margin:0}
+.hc .ha-columns {display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px 22px}
+.hc .ha-columns h3 {font-size:10px;font-weight:700;letter-spacing:.11em;text-transform:uppercase;color:var(--hc-muted);margin:0 0 6px}
+.hc .ha-columns h3:not(:first-child) {margin-top:12px}
+.hc .ha-list {list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.hc .ha-list li {display:flex;align-items:center;gap:8px;min-width:0;font-size:12px}
+.hc .ha-list li > span:not(.ha-state) {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hc .ha-list li small {color:var(--hc-muted);white-space:nowrap}
+.hc .ha-list button {padding:3px 8px;font-size:11px}
+.hc .ha-list .ha-link {background:transparent;border:0;padding:0;color:var(--hc-mint);text-decoration:underline;font-size:12px;flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis}
+.hc .ha-views {display:grid;grid-template-columns:repeat(3,minmax(0,170px));gap:8px}
+.hc .ha-views figure {margin:0;display:grid;gap:3px}
+.hc .ha-views img {width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:6px;border:1px solid var(--hc-line)}
+.hc .ha-views figcaption {font-size:11px;color:var(--hc-muted)}
+.hc .ha-model {display:flex;flex-direction:column;gap:6px}
+.hc .ha-model a {color:var(--hc-mint)}

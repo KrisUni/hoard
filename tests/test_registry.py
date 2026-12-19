@@ -62,6 +62,8 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual((tower["name"], tower["type"], tower["status"]), ("tower", "Environment", "draft"))
         self.assertEqual(tower["currentRevision"], 1)
         self.assertEqual(tower["representationList"][0]["role"], "concept_art")
+        self.assertEqual(tower["thumbnail"], "/storyboard-art/tower.jpg")
+        self.assertEqual(tower["revisionHistory"][0]["image"], "/storyboard-art/tower.jpg")
         with self.assertRaises(FileNotFoundError):
             self.asset_for("east", "concept", "keep")  # notes are not assets
         # Running again is a no-op.

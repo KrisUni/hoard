@@ -286,6 +286,19 @@ class Previews:
                         for r in db.execute("SELECT * FROM hoard_previews WHERE recipe = ?", (RECIPE,))}
         return {"sources": sources, "previews": previews, "blender": bool(self.blender)}
 
+    def current_thumbs(self):
+        """{asset_id: thumbnail} for assets whose current revision has a generated preview."""
+        with self.workspace._connect() as db:
+            rows = db.execute("""
+                SELECT a.id, p.thumb FROM hoard_assets a
+                JOIN hoard_revisions r ON r.asset_id = a.id AND r.revision_id = a.current_revision
+                JOIN hoard_preview_sources s ON (s.kind = 'draft' AND s.ref = r.url)
+                                             OR (s.kind = 'catalogue' AND s.ref = r.source_uid)
+                JOIN hoard_previews p ON p.digest = s.digest AND p.recipe = ?
+                WHERE p.thumb IS NOT NULL
+            """, (RECIPE,)).fetchall()
+        return {row["id"]: row["thumb"] for row in rows}
+
     def for_revisions(self, asset_id):
         """{revision_id: preview} for an asset's revisions that point at a 3D source."""
         with self.workspace._connect() as db:
