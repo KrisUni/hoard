@@ -45,6 +45,8 @@ export function forkBranch(data, boardId, title) {
   // Traverse frozen snapshots as well as current cards and their revision histories.
   // Pins outside this subtree and immutable artifact links keep their original targets.
   for (const board of boards) remapPins(board, ids);
+  // Record each copy's source so the asset registry can keep card identities across branches.
+  for (const board of boards) board.forkedFrom = [...ids].find(([, copy]) => copy === board.id)[0];
   boards[0].title = title;
   return { boards, rootId: boards[0].id };
 }

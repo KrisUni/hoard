@@ -11,13 +11,15 @@ import sys
 import tomllib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))    # python3 -I leaves the script's folder off the path
 sys.dont_write_bytecode = True   # no __pycache__ next to the scripts
 from localdata import prepare
 from workspace import Workspace, Conflict
+from registry import Registry, STAGES, STATUSES, TYPES
+from previews import Previews, blender_path
 from jobs import Jobs
 from connections import Connections
 from snapshots import snapshot
@@ -88,6 +90,8 @@ class State:
     def __init__(self, cfg, root):
         self.cfg = cfg
         self.workspace = Workspace(root)
+        self.registry = Registry(self.workspace)
+        self.registry.sync()  # gives cards from earlier versions a permanent identity
         self.lib = library.Library(cfg)
         self.lock = threading.RLock()
         self.version = 0
@@ -98,6 +102,7 @@ class State:
         self.stopped = threading.Event()
         self.scan()
         self.jobs = Jobs(root, self.workspace, read_input=self.read_input)
+        self.previews = Previews(self.workspace, root, self.preview_source, blender_path(cfg.blender))
 
     def scan(self):
         with self.scan_lock:
@@ -118,6 +123,8 @@ class State:
                                    "name": Path(path).name.removesuffix(".json.gz").removesuffix(".fbx")})
                 self.items = self.workspace.reconcile(self.lib.items + mapped)
                 self.version += 1
+            if getattr(self, "previews", None):
+                self.previews.wake()
 
     def watch(self):
         def loop():
@@ -175,6 +182,37 @@ class State:
             data = self.lib.read_file(item["id"])
             if data:
                 return data, MIME.get(item["ext"], "application/octet-stream")
+
+    def preview_source(self, uid):
+        """A readable loose catalogue file for the preview worker, never a caller-provided path."""
+        with self.lock:
+            item = next((a for a in self.items if a["uid"] == uid and not a["offline"]), None)
+        if not item or item["tab"] == "anim" or not item.get("file"):
+            return None
+        kind, path = self.lib.path_of(item["id"])
+        if kind not in ("files", "kits") or not path:
+            return None
+        return {"path": path, "ext": item.get("ext", ""), "url": "/file/" + quote(item["id"])}
+
+    def asset_list(self):
+        """Registry summaries with the best available thumbnail for each current revision."""
+        generated = self.previews.current_thumbs()
+        with self.lock:
+            catalogue = {a["uid"]: a for a in self.items if not a["offline"]}
+        assets = self.registry.list()
+        for asset in assets:
+            item = catalogue.get(asset.pop("sourceUid"))
+            fallback = "/thumb/" + quote(item["id"]) + "?s=512" if item and item.get("thumb") else None
+            asset["thumbnail"] = generated.get(asset["id"]) or asset["thumbnail"] or fallback
+        return assets
+
+    def asset_detail(self, detail):
+        previews = self.previews.for_revisions(detail["id"])
+        for revision in detail["revisionHistory"]:
+            revision["preview"] = previews.get(revision["id"])
+        current = next((r for r in detail["revisionHistory"] if r["number"] == detail["currentRevision"]), None)
+        detail["preview"] = current and current["preview"]
+        return detail
 
     def read_input(self, url):
         result = self.lookup(url)
@@ -277,6 +315,19 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"items":self.state.items, "sources":sources})
         if path.startswith("/api/workspace/"):
             return self.send_json(self.state.workspace.load(path[15:]))
+        if path == "/api/assets":
+            query = parse_qs(url.query)
+            if "card" in query:
+                return self.send_json(self.state.asset_detail(self.state.registry.placement(
+                    query.get("board", [""])[0], query.get("stage", [""])[0], query["card"][0])))
+            return self.send_json({"assets": self.state.asset_list(), "types": TYPES, "stages": STAGES,
+                                   "statuses": STATUSES})
+        if path.startswith("/api/assets/") and path.count("/") == 3:
+            return self.send_json(self.state.asset_detail(self.state.registry.get(path[12:])))
+        if path == "/api/previews":
+            return self.send_json(self.state.previews.index())
+        if path.startswith("/api/previews/") and path.count("/") == 3:
+            return self.send_json(self.state.previews.get(path[14:]))
         if path.startswith("/drafts/"):
             f = self.state.workspace.draft(path[8:])
             return self.send_bytes(f.read_bytes(), MIME.get(path.rsplit(".",1)[-1], "application/octet-stream"), "private, max-age=31536000, immutable")
@@ -343,6 +394,18 @@ class Handler(SimpleHTTPRequestHandler):
         self.path = "/" + STATIC[path]
         return super().do_GET()
 
+    def asset_post(self, parts, body):
+        registry = self.state.registry
+        if len(parts) == 1:
+            return registry.update(parts[0], body)
+        if parts[1:] == ["representations"]:
+            return registry.add_representation(parts[0], body)
+        if len(parts) == 4 and parts[1] == "representations" and parts[3] == "remove":
+            return registry.remove_representation(parts[0], parts[2])
+        if parts[1:] in (["dependencies"], ["dependencies", "remove"]):
+            return registry.set_dependency(parts[0], body, remove=len(parts) == 3)
+        raise FileNotFoundError(self.path)
+
     def post(self):
         url = urlparse(self.path)
         if url.path in ("/api/delete", "/api/actions"):
@@ -375,7 +438,20 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Invalid catalogue document")
                 if not all(isinstance(v,str) for v in [*data.get("aliases",{}).values(), *data.get("archived",[])]):
                     raise ValueError("Invalid alias or archive id")
-            return self.send_json(self.state.workspace.save(key, body["revision"], data))
+            saved = self.state.workspace.save(key, body["revision"], data)
+            if key == "boards":
+                try:
+                    self.state.registry.sync()
+                    self.state.previews.wake()
+                except (sqlite3.Error, ValueError, TypeError, KeyError) as e:
+                    # The board is saved. The registry catches up on the next save or start.
+                    print(f"Asset registry sync failed: {e}", file=sys.stderr)
+            return self.send_json(saved)
+        if url.path.startswith("/api/assets/"):
+            result = self.asset_post(url.path.split("/")[3:], body)
+            return self.send_json(self.state.asset_detail(result))
+        if url.path.startswith("/api/previews/") and url.path.endswith("/retry") and url.path.count("/") == 4:
+            return self.send_json(self.state.previews.retry(url.path.split("/")[3]))
         if url.path == "/api/snapshot":
             return self.send_json(snapshot(self.state, body["uid"], body.get("checkOnly", False)))
         if url.path == "/api/relink":
@@ -435,6 +511,7 @@ def build_server(cfg, port=8765, workspace=None, watch=True):
     state.jobs.connections = state.connections
     if watch:
         state.watch()
+        state.previews.start()
     return httpd
 
 
@@ -459,7 +536,7 @@ def main():
         url = f"http://127.0.0.1:{server.server_port}/?tab=board&build={UI_PREFIX.split('/')[2]}"
         if args.demo:
             url += "&demo=1"
-        print(f"Hoard Canvas 1.14 · {cfg.name} · {HERE}", flush=True)
+        print(f"Hoard Canvas 1.19 · {cfg.name} · {HERE}", flush=True)
         print(url, flush=True)
         if args.open:
             def launch():
@@ -477,6 +554,7 @@ def main():
             pass
         finally:
             state.stopped.set()
+            state.previews.close()
             state.jobs.close()
 
 

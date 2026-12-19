@@ -4,13 +4,13 @@ A local workspace for game art direction. Requires Python 3.11+ and a modern bro
 
 ## Try it
 
-From the extracted hoard-canvas-1.14 directory run
+From the extracted hoard-canvas-1.19 directory run
 
 ```bash
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.14** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.19** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -48,10 +48,32 @@ Each storyboard shares one camera across all its phases. Dotted creases mark pha
 | Draw an arrow | Drag the round arrow handle on a card, note or frame label to another object in any open phase. Hold near the edge to scroll. You can also click the handle and then the destination, or hold Alt and drag the object. Esc cancels. Select the line and press Delete to remove it. Arrows are visual and do not change approvals. |
 | Draw | Select an image or image preview and choose **Draw**. Save the overlay as a revision. The source bytes stay untouched. |
 | Paste and annotate | Paste an image with Ctrl/Cmd + V. N creates a note. |
+| Try alternatives in a phase | Select a card or frame and press Ctrl/Cmd + D, or choose **Alternative**. See [Alternatives](#alternatives). |
 | Explore another direction | Choose **Duplicate branch** in History. This copies all phases and nested boards, including pins and approval history. Source files remain shared. Agent jobs are not run or duplicated. |
 | Recover a decision | In History, inspect an approval thumbnail. Open the phase and use Stage settings → Decision history to restore a valid earlier approval. |
 
 For example, after a Whitebox and Build approval, draw a new doorway on the preferred Concept. The approved version stays pinned until you approve the new draft. Approving the change flags dependent decisions for review, keeps the later drafts and requires fresh checks. Rearranging, grouping and resizing cards never require reapproval. Stages that were already open remain editable while review is pending. A missing or outdated preceding decision blocks new approvals. The checks are enforced by the local storyboard interface.
+
+## Alternatives
+
+Branch at three levels. Each keeps the main direction prominent and never changes an approval or the current pick.
+
+| Level | Example | How |
+| --- | --- | --- |
+| Object | Try three different bridge pillars | Select one card and press Ctrl/Cmd + D. |
+| Phase | Explore three different whitebox layouts | Select several cards or a frame, or choose **Alternative layout** with nothing selected to branch everything in the main direction. |
+| Storyboard | Explore three approaches to the Archtree | **Duplicate branch** in History copies every phase. |
+
+Ctrl/Cmd + D asks whether to duplicate or to **Create alternative**. Enter creates the alternative. Give it a name or leave it empty for Alternative A, B, C and so on. An alternative opens in its own lane to the right of everything in the phase, with copies of the cards, their frames, the arrows between them and the notes pinned to them. Each copy starts as a new draft revision whose parent is the card's current revision. It keeps the card's asset identity, so the asset browser lists one asset with several directions. A duplicate is a separate new asset that stays in the lane it was made in.
+
+Edit, draw on, revise and approve any alternative independently. The storyboard continues vertically. Alternatives expand horizontally within their phase. Drag a lane's header to move it. Its tools appear on hover:
+
+- **Make main** turns the alternative into the main direction. The former main direction becomes an alternative with the same letter. Cards keep their positions, revisions and approvals.
+- **Collapse** folds the lane into a small stack of cards. Click the stack to expand it.
+- **Rename** names the lane. The main direction can be renamed too.
+- **Discard** removes the lane's cards. Undo brings them back. A lane holding the pick or the approval cannot be discarded.
+
+**Details** shows the direction a card belongs to, and **Ask agent** tells the agent which alternative it works on. In the asset browser each placement shows its direction, and an asset shows its **Active branch**: the direction of its approved, picked or main placement in its latest phase. Merging parts of alternatives arrives with 1.21.
 
 ## Art direction in Focus
 
@@ -63,9 +85,88 @@ Open an image using its three dots or double-click it. **Details** still opens t
 4. Choose **Save revision** to keep an editable draft. **Ask Agent** saves pending edits and opens a brief. Review **Include spatial brief** before submitting. It shares the image used in Focus, an annotated PNG, individual masks as applicable, pinned note text and placement instructions. White pixels indicate selected regions. A moved area has separate source and destination masks.
 5. The receiving tool determines how closely it follows a mask. Compare a returned image with the saved source before adding it. Generated drafts never advance the gate.
 
-### Upgrade from Canvas 1.13
+## Asset identities
 
-Stop the previous server and back up your workspace. Open the same workspace to keep existing boards, source links, drawings and approval history. Hoard reads old project positions from top to bottom and left to right, then stacks the projects in a single column. Notes retain their own coordinates. The camera stops at the top of Concept. For the demo, use the same explicit workspace path as before when running from a new folder. Alternatively, apply the separate incremental patch from inside an unmodified 1.13 directory with `git apply --check /path/to/Hoard-1.13-to-1.14.patch` followed by `git apply /path/to/Hoard-1.13-to-1.14.patch`. Install the full ZIP or apply the patch once. The ZIP already contains the changes.
+Every card with revisions now belongs to a permanent Hoard asset. The asset keeps its identity while you rename it, move its card to another phase, change the card caption, add revisions or remove the card from the board. Open **Details** on a card to see the asset name, type, current and approved revision numbers, production phase and what represents it, such as concept art, a GLB preview, a Blender source or an Unreal reference. **Rename asset** changes the display name only. Card captions, files and approvals stay as they are.
+
+Revision numbers (V1, V2 and so on) belong to the asset and never change. An asset shows one of these states.
+
+| State | Meaning |
+| --- | --- |
+| Approved | The approved revision is the current one. |
+| Draft changes | A newer draft exists. The approved revision stays pinned. |
+| Needs review | An input that the approval depended on has changed. |
+| Draft | Nothing has been approved for this asset yet. |
+| Not on a board | Its card was removed. Its history remains. |
+
+**Duplicate branch** now records which storyboard each copy came from. Cards in the copy keep the identity of the cards they were copied from, so one asset can be followed across alternatives. Boards duplicated before 1.15 keep separate identities. Hoard never merges assets because they share a name, file or digest.
+
+The registry lives in the workspace database beside the boards. It follows each board save and never edits the board, its approvals or any source file. The local API exposes it at `/api/assets` for the coming Blender and Unreal extensions. You can attach a Blender object or Unreal path to an asset with `POST /api/assets/<id>/representations`.
+
+### Browse assets
+
+Open **Library** and choose **Hoard assets** to see every asset across your storyboards. Filter by type, phase or state, or search by name, board or what represents the asset. **Needs attention** sorts assets that need review and draft changes first. Select an asset to see the boards and phases it appears on, its representations, what it depends on and what uses it, its latest revisions and its 3D preview. **Open on board** opens the storyboard at that phase with the card selected. **Rename asset** and **Change type** edit the asset only. Card captions, files and approvals stay as they are.
+
+### 3D previews
+
+When a card holds a `.blend`, `.fbx`, `.obj` or `.glb` draft, or a mesh from the catalogue, Hoard prepares a portable preview in the background. With Blender on PATH, or named under `[tools] blender` in library.toml, it exports a GLB and renders a thumbnail with front, side and top views. It also records triangle and vertex counts, dimensions, objects and materials. The card shows the thumbnail as soon as it is ready, and **Details** shows the counts, dimensions in metres, the views and a GLB download. A GLB source is used as it is and never re-exported. Without Blender, a GLB is still its own preview, and other files wait until Blender is found on a later start.
+
+Previews are keyed by file content, so identical files share one preview and a changed file gets a new one. Hoard copies each source into a private folder in the workspace and runs Blender with factory settings and auto-run scripts disabled. Scripts embedded in a .blend never run, and the original file is never opened in place or written. If a preview fails, **Details** gives the reason and a **Retry** button. The Blender log stays under `previews/logs` in the workspace. Dimensions use Blender's Z-up metres. Blender treats OBJ and glTF files as Y-up and converts them.
+
+### 3D cards
+
+Cards holding a GLB draft or a ready 3D preview show a **3D** badge. Double-click one, or select it and press Enter, to explore the model inside the card. The card gets a mint border, and its label shows the triangle count and width × depth × height in metres.
+
+| Action | Result |
+| --- | --- |
+| Click | Select the card |
+| Drag the card border | Move the card |
+| Double-click the model | Explore in 3D |
+| Drag | Orbit |
+| Middle-drag or right-drag | Pan |
+| Scroll | Zoom |
+| F | Frame the model |
+| Escape or **Done** | Return to the storyboard |
+
+Only the card you are exploring renders live. Every other card keeps its static thumbnail. One WebGL viewport is shared across the board, and the three most recent models stay loaded so switching back is instant. Older ones are released. The 3D view is only loaded the first time you explore a model. Orbiting never moves, edits or approves the card.
+
+### 3D Focus
+
+Click the three dots on a 3D card, or **Focus** on a live card, to open the model in 3D Focus. Inspecting never changes the model, its card or any approval. Changes you propose are saved as a new draft revision only when you choose **Save revision** (see 3D review below).
+
+| Tool | Key | What it does |
+| --- | --- | --- |
+| Select | V | Click an object to see its name, triangles, size, origin and materials. The object list can hide objects to look behind them. |
+| Move, Rotate, Scale | G, R, S | Drag the handles or type values. See 3D review. |
+| Measure | T | Click two points. Points snap to nearby vertices. Each measurement gives the distance, the horizontal distance and the height difference. |
+| Draw | D | Drag on the model to draw on its surface. Right-drag orbits. |
+| Pin note | P | Click the model to pin a numbered note to that spot. |
+| Mask | M | Drag from a point on the model to mark a sphere to modify, preserve or remove. |
+| Section | X | Cut the model along X, Y or Z to look inside. Flip chooses the side that stays. |
+| Camera | C | Save the current view as a board camera, with lens, aspect and perspective or orthographic projection. |
+| Compare | K | Compare with another revision, a model from another phase or concept art: slider, side by side, overlay, difference or A/B (B switches). |
+
+**View** adds a 1 m grid, bounds with width, depth and height, object origins, a 1.8 m human and a player capsule you can size. Shading can show wireframe, face orientation (blue front, red back) or walkable slope (green up to the angle you choose). **Place figures on the model** stands the figures where you click. The keys 1, 3 and 7 give front, right and top views, as in Blender. 5 switches between perspective and orthographic, 0 returns to the selected camera, F frames the selection or the model and Esc closes.
+
+### 3D review
+
+Move, Rotate and Scale change objects in 3D Focus only. Select an object, then drag a handle or type its location, rotation (Blender's XYZ Euler degrees) and scale. Values are world space, Z up, in metres, as Blender shows them for objects without a parent. **Snap** steps by 0.1 m, 15° and 0.1. **Show originals** draws a wireframe where each changed object started. **Proposed changes** lists every changed object, for example "moved −2 m along X; rotated +12° about Y". Reset puts an object back.
+
+Drawings, notes, masks and measurements stay where you put them on the model. Ctrl or Cmd + Z undoes and Ctrl + Shift + Z redoes any of them, including moves. Delete removes the last item of the current tool.
+
+**Save revision** (Ctrl or Cmd + S) adds a new draft revision to the card. It keeps the same model file and carries the review: proposed transforms, notes, drawings, masks, measurements, the camera you were looking through and an annotated view of the camera frame. The earlier revision and every approval stay as they are. Closing with unsaved changes asks first. Reopening the card shows the review again. Objects are identified by their Blender name and glTF node, so the proposal can be applied to the source later.
+
+**Ask Agent** saves the review and opens the agent with it. The agent receives the original model, the written brief (each proposed transform with its original and proposed values, the notes with their positions, the masked regions and the measurements, plus the exact data as JSON), the annotated view and the inherited reference, such as approved concept art. Whatever the agent returns enters as a new draft for review.
+
+### Board cameras
+
+Cameras saved in 3D Focus belong to the board, so the same view works for every model and phase on it. Choose a camera and set a concept image as its **Reference image** to line the model up with the painting. The camera frame takes the image's proportions. **Update to view** saves the matched camera. **Phases from this camera** shows each phase of the board from that viewpoint: concept art, then the approved or chosen model of each later phase.
+
+Cameras use Blender's convention: Z up, metres, a 36 mm sensor fitted to the wider side. Each camera stores its position, rotation as a quaternion (w, x, y, z) and as XYZ Euler degrees, lens in millimetres, field of view, aspect, projection, orthographic scale and the orbit target. Recreated in Blender with those values, a camera frames the model as Hoard does. Undo on the board restores a deleted camera.
+
+### Upgrade from Canvas 1.14 to 1.19
+
+Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time Hoard 1.15 or later starts. Existing 3D drafts receive previews in the background after the first start. Canvas 1.18 adds no schema changes over 1.15. A 3D review is stored on its revision in the board document (`spatial3d`), and older versions ignore it. In 3D Focus, Measure moved from M to T, Section from S to X and the A/B switch from X to B, so that G, R and S match Blender. Canvas 1.19 adds no schema changes either. Alternatives are stored in the board document (`branches`, `mainName` on a phase and `branch` and `alternativeOf` on a card). Older versions ignore them and show alternatives as ordinary cards.
 
 ## Browsing the workspace
 
@@ -117,4 +218,14 @@ for suite in tests/test-*.mjs
 do
     node "$suite" || exit 1
 done
+```
+
+`tests/browser-focus3d.mjs` and `tests/browser-alternatives.mjs` are optional checks of 3D Focus and alternatives in a real browser. It needs Playwright with Chromium, starts its own server on a temporary workspace and skips itself when Playwright is missing.
+
+```bash
+node tests/browser-focus3d.mjs
+```
+
+```bash
+node tests/browser-alternatives.mjs
 ```

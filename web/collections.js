@@ -1,3 +1,5 @@
+import {createAssetView} from './assets.js';
+
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+Math.random().toString(36).slice(2);
 const clone = v => JSON.parse(JSON.stringify(v));
@@ -6,17 +8,18 @@ async function request(path, body) {
   if (!r.ok) throw new Error(r.status === 409 ? 'Library changed elsewhere. Reloaded the latest version.' : 'Request failed ('+r.status+'): '+(await r.text()).slice(0,200));
   return r.json();
 }
-export async function mountCollections(root, {sendToBoard, compact=false}={}) {
+export async function mountCollections(root, {sendToBoard, openOnBoard, compact=false}={}) {
   const generation=Symbol(); root._hcGeneration=generation;
   const live=()=>root._hcGeneration===generation;
   root.classList.add('hc','hc-root');
   root.classList.toggle('compact',compact);
   root.tabIndex = -1;
   let items=[], byId=new Map(), archiveSet=new Set(), revision=0, data={}, history=[], scope='all', selected=new Set(), query='', sort='manual', limit=100, dialog=null, message='', busy=false, drag=null;
+  const hoard = createAssetView({request, esc, render:()=>render(), openOnBoard, notify:m=>{message=m;render();}});
   const normalize = d => ({aliases:{},archived:[],collections:[],...d});
   const label = a => data.aliases[a.uid] || a.name || a.id;
   const coll = id => data.collections.find(c=>c.id===id);
-  const title = () => scope==='all'?'All assets':scope==='archive'?'Archive':scope.startsWith('source:')?scope.slice(7):coll(scope)?.name || 'All assets';
+  const title = () => scope==='hoard'?'Hoard assets':scope==='all'?'All assets':scope==='archive'?'Archive':scope.startsWith('source:')?scope.slice(7):coll(scope)?.name || 'All assets';
   const archived = a => archiveSet.has(a.uid);
   const asset = id => byId.get(id);
   const children = parent => data.collections.filter(c=>(c.parent||null)===(parent||null)).sort((a,b)=>(a.rank??0)-(b.rank??0)||a.name.localeCompare(b.name));
@@ -25,10 +28,13 @@ export async function mountCollections(root, {sendToBoard, compact=false}={}) {
     seen.add(c.id); return [{...c,depth},...orderTree(c.id,depth+1,seen)];
   });
   async function reload() {
+    const assetsLoaded=hoard.load();
     const [lib,ws]=await Promise.all([request('/api/catalogue'),request('/api/workspace/library')]);
+    await assetsLoaded;
     if(revision !== ws.revision) history=[];
     items=lib.items||[]; byId=new Map(items.map(a=>[a.uid,a])); revision=ws.revision; data=normalize(ws.data||{}); archiveSet=new Set(data.archived);
-    if(!['all','archive'].includes(scope)&&!scope.startsWith('source:')&&!coll(scope)) scope='all';
+    if(!['all','archive','hoard'].includes(scope)&&!scope.startsWith('source:')&&!coll(scope)) scope='all';
+    if(scope==='hoard'&&!hoard.available) scope='all';
     selected=new Set([...selected].filter(id=>byId.has(id)));
   }
   async function save(change, undo=false) {
@@ -59,7 +65,7 @@ export async function mountCollections(root, {sendToBoard, compact=false}={}) {
     return a;
   }
   function nav(id,name,depth=0,icon='▱') {
-    return `<button class="hc-nav ${scope===id?'active':''}" data-nav="${esc(id)}" style="padding-left:${8+depth*15}px" ${id!=='all'&&id!=='archive'&&!id.startsWith('source:')?`draggable="true" data-coll="${esc(id)}"`:''}><span>${icon}</span><span>${esc(name)}</span></button>`;
+    return `<button class="hc-nav ${scope===id?'active':''}" data-nav="${esc(id)}" style="padding-left:${8+depth*15}px" ${!['all','archive','hoard'].includes(id)&&!id.startsWith('source:')?`draggable="true" data-coll="${esc(id)}"`:''}><span>${icon}</span><span>${esc(name)}</span></button>`;
   }
   function tile(a) {
     const selectedClass=selected.has(a.uid)?'selected':'';
@@ -77,11 +83,12 @@ export async function mountCollections(root, {sendToBoard, compact=false}={}) {
     root.innerHTML=`
       <header class="hc-top workspace-head"><h1>Library</h1><input class="hc-search" type="search" aria-label="Search library" placeholder="Search names, filenames and tags" value="${esc(query)}">
       <button data-act="undo" ${history.length?'':'disabled'}>Undo</button></header>
-      <div class="hc-body"><aside class="hc-side"><div class="hc-section">Collections <button data-act="new" title="New collection">＋</button></div>
+      <div class="hc-body"><aside class="hc-side">${hoard.available?`<div class="hc-section">Storyboard</div>${nav('hoard','Hoard assets',0,'◆')}<div class="hc-section" style="margin-top:12px">Collections`:'<div class="hc-section">Collections'} <button data-act="new" title="New collection">＋</button></div>
       ${nav('all','All assets',0,'▦')}${tree.map(c=>nav(c.id,c.name,c.depth)).join('')}${nav('archive','Archive',0,'▣')}
       <div class="hc-section" style="margin-top:16px">Sources · Read only</div>${sources.map(s=>nav('source:'+s,s,0,'◈')).join('')}</aside>
       <section class="hc-main"><div class="hc-mobile"><select class="hc-scope" aria-label="Collection">
-      ${[['all','All assets'],...tree.map(c=>[c.id,'　'.repeat(c.depth)+c.name]),['archive','Archive'],...sources.map(s=>['source:'+s,s])].map(([id,n])=>`<option value="${esc(id)}" ${scope===id?'selected':''}>${esc(n)}</option>`).join('')}</select> <button data-act="new">＋</button></div>
+      ${[...(hoard.available?[['hoard','Hoard assets']]:[]),['all','All assets'],...tree.map(c=>[c.id,'　'.repeat(c.depth)+c.name]),['archive','Archive'],...sources.map(s=>['source:'+s,s])].map(([id,n])=>`<option value="${esc(id)}" ${scope===id?'selected':''}>${esc(n)}</option>`).join('')}</select> <button data-act="new">＋</button></div>
+      ${scope==='hoard'?hoard.main(query):`
       <div class="hc-heading"><h2>${esc(title())}</h2><span class="hc-muted">${rows.length.toLocaleString()} assets</span>
       <select class="hc-sort" aria-label="Sort"><option value="manual" ${sort==='manual'?'selected':''}>Manual order</option><option value="name" ${sort==='name'?'selected':''}>Name</option></select>
       ${coll(scope)?'<button data-act="collection">Collection options</button>':''}</div>
@@ -99,11 +106,13 @@ export async function mountCollections(root, {sendToBoard, compact=false}={}) {
       ${scope==='archive'?'<button data-act="restore">Restore</button>':'<button data-act="archive">Archive</button>'}
       ${active.length===1&&a.offline?'<button data-act="relink">Locate / relink</button>':''}
       </div></div>`:''}
+      `}
       <div class="hc-foot" role="status">${esc(message||'Select an asset to see its details. Drag assets to collections to add them.')}</div></section></div>
       ${dialog?dialogHTML():''}`;
     const scroll=root.querySelector('.hc-scroll'); if(scroll)scroll.scrollTop=scrollTop;
     root.querySelectorAll('.hc-art img').forEach(img=>img.onerror=()=>img.remove());
     if(dialog) root.querySelector('.hc-dialog input, .hc-dialog select, .hc-dialog button')?.focus();
+    else if(hoard.dialogOpen) root.querySelector('[data-ha-form] input, [data-ha-form] select')?.focus();
   }
   function dialogHTML() {
     const {type}=dialog;
@@ -243,13 +252,15 @@ export async function mountCollections(root, {sendToBoard, compact=false}={}) {
     }
   }
   root.onclick = e => {
+    if(scope==='hoard'&&hoard.click(e.target)) {e.preventDefault();return;}
     const action=e.target.closest('[data-act]')?.dataset.act;
     if(action) {e.preventDefault();act(action);return;}
     const n=e.target.closest('[data-nav]'); if(n) {setScope(n.dataset.nav);return;}
     const t=e.target.closest('[data-item]'); if(t) {choose(t.dataset.item,e);root.querySelector('[data-item="'+CSS.escape(t.dataset.item)+'"]')?.focus({preventScroll:true});}
   };
-  root.onsubmit = e => {e.preventDefault(); if(dialog)submit(e.target);};
+  root.onsubmit = e => {e.preventDefault(); if(e.target.hasAttribute?.('data-ha-form'))hoard.submit(e.target); else if(dialog)submit(e.target);};
   root.onchange = e => {
+    if(scope==='hoard'&&hoard.change(e.target))return;
     if(e.target.matches('.hc-scope')) setScope(e.target.value);
     else if(e.target.matches('.hc-sort')) {sort=e.target.value;render();}
     else if(e.target.matches('.hc-dialog select[name=target]')&&dialog?.type==='relink') {
@@ -273,6 +284,7 @@ export async function mountCollections(root, {sendToBoard, compact=false}={}) {
   };
   root.onkeydown = e => {
     if(e.key==='Escape'&&dialog) {e.preventDefault();dialog=null;render();return;}
+    if(scope==='hoard') {if(e.key==='Escape'&&hoard.escape())e.preventDefault();return;}
     if(e.target.closest('input,textarea,select,[contenteditable=true]')||dialog)return;
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z') {e.preventDefault();act('undo');return;}
     if(e.key==='F2'&&selected.size===1) {e.preventDefault();act('rename');return;}
