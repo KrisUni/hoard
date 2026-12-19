@@ -39,7 +39,7 @@ server = (HERE / 'mock-server.js').read_text().replace('/*FIXTURES*/null', json.
 
 html = (WEB / 'index.html').read_text()
 html = html.replace('/__ui__/', 'ui/').replace('"/vendor/', '"./vendor/')
-html = html.replace('<title>Hoard · Canvas 1.19</title>', '<title>Hoard demo</title>', 1)
+html = re.sub(r'<title>Hoard · Canvas [\d.]+</title>', '<title>Hoard demo</title>', html, count=1)
 html = html.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<script src="ui/mock-server.js"></script>', 1)
 banner = '''<div id="demoPill" style="position:fixed;right:14px;bottom:14px;z-index:50;display:flex;gap:8px;align-items:center;background:#1d2524;color:#cfe0d8;border:1px solid #2f3b39;border-radius:999px;padding:6px 8px 6px 14px;font:12px/1.3 system-ui,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.35)">
 <span>Demo · changes stay in this browser</span>
