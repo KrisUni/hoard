@@ -30,7 +30,7 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:var(--panel);border:1px so
 
 <main class="band"><div class="wrap">
   <h1>Hoard, live in your browser</h1>
-  <p class="lead">This is the real Hoard interface from branch <code>claude/stabilize-1.19</code>. A stand-in server inside the page answers its requests, keeps your edits in this browser, and plays a demo agent that sends a draft back a few seconds after you queue a job.</p>
+  <p class="lead">This is the real Hoard interface from branch <code>claude/hoard-1.20</code> (Canvas 1.20). A stand-in server inside the page answers its requests, keeps your edits in this browser, and plays a demo agent that sends a draft back a few seconds after you queue a job.</p>
   <a class="open" href="app.html?tab=board">Open Hoard</a>
   <p class="note">Works best on a laptop or desktop with a trackpad. <b>Reset</b>, bottom right inside the app, puts the board back to the start.</p>
 
@@ -42,8 +42,13 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:var(--panel);border:1px so
         <li><b>Scroll and zoom</b><span>Two-finger scroll down: the view no longer drifts sideways. Pinch or <kbd>Ctrl</kbd> + wheel to zoom, or press <kbd>+</kbd> and <kbd>−</kbd>.</span></li>
         <li><b>Ask the agent from lane A</b><span>Click A's Bridge card, then <b>Ask agent</b> at the top right of the phase. The board context lists only A's note and the note for every direction. Type a request and <b>Save brief</b>.</span></li>
         <li><b>Add the result from Main</b><span>After about six seconds the job shows “Ready to review”. Select Main's Bridge, open <b>Ask agent</b>, open the job and click <b>Add to board</b>. The draft still lands in lane A.</span></li>
+        <li><b>Revision timeline</b><span>Click Main's Bridge, then <b>Details</b> in the bar that appears above the question, and scroll down. v1 is marked Approved, v2 came from an agent job, v3 is current. <b>Also in A · Wide deck</b> names the same bridge in lane A.</span></li>
+        <li><b>Compare two revisions</b><span>Tick v1 and v2, then <b>Compare selected</b>. 3D Focus opens comparing them: v2 is A (read-only, because it isn't the current draft), v1 is B, and both are labelled.</span></li>
+        <li><b>Restore as a new draft</b><span>In Details, choose <b>Restore as new draft</b> on v1. A v4 appears on top, marked “Restored from v1”; the approval stays on v1. <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Z</kbd> undoes it.</span></li>
+        <li><b>The alternative's history</b><span>Open Details on lane A's Bridge: its timeline continues below “Before the branch” with Main's v3 to v1. <b>Compare</b> next to Main opens both lanes as A and B.</span></li>
+        <li><b>Make main asks first</b><span>Hover lane A's header and choose <b>Make main</b>: Hoard lists which cards become main and which move aside before anything changes.</span></li>
         <li><b>Open 3D Focus</b><span>Click the <b>···</b> on Main's Bridge card, then 3D Focus. The header says “v3 draft · approved is v1”.</span></li>
-        <li><b>Compare and measure on B</b><span>Press <kbd>K</kbd>, pick “v2 draft”, choose <b>Side by side</b>. B shows its pillar at 2 m, A at 5 m. Press <kbd>1</kbd> for the front view, <kbd>T</kbd> to measure, and click two points on B's pillar.</span></li>
+        <li><b>Compare and measure on B</b><span>Press <kbd>K</kbd>; the other lane comes first. Pick “v2 draft”, choose <b>Side by side</b>. B shows its pillar at 2 m, A at 5 m. Press <kbd>1</kbd> for the front view, <kbd>T</kbd> to measure, and click two points on B's pillar.</span></li>
         <li><b>Try to leave without saving</b><span>Click <b>Details</b> or press <kbd>Esc</kbd>: Hoard asks first. <b>Save revision</b> adds a new draft; the approval stays on v1.</span></li>
         <li><b>Walkable slope</b><span>Open 3D Focus on <b>Ramp test</b> and set Shading to Walkable slope. The 30° ramp squeezed to half width is really 49° and shows red.</span></li>
         <li><b>Make your own alternative</b><span>Select a card and press <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>D</kbd>. Press <kbd>N</kbd> for a note, and tick “Applies to every direction” to share it with all lanes.</span></li>

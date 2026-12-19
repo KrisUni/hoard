@@ -39,7 +39,8 @@ try {
   const at = (x) => ({ location: [x, 0, 0], rotation: [1, 0, 0, 0], scale: [1, 1, 1] });
   const moved = (x) => ({ version: 1, axes: 'z-up', units: 'metres', transforms: [{ node: 1, object: 'Pillar', original: at(0), proposed: at(x) }], pins: [], strokes: [], masks: [], measurements: [] });
   const rev = (id, url, extra = {}) => ({ id, title: 'Bridge', url, kind: 'Blockout draft', created: '2026-12-18T10:00:00Z', ...extra });
-  const revisions = [rev('b-1', bridge), rev('b-2', bridge, { parent: 'b-1', spatial3d: moved(2), notes: '3D review · 1 proposed transform' }),
+  const revisions = [rev('b-1', bridge, { created: '2026-12-16T10:00:00Z' }),
+    rev('b-2', bridge, { parent: 'b-1', jobId: 'job-demo-pillar', spatial3d: moved(2), notes: '3D review · 1 proposed transform', created: '2026-12-17T10:00:00Z' }),
     rev('b-3', bridge, { parent: 'b-2', spatial3d: moved(5), notes: '3D review · 1 proposed transform' })];
   const frame = (cards = [], extra = {}) => ({ question: '', cards, pick: null, evidence: {}, approvals: [], approvalId: null, ...extra });
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((s) => [s, frame()]));
