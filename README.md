@@ -4,13 +4,13 @@ A local workspace for game art direction. Requires Python 3.11+ and a modern bro
 
 ## Try it
 
-From the extracted hoard-canvas-1.16 directory run
+From the extracted hoard-canvas-1.17 directory run
 
 ```bash
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.16** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.17** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -108,9 +108,29 @@ Cards holding a GLB draft or a ready 3D preview show a **3D** badge. Double-clic
 
 Only the card you are exploring renders live. Every other card keeps its static thumbnail. One WebGL viewport is shared across the board, and the three most recent models stay loaded so switching back is instant. Older ones are released. The 3D view is only loaded the first time you explore a model. Orbiting never moves, edits or approves the card.
 
-### Upgrade from Canvas 1.14 or 1.15
+### 3D Focus
 
-Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time Hoard 1.15 or later starts. Existing 3D drafts receive previews in the background after the first start. Canvas 1.16 adds no schema changes over 1.15.
+Click the three dots on a 3D card, or **Focus** on a live card, to open the model in 3D Focus. It inspects the model and never changes it, its card or any approval.
+
+| Tool | Key | What it does |
+| --- | --- | --- |
+| Select | V | Click an object to see its name, triangles, size, origin and materials. The object list can hide objects to look behind them. |
+| Measure | M | Click two points. Points snap to nearby vertices. Each measurement gives the distance, the horizontal distance and the height difference. |
+| Section | S | Cut the model along X, Y or Z to look inside. Flip chooses the side that stays. |
+| Camera | C | Save the current view as a board camera, with lens, aspect and perspective or orthographic projection. |
+| Compare | K | Compare with another revision, a model from another phase or concept art: slider, side by side, overlay, difference or A/B (X switches). |
+
+**View** adds a 1 m grid, bounds with width, depth and height, object origins, a 1.8 m human and a player capsule you can size. Shading can show wireframe, face orientation (blue front, red back) or walkable slope (green up to the angle you choose). **Place figures on the model** stands the figures where you click. The keys 1, 3 and 7 give front, right and top views, as in Blender. 5 switches between perspective and orthographic, 0 returns to the selected camera, F frames the selection or the model and Esc closes.
+
+### Board cameras
+
+Cameras saved in 3D Focus belong to the board, so the same view works for every model and phase on it. Choose a camera and set a concept image as its **Reference image** to line the model up with the painting. The camera frame takes the image's proportions. **Update to view** saves the matched camera. **Phases from this camera** shows each phase of the board from that viewpoint: concept art, then the approved or chosen model of each later phase.
+
+Cameras use Blender's convention: Z up, metres, a 36 mm sensor fitted to the wider side. Each camera stores its position, rotation as a quaternion (w, x, y, z) and as XYZ Euler degrees, lens in millimetres, field of view, aspect, projection, orthographic scale and the orbit target. Recreated in Blender with those values, a camera frames the model as Hoard does. Undo on the board restores a deleted camera.
+
+### Upgrade from Canvas 1.14, 1.15 or 1.16
+
+Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time Hoard 1.15 or later starts. Existing 3D drafts receive previews in the background after the first start. Canvas 1.17 adds no schema changes over 1.15.
 
 ## Browsing the workspace
 
@@ -162,4 +182,10 @@ for suite in tests/test-*.mjs
 do
     node "$suite" || exit 1
 done
+```
+
+`tests/browser-focus3d.mjs` is an optional check of 3D Focus in a real browser. It needs Playwright with Chromium, starts its own server on a temporary workspace and skips itself when Playwright is missing.
+
+```bash
+node tests/browser-focus3d.mjs
 ```

@@ -24,6 +24,11 @@ const model = {id:'m1',title:'Bridge whitebox',url:`/drafts/${digest}.glb`,kind:
 const image = {id:'i1',title:'Bridge sketch',url:'/storyboard-art/tower.jpg',kind:'Concept art'};
 const frame = () => ({question:'Bridge?',cards:[],pick:null,evidence:{},approvals:[],approvalId:null});
 const frames = Object.fromEntries(['concept','whitebox','build','surface','game','review'].map(k=>[k,frame()]));
+const buildModel = {id:'b1',title:'Bridge build',url:`/drafts/${'b'.repeat(64)}.glb`,kind:'Build draft'};
+Object.assign(frames.build,{cards:[{id:'build',kind:'draft',x:20,y:10,w:400,h:225,caption:'Bridge build',revisionId:buildModel.id,revisions:[buildModel]}]});
+const concept = {id:'c1',title:'Concept',url:'/storyboard-art/tower.jpg',kind:'Concept art'};
+const approval = {id:'ok',cardId:'art',revisionId:'c1',snapshot:{caption:'Concept',revision:structuredClone(concept)},dependencies:[]};
+Object.assign(frames.concept,{cards:[{id:'art',kind:'draft',x:20,y:10,w:400,h:225,caption:'Concept',revisionId:'c1',revisions:[concept]}],pick:'art',approvals:[approval],approvalId:'ok'});
 Object.assign(frames.whitebox,{cards:[
   {id:'block',kind:'draft',x:20,y:10,w:400,h:225,caption:'Bridge block',revisionId:model.id,revisions:[model]},
   {id:'sketch',kind:'draft',x:460,y:10,w:400,h:225,caption:'Sketch',revisionId:image.id,revisions:[image]},
@@ -49,7 +54,9 @@ const fake = {
   close: notify => calls.push(['close',notify]),
 };
 const root = q('main');
-await mountStoryboard(root,{openAgent(){}, loadLive3d: async () => { loads++; return {createLiveView: options => { hooks = options; return fake; }}; }});
+let focusOptions = null, focusLoads = 0;
+await mountStoryboard(root,{openAgent(){}, loadLive3d: async () => { loads++; return {createLiveView: options => { hooks = options; return fake; }}; },
+  loadFocus3d: async () => { focusLoads++; return {openFocus3d: options => { focusOptions = options; return {}; }}; }});
 await wait();
 q('[data-map-action="in"]').click();
 q('[data-map-board="board"]').click();
@@ -120,4 +127,59 @@ doubleClick(card('sketch'));
 await wait(20);
 assert.equal(calls.length, 0);
 assert.ok(document.querySelector('.hf-stage, .hf'), 'image cards open Focus');
+
+// 3D Focus: the three dots on a model card open it; image cards keep image Focus.
+assert.equal(focusLoads, 0, '3D Focus loads on first use');
+await wait(400);
+document.querySelector('dialog.hoard-focus')?.close?.();
+document.querySelector('.hoard-focus')?.remove();
+const dots = card('block').querySelector('[data-sb-action="focus3d"]');
+assert.ok(dots, 'model cards offer 3D Focus');
+assert.equal(card('sketch').querySelector('[data-sb-action="focus3d"]'), null);
+assert.ok(card('sketch').querySelector('[data-sb-action="focus"]'));
+const before = structuredClone(db.data.boards[0].frames);
+dots.click();
+await wait(20);
+assert.equal(focusLoads, 1);
+assert.equal(focusOptions.url, model.url);
+assert.equal(focusOptions.title, 'Bridge block');
+assert.match(focusOptions.subtitle, /Whitebox · v1/);
+assert.deepEqual(focusOptions.cameras, []);
+const labels = focusOptions.others.map(o => `${o.kind}:${o.label}`);
+assert.ok(labels.includes('model:Build · Bridge build'), labels.join());
+assert.ok(labels.includes('image:Concept · Concept (approved)'), labels.join());
+assert.ok(labels.includes('image:Whitebox · Sketch'), labels.join());
+assert.ok(!labels.some(l => l.includes('Bridge block')), 'the card is not compared with itself');
+const build = focusOptions.others.find(o => o.label === 'Build · Bridge build');
+assert.deepEqual(build.ref, {stage:'build', cardId:'build', revisionId:'b1'});
+assert.equal(build.url, buildModel.url);
+const sheet = Object.fromEntries(focusOptions.phases.map(p => [p.stage, p]));
+assert.equal(sheet.concept.kind, 'image');
+assert.equal(sheet.concept.note, 'Approved');
+assert.equal(sheet.whitebox.note, 'This card');
+assert.equal(sheet.whitebox.url, model.url);
+assert.equal(sheet.build.kind, 'model');
+assert.equal(sheet.surface.kind, 'empty');
+
+// Cameras saved in Focus belong to the board and never touch cards or approvals.
+const shot = {id:'cam1',name:'First step',projection:'perspective',position:[0,-10,1.7],rotation:[.7071,.7071,0,0],target:[0,0,1.7],lens:35,aspect:16/9,axes:'z-up'};
+focusOptions.onCameras([shot]);
+await wait(250);
+assert.deepEqual(db.data.boards[0].cameras, [shot]);
+assert.deepEqual(db.data.boards[0].frames, before, 'cameras leave every phase unchanged');
+focusOptions.onCameras([]);
+await wait(250);
+assert.deepEqual(db.data.boards[0].cameras, []);
+
+// The live card's Focus button opens 3D Focus for that card.
+focusOptions.onClose();
+await wait();
+focusOptions = null;
+doubleClick(card('block'));
+await wait(20);
+assert.ok(card('block').classList.contains('is-live3d'));
+hooks.onFocus();
+await wait(20);
+assert.equal(focusOptions?.url, model.url);
+assert.ok(!card('block').classList.contains('is-live3d'), 'the live view closes when Focus opens');
 console.log('live3d ok');

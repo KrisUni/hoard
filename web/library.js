@@ -1092,7 +1092,7 @@ async function poll() {
 
 async function init() {
   await Promise.all([load(), loadPicks()]);
-  document.title = `${lib_name} · Hoard Canvas 1.16`;
+  document.title = `${lib_name} · Hoard Canvas 1.17`;
   if (params.get('q')) $('lbSearch').value = params.get('q');
   const want = params.get('list');
   const l = want && lists.find((x) => x.name === want);

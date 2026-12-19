@@ -1,4 +1,4 @@
-// Live 3D cards: one shared WebGL renderer, used by at most one storyboard card at a time.
+// Live 3D cards: one shared WebGL renderer, used by at most one storyboard card or 3D Focus at a time.
 // Inactive cards keep their static thumbnails. Frames render only when the view changes.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -34,55 +34,30 @@ function stats(object) {
   return { triangles: Math.round(triangles), meshes };
 }
 
-export function createLiveView({ onExit, onError } = {}) {
+// One renderer and model cache for the whole page. Live cards and 3D Focus take turns with its canvas.
+let shared = null;
+
+export function sharedEngine() {
+  if (shared) return shared;
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
   } catch (error) {
-    throw new Error('The live 3D view needs WebGL. Thumbnails stay available.');
+    throw new Error('3D views need WebGL. Thumbnails stay available.');
   }
   renderer.setPixelRatio(Math.min(2, globalThis.devicePixelRatio || 1));
   renderer.outputColorSpace = THREE.SRGBColorSpace;
-  const canvas = renderer.domElement;
-  canvas.className = 'sb-live3d-canvas';
-
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(BACKGROUND);
-  scene.add(new THREE.HemisphereLight(0xf3f5ef, 0x2a3232, 1.6));
-  const key = new THREE.DirectionalLight(0xffffff, 2.2);
-  key.position.set(-3, 5, 4);
-  scene.add(key);
-  const rim = new THREE.DirectionalLight(0xb8efcb, .6);
-  rim.position.set(4, 2, -5);
-  scene.add(rim);
-  const camera = new THREE.PerspectiveCamera(40, 1, .01, 1000);
-  const controls = new OrbitControls(camera, canvas);
-  controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
-  controls.enableDamping = false;
-  controls.zoomSpeed = .9;
-  controls.rotateSpeed = .7;
-
   const loader = new GLTFLoader();
   const cache = new Map();      // url -> Promise<{root, info}>, most recent last
-  let session = null;           // { url, overlay, model, fit }
-  let frameRequest = 0;
+  const retained = new Map();   // url -> number of views using it; never evicted while in use
 
-  const draw = () => {
-    frameRequest = 0;
-    if (session?.overlay.isConnected) renderer.render(scene, camera);
-  };
-  const request = () => { if (!frameRequest) frameRequest = requestAnimationFrame(draw); };
-  controls.addEventListener('change', request);
-
-  const observer = new ResizeObserver(() => resize());
-  function resize() {
-    const box = session?.overlay;
-    if (!box?.isConnected) return;
-    const width = Math.max(1, box.clientWidth), height = Math.max(1, box.clientHeight);
-    renderer.setSize(width, height, false);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
-    request();
+  function evict() {
+    for (const [url, entry] of [...cache]) {
+      if (cache.size <= CACHE_LIMIT) break;
+      if (retained.get(url)) continue;
+      cache.delete(url);
+      entry.then(({ root }) => { root.parent?.remove(root); dispose(root); }).catch(() => {});
+    }
   }
 
   function load(url) {
@@ -99,13 +74,80 @@ export function createLiveView({ onExit, onError } = {}) {
     });
     cache.set(url, pending);
     pending.catch(() => cache.delete(url));
-    while (cache.size > CACHE_LIMIT) {
-      const [oldest, entry] = cache.entries().next().value;
-      if (oldest === session?.url) break;
-      cache.delete(oldest);
-      entry.then(({ root }) => { root.parent?.remove(root); dispose(root); }).catch(() => {});
-    }
+    evict();
     return pending;
+  }
+
+  shared = {
+    renderer,
+    canvas: renderer.domElement,
+    load,
+    retain(url) { retained.set(url, (retained.get(url) || 0) + 1); },
+    release(url) {
+      const count = (retained.get(url) || 0) - 1;
+      if (count > 0) retained.set(url, count); else retained.delete(url);
+      evict();
+    },
+    cached: () => [...cache.keys()],
+    dispose() {
+      for (const entry of cache.values()) entry.then(({ root }) => dispose(root)).catch(() => {});
+      cache.clear();
+      retained.clear();
+      renderer.dispose();
+      shared = null;
+    },
+  };
+  return shared;
+}
+
+export function addLights(scene) {
+  scene.add(new THREE.HemisphereLight(0xf3f5ef, 0x2a3232, 1.6));
+  const key = new THREE.DirectionalLight(0xffffff, 2.2);
+  key.position.set(-3, 5, 4);
+  scene.add(key);
+  const rim = new THREE.DirectionalLight(0xb8efcb, .6);
+  rim.position.set(4, 2, -5);
+  scene.add(rim);
+  return scene;
+}
+
+export { dispose as disposeObject, widthDepthHeight, stats as modelStats };
+
+export function createLiveView({ onExit, onError, onFocus } = {}) {
+  const engine = sharedEngine();
+  const { renderer, canvas, load } = engine;
+
+  const scene = addLights(new THREE.Scene());
+  scene.background = new THREE.Color(BACKGROUND);
+  const camera = new THREE.PerspectiveCamera(40, 1, .01, 1000);
+  const controls = new OrbitControls(camera, canvas);
+  controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+  controls.enableDamping = false;
+  controls.zoomSpeed = .9;
+  controls.rotateSpeed = .7;
+  controls.enabled = false;     // the canvas is shared: listen only while a card is live
+
+  let session = null;           // { url, overlay, model, fit }
+  let frameRequest = 0;
+
+  const draw = () => {
+    frameRequest = 0;
+    if (!session?.overlay.isConnected || canvas.parentElement !== session.overlay) return;
+    renderer.setScissorTest(false);
+    renderer.render(scene, camera);
+  };
+  const request = () => { if (!frameRequest) frameRequest = requestAnimationFrame(draw); };
+  controls.addEventListener('change', request);
+
+  const observer = new ResizeObserver(() => resize());
+  function resize() {
+    const box = session?.overlay;
+    if (!box?.isConnected) return;
+    const width = Math.max(1, box.clientWidth), height = Math.max(1, box.clientHeight);
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    request();
   }
 
   function fit(object) {
@@ -140,11 +182,13 @@ export function createLiveView({ onExit, onError } = {}) {
     overlay.innerHTML = `<div class="sb-live3d-status">Loading model…</div><div class="sb-live3d-bar">
       <span class="sb-live3d-info"></span>
       <button type="button" data-live3d="frame" title="Frame model (F)">Frame</button>
+      ${onFocus ? '<button type="button" data-live3d="focus" title="Open in 3D Focus: measure, section, cameras and compare" aria-label="Open in 3D Focus">Focus</button>' : ''}
       <button type="button" data-live3d="exit" title="Back to the storyboard (Esc)">Done</button></div>`;
     overlay.addEventListener('click', (event) => {
       const action = event.target.closest('[data-live3d]')?.dataset.live3d;
       if (action === 'frame') frame();
       else if (action === 'exit') close(true);
+      else if (action === 'focus') onFocus?.();
     });
     // Keep canvas gestures inside the viewport.
     for (const type of ['pointerdown', 'dblclick', 'wheel']) overlay.addEventListener(type, (event) => event.stopPropagation());
@@ -156,6 +200,7 @@ export function createLiveView({ onExit, onError } = {}) {
     close(false);
     const overlay = overlayFor(title);
     session = { url, overlay, model: null, fit: null };
+    engine.retain(url);
     const current = session;
     attach(host);
     try {
@@ -182,6 +227,8 @@ export function createLiveView({ onExit, onError } = {}) {
     const preview = host.querySelector('.sb-preview') || host;
     if (session.overlay.parentElement !== preview) preview.append(session.overlay);
     if (canvas.parentElement !== session.overlay) session.overlay.prepend(canvas);
+    canvas.className = 'sb-live3d-canvas';
+    controls.enabled = true;
     observer.disconnect();
     observer.observe(session.overlay);
     resize();
@@ -191,8 +238,10 @@ export function createLiveView({ onExit, onError } = {}) {
     if (!session) return;
     const ended = session;
     session = null;
+    controls.enabled = false;
     observer.disconnect();
     if (ended.model) scene.remove(ended.model);  // stays cached for a quick return
+    engine.release(ended.url);
     ended.overlay.remove();
     cancelAnimationFrame(frameRequest);
     frameRequest = 0;
@@ -206,9 +255,6 @@ export function createLiveView({ onExit, onError } = {}) {
     dispose() {
       close(false);
       controls.dispose();
-      for (const entry of cache.values()) entry.then(({ root }) => dispose(root)).catch(() => {});
-      cache.clear();
-      renderer.dispose();
     },
   };
 }

@@ -170,7 +170,7 @@ function drawable(revision) {
 
 function position(card) { return `left:${Number(card.x)}px;top:${Number(card.y)}px;width:${Number(card.w)}px`; }
 
-export async function mountStoryboard(root, { openAgent, demo = false, project = 'Hoard', loadLive3d = () => import('./live3d.js') } = {}) {
+export async function mountStoryboard(root, { openAgent, demo = false, project = 'Hoard', loadLive3d = () => import('./live3d.js'), loadFocus3d = () => import('./focus3d.js') } = {}) {
   root.classList.add('sb');
   root.innerHTML = '<div class="sb-host"></div><dialog class="sb-dialog"></dialog><div class="sb-toast" role="status" hidden></div>';
   const host = root.querySelector('.sb-host');
@@ -483,7 +483,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     }
     const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
     return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}<div class="sb-overlays">${chip}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? '<span class="sb-chip sb-3d" title="Double-click to explore in 3D">3D</span>' : ''}</div><div class="sb-caption">
-      ${card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div>${button(drawable(revision) ? 'focus' : 'card', `${drawable(revision) ? 'Open in Focus' : 'Details'} · ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id })}</div>${resize}${arrowHandle}</article>`;
+      ${card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div>${modelURL(revision) ? button('focus3d', `Open in 3D Focus · ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id }) : button(drawable(revision) ? 'focus' : 'card', `${drawable(revision) ? 'Open in Focus' : 'Details'} · ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id })}</div>${resize}${arrowHandle}</article>`;
   }
 
   function listMarkup(stage) {
@@ -799,6 +799,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       liveView ??= (await loadLive3d()).createLiveView({
         onExit: () => { const id = liveState?.cardId; liveState = null; render(); if (id) section()?.querySelector(`[data-sb-card="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); },
         onError: () => announce('This model could not be loaded. Its thumbnail is unchanged.'),
+        onFocus: () => { const live = liveState && board().frames[liveState.stage]?.cards.find((c) => c.id === liveState.cardId); if (live) void openFocus3d(live); },
       });
     } catch (error) {
       if (liveState === state) { liveState = null; render(); }
@@ -1337,7 +1338,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const model = asset.preview;
     const size = model?.stats?.bounds?.dimensions;
     const previewRow = !model ? '' : model.status === 'ready'
-      ? `<dt>3D preview</dt><dd>${esc([model.stats?.triangles != null ? `${model.stats.triangles.toLocaleString()} triangles` : '', size ? `${size.map((v) => (+v).toFixed(2)).join(' × ')} m (W × D × H)` : ''].filter(Boolean).join(' · ') || 'Ready')}${model.glb ? ` · <a href="${esc(safeURL(model.glb))}" target="_blank" rel="noopener" download>GLB</a>` : ''}</dd>`
+      ? `<dt>3D preview</dt><dd>${esc([model.stats?.triangles != null ? `${model.stats.triangles.toLocaleString()} triangles` : '', size ? `${size.map((v) => (+v).toFixed(2)).join(' × ')} m (W × D × H)` : ''].filter(Boolean).join(' · ') || 'Ready')}${model.glb ? ` · <a href="${esc(safeURL(model.glb))}" target="_blank" rel="noopener" download>GLB</a>` : ''}${boardId === board().id && stage === activeStage() ? ` ${button('focus3d', 'Open in 3D Focus', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>`
       : `<dt>3D preview</dt><dd>${esc({ queued: 'Waiting to generate', working: 'Generating…', unavailable: 'Install Blender and restart Hoard to generate it', failed: model.error || 'Failed' }[model.status] || model.status)}${model.status === 'failed' ? ' <button type="button" class="sb-btn sb-quiet" data-sb-retry-preview>Retry</button>' : ''}</dd>`;
     const views = model?.status === 'ready' ? Object.entries(model.views || {}).map(([name, url]) => `<figure><img alt="${esc(name)} view" src="${esc(safeURL(url))}"><figcaption>${esc(name[0].toUpperCase() + name.slice(1))}</figcaption></figure>`).join('') : '';
     slot.innerHTML = `<div class="sb-asset-head"><strong>${esc(asset.name)}</strong><span class="sb-asset-status" data-status="${esc(asset.status)}">${esc(states[asset.status] || asset.status)}</span></div><dl class="sb-details-list"><dt>Asset type</dt><dd>${esc(asset.type)}</dd><dt>Current revision</dt><dd>${version(asset.currentRevision)}</dd><dt>Approved revision</dt><dd>${version(asset.approvedRevision)}</dd>${asset.phaseLabel ? `<dt>Production phase</dt><dd>${esc(asset.phaseLabel)}</dd>` : ''}${asset.representationList.length ? `<dt>Representations</dt><dd>${esc([...new Set(asset.representationList.map((r) => roles[r.role] || r.role))].join(', '))}</dd>` : ''}${branches.length ? `<dt>Also on</dt><dd>${esc(branches.map((p) => `${p.boardTitle || 'Board'} · ${p.stageLabel || p.stage}`).join(', '))}</dd>` : ''}${asset.dependencies.length ? `<dt>Depends on</dt><dd>${esc(asset.dependencies.map((d) => d.name).join(', '))}</dd>` : ''}${previewRow}</dl>${views ? `<div class="sb-asset-views">${views}</div>` : ''}<div class="sb-inline"><input type="text" name="assetName" maxlength="120" aria-label="Asset name" value="${esc(asset.name)}"><button type="button" class="sb-btn" data-sb-rename-asset>Rename asset</button></div>`;
@@ -1744,6 +1745,80 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       }});
   }
 
+  // 3D Focus: inspect one model. Saved cameras belong to the board, in Blender's Z-up metres.
+  function focusTargets(owner, stage, card) {
+    const others = [], phases = [];
+    const stages = stageKeys(owner);
+    const label = (key) => STAGES[key]?.label || key;
+    const entry = (key, item, revision, group, text) => {
+      const live = liveRevision(revision);
+      const model = modelURL(live);
+      const image = !model && drawable(live) ? safeURL(mediaURL(live)) : '';
+      if (!model && !image) return null;
+      return { id: `${key}:${item.id}:${revision.id}`, kind: model ? 'model' : 'image', url: model || image, label: text, group,
+        ref: { stage: key, cardId: item.id, revisionId: revision.id } };
+    };
+    card.revisions.forEach((revision, index) => {
+      if (revision === activeRevision(card)) return;
+      const found = entry(stage, card, revision, 'This card', `v${index + 1} · ${revision.title || card.caption}`);
+      if (found) others.push(found);
+    });
+    for (const key of stages) {
+      const phase = owner.frames[key];
+      if (!phase) continue;
+      const approved = activeApproval(phase);
+      for (const item of phase.cards) {
+        if (item.kind === 'note' || item === card) continue;
+        const revision = activeRevision(item);
+        if (!revision) continue;
+        const found = entry(key, item, revision, label(key), `${label(key)} · ${item.caption || 'Untitled'}${approved?.cardId === item.id ? ' (approved)' : ''}`);
+        if (found) others.push(found);
+      }
+      // One card per phase for the camera sheet: this card, else the approved one, else the chosen one, else the first visual.
+      const pick = phase.cards.includes(card) ? card : phase.cards.find((item) => item.id === approved?.cardId) ||
+        phase.cards.find((item) => item.id === phase.pick) || phase.cards.find((item) => item.kind !== 'note' && entry(key, item, activeRevision(item) || {}, '', ''));
+      const revision = !pick ? null : pick === card ? activeRevision(card) : approved?.cardId === pick.id ? (pick.revisions.find((r) => r.id === approved.revisionId) || activeRevision(pick)) : activeRevision(pick);
+      const found = pick && revision ? entry(key, pick, revision, '', '') : null;
+      phases.push({ stage: key, label: label(key), caption: pick?.caption || '', kind: found?.kind || 'empty', url: found?.url || '',
+        note: !pick ? '' : pick === card ? 'This card' : approved?.cardId === pick.id ? 'Approved' : phase.pick === pick.id ? 'Chosen' : 'Draft' });
+    }
+    return { others: others.slice(0, 60), phases };
+  }
+
+  async function openFocus3d(card) {
+    if (!card) return;
+    const revision = activeRevision(card);
+    const url = modelURL(liveRevision(revision));
+    if (!url) { focusCard(card); return; }
+    const owner = board(), stage = activeStage();
+    exitLive();
+    closeDialog();
+    selection = new Set([card.id]);
+    render();
+    let module;
+    try { module = await loadFocus3d(); } catch { announce('3D Focus could not start.'); return; }
+    const { others, phases } = focusTargets(owner, stage, card);
+    const version = card.revisions.indexOf(revision) + 1;
+    try {
+      module.openFocus3d({
+        root, url, title: card.caption, subtitle: `${STAGES[stage]?.label || stage} · v${version}`,
+        cameras: duplicate(owner.cameras || []), others, phases,
+        onCameras(list) {
+          if (!data.boards.includes(owner)) throw new Error('This board is no longer open. Cameras were not saved.');
+          edit(() => { owner.cameras = duplicate(list); });
+        },
+        onDetails: () => openCard(card),
+        onClose() {
+          if (board() !== owner || activeStage() !== stage) return;
+          render();
+          section()?.querySelector(`[data-sb-card="${CSS.escape(card.id)}"]`)?.focus({ preventScroll: true });
+        },
+      });
+    } catch (error) {
+      announce(error?.message || '3D Focus could not start.');
+    }
+  }
+
   function groupSelection() {
     if (selection.size < 2) return;
     const members = [...selection];
@@ -1800,10 +1875,11 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Canvas 1.16',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Canvas 1.17',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>3D cards</dt><dd>Double-click a card marked 3D to explore it in place. Drag to orbit, middle-drag or right-drag to pan, scroll to zoom, F frames the model and Escape returns to the board.</dd>
+        <dt>3D Focus</dt><dd>Click the three dots on a 3D card to measure, cut sections, save board cameras and compare drafts. 1, 3 and 7 give front, right and top views. 5 switches perspective and orthographic.</dd>
         <dt>Move around</dt><dd>Drag the background to pan. Scroll to move between phases.</dd>
         <dt>Zoom</dt><dd>Ctrl or Cmd + scroll. F fits this phase. Shift + 1 opens history.</dd>
         <dt>Select</dt><dd>Shift + click to add cards or Shift + drag a box around them.</dd>
@@ -1819,6 +1895,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     if (!data) return;
     if (action === 'map') goToMap();
     else if (action === 'focus') focusCard(named(value));
+    else if (action === 'focus3d') void openFocus3d(named(value));
     else if (action === 'stage') { closeDialog(); activate(value); }
     else if (action === 'review-parent') reviewParent();
     else if (action === 'fork') duplicateBranch();
