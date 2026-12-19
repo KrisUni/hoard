@@ -107,6 +107,15 @@ The registry lives in the workspace database beside the boards. It follows each 
 
 Open **Library** and choose **Hoard assets** to see every asset across your storyboards. Filter by type, phase or state, or search by name, board or what represents the asset. **Needs attention** sorts assets that need review and draft changes first. Select an asset to see the boards and phases it appears on, its representations, what it depends on and what uses it, its latest revisions and its 3D preview. **Open on board** opens the storyboard at that phase with the card selected. **Rename asset** and **Change type** edit the asset only. Card captions, files and approvals stay as they are.
 
+### Protect assets and manage their links
+
+Select an asset in **Library → Hoard assets**.
+
+- **Lock asset** protects the asset on every board and in tracked alternatives. Approval status stays independent. You can move and resize its cards, view them or make a separate duplicate. A board save that changes protected content fails as a whole. Undo the blocked edit, or choose **Unlock asset**, type its name and retry the save. The lock is a local editing safeguard. Anyone with workspace API access can submit that confirmation.
+- **Add link** records a Blender file and object, a source file, an Unreal path or another reference. **Relink** edits a manual entry in place. **Remove** forgets the link. Revision links are read-only. Hoard does not open or modify files through these controls.
+- **Add dependency** searches other assets by name, type, board or ID. The dialog lists direct and indirect dependents and disables choices that would create a cycle. The server checks again on save. Removing a manual link preserves any approval pins, draft inputs and parent-board links.
+- Undo after a saved deletion can recover the same asset when its board, card and revision history match. This covers deletions recorded by this build. Existing split identities stay separate.
+
 ### 3D previews
 
 When a card holds a `.blend`, `.fbx`, `.obj` or `.glb` draft, or a mesh from the catalogue, Hoard prepares a portable preview in the background. With Blender on PATH, or named under `[tools] blender` in library.toml, it exports a GLB and renders a thumbnail with front, side and top views. It also records triangle and vertex counts, dimensions, objects and materials. The card shows the thumbnail as soon as it is ready, and **Details** shows the counts, dimensions in metres, the views and a GLB download. A GLB source is used as it is and never re-exported. Without Blender, a GLB is still its own preview, and other files wait until Blender is found on a later start.
@@ -164,9 +173,11 @@ Cameras saved in 3D Focus belong to the board, so the same view works for every 
 
 Cameras use Blender's convention: Z up, metres, a 36 mm sensor fitted to the wider side. Each camera stores its position, rotation as a quaternion (w, x, y, z) and as XYZ Euler degrees, lens in millimetres, field of view, aspect, projection, orthographic scale and the orbit target. Recreated in Blender with those values, a camera frames the model as Hoard does. Undo on the board restores a deleted camera.
 
-### Upgrade from Canvas 1.14 to 1.19
+### Upgrade an existing Canvas workspace
 
-Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time Hoard 1.15 or later starts. Existing 3D drafts receive previews in the background after the first start. Canvas 1.18 adds no schema changes over 1.15. A 3D review is stored on its revision in the board document (`spatial3d`), and older versions ignore it. In 3D Focus, Measure moved from M to T, Section from S to X and the A/B switch from X to B, so that G, R and S match Blender. Canvas 1.19 adds no schema changes either. Alternatives are stored in the board document (`branches`, `mainName` on a phase and `branch` and `alternativeOf` on a card). Older versions ignore them and show alternatives as ordinary cards.
+**Before the first launch, stop Hoard and its workers and back up the workspace.** For a trial, restore the backup to a new directory and use `--workspace` to open that copy. The first launch upgrades the registry to schema 5. Steps 4 and 5 retain removed card identities and asset locks. Earlier registry builds reject the newer schema. To roll back, restore the pre-upgrade backup into a fresh directory and open that with the older build.
+
+Cards from Canvas 1.14 receive identities and revision numbers in their saved order. Existing boards, drawings and approval history stay intact. Existing 3D drafts receive previews in the background. Canvas 1.18 stores 3D reviews on revisions (`spatial3d`). Canvas 1.19 stores alternatives on phases (`branches`, `mainName`) and cards (`branch`, `alternativeOf`). In 3D Focus, Measure moved from M to T, Section from S to X and the A/B switch from X to B, so G, R and S match Blender.
 
 ## Browsing the workspace
 
@@ -208,6 +219,10 @@ Review files opens local JSON reports. See [isolated review instructions](review
 ## Backup and tests
 
 Stop the server and workers first. Restore to a new directory and use --workspace to open it.
+
+For incremental backups run `python3 workspace_backup.py --workspace /path/to/workspace snapshot /path/to/backup-store`. Use a separate private folder outside the project. Each run prints the path of a dated JSON inventory and verifies shared files by content. Keep the inventories and the objects directory together. Unchanged files use no additional object storage. Each inventory includes the full file list at that point, so later deletions do not affect earlier restores. Restoring to a fresh directory checks the inventory and file hashes before publishing it.
+
+Run `python3 workspace_backup.py --workspace /path/to/new-workspace restore /path/to/backup-store/POINT.json` with the printed inventory path. Backups exclude connection pairings and external project sources. For a portable ZIP use the existing export command below.
 
 ```bash
 python3 workspace_backup.py --workspace ~/.local/share/hoard/mygame export backup.zip

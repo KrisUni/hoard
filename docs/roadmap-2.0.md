@@ -4,7 +4,7 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 
 | Release | Deliverable | Status |
 | --- | --- | --- |
-| 1.15 | Architecture refactoring and asset identities | In progress |
+| 1.15 | Architecture refactoring and asset identities | Implemented · pending Arch Linux verification |
 | 1.16 | Interactive 3D storyboard cards | Done, LOD pending |
 | 1.17 | 3D Focus, measurements and cameras | In progress |
 | 1.18 | Spatial annotations and transform drafts | In progress, first major milestone |
@@ -46,10 +46,13 @@ Done so far
 - `previews.py` and `preview_script.py` generate content-addressed 3D previews: a GLB (the source itself for GLB), a 16:9 thumbnail, front, side and top orthographic views and a report (triangles, vertices, Z-up bounds, objects, materials). Each preview runs in a private copy with Blender `--factory-startup --disable-autoexec`, one at a time, behind the same worker lock as local jobs. Cards show thumbnails, and Details shows stats, views, a GLB link and Retry. Routes: `GET /api/previews`, `GET /api/previews/<digest>`, `POST /api/previews/<digest>/retry`. Asset detail includes `preview` per revision.
 - Library → **Hoard assets** (`web/assets.js`): filters by type, phase and state, search, sort by recent change, name or attention. Details list placements with Open on board, representations, dependencies both ways, recent revisions and the 3D preview, and offer rename and type changes. List thumbnails come from the revision image, the generated 3D thumbnail or the catalogue thumbnail (schema step 3 stores each revision's card image).
 
-Still to do for 1.15
+### 1.15 follow-up on Canvas 1.19
 
-- Incremental backups. Whole-workspace export already includes the registry because it lives in the same database.
-- Locked state for assets, and editing representations and dependencies in the interface.
+- Incremental backups use `workspace_backup.py snapshot` with a separate store. A verified inventory for each restore point reuses unchanged objects. Stop the server and workers first. ZIP export and restore remain available.
+- Schema 4 retains removed placements for identity recovery on undo. Schema 5 adds persistent locks. Back up before upgrading. Use a pre-upgrade restore point to return to a previous build.
+- **Lock asset** and **Unlock asset** use `POST /api/assets/<id>/lock` with a boolean `locked`. Unlock also requires the asset name in `confirm`. Board saves reconcile and check locked placements in one transaction. Rejected edits return HTTP 423. Agents can still produce independent drafts.
+- The asset browser edits manual references in place through `POST /api/assets/<id>/representations/<rid>`. Generated and revision-derived links remain read-only.
+- Dependency edits show downstream impact. The server rejects new manual cycles across both explicit and derived edges. Approval-derived inputs survive manual removal. Merge-time validation belongs to 1.21.
 
 ## 1.16 interactive 3D cards
 
@@ -110,7 +113,7 @@ Done so far
 - An alternative is a tracked branch inside one phase. `frame.branches` holds the lanes (`id`, `letter`, `name`, `kind` object or phase, `from` source cards, `parent` lane, `created`, `collapsed`), `frame.mainName` names the main direction and cards carry `branch` and `alternativeOf`. Cards without a lane are the main direction. `web/alternatives.js` holds the rules and markup.
 - Ctrl/Cmd + D on a selection asks Duplicate or **Create alternative** (the default). **Alternative layout** with nothing selected branches the whole main direction. Copies take the card's frames, arrows among copied objects and pinned notes, and start a new revision whose parent is the source revision (`branchedFrom`). A duplicate records `copiedFrom` instead and is a new asset.
 - Lanes are drawn behind the cards: the main direction solid with a mint accent, alternatives dashed to the right. Each lane can be dragged by its header, made the main direction, collapsed into a stack, renamed or discarded with undo. Picks and approvals are never changed; a lane holding either cannot be discarded.
-- The registry gives an alternative the asset of the card it came from (chains included, in any card order) and numbers revisions sources first. Each placement reports its `branch` and each asset its `activeBranch`, read from the board document, so the schema is unchanged and 1.15–1.18 can still open the workspace.
+- The registry gives an alternative the asset of the card it came from (chains included, in any card order) and numbers revisions sources first. Each placement reports its `branch` and each asset its `activeBranch`, read from the board document. The separate 1.15 follow-up requires registry schema 5.
 - Details, the agent context and the asset browser name the direction.
 - Tests: `tests/test-alternatives.mjs`, `tests/test-storyboard-alternatives.mjs`, the registry case in `tests/test_registry.py` and `tests/browser-alternatives.mjs`.
 

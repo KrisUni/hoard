@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE))    # python3 -I leaves the script's folder off the
 sys.dont_write_bytecode = True   # no __pycache__ next to the scripts
 from localdata import prepare
 from workspace import Workspace, Conflict
-from registry import Registry, STAGES, STATUSES, TYPES
+from registry import AssetLocked, Registry, STAGES, STATUSES, TYPES
 from previews import Previews, blender_path
 from jobs import Jobs
 from connections import Connections
@@ -290,6 +290,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"error":"Cross-site requests refused"}, 403)
         try:
             fn()
+        except AssetLocked as e:
+            self.send_json({"error": str(e)}, 423)
         except Conflict as e:
             self.send_json({"error":str(e), "current":e.current}, 409)
         except (BrokenPipeError, ConnectionResetError):
@@ -398,8 +400,12 @@ class Handler(SimpleHTTPRequestHandler):
         registry = self.state.registry
         if len(parts) == 1:
             return registry.update(parts[0], body)
+        if parts[1:] == ["lock"]:
+            return registry.set_lock(parts[0], body)
         if parts[1:] == ["representations"]:
             return registry.add_representation(parts[0], body)
+        if len(parts) == 3 and parts[1] == "representations":
+            return registry.add_representation(parts[0], body, parts[2])
         if len(parts) == 4 and parts[1] == "representations" and parts[3] == "remove":
             return registry.remove_representation(parts[0], parts[2])
         if parts[1:] in (["dependencies"], ["dependencies", "remove"]):
@@ -438,14 +444,9 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Invalid catalogue document")
                 if not all(isinstance(v,str) for v in [*data.get("aliases",{}).values(), *data.get("archived",[])]):
                     raise ValueError("Invalid alias or archive id")
-            saved = self.state.workspace.save(key, body["revision"], data)
+            saved = self.state.workspace.save(key, body["revision"], data, reconcile=True)
             if key == "boards":
-                try:
-                    self.state.registry.sync()
-                    self.state.previews.wake()
-                except (sqlite3.Error, ValueError, TypeError, KeyError) as e:
-                    # The board is saved. The registry catches up on the next save or start.
-                    print(f"Asset registry sync failed: {e}", file=sys.stderr)
+                self.state.previews.wake()
             return self.send_json(saved)
         if url.path.startswith("/api/assets/"):
             result = self.asset_post(url.path.split("/")[3:], body)

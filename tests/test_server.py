@@ -206,6 +206,27 @@ class ServerIntegrationTest(unittest.TestCase):
         linked = self.json(f"/api/assets/{asset['id']}/representations",
                            {"role": "unreal", "ref": {"path": "/Game/Env/SM_EastBridge"}})
         self.assertIn("unreal", linked["representations"])
+        route = "/api/assets/" + asset["id"]
+        manual = next(r for r in linked["representationList"] if r["origin"] == "manual")
+        derived = next(r for r in linked["representationList"] if r["origin"] == "derived")
+        links = route + "/representations/"
+        updated = {"role": "blender_object", "ref": {"file": "EastBridge.blend", "object": "Main"}}
+        self.json(links + derived["id"], updated, expected=400)
+        self.json(links + derived["id"] + "/remove", {}, expected=400)
+        result = self.json(links + manual["id"], updated)
+        self.assertEqual(next(r for r in result["representationList"] if r["id"] == manual["id"])["ref"],
+                         updated["ref"])
+        other = {"role": "blender_source", "ref": {"file": "Original.blend"}}
+        self.json(route + "/representations", other)
+        self.json(links + manual["id"], other, expected=400)
+        self.assertIn("blender_object", self.json(route)["representations"])
+        self.assertTrue(self.json(route + "/lock", {"locked": True})["locked"])
+        self.json(route, {"name": "Changed"}, expected=423)
+        self.json(links + manual["id"], updated, expected=423)
+        self.json("/api/workspace/boards", {"revision": 1, "data": {}}, expected=423)
+        self.json(route + "/lock", {"locked": False}, expected=400)
+        self.assertFalse(self.json(route + "/lock", {"locked": False, "confirm": renamed["name"]})["locked"])
+        self.assertNotIn("blender_object", self.json(links + manual["id"] + "/remove", {})["representations"])
         self.json("/api/assets/missing", expected=404)
         self.json("/api/assets/" + asset["id"], {"name": ""}, expected=400)
         self.assertEqual(self.json("/api/workspace/boards")["data"], boards)
@@ -229,6 +250,13 @@ class ServerIntegrationTest(unittest.TestCase):
         items = self.json("/api/catalogue")["items"]
         self.assertTrue(next(x for x in items if x["uid"] == stone["uid"])["offline"])
         target = next(x for x in items if x["id"] == "tex/NewStone.png")
+        card = {"id": "stone", "caption": "Stone", "revisions": [{"id": "s1", "asset": stone}]}
+        board = {"id": "east", "frames": {"concept": {"cards": [card]}}}
+        self.json("/api/workspace/boards", {"revision": 0, "data": {"boards": [board]}})
+        lock = "/api/assets/" + self.json("/api/assets")["assets"][0]["id"] + "/lock"
+        self.json(lock, {"locked": True})
+        self.json("/api/relink", {"uid": stone["uid"], "target_uid": target["uid"]}, expected=423)
+        self.json(lock, {"locked": False, "confirm": "Stone"})
         linked = self.json("/api/relink", {"uid": stone["uid"], "target_uid": target["uid"]})
         self.assertEqual(linked["uid"], stone["uid"])
         self.assertFalse(linked["offline"])

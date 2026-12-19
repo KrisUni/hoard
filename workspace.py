@@ -100,7 +100,12 @@ class Workspace:
         with self._connect() as db:
             return _document(db.execute("SELECT * FROM documents WHERE key = ?", (key,)).fetchone())
 
-    def save(self, key, revision, data):
+    @staticmethod
+    def _has_locks(db):
+        return (db.execute("SELECT 1 FROM sqlite_master WHERE name='hoard_asset_locks'").fetchone()
+                and db.execute("SELECT 1 FROM hoard_asset_locks LIMIT 1").fetchone())
+
+    def save(self, key, revision, data, *, reconcile=False):
         """Commit the complete gesture only if it is based on the latest revision."""
         if key not in DOCUMENTS or type(revision) is not int or not isinstance(data, dict):
             raise ValueError("A known document, integer revision and object data are required.")
@@ -109,6 +114,11 @@ class Workspace:
             current = _document(db.execute("SELECT * FROM documents WHERE key = ?", (key,)).fetchone())
             if revision != current["revision"]:
                 raise Conflict(current)
+            if key == "boards":
+                # Standalone import tools may have no registry. Never skip an existing lock.
+                if reconcile or self._has_locks(db):
+                    from registry import Registry
+                    Registry.reconcile(db, current["data"], json.loads(encoded))
             db.execute("""
                 INSERT INTO documents VALUES (?, ?, ?)
                 ON CONFLICT(key) DO UPDATE SET revision = excluded.revision, data = excluded.data
@@ -236,6 +246,14 @@ class Workspace:
                 raise ValueError("Choose an online source asset to relink to.")
             if json.loads(old["facts"]).get("tab") != json.loads(target["facts"]).get("tab"):
                 raise ValueError("Choose an online asset from the same library tab.")
+            if self._has_locks(db):
+                from registry import AssetLocked
+                protected = db.execute("""SELECT 1 FROM hoard_revisions r
+                    JOIN hoard_asset_locks l ON l.asset_id = r.asset_id
+                    JOIN assets a ON a.uid = r.source_uid
+                    WHERE COALESCE(a.alias_of, a.uid) IN (?, ?) LIMIT 1""", (uid, target_uid)).fetchone()
+                if protected:
+                    raise AssetLocked("A locked asset uses this source. Unlock it before relinking.")
             db.execute("""
                 UPDATE assets SET locator = ?, source = ?, native_id = ?, facts = ?, offline = 0 WHERE uid = ?
             """, (target["locator"], target["source"], target["native_id"], target["facts"], uid))

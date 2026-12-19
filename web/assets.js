@@ -18,10 +18,17 @@ const when = (time) => { const d = time ? new Date(time) : null; return d && !Nu
 function describeRef(entry) {
   const ref = entry.ref || {};
   if (ref.file && ref.object) return `${ref.file} · ${ref.object}`;
-  return entry.label || ref.path || ref.locator || ref.file || ref.url || Object.values(ref).join(' · ');
+  const path = ref.path || ref.locator || ref.file || ref.url || Object.values(ref).join(' · ');
+  return entry.label && entry.label !== path ? `${entry.label} · ${path}` : path;
+}
+
+function pathKey(role, ref = {}) {
+  return ['path', 'file', 'locator', 'url'].find((key) => Object.hasOwn(ref, key)) ||
+    (role === 'unreal' ? 'path' : 'file');
 }
 
 export function createAssetView({ request, esc, render, openOnBoard, notify }) {
+  let editing = null;
   let assets = null, types = [], stages = {}, selected = null, detail = null, dialog = null;
   let filters = { type: '', phase: '', status: '' }, sort = 'updated', loading = 0;
   const byId = (id) => assets?.find((asset) => asset.id === id);
@@ -65,7 +72,7 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
 
   function tile(asset) {
     const thumb = safe(asset.thumbnail);
-    const meta = [asset.type, asset.phaseLabel, asset.activeBranch, version(asset.currentRevision)].filter(Boolean).join(' · ');
+    const meta = [asset.locked && 'Locked', asset.type, asset.phaseLabel, asset.activeBranch, version(asset.currentRevision)].filter(Boolean).join(' · ');
     return `<button type="button" class="hc-tile ha-tile ${selected === asset.id ? 'selected' : ''}" data-ha-asset="${esc(asset.id)}" aria-pressed="${selected === asset.id}">
       <div class="hc-art"><span class="hc-fallback">◇</span>${thumb ? `<img loading="lazy" src="${esc(thumb)}" alt="">` : ''}${state(asset.status)}</div>
       <div class="hc-tile-label"><strong>${esc(asset.name)}</strong><small>${esc(meta)}</small></div></button>`;
@@ -84,7 +91,7 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
     const asset = byId(selected);
     if (!asset) return '';
     const full = detail?.id === asset.id ? detail : null;
-    const facts = [asset.type, asset.phaseLabel, asset.activeBranch && `Active branch: ${asset.activeBranch}`,
+    const facts = [(full || asset).locked && 'Locked', asset.type, asset.phaseLabel, asset.activeBranch && `Active branch: ${asset.activeBranch}`,
       asset.currentRevision && `${version(asset.currentRevision)} current`,
       asset.approvedRevision && `${version(asset.approvedRevision)} approved`,
       `${asset.revisions} revision${asset.revisions === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
@@ -100,12 +107,15 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
       <div class="ha-columns">
         <section><h3>On boards</h3>${list(full.placements, 'Not on a board. Its history is kept.', (p, i) =>
           `<li><span>${esc(p.boardTitle || 'Storyboard')} · ${esc(p.stageLabel || p.stage)}${p.branch ? ` · ${esc(p.branch)}` : ''}${p.currentRevision ? ` · ${version(p.currentRevision)}` : ''}</span>${state(p.status)}<button type="button" data-ha-act="open" data-ha-index="${i}">Open</button></li>`)}</section>
-        <section><h3>Representations</h3>${list(full.representationList, 'No files recorded yet.', (r) =>
-          `<li><span><b>${esc(ROLE_LABELS[r.role] || r.role)}</b> ${esc(describeRef(r))}</span>${r.revision ? `<small>${version(r.revision)}</small>` : ''}</li>`)}</section>
-        <section><h3>Depends on</h3>${list(full.dependencies, 'Nothing recorded.', (d) =>
-          `<li><button type="button" class="ha-link" data-ha-asset="${esc(d.asset)}">${esc(d.name || 'Asset')}</button><small>${esc(DEPENDENCY_LABELS[d.role] || d.role)}</small></li>`)}
-          <h3>Used by</h3>${list(full.dependents, 'Nothing recorded.', (d) =>
-          `<li><button type="button" class="ha-link" data-ha-asset="${esc(d.asset)}">${esc(d.name || 'Asset')}</button><small>${esc(DEPENDENCY_LABELS[d.role] || d.role)}</small></li>`)}</section>
+        <section><h3>Representations</h3>${list(full.representationList, 'No files recorded yet.', (r, i) =>
+          `<li><span title="${esc(describeRef(r))}"><b>${esc(ROLE_LABELS[r.role] || r.role)}</b> ${esc(describeRef(r))}</span>
+            ${r.origin !== 'manual' ? `<small>${version(r.revision)} · Read-only</small>` : full.locked ? '<small>Manual</small>' :
+              `<div class="ha-edit"><button type="button" data-ha-act="edit-link" data-ha-index="${i}">Relink</button><button type="button" data-ha-act="remove-link" data-ha-index="${i}">Remove</button></div>`}</li>`)}
+          ${full.locked ? '' : '<button type="button" class="ha-add" data-ha-act="add-link">+ Add link</button>'}</section>
+        <section><h3>Depends on</h3>${list(full.dependencies, 'Nothing recorded.', (d, i) => relation(d, i, !full.locked))}
+          ${full.locked ? '' : '<button type="button" class="ha-add" data-ha-act="add-dependency">+ Add dependency</button>'}
+          <h3>Used by</h3>${list(full.dependents, 'Nothing recorded.', (d) => relation(d))}
+          ${full.impact?.length ? `<p class="hc-muted">Direct and indirect dependents · ${full.impact.length}</p>` : ''}</section>
         <section><h3>Revisions</h3>${list([...full.revisionHistory].reverse().slice(0, 8), 'No revisions.', (r) =>
           `<li><span><b>${version(r.number)}</b> ${esc(r.title || r.kind || 'Revision')}</span><small>${esc([r.author === 'agent' ? 'Agent' : 'Person', r.boardTitle, when(r.created)].filter(Boolean).join(' · '))}</small></li>`)}</section>
       </div>`;
@@ -113,18 +123,70 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
     return `<div class="hc-detail ha-detail"><div class="ha-head"><strong>${esc(asset.name)}</strong>${state(asset.status)}</div>
       <p class="hc-muted">${esc(facts)}</p>${body}
       <div class="hc-actions">${full?.placements?.length ? '<button type="button" class="hc-primary" data-ha-act="open" data-ha-index="0">Open on board</button>' : ''}
-      <button type="button" data-ha-act="rename">Rename asset</button><button type="button" data-ha-act="type">Change type</button></div></div>`;
+      ${(full || asset).locked ? '<button type="button" data-ha-act="unlock">Unlock asset</button>' :
+        '<button type="button" data-ha-act="rename">Rename asset</button><button type="button" data-ha-act="type">Change type</button><button type="button" data-ha-act="lock">Lock asset</button>'}</div></div>`;
+  }
+
+  function relation(d, i, editable = false) {
+    const manual = d.origin === 'manual';
+    const origin = manual ? 'Manual' : d.role === 'approval_input' ? 'Pinned' : 'Derived';
+    return `<li><button type="button" class="ha-link" data-ha-asset="${esc(d.asset)}">${esc(d.name || 'Asset')}</button>
+      <small>${origin} · ${esc(DEPENDENCY_LABELS[d.role] || d.role)}</small>
+      ${manual && editable ? `<button type="button" data-ha-act="remove-dependency" data-ha-index="${i}">Remove</button>` : ''}</li>`;
+  }
+
+  function dependencyOptions(query = '') {
+    const blocked = new Set((detail.impact || []).map((d) => d.asset));
+    const q = query.trim().toLowerCase();
+    const candidates = assets.filter((a) => a.id !== selected &&
+      [a.name, a.type, a.boardTitle, a.id].join(' ').toLowerCase().includes(q))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return `<option value="">${candidates.length ? 'Select an asset' : 'No matches'}</option>` + candidates.map((a) => {
+      const label = [a.name, a.boardTitle, a.type, a.id.slice(0, 8)].filter(Boolean).join(' · ');
+      return `<option value="${esc(a.id)}" ${blocked.has(a.id) ? 'disabled' : ''}>${esc(label)}${blocked.has(a.id) ? ' (cycle)' : ''}</option>`;
+    }).join('');
+  }
+
+  function impactPreview() {
+    const names = (detail.impact || []).map((d) => esc(d.name)).join(', ');
+    return `<p class="hc-muted">${names ? `Assets that depend on ${esc(detail.name)}, directly or indirectly — ${names}.` :
+      'No downstream assets.'} This change leaves approvals and files untouched.</p>`;
+  }
+
+  function representationFields() {
+    const role = editing?.role || 'blender_object', ref = editing?.ref || {};
+    const object = role === 'blender_object';
+    return `<label>Link type<select name="role" data-ha-role>${Object.entries(ROLE_LABELS).map(([id, label]) =>
+      `<option value="${id}" ${role === id ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      <label>File or Unreal path<input name="path" required maxlength="1024" placeholder="EastBridge.blend or /Game/Archtree/SM_Bridge" value="${esc(ref[pathKey(role, ref)] || '')}"></label>
+      <label data-ha-object ${object ? '' : 'hidden'}>Blender object<input name="object" maxlength="1024" ${object ? 'required' : ''} value="${esc(ref.object || '')}"></label>
+      <label>Label (optional)<input name="label" maxlength="200" value="${esc(editing?.label || '')}"></label>
+      <small class="hc-muted">Hoard records this reference without opening or changing the source file.</small>`;
   }
 
   function dialogHTML() {
     if (!dialog) return '';
-    const asset = byId(selected);
-    const field = dialog === 'rename'
+    const asset = detail || byId(selected);
+    const title = { rename: 'Rename asset', type: 'Change type', lock: 'Lock asset', unlock: 'Unlock asset',
+      'add-link': 'Add link', 'edit-link': 'Edit or relink', 'remove-link': 'Remove link',
+      'add-dependency': 'Add dependency', 'remove-dependency': 'Remove dependency' }[dialog];
+    let field = dialog === 'rename'
       ? `<input name="name" type="text" maxlength="200" required value="${esc(asset?.name || '')}"><div class="hc-muted">Changes the asset’s display name. Card captions and files stay as they are.</div>`
       : `<select name="type">${types.map((t) => `<option value="${esc(t)}" ${asset?.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
-    return `<div class="hc-overlay"><form class="hc-dialog" data-ha-form role="dialog" aria-modal="true" aria-label="${dialog === 'rename' ? 'Rename asset' : 'Change type'}">
-      <strong>${dialog === 'rename' ? 'Rename asset' : 'Change type'}</strong>${field}
-      <div class="hc-actions"><button type="submit" class="hc-primary">Save</button><button type="button" data-ha-act="cancel">Cancel</button></div></form></div>`;
+    if (dialog === 'lock') field = `<p>Protect <b>${esc(asset.name)}</b> across all boards and alternatives. You can still view and reposition its cards. Approval stays unchanged.</p>`;
+    if (dialog === 'unlock') field = `<label>Type <b>${esc(asset.name)}</b> to unlock this asset on every board.
+      <input name="confirm" autocomplete="off" required></label>`;
+    if (dialog === 'add-link' || dialog === 'edit-link') field = representationFields();
+    if (dialog === 'remove-link') field = `<p>Remove the link to <b>${esc(describeRef(editing))}</b>? The source file stays in place.</p>`;
+    if (dialog === 'add-dependency') field = `<label>Search by name, type, board or ID<input type="search" data-ha-search></label>
+      <label>${esc(asset.name)} depends on<select name="asset" required>${dependencyOptions()}</select></label>
+      <label>Relationship<select name="role"><option value="uses">Uses</option><option value="material">Material</option><option value="other">Other</option></select></label>${impactPreview()}`;
+    if (dialog === 'remove-dependency') field = `<p>Remove the manual ${esc(DEPENDENCY_LABELS[editing.role] || editing.role)} link to
+      <b>${esc(editing.name)}</b>? Pinned inputs stay in place.</p>${impactPreview()}`;
+    return `<div class="hc-overlay"><form class="hc-dialog" data-ha-form role="dialog" aria-modal="true" aria-label="${title}">
+      <strong>${title}</strong>${field}
+      <p class="hc-muted" role="alert" hidden></p>
+      <div class="hc-actions"><button type="submit" class="hc-primary">${dialog.startsWith('remove-') || ['lock', 'unlock'].includes(dialog) ? title : 'Save'}</button><button type="button" data-ha-act="cancel">Cancel</button></div></form></div>`;
   }
 
   return {
@@ -160,7 +222,17 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
       if (!action) return false;
       const act = action.dataset.haAct;
       if (act === 'cancel') dialog = null;
-      else if (act === 'rename' || act === 'type') dialog = act;
+      else if (['rename', 'type', 'lock', 'unlock'].includes(act)) dialog = act;
+      else if (['add-link', 'edit-link', 'remove-link'].includes(act)) {
+        editing = act === 'add-link' ? null : detail.representationList[Number(action.dataset.haIndex)];
+        if (detail.locked || (act !== 'add-link' && editing?.origin !== 'manual')) return true;
+        dialog = act;
+      }
+      else if (act === 'add-dependency' || act === 'remove-dependency') {
+        editing = act === 'add-dependency' ? null : detail.dependencies[Number(action.dataset.haIndex)];
+        if (detail.locked || (act === 'remove-dependency' && editing?.origin !== 'manual')) return true;
+        dialog = act;
+      }
       else if (act === 'open') {
         const placement = detail?.placements?.[Number(action.dataset.haIndex) || 0];
         if (placement) Promise.resolve(openOnBoard?.(placement)).catch((error) => notify(error.message));
@@ -170,7 +242,19 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
       return true;
     },
 
+    input(target) {
+      if (target.dataset?.haSearch === undefined || dialog !== 'add-dependency') return false;
+      target.closest('form').querySelector('[name=asset]').innerHTML = dependencyOptions(target.value);
+      return true;
+    },
+
     change(target) {
+      if (target.dataset?.haRole !== undefined) {
+        const object = target.value === 'blender_object';
+        target.closest('form').querySelector('[data-ha-object]').hidden = !object;
+        target.closest('form').querySelector('[name=object]').required = object;
+        return true;
+      }
       const key = target.dataset?.haFilter;
       if (!key) return false;
       if (key === 'sort') sort = target.value; else filters[key] = target.value;
@@ -184,17 +268,50 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
     },
 
     async submit(form) {
-      const field = form.querySelector('[name]');
-      const value = String(field?.value || '').trim();
-      if (!value || !selected) return;
-      const body = dialog === 'rename' ? { name: value } : { type: value };
+      if (!selected || !dialog || form.dataset.busy) return;
+      const read = (name) => String(form.querySelector(`[name="${name}"]`)?.value || '').trim();
+      const id = selected;
+      let suffix = '', body, message;
+      form.dataset.busy = '1';
       try {
-        detail = await request(`/api/assets/${encodeURIComponent(selected)}`, body);
-        dialog = null;
+        if (dialog === 'lock' || dialog === 'unlock') {
+          suffix = '/lock';
+          body = dialog === 'lock' ? { locked: true } : { locked: false, confirm: read('confirm') };
+          message = body.locked ? 'Asset locked.' : 'Asset unlocked.';
+        } else if (dialog === 'add-dependency' || dialog === 'remove-dependency') {
+          suffix = editing ? '/dependencies/remove' : '/dependencies';
+          body = editing ? { asset: editing.asset, role: editing.role } : { asset: read('asset'), role: read('role') };
+          if (!body.asset) throw new Error('Choose a dependency.');
+          message = editing ? 'Manual dependency removed.' : 'Dependency added.';
+        } else if (dialog === 'remove-link') {
+          suffix = `/representations/${encodeURIComponent(editing.id)}/remove`;
+          body = {};
+          message = 'Link removed. Source files are unchanged.';
+        } else if (dialog === 'add-link' || dialog === 'edit-link') {
+          const role = read('role');
+          const ref = editing?.role === role ? { ...editing.ref } : {};
+          ref[pathKey(role, ref)] = read('path');
+          if (role === 'blender_object') {
+            if (!read('object')) throw new Error('Enter a Blender object name.');
+            ref.object = read('object');
+          }
+          suffix = '/representations' + (editing ? '/' + encodeURIComponent(editing.id) : '');
+          body = { role, ref, label: read('label') };
+          message = 'Link saved. Source files are unchanged.';
+        } else {
+          body = dialog === 'rename' ? { name: read('name') } : { type: read('type') };
+          message = body.name ? 'Asset renamed. Card captions and files are unchanged.' : 'Asset type updated.';
+        }
+        const result = await request(`/api/assets/${encodeURIComponent(id)}${suffix}`, body);
+        if (selected === id) { detail = result; dialog = null; }
         await load();
-        notify(body.name ? 'Asset renamed. Card captions and files are unchanged.' : 'Asset type updated.');
-      } catch (error) { notify(error.message); }
-      render();
+        notify(message);
+        render();
+      } catch (error) {
+        const alert = form.querySelector('[role=alert]');
+        alert.hidden = false;
+        alert.textContent = error.message;
+      } finally { delete form.dataset.busy; }
     },
   };
 }
