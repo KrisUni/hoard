@@ -129,7 +129,32 @@ try {
   assert.ok(captions.some((c) => /Concept.*Approved revision unavailable/.test(c)), captions.join(' | '));
   assert.equal(await page.$$eval('.f3-phase canvas', (list) => list.length), 2, 'both models rendered');
   await page.click('[data-f3-action="closeSheet"]');
-  await page.keyboard.press('m');
+  await page.evaluate(() => document.querySelector('.f3-stage').focus());
+  await page.keyboard.press('t');
+
+  // 1.18.1: success is reported only for what the server accepted. The board save fails: the review stays
+  // unsaved and a camera is not reported saved. Retrying stores the same revision, not a second one.
+  const revisionsNow = async () => (await (await fetch(`${origin}/api/workspace/boards`)).json()).data.boards[0].frames.whitebox.cards[0].revisions.length;
+  const before = await revisionsNow();
+  await page.route('**/api/workspace/boards', (route) => route.request().method() === 'POST'
+    ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"disk full"}' }) : route.continue());
+  await page.click('[data-f3-action="save"]');
+  await page.waitForFunction(() => /Not saved/.test(document.querySelector('.f3-status').textContent));
+  assert.equal(await api((f) => f.dirty), true, 'a review the server refused stays unsaved');
+  await page.evaluate(() => document.querySelector('.f3-stage').focus());
+  await page.keyboard.press('c');
+  await page.click('[data-f3-action="saveCamera"]');
+  await page.waitForFunction(() => /not saved yet/.test(document.querySelector('.f3-status').textContent));
+  await page.evaluate(() => document.querySelector('.f3-stage').focus());
+  await page.keyboard.press('t');
+  await page.unroute('**/api/workspace/boards');
+  await page.click('[data-f3-action="save"]');
+  await page.waitForFunction(() => /Saved as a new draft revision/.test(document.querySelector('.f3-status').textContent));
+  assert.equal(await api((f) => f.dirty), false);
+  assert.equal(await revisionsNow(), before + 1, 'one new revision, not one per attempt');
+  // Measure again so the next checks start from an unsaved review.
+  await page.mouse.click(tx, ty);
+  await page.mouse.click(bx, by);
 
   // 1.18.1: Details with an unsaved review asks first, like Close.
   assert.equal(await api((f) => f.dirty), true);
@@ -155,8 +180,8 @@ try {
   await page.unroute('**/api/upload**');
   await page.waitForTimeout(500);
   const stored = (await (await fetch(`${origin}/api/workspace/boards`)).json()).data.boards[0].frames.whitebox.cards[0];
-  assert.equal(stored.revisions.length, 4, 'the save before the undo became v4');
-  assert.equal(stored.revisions[3].spatial3d.measurements.length, 1);
+  assert.equal(stored.revisions.length, 5, 'the save before the undo became v5');
+  assert.equal(stored.revisions[4].spatial3d.measurements.length, 2);
   await page.click('[data-f3-action="discard"]');
   await page.waitForFunction(() => !document.querySelector('.hoard-focus3d'));
   assert.deepEqual(errors, []);

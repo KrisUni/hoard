@@ -598,14 +598,21 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     cameraMoved = true;
     renderCameraList();
   }
-  function commitCameras(text) {
-    try {
-      onCameras?.(structuredClone(cameraList));
-      say(text);
-    } catch (error) {
-      say(error?.message || 'Hoard could not save the cameras.');
-    }
+  // Cameras are reported saved only when the board's save has reached the server.
+  let cameraTicket = 0;
+  async function commitCameras(text) {
+    const ticket = ++cameraTicket;
     renderCameraList();
+    try {
+      const stored = onCameras?.(structuredClone(cameraList));
+      if (stored?.then) {
+        say(`${text} · saving…`);
+        await stored;
+      }
+      if (ticket === cameraTicket && !closed) say(text);
+    } catch (error) {
+      if (!closed) say(`${error?.message || 'Hoard could not save the cameras.'} The camera list here is not saved yet.`);
+    }
   }
   function saveCamera() {
     let n = cameraList.length + 1;

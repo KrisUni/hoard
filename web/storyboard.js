@@ -292,7 +292,27 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     event.returnValue = '';
   });
 
+  // Promises for callers that must not report success before the server has a change (3D reviews, cameras).
+  let editSerial = 0;
+  const persistWaiters = [];
+  function persisted() {
+    const serial = editSerial;
+    if (!unsaved() && !saving && !pendingSave) return Promise.resolve();
+    const waiting = new Promise((resolve, reject) => persistWaiters.push({ serial, resolve, reject }));
+    // After a failed save nothing is queued: try again now so the caller gets an answer.
+    if (saveError && !saving && !pendingSave) { saveError = null; void flushSave(); }
+    return waiting;
+  }
+  function settleWaiters(savedSerial, error) {
+    for (const waiter of [...persistWaiters]) {
+      if (!error && waiter.serial > savedSerial) continue;
+      persistWaiters.splice(persistWaiters.indexOf(waiter), 1);
+      if (error) waiter.reject(new Error(`Not saved: ${error.message || 'Hoard could not save the board.'}`)); else waiter.resolve();
+    }
+  }
+
   function enqueueSave(delay = 120) {
+    editSerial++;
     clearTimeout(pendingSave);
     saveError = null;
     pendingSave = setTimeout(() => { pendingSave = null; void flushSave(); }, delay);
@@ -308,10 +328,12 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   }
 
   async function flushSave() {
-    if (saving || !data || JSON.stringify(data) === JSON.stringify(committed)) { updateSave(); return; }
+    if (saving) { updateSave(); return; }
+    if (!data || JSON.stringify(data) === JSON.stringify(committed)) { settleWaiters(editSerial); updateSave(); return; }
     saving = true;
     updateSave();
     const snapshot = duplicate(data);
+    const serial = editSerial;
     try {
       const response = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: serverRevision, data: snapshot }) });
       if (response.status === 409) {
@@ -332,8 +354,10 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       clearTimeout(previewTimer);
       previewTimer = setTimeout(refreshPreviews, 1500);  // new 3D drafts are discovered after a save
       rememberLocal(JSON.stringify(data) === JSON.stringify(snapshot));
+      settleWaiters(serial);
     } catch (error) {
       saveError = error;
+      settleWaiters(serial, error);
     } finally {
       saving = false;
       updateSave();
@@ -1894,6 +1918,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     let module;
     try { module = await loadFocus3d(); } catch { announce('3D Focus could not start.'); return; }
     const { others, phases } = focusTargets(owner, stage, card);
+    let unconfirmed = null;  // a saved review revision the server has not accepted yet
     try {
       module.openFocus3d({
         root, url, title: card.caption, subtitle: `${STAGES[stage]?.label || stage} · ${revisionLabel(owner, stage, card, revision)}`,
@@ -1901,6 +1926,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         onCameras(list) {
           if (!data.boards.includes(owner)) throw new Error('This board is no longer open. Cameras were not saved.');
           edit(() => { owner.cameras = duplicate(list); });
+          return persisted();
         },
         spatial: duplicate(revision.spatial3d || null),
         // A 3D review becomes a new draft revision of the same model file. Approvals and the original stay as they are.
@@ -1915,12 +1941,21 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
           const review = spatial && normalizeSpatial3d({ ...spatial, camera, ...(view && { view }) });
           if (review) next.spatial3d = review;
           next.notes = review ? `3D review · ${spatial3dSummary(review)}` : '3D review cleared';
-          edit(() => {
-            card.revisions.push(next);
-            card.revisionId = next.id;
-            selection = new Set([card.id]);
-          }, '3D review saved as a new draft');
-          source = next;
+          // A retry after a failed server save stores the revision already on the board instead of adding another.
+          const same = (a, b) => JSON.stringify({ ...a, camera: null, view: null }) === JSON.stringify({ ...b, camera: null, view: null });
+          if (!(unconfirmed === source && same(source.spatial3d || null, review || null))) {
+            edit(() => {
+              card.revisions.push(next);
+              card.revisionId = next.id;
+              selection = new Set([card.id]);
+            });
+            source = unconfirmed = next;
+          }
+          // Success is reported only for the revision the server accepted.
+          await persisted();
+          unconfirmed = null;
+          announce('3D review saved as a new draft', true);
+          return { revision: source.id };
         },
         onAsk() {
           if (board() !== owner || activeStage() !== stage) return;
