@@ -6,7 +6,7 @@ import unittest
 from zipfile import ZipFile
 
 from workspace import Workspace
-from workspace_backup import audit_workspace, export_workspace, restore_workspace
+from workspace_backup import audit_workspace, export_workspace, restore_workspace, snapshot_workspace
 
 
 class WorkspaceBackupTests(unittest.TestCase):
@@ -54,6 +54,68 @@ class WorkspaceBackupTests(unittest.TestCase):
             restore_workspace(restored_root, archive)
         with self.assertRaises(FileExistsError):
             export_workspace(self.root, archive)
+
+    def test_incremental_points_reuse_bytes_and_keep_independent_inventories(self):
+        store = self.base / "backups"
+        draft = self.workspace.upload("bridge.glb", b"bridge")
+        self.write("connections/claude.json", {"private": True})
+        job = self.write("jobs/a/brief.json", {"status": "draft"})
+        with sqlite3.connect(self.root / "jobs/jobs.sqlite3") as db:
+            db.execute("CREATE TABLE jobs (id TEXT)")
+            db.execute("INSERT INTO jobs VALUES ('one')")
+        first = snapshot_workspace(self.root, store)
+        original = (store / "objects" / draft["sha256"]).stat()
+        job.unlink()
+        self.workspace.upload("tower.glb", b"tower")
+        second = snapshot_workspace(self.root, store)
+        self.assertEqual((store / "objects" / draft["sha256"]).stat().st_ino, original.st_ino)
+        self.assertEqual(snapshot_workspace(self.root, store)["addedBytes"], 0)
+        for name, point in [("before", first), ("after", second)]:
+            root = self.base / name
+            restore_workspace(root, point["snapshot"])
+            self.assertEqual((root / "jobs/a/brief.json").exists(), name == "before")
+            self.assertFalse((root / "connections").exists())
+            with sqlite3.connect(root / "jobs/jobs.sqlite3") as db:
+                self.assertEqual(db.execute("SELECT id FROM jobs").fetchone()[0], "one")
+            self.assertEqual(len(list((root / "drafts").iterdir())), 1 if name == "before" else 2)
+
+    def test_concurrent_save_cancels_the_restore_point(self):
+        from unittest.mock import patch
+        import workspace_backup
+        store = self.base / "points"
+        publish = workspace_backup._publish
+
+        def concurrent_save(*args):
+            self.workspace.save("boards", 0, {"boards": []})
+            return publish(*args)
+
+        with patch("workspace_backup._publish", side_effect=concurrent_save):
+            with self.assertRaisesRegex(ValueError, "changed during backup"):
+                snapshot_workspace(self.root, store)
+        self.assertFalse(list(store.glob("*.json")))
+
+    def test_interruption_and_corruption_do_not_publish_partial_data(self):
+        from unittest.mock import patch
+        store = self.base / "store"
+        first = snapshot_workspace(self.root, store)
+        draft = self.workspace.upload("tower.glb", b"tower")
+        with patch("workspace_backup._copy_hash", side_effect=OSError("interrupted")):
+            with self.assertRaises(OSError):
+                snapshot_workspace(self.root, store)
+        self.assertEqual(len(list(store.glob("*.json"))), 1)
+        point = Path(snapshot_workspace(self.root, store)["snapshot"])
+        (store / "objects" / draft["sha256"]).write_bytes(b"wrong")
+        with self.assertRaises(ValueError):
+            restore_workspace(self.base / "bad", point)
+        with self.assertRaises(ValueError):
+            snapshot_workspace(self.root, store)
+        self.assertFalse((self.base / "bad").exists())
+        point.write_text("{}")
+        with self.assertRaises(ValueError):
+            restore_workspace(self.base / "bad", point)
+        restore_workspace(self.base / "good", first["snapshot"])
+        with self.assertRaises(ValueError):
+            snapshot_workspace(self.root, self.root / "jobs" / "store")
 
     def test_restore_rejects_escaping_paths_and_modified_content(self):
         draft = self.workspace.upload("concept.png", b"reference")

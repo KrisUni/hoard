@@ -209,6 +209,10 @@ Review files opens local JSON reports. See [isolated review instructions](review
 
 Stop the server and workers first. Restore to a new directory and use --workspace to open it.
 
+For incremental backups run `python3 workspace_backup.py --workspace /path/to/workspace snapshot /path/to/backup-store`. Use a separate private folder outside the project. Each run prints the path of a dated JSON inventory and verifies shared files by content. Keep the inventories and the objects directory together. Unchanged files use no additional object storage. Each inventory includes the full file list at that point, so later deletions do not affect earlier restores. Restoring to a fresh directory checks the inventory and file hashes before publishing it.
+
+Run `python3 workspace_backup.py --workspace /path/to/new-workspace restore /path/to/backup-store/POINT.json` with the printed inventory path. Backups exclude connection pairings and external project sources. For a portable ZIP use the existing export command below.
+
 ```bash
 python3 workspace_backup.py --workspace ~/.local/share/hoard/mygame export backup.zip
 python3 workspace_backup.py --workspace ~/.local/share/hoard/restored restore backup.zip
