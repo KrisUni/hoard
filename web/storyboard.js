@@ -374,7 +374,9 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         example.id = uid();
         example.title += ' · Full demo';
         edit(() => data.boards.push(populateExample(example, STAGES)));
+        const cover = coverPosition(host, example.id);
         showBoard(example.id);
+        foldMap(host, cover);
         announce('Example approvals only. Review is still a draft.', true);
       },
       openBoard(id) {
@@ -398,6 +400,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     selection.clear();
     selectedByStage.clear();
     hand = listMode = overview = false;
+    if (!viewport()) render();
     const previous = viewport();
     const outgoing = previous && {node:previous, bounds:previous.getBoundingClientRect()};
     mapActive = true;
@@ -422,7 +425,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   function menuBar() {
     const compact = { css: 'sb-quiet', compact: true };
-    return `<header class="sb-command"><div class="sb-breadcrumb">${button('map', 'Overview', 'overview', {css:'sb-quiet sb-map-back'})}${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.10${board().walkthrough ? ' · Demo' : ''}</span></div><div class="sb-actions">
+    return `<header class="sb-command"><div class="sb-breadcrumb">${button('map', 'Overview', 'overview', {css:'sb-quiet sb-map-back'})}${icon('chevron', 14)}<button type="button" class="sb-btn sb-quiet sb-board-select" data-sb-action="boards" aria-haspopup="dialog"><span>${esc(board().title)}</span>${icon('down', 14)}</button><span class="sb-build" title="Scroll between stages · Ctrl or Cmd and scroll to zoom">Canvas 1.11${board().walkthrough ? ' · Demo' : ''}</span></div><div class="sb-actions">
       ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !undos.length })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !redos.length })}
       ${button('overview', 'History', 'history', { ...compact, pressed: overview })}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button><span class="sb-status" role="status"></span></div></header>`;
   }
