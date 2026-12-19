@@ -117,6 +117,15 @@ MIGRATIONS = [
     """
     ALTER TABLE hoard_revisions ADD COLUMN preview TEXT;
     """,
+    # 4: a saved deletion removes the placement, but undo can bring it back.
+    """
+    CREATE TABLE hoard_removed_cards (
+        board_id TEXT NOT NULL,
+        card_id TEXT NOT NULL,
+        asset_id TEXT NOT NULL REFERENCES hoard_assets(id),
+        PRIMARY KEY (board_id, card_id, asset_id)
+    );
+    """,
 ]
 
 TYPES = ("Environment", "Prop", "Character", "Material", "Texture", "Animation", "VFX",
@@ -408,6 +417,15 @@ class Registry:
             card = current[key]
             # The same card moved to another phase of its board.
             asset = only(v for k, v in released.items() if k[0] == board_id and k[2] == card_id)
+            # Match both the board-local card ID and an actual historical revision.
+            # A reused ID or another board with the same sample cards is insufficient.
+            if not asset:
+                revisions = {_text(r.get("id")) for r in card["revisions"] if isinstance(r, dict)}
+                asset = only(r["asset_id"] for r in db.execute("""
+                    SELECT h.asset_id, r.revision_id FROM hoard_removed_cards h
+                    JOIN hoard_revisions r ON r.asset_id = h.asset_id
+                    WHERE h.board_id = ? AND h.card_id = ?""", (board_id, card_id))
+                             if r["revision_id"] in revisions)
             # An alternative of a card in the same phase is another direction for the same asset.
             source = _text(card.get("alternativeOf"))
             if not asset and source:
@@ -428,9 +446,9 @@ class Registry:
             db.execute("INSERT INTO hoard_placements (board_id, stage, card_id, asset_id) VALUES (?, ?, ?, ?)",
                        (*key, asset))
 
-        for key in existing:
-            if key not in current:
-                db.execute("DELETE FROM hoard_placements WHERE board_id = ? AND stage = ? AND card_id = ?", key)
+        for key, asset in released.items():
+            db.execute("INSERT OR IGNORE INTO hoard_removed_cards VALUES (?, ?, ?)", (key[0], key[2], asset))
+            db.execute("DELETE FROM hoard_placements WHERE board_id = ? AND stage = ? AND card_id = ?", key)
 
         new_revisions = self._revisions(db, boards, current, bound)
         self._states(db, boards, current, bound)

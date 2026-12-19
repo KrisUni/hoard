@@ -108,6 +108,51 @@ class RegistryTests(unittest.TestCase):
         kept = self.registry.get(asset["id"])
         self.assertEqual((kept["status"], kept["placements"], len(kept["revisionHistory"])), ("unplaced", [], 1))
 
+    def test_saved_delete_undo_restores_the_original_even_with_a_surviving_alternative(self):
+        bridge = card("bridge", revision("v1"))
+        alt = card("wide", revision("v2", parent="v1"), alternativeOf="bridge", branch="lane")
+        east = board("east", {"whitebox": [bridge, alt, card("stone", revision("s1"))]})
+        data = {"boards": [east]}
+        self.save(data)
+        original = self.asset_for("east", "whitebox", "bridge")["id"]
+        stone = self.asset_for("east", "whitebox", "stone")["id"]
+        self.registry.update(original, {"name": "East Approach Bridge"})
+        self.registry.set_dependency(original, {"asset": stone})
+        self.registry.add_representation(original, {"role": "unreal", "ref": {"path": "/Game/Bridge"}})
+        cards = east["frames"]["whitebox"]["cards"]
+        cards.remove(bridge)
+        self.save(data)
+        self.registry = Registry(self.workspace)
+        cards.append(bridge)
+        self.assertEqual(self.save(data)["created"], 0)
+        self.registry = Registry(self.workspace)
+        self.registry.sync()
+        restored = self.asset_for("east", "whitebox", "bridge")
+        self.assertEqual(restored["id"], original)
+        self.assertEqual(restored["name"], "East Approach Bridge")
+        self.assertEqual(restored["dependencies"][0]["asset"], stone)
+        self.assertEqual(restored["representations"], ["unreal"])
+        self.assertEqual(len(restored["placements"]), 2)
+        self.assertEqual([r["id"] for r in restored["revisionHistory"]], ["v1", "v2"])
+
+    def test_restore_unplaced_and_keep_reused_card_ids_separate(self):
+        original = card("deck", revision("old"))
+        data = {"boards": [board("east", {"build": [original]})]}
+        self.save(data)
+        uid = self.asset_for("east", "build", "deck")["id"]
+        cards = data["boards"][0]["frames"]["build"]["cards"]
+        cards.clear()
+        self.save(data)
+        cards.append(card("deck", revision("unrelated")))
+        self.save(data)
+        self.assertNotEqual(self.asset_for("east", "build", "deck")["id"], uid)
+        cards.clear()
+        self.save(data)
+        cards.extend([original, card("copy", revision("new"), copiedFrom="deck")])
+        self.save(data)
+        self.assertEqual(self.asset_for("east", "build", "deck")["id"], uid)
+        self.assertNotEqual(self.asset_for("east", "build", "copy")["id"], uid)
+
     def test_approval_states(self):
         data = {"boards": [board("east", {"concept": [card("a", revision("a1")), card("b", revision("b1"))],
                                           "whitebox": [card("w", revision("w1"))]})]}
