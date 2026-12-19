@@ -8,7 +8,7 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 | 1.16 | Interactive 3D storyboard cards | Done, LOD pending |
 | 1.17 | 3D Focus, measurements and cameras | In progress |
 | 1.18 | Spatial annotations and transform drafts | In progress, first major milestone |
-| 1.19 | Object and phase branching | Planned |
+| 1.19 | Object and phase branching | In progress |
 | 1.20 | Revision timeline and comparison | Planned |
 | 1.21 | Selective merging and dependency validation | Planned |
 | 1.22 | Blender extension and export | Planned |
@@ -102,3 +102,19 @@ Still to do for 1.18
 
 - Applying a proposal back to the Blender source. This arrives with the 1.22 extension; the stored transforms already follow Blender's convention.
 - Annotations that follow an object when it is moved. They stay in world space today.
+
+## 1.19 object and phase branching
+
+Done so far
+
+- An alternative is a tracked branch inside one phase. `frame.branches` holds the lanes (`id`, `letter`, `name`, `kind` object or phase, `from` source cards, `parent` lane, `created`, `collapsed`), `frame.mainName` names the main direction and cards carry `branch` and `alternativeOf`. Cards without a lane are the main direction. `web/alternatives.js` holds the rules and markup.
+- Ctrl/Cmd + D on a selection asks Duplicate or **Create alternative** (the default). **Alternative layout** with nothing selected branches the whole main direction. Copies take the card's frames, arrows among copied objects and pinned notes, and start a new revision whose parent is the source revision (`branchedFrom`). A duplicate records `copiedFrom` instead and is a new asset.
+- Lanes are drawn behind the cards: the main direction solid with a mint accent, alternatives dashed to the right. Each lane can be dragged by its header, made the main direction, collapsed into a stack, renamed or discarded with undo. Picks and approvals are never changed; a lane holding either cannot be discarded.
+- The registry gives an alternative the asset of the card it came from (chains included, in any card order) and numbers revisions sources first. Each placement reports its `branch` and each asset its `activeBranch`, read from the board document, so the schema is unchanged and 1.15–1.18 can still open the workspace.
+- Details, the agent context and the asset browser name the direction.
+- Tests: `tests/test-alternatives.mjs`, `tests/test-storyboard-alternatives.mjs`, the registry case in `tests/test_registry.py` and `tests/browser-alternatives.mjs`.
+
+Still to do for 1.19
+
+- Alternatives across phases: an alternative of an approved whitebox that carries through Build. Each phase branches on its own today.
+- Branch-aware 3D Focus comparison (A/B between lanes in one click).

@@ -65,7 +65,7 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
 
   function tile(asset) {
     const thumb = safe(asset.thumbnail);
-    const meta = [asset.type, asset.phaseLabel, version(asset.currentRevision)].filter(Boolean).join(' · ');
+    const meta = [asset.type, asset.phaseLabel, asset.activeBranch, version(asset.currentRevision)].filter(Boolean).join(' · ');
     return `<button type="button" class="hc-tile ha-tile ${selected === asset.id ? 'selected' : ''}" data-ha-asset="${esc(asset.id)}" aria-pressed="${selected === asset.id}">
       <div class="hc-art"><span class="hc-fallback">◇</span>${thumb ? `<img loading="lazy" src="${esc(thumb)}" alt="">` : ''}${state(asset.status)}</div>
       <div class="hc-tile-label"><strong>${esc(asset.name)}</strong><small>${esc(meta)}</small></div></button>`;
@@ -84,7 +84,8 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
     const asset = byId(selected);
     if (!asset) return '';
     const full = detail?.id === asset.id ? detail : null;
-    const facts = [asset.type, asset.phaseLabel, asset.currentRevision && `${version(asset.currentRevision)} current`,
+    const facts = [asset.type, asset.phaseLabel, asset.activeBranch && `Active branch: ${asset.activeBranch}`,
+      asset.currentRevision && `${version(asset.currentRevision)} current`,
       asset.approvedRevision && `${version(asset.approvedRevision)} approved`,
       `${asset.revisions} revision${asset.revisions === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
     let body = '<p class="hc-muted">Loading details…</p>';
@@ -98,7 +99,7 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
       body = `${views || stats ? `<div class="ha-model">${views ? `<div class="ha-views">${views}</div>` : ''}${stats ? `<p class="hc-muted">3D preview · ${esc(stats)}${safe(model.glb) ? ` · <a href="${esc(safe(model.glb))}" download>GLB</a>` : ''}</p>` : ''}</div>` : ''}
       <div class="ha-columns">
         <section><h3>On boards</h3>${list(full.placements, 'Not on a board. Its history is kept.', (p, i) =>
-          `<li><span>${esc(p.boardTitle || 'Storyboard')} · ${esc(p.stageLabel || p.stage)}${p.currentRevision ? ` · ${version(p.currentRevision)}` : ''}</span>${state(p.status)}<button type="button" data-ha-act="open" data-ha-index="${i}">Open</button></li>`)}</section>
+          `<li><span>${esc(p.boardTitle || 'Storyboard')} · ${esc(p.stageLabel || p.stage)}${p.branch ? ` · ${esc(p.branch)}` : ''}${p.currentRevision ? ` · ${version(p.currentRevision)}` : ''}</span>${state(p.status)}<button type="button" data-ha-act="open" data-ha-index="${i}">Open</button></li>`)}</section>
         <section><h3>Representations</h3>${list(full.representationList, 'No files recorded yet.', (r) =>
           `<li><span><b>${esc(ROLE_LABELS[r.role] || r.role)}</b> ${esc(describeRef(r))}</span>${r.revision ? `<small>${version(r.revision)}</small>` : ''}</li>`)}</section>
         <section><h3>Depends on</h3>${list(full.dependencies, 'Nothing recorded.', (d) =>

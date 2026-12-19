@@ -8,10 +8,11 @@ globalThis.CSS={escape:s=>s};
 const summary=(id,name,extra)=>({id,name,type:'Environment',status:'draft',phase:'concept',phaseLabel:'Concept',currentRevision:1,
   approvedRevision:null,revisions:1,placements:1,representations:['concept_art'],updated:'2026-01-0'+id.length+'T00:00:00Z',thumbnail:'/drafts/'+id+'.png',...extra});
 let assets=[summary('a','Fallen bell tower',{status:'approved',approvedRevision:1}),
-  summary('bb','Crossing blockout',{phase:'whitebox',phaseLabel:'Whitebox',status:'changes_pending',currentRevision:2,approvedRevision:1,revisions:2,thumbnail:null}),
+  summary('bb','Crossing blockout',{phase:'whitebox',phaseLabel:'Whitebox',status:'changes_pending',currentRevision:2,approvedRevision:1,revisions:2,thumbnail:null,activeBranch:'A · Ancient stone'}),
   summary('ccc','Stone kit',{type:'Prop',status:'needs_review'})];
 const detail=id=>({...assets.find(a=>a.id===id),
-  placements:[{board:'east',boardTitle:'East approach',stage:'whitebox',stageLabel:'Whitebox',card:'card-'+id,status:'changes_pending',currentRevision:2}],
+  placements:[{board:'east',boardTitle:'East approach',stage:'whitebox',stageLabel:'Whitebox',card:'card-'+id,status:'changes_pending',currentRevision:2},
+    {board:'east',boardTitle:'East approach',stage:'whitebox',stageLabel:'Whitebox',card:'alt-'+id,status:'draft',currentRevision:3,branch:'B · Rope'}],
   representationList:[{role:'blender_object',ref:{file:'EastBridge.blend',object:'Bridge_Main'},origin:'manual'},{role:'preview_3d',ref:{url:'/drafts/x.glb'},label:'Bridge',revision:2,origin:'derived'}],
   dependencies:[{asset:'a',name:'Fallen bell tower',role:'approval_input'}],dependents:[],
   revisionHistory:[{number:1,title:'First',author:'person',created:'2026-01-01T00:00:00Z'},{number:2,title:'Second',author:'agent',created:'2026-01-02T00:00:00Z'}],
@@ -61,7 +62,7 @@ assert.deepEqual([...root.querySelectorAll('.hc-grid [data-ha-asset]')].map(e=>e
 // Details: placements, representations, dependencies, revisions and the 3D preview.
 await click('[data-ha-asset=bb]');
 const text=q('.ha-detail').textContent;
-for (const expected of ['East approach · Whitebox · V2','EastBridge.blend · Bridge_Main','Fallen bell tower','V2 Second','384 triangles','6.00 × 2.00 × 3.15 m'])
+for (const expected of ['East approach · Whitebox · V2','Active branch: A · Ancient stone','Whitebox · B · Rope · V3','EastBridge.blend · Bridge_Main','Fallen bell tower','V2 Second','384 triangles','6.00 × 2.00 × 3.15 m'])
   assert.ok(text.includes(expected),'missing '+expected+' in '+text);
 assert.equal(root.querySelectorAll('.ha-views img').length,3);
 await click('[data-ha-act=open]');

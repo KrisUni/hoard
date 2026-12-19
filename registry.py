@@ -176,6 +176,16 @@ def _clean(value, field, allowed=None):
     return value
 
 
+STAGE_ORDER = {stage: i for stages in RECIPE_STAGES.values() for i, stage in enumerate(stages)}
+
+
+def _lead(rows, boards):
+    """The placement that speaks for an asset among rows on one board (rows in creation order)."""
+    return max(enumerate(rows), key=lambda item: (
+        STAGE_ORDER.get(item[1]["stage"], -1),
+        *boards.preference(item[1]["board_id"], item[1]["stage"], item[1]["card_id"]), -item[0]))[1]
+
+
 def _active_approval(frame):
     if not isinstance(frame, dict):
         return None
@@ -213,6 +223,49 @@ class _Boards:
                     if (isinstance(card, dict) and card.get("kind") != "note" and _text(card.get("id"))
                             and isinstance(card.get("revisions"), list) and card["revisions"]):
                         yield board_id, stage, card
+
+    def lane(self, board_id, stage, card_id):
+        """The alternative (Canvas 1.19) a card sits in: its branch record, or None for the main direction."""
+        frame = self.frame(board_id, stage)
+        card = self.card(board_id, stage, card_id)
+        branch_id = (card or {}).get("branch")
+        if not branch_id:
+            return None
+        return next((b for b in (frame or {}).get("branches") or []
+                     if isinstance(b, dict) and b.get("id") == branch_id), None)
+
+    def lane_name(self, board_id, stage, card_id):
+        """The direction's name when the phase has alternatives, else None."""
+        frame = self.frame(board_id, stage)
+        if not isinstance(frame, dict) or not any(isinstance(b, dict) for b in frame.get("branches") or []):
+            return None
+        branch = self.lane(board_id, stage, card_id)
+        if branch:
+            name = _text(branch.get("name")) or "Alternative"
+            letter = _text(branch.get("letter"))
+            return f"{letter} · {name}"[:MAX_TEXT] if letter else name[:MAX_TEXT]
+        return ((_text(frame.get("mainName")) or "").strip() or "Main")[:MAX_TEXT]
+
+    def preference(self, board_id, stage, card_id):
+        """How strongly a placement speaks for its asset within one phase: approved, picked, main direction."""
+        frame = self.frame(board_id, stage) or {}
+        approval = _active_approval(frame)
+        return (bool(approval and approval.get("cardId") == card_id), frame.get("pick") == card_id,
+                self.lane(board_id, stage, card_id) is None)
+
+    def alternative_depth(self, board_id, stage, card):
+        """How many alternatives deep a card is: 0 for an original, 1 for its alternative, and so on."""
+        depth, seen = 0, {card.get("id")}
+        while _text(card.get("alternativeOf")) and card["alternativeOf"] not in seen and depth < 64:
+            seen.add(card["alternativeOf"])
+            depth += 1
+            card = self.card(board_id, stage, card["alternativeOf"]) or {}
+        return depth
+
+    def ordered(self, current):
+        """Placement keys with sources first: boards before their duplicates, cards before their alternatives."""
+        depth = {b: len(list(self.lineage(b))) for b in self.boards}
+        return sorted(current, key=lambda k: (depth.get(k[0], 0), self.alternative_depth(k[0], k[1], current[k])))
 
     def lineage(self, board_id):
         """Boards this one was duplicated from, nearest first. Stops at cycles."""
@@ -346,15 +399,19 @@ class Registry:
             return pool.get((ancestor, stage, card_id)) or only(
                 v for k, v in pool.items() if k[0] == ancestor and k[2] == card_id)
 
-        # Boards without a duplicate source first, so a fork can inherit from them.
-        depth = {b: len(list(boards.lineage(b))) for b in boards.boards}
-        for key in sorted(current, key=lambda k: depth[k[0]]):
+        # Boards without a duplicate source first, so a fork can inherit from them, and originals before
+        # their alternatives, so an alternative can inherit from the card it was branched from.
+        for key in boards.ordered(current):
             if key in bound:
                 continue
             board_id, stage, card_id = key
             card = current[key]
             # The same card moved to another phase of its board.
             asset = only(v for k, v in released.items() if k[0] == board_id and k[2] == card_id)
+            # An alternative of a card in the same phase is another direction for the same asset.
+            source = _text(card.get("alternativeOf"))
+            if not asset and source:
+                asset = bound.get((board_id, stage, source)) or released.get((board_id, stage, source))
             for ancestor in ([] if asset else boards.lineage(board_id)):
                 asset = inherited(ancestor, stage, card_id)
                 if asset:
@@ -387,8 +444,8 @@ class Registry:
             "SELECT asset_id, MAX(number) AS n FROM hoard_revisions GROUP BY asset_id")}
         added = 0
         touched = set()
-        for key, card in current.items():
-            asset = bound[key]
+        for key in boards.ordered(current):
+            card, asset = current[key], bound[key]
             for revision in card["revisions"]:
                 if not isinstance(revision, dict) or not _text(revision.get("id")):
                     continue
@@ -434,8 +491,8 @@ class Registry:
                           WHERE board_id = ? AND stage = ? AND card_id = ?""",
                        (current_revision, approved, status, *key))
 
-        # The first placement, in creation order, speaks for the asset as a whole.
-        order = {stage: i for stages in RECIPE_STAGES.values() for i, stage in enumerate(stages)}
+        # The first board, in creation order, speaks for the asset as a whole: its latest phase and there the
+        # approved, picked or main-direction placement.
         primary = {}
         for row in db.execute("SELECT rowid, * FROM hoard_placements ORDER BY rowid"):
             primary.setdefault(row["asset_id"], []).append(row)
@@ -447,8 +504,7 @@ class Registry:
                            (asset,))
                 continue
             board_id = rows[0]["board_id"]
-            on_board = [r for r in rows if r["board_id"] == board_id]
-            lead = max(on_board, key=lambda r: order.get(r["stage"], -1))
+            lead = _lead([r for r in rows if r["board_id"] == board_id], boards)
             db.execute("""UPDATE hoard_assets SET status = ?, current_revision = ?, approved_revision = ?, phase = ?,
                           active_board = ? WHERE id = ?""",
                        (lead["status"], lead["current_revision"], lead["approved_revision"], lead["stage"],
@@ -492,17 +548,30 @@ class Registry:
 
     # Queries ----------------------------------------------------------------------------
 
-    def _board_titles(self, db):
+    @staticmethod
+    def _boards(db):
         row = db.execute("SELECT data FROM documents WHERE key = 'boards'").fetchone()
-        boards = _Boards(json.loads(row["data"]) if row else {}).boards
-        return {k: v.get("title") for k, v in boards.items()}
+        return _Boards(json.loads(row["data"]) if row else {})
+
+    def _board_titles(self, db, boards=None):
+        return {k: v.get("title") for k, v in (boards or self._boards(db)).boards.items()}
+
+    @staticmethod
+    def _active_branch(db, row, boards):
+        """The direction the asset's lead placement sits in, when its phase has alternatives."""
+        rows = db.execute("SELECT rowid, * FROM hoard_placements WHERE asset_id = ? AND board_id = ? ORDER BY rowid",
+                          (row["id"], row["active_board"])).fetchall()
+        if not rows:
+            return None
+        lead = _lead(rows, boards)
+        return boards.lane_name(lead["board_id"], lead["stage"], lead["card_id"])
 
     @staticmethod
     def _numbers(db, asset):
         return {r["revision_id"]: r["number"] for r in db.execute(
             "SELECT revision_id, number FROM hoard_revisions WHERE asset_id = ?", (asset,))}
 
-    def _summary(self, db, row, titles):
+    def _summary(self, db, row, titles, boards=None):
         numbers = self._numbers(db, row["id"])
         current = db.execute("SELECT preview, source_uid, url FROM hoard_revisions WHERE asset_id = ? AND revision_id = ?",
                              (row["id"], row["current_revision"])).fetchone()
@@ -519,12 +588,14 @@ class Registry:
             "created": row["created"], "updated": row["updated"],
             "thumbnail": current["preview"] if current else None,
             "sourceUid": current["source_uid"] if current else None,
+            "activeBranch": self._active_branch(db, row, boards) if boards else None,
         }
 
     def list(self):
         with self.workspace._connect() as db:
-            titles = self._board_titles(db)
-            return [self._summary(db, row, titles)
+            boards = self._boards(db)
+            titles = self._board_titles(db, boards)
+            return [self._summary(db, row, titles, boards)
                     for row in db.execute("SELECT * FROM hoard_assets ORDER BY created, rowid")]
 
     def get(self, asset_id):
@@ -532,12 +603,14 @@ class Registry:
             row = db.execute("SELECT * FROM hoard_assets WHERE id = ?", (asset_id,)).fetchone()
             if not row:
                 raise FileNotFoundError(asset_id)
-            titles = self._board_titles(db)
+            boards = self._boards(db)
+            titles = self._board_titles(db, boards)
             numbers = self._numbers(db, asset_id)
-            result = self._summary(db, row, titles)
+            result = self._summary(db, row, titles, boards)
             result["placements"] = [{
                 "board": r["board_id"], "boardTitle": titles.get(r["board_id"]), "stage": r["stage"],
                 "stageLabel": STAGES.get(r["stage"]), "card": r["card_id"], "status": r["status"],
+                "branch": boards.lane_name(r["board_id"], r["stage"], r["card_id"]),
                 "currentRevision": numbers.get(r["current_revision"]),
                 "approvedRevision": numbers.get(r["approved_revision"]),
             } for r in db.execute("SELECT * FROM hoard_placements WHERE asset_id = ? ORDER BY rowid", (asset_id,))]

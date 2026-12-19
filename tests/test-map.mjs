@@ -51,7 +51,7 @@ const mount = (boards, layout) => mountMap(root, {
 
 let dispose = mount([east]);
 assert.equal(root.querySelectorAll('[data-map-board]').length, 1);
-assert.equal(q('.hm-version').textContent, 'Canvas 1.18');
+assert.equal(q('.hm-version').textContent, 'Canvas 1.19');
 assert.equal(q('.hm-cover img').getAttribute('src'), '/tower.jpg');
 assert.equal(root.querySelectorAll('.hm-folds i').length, 3);
 assert.equal(q('.hm-pip-approved').title, 'Concept, approved');

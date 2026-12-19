@@ -4,13 +4,13 @@ A local workspace for game art direction. Requires Python 3.11+ and a modern bro
 
 ## Try it
 
-From the extracted hoard-canvas-1.18 directory run
+From the extracted hoard-canvas-1.19 directory run
 
 ```bash
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.18** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.19** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -48,10 +48,32 @@ Each storyboard shares one camera across all its phases. Dotted creases mark pha
 | Draw an arrow | Drag the round arrow handle on a card, note or frame label to another object in any open phase. Hold near the edge to scroll. You can also click the handle and then the destination, or hold Alt and drag the object. Esc cancels. Select the line and press Delete to remove it. Arrows are visual and do not change approvals. |
 | Draw | Select an image or image preview and choose **Draw**. Save the overlay as a revision. The source bytes stay untouched. |
 | Paste and annotate | Paste an image with Ctrl/Cmd + V. N creates a note. |
+| Try alternatives in a phase | Select a card or frame and press Ctrl/Cmd + D, or choose **Alternative**. See [Alternatives](#alternatives). |
 | Explore another direction | Choose **Duplicate branch** in History. This copies all phases and nested boards, including pins and approval history. Source files remain shared. Agent jobs are not run or duplicated. |
 | Recover a decision | In History, inspect an approval thumbnail. Open the phase and use Stage settings → Decision history to restore a valid earlier approval. |
 
 For example, after a Whitebox and Build approval, draw a new doorway on the preferred Concept. The approved version stays pinned until you approve the new draft. Approving the change flags dependent decisions for review, keeps the later drafts and requires fresh checks. Rearranging, grouping and resizing cards never require reapproval. Stages that were already open remain editable while review is pending. A missing or outdated preceding decision blocks new approvals. The checks are enforced by the local storyboard interface.
+
+## Alternatives
+
+Branch at three levels. Each keeps the main direction prominent and never changes an approval or the current pick.
+
+| Level | Example | How |
+| --- | --- | --- |
+| Object | Try three different bridge pillars | Select one card and press Ctrl/Cmd + D. |
+| Phase | Explore three different whitebox layouts | Select several cards or a frame, or choose **Alternative layout** with nothing selected to branch everything in the main direction. |
+| Storyboard | Explore three approaches to the Archtree | **Duplicate branch** in History copies every phase. |
+
+Ctrl/Cmd + D asks whether to duplicate or to **Create alternative**. Enter creates the alternative. Give it a name or leave it empty for Alternative A, B, C and so on. An alternative opens in its own lane to the right of everything in the phase, with copies of the cards, their frames, the arrows between them and the notes pinned to them. Each copy starts as a new draft revision whose parent is the card's current revision. It keeps the card's asset identity, so the asset browser lists one asset with several directions. A duplicate is a separate new asset that stays in the lane it was made in.
+
+Edit, draw on, revise and approve any alternative independently. The storyboard continues vertically. Alternatives expand horizontally within their phase. Drag a lane's header to move it. Its tools appear on hover:
+
+- **Make main** turns the alternative into the main direction. The former main direction becomes an alternative with the same letter. Cards keep their positions, revisions and approvals.
+- **Collapse** folds the lane into a small stack of cards. Click the stack to expand it.
+- **Rename** names the lane. The main direction can be renamed too.
+- **Discard** removes the lane's cards. Undo brings them back. A lane holding the pick or the approval cannot be discarded.
+
+**Details** shows the direction a card belongs to, and **Ask agent** tells the agent which alternative it works on. In the asset browser each placement shows its direction, and an asset shows its **Active branch**: the direction of its approved, picked or main placement in its latest phase. Merging parts of alternatives arrives with 1.21.
 
 ## Art direction in Focus
 
@@ -142,9 +164,9 @@ Cameras saved in 3D Focus belong to the board, so the same view works for every 
 
 Cameras use Blender's convention: Z up, metres, a 36 mm sensor fitted to the wider side. Each camera stores its position, rotation as a quaternion (w, x, y, z) and as XYZ Euler degrees, lens in millimetres, field of view, aspect, projection, orthographic scale and the orbit target. Recreated in Blender with those values, a camera frames the model as Hoard does. Undo on the board restores a deleted camera.
 
-### Upgrade from Canvas 1.14 to 1.17
+### Upgrade from Canvas 1.14 to 1.19
 
-Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time Hoard 1.15 or later starts. Existing 3D drafts receive previews in the background after the first start. Canvas 1.18 adds no schema changes over 1.15. A 3D review is stored on its revision in the board document (`spatial3d`), and older versions ignore it. In 3D Focus, Measure moved from M to T, Section from S to X and the A/B switch from X to B, so that G, R and S match Blender.
+Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time Hoard 1.15 or later starts. Existing 3D drafts receive previews in the background after the first start. Canvas 1.18 adds no schema changes over 1.15. A 3D review is stored on its revision in the board document (`spatial3d`), and older versions ignore it. In 3D Focus, Measure moved from M to T, Section from S to X and the A/B switch from X to B, so that G, R and S match Blender. Canvas 1.19 adds no schema changes either. Alternatives are stored in the board document (`branches`, `mainName` on a phase and `branch` and `alternativeOf` on a card). Older versions ignore them and show alternatives as ordinary cards.
 
 ## Browsing the workspace
 
@@ -198,8 +220,12 @@ do
 done
 ```
 
-`tests/browser-focus3d.mjs` is an optional check of 3D Focus in a real browser. It needs Playwright with Chromium, starts its own server on a temporary workspace and skips itself when Playwright is missing.
+`tests/browser-focus3d.mjs` and `tests/browser-alternatives.mjs` are optional checks of 3D Focus and alternatives in a real browser. It needs Playwright with Chromium, starts its own server on a temporary workspace and skips itself when Playwright is missing.
 
 ```bash
 node tests/browser-focus3d.mjs
+```
+
+```bash
+node tests/browser-alternatives.mjs
 ```

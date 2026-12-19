@@ -155,6 +155,70 @@ class RegistryTests(unittest.TestCase):
                          [("east", 1), ("east-alt", 2)])
         self.assertEqual([r["boardTitle"] for r in branch["revisionHistory"]], ["East", "East · Ancient stone"])
 
+    def test_alternatives_share_identity_and_name_the_active_branch(self):
+        pillar = card("pillar", revision("p1", url="/drafts/p1.png"))
+        concept = [card("bridge", revision("b1")), pillar]
+        data = {"boards": [board("east", {"concept": concept})]}
+        self.save(data)
+        original = self.asset_for("east", "concept", "pillar")
+        self.assertIsNone(original["activeBranch"])
+        self.assertIsNone(original["placements"][0]["branch"])
+
+        # Canvas 1.19: an alternative, an alternative of that alternative and a plain duplicate.
+        frame = data["boards"][0]["frames"]["concept"]
+        frame["branches"] = [{"id": "branch-1", "letter": "A", "name": "Ancient stone", "kind": "object", "from": ["pillar"]},
+                             {"id": "branch-2", "letter": "B", "name": "Rope", "kind": "object", "from": ["alt-a"]}]
+        # Listed before their sources on purpose: the order of cards does not matter.
+        frame["cards"][:0] = [
+            card("alt-b", revision("p3", parent="p2"), branch="branch-2", alternativeOf="alt-a"),
+            card("alt-a", revision("p2", parent="p1"), branch="branch-1", alternativeOf="pillar"),
+        ]
+        frame["cards"].append(card("dup", revision("p4", copiedFrom={"cardId": "pillar", "revisionId": "p1"}), copiedFrom="pillar"))
+        result = self.save(data)
+        self.assertEqual(result["created"], 1)  # only the duplicate is a new asset
+        for alternative in ("alt-a", "alt-b"):
+            self.assertEqual(self.asset_for("east", "concept", alternative)["id"], original["id"])
+        self.assertNotEqual(self.asset_for("east", "concept", "dup")["id"], original["id"])
+
+        asset = self.asset_for("east", "concept", "pillar")
+        self.assertEqual(asset["activeBranch"], "Main")
+        self.assertEqual({p["card"]: p["branch"] for p in asset["placements"]},
+                         {"pillar": "Main", "alt-a": "A · Ancient stone", "alt-b": "B · Rope"})
+        self.assertEqual([(r["number"], r["parent"]) for r in asset["revisionHistory"]], [(1, None), (2, 1), (3, 2)])
+        self.assertEqual(asset["currentRevision"], 1)
+        listed = next(item for item in self.registry.list() if item["id"] == original["id"])
+        self.assertEqual(listed["activeBranch"], "Main")
+
+        # Approving an alternative makes it speak for the asset; the main direction is unchanged.
+        approve(frame, "alt-a", "p2")
+        self.save(data)
+        asset = self.asset_for("east", "concept", "pillar")
+        self.assertEqual((asset["activeBranch"], asset["status"], asset["currentRevision"]),
+                         ("A · Ancient stone", "approved", 2))
+
+        # Making it the main direction renames the lanes; identity and history stay.
+        frame["approvals"], frame["approvalId"] = [], None
+        frame["mainName"] = "Ancient stone"
+        frame["branches"][0].update(name="Previous main")
+        for entry in frame["cards"]:
+            if entry["id"] == "alt-a":
+                del entry["branch"]
+            elif entry["id"] == "pillar":
+                entry["branch"] = "branch-1"
+        self.save(data)
+        asset = self.asset_for("east", "concept", "pillar")
+        self.assertEqual(asset["activeBranch"], "Ancient stone")
+        self.assertEqual(asset["currentRevision"], 2)
+        self.assertEqual(len(asset["revisionHistory"]), 3)
+
+        # Discarding an alternative releases its placement and keeps its revisions in the history.
+        frame["cards"] = [entry for entry in frame["cards"] if entry["id"] != "alt-b"]
+        frame["branches"] = frame["branches"][:1]
+        self.save(data)
+        asset = self.asset_for("east", "concept", "pillar")
+        self.assertEqual(len(asset["placements"]), 2)
+        self.assertEqual(len(asset["revisionHistory"]), 3)
+
     def test_explicit_representations_and_dependencies(self):
         data = {"boards": [board("east", {"concept": [card("bridge", revision("b1")), card("moss", revision("m1"))]})]}
         self.save(data)

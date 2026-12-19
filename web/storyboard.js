@@ -10,6 +10,8 @@ import { openFocus } from './focus.js';
 import { spatialLayer } from './spatial.js';
 import { normalizeSpatial3d, spatial3dBrief, spatial3dSummary } from './spatial3d.js';
 import { historyMarkup } from './history.js';
+import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollapsed, pruneBranches, visibleCards,
+  laneCards, laneLabel, nextLetter, lanesMarkup, headroom, branchOf, branchById, mainName, MAIN } from './alternatives.js';
 import { mountCollections } from './collections.js';
 
 const ENDPOINT = '/api/workspace/boards';
@@ -108,8 +110,8 @@ function sampleData() {
 }
 
 function button(action, label, glyph = '', options = {}) {
-  const { css = '', value, disabled = false, compact = false, iconOnly = false, pressed } = options;
-  return `<button type="button" class="sb-btn ${css}${iconOnly ? ' sb-icon' : ''}" data-sb-action="${esc(action)}"${value === undefined ? '' : ` data-sb-value="${esc(value)}"`}${disabled ? ' disabled' : ''}${pressed === undefined ? '' : ` aria-pressed="${pressed}"`} title="${esc(label)}"${iconOnly ? ` aria-label="${esc(label)}"` : ''}>${glyph ? icon(glyph) : ''}${iconOnly ? '' : `<span${compact ? ' class="sb-label-sm"' : ''}>${esc(label)}</span>`}</button>`;
+  const { css = '', value, disabled = false, compact = false, iconOnly = false, pressed, title = label } = options;
+  return `<button type="button" class="sb-btn ${css}${iconOnly ? ' sb-icon' : ''}" data-sb-action="${esc(action)}"${value === undefined ? '' : ` data-sb-value="${esc(value)}"`}${disabled ? ' disabled' : ''}${pressed === undefined ? '' : ` aria-pressed="${pressed}"`} title="${esc(title)}"${iconOnly ? ` aria-label="${esc(label)}"` : ''}>${glyph ? icon(glyph) : ''}${iconOnly ? '' : `<span${compact ? ' class="sb-label-sm"' : ''}>${esc(label)}</span>`}</button>`;
 }
 
 // Generated 3D previews, keyed by source content (see previews.py). Refreshed by each mounted board.
@@ -218,6 +220,9 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   const candidates = () => currentCards().filter((card) => card.kind !== 'note');
   const pickedCard = () => named(frame().pick);
   const selectedCards = () => currentCards().filter((card) => selection.has(card.id));
+  const shownCards = (source = frame()) => visibleCards(source);
+  const laneThumb = (card) => { const rev = liveRevision(activeRevision(card)); return drawable(rev) ? safeURL(mediaURL(rev)) || '' : ''; };
+  const lanes = (source) => lanesMarkup(source, { thumb: laneThumb, icon: (name) => icon(name, 14) });
   const activeStage = () => board().stage;
   const section = (stage = activeStage()) => host.querySelector(`[data-sb-section="${stage}"]`);
   const viewport = () => host.querySelector('.sb-viewport');
@@ -475,7 +480,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const revision = liveRevision(activeRevision(card));
     const online = !revision?.asset?.offline;
     const archived = revision?.asset?.archived;
-    const css = `sb-card${selected ? ' is-selected' : ''}${chosen ? ' is-picked' : ''}${approved ? ' is-approved' : ''}`;
+    const css = `sb-card${selected ? ' is-selected' : ''}${chosen ? ' is-picked' : ''}${approved ? ' is-approved' : ''}${branchOf(source, card) ? ' is-alternative' : ''}`;
     const resize = selected && stageSelection(stage).size === 1 ?
       ['nw','ne','se','sw'].map(dir => `<span data-resize="${dir}" class="sb-resize" title="Drag to resize · Shift keeps proportions"></span>`).join('') : '';
     const open = `<article class="${css}${card.kind === 'note' ? ' sb-note' : ''}" style="${position(card)}${card.kind === 'note' ? ';height:'+Number(card.h || 150)+'px' : ''}" data-sb-card="${esc(card.id)}" tabindex="0" aria-label="${esc(card.caption)}${chosen ? ', preferred' : ''}${approved ? (stale(accepted) ? ', needs review' : ', approved') : ''}">`;
@@ -484,7 +489,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     }
     const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
     return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}<div class="sb-overlays">${chip}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? '<span class="sb-chip sb-3d" title="Double-click to explore in 3D">3D</span>' : ''}</div><div class="sb-caption">
-      ${card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div>${modelURL(revision) ? button('focus3d', `Open in 3D Focus · ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id }) : button(drawable(revision) ? 'focus' : 'card', `${drawable(revision) ? 'Open in Focus' : 'Details'} · ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id })}</div>${resize}${arrowHandle}</article>`;
+      ${branchOf(source, card) ? `<span class="sb-option is-branch" title="${esc(laneLabel(source, card))}">${esc(branchOf(source, card).letter)}</span>` : card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div>${modelURL(revision) ? button('focus3d', `Open in 3D Focus · ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id }) : button(drawable(revision) ? 'focus' : 'card', `${drawable(revision) ? 'Open in Focus' : 'Details'} · ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id })}</div>${resize}${arrowHandle}</article>`;
   }
 
   function listMarkup(stage) {
@@ -586,6 +591,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     }
     if (single) tools.push(button('card',single.kind === 'note' ? 'Edit note' : 'Details','dots',{...compact,value:single.id}));
     if (!listMode && selected.length > 1) tools.push(button('group','Frame','group',compact));
+    if (!listMode && stage !== 'review' && selected.some(card => card.kind !== 'note')) tools.push(button('alternative','Alternative','branch',{...compact, title:'Create a tracked alternative (Ctrl or Cmd + D)'}));
+    else if (!listMode && stage !== 'review' && !selected.length && count) tools.push(button('alternative','Alternative layout','branch',{...compact, title:'Branch this phase into an alternative layout'}));
     if (selected.length === 2 && selected.every(card => card.kind !== 'note')) tools.push(button('compare','Compare','compare',compact));
     if (selected.length) tools.push(button('remove','Remove from board','close',{css:'sb-quiet sb-danger',iconOnly:true}));
     if (approved && !current && stage !== 'review') {
@@ -623,7 +630,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
     return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" data-sheet-height="${layout.bottom - layout.top}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
       <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
-      ${folded ? '' : `<div class="sb-phase-content">${shapesMarkup(source, stage, {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined})}${source.cards.map(card => cardMarkup(card, stage)).join('')}</div>`}</section>`;
+      ${folded ? '' : `<div class="sb-phase-content">${lanes(source)}${shapesMarkup({...source, cards: shownCards(source)}, stage, {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined})}${shownCards(source).map(card => cardMarkup(card, stage)).join('')}</div>`}</section>`;
   }
 
   function canvasMarkup(stages) {
@@ -636,8 +643,9 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const stages = new Map();
     for (const [stage, layout] of phaseLayout) {
       if (layout.folded) continue;
-      const cards = stage === activeStage() && changedCards ? changedCards : board().frames[stage].cards;
-      stages.set(stage, { y: layout.y, cards, groups:board().frames[stage].groups });
+      const source = board().frames[stage];
+      const cards = visibleCards({...source, cards: stage === activeStage() && changedCards ? changedCards : source.cards});
+      stages.set(stage, { y: layout.y, cards, groups:source.groups });
     }
     return phaseLinksMarkup(board().links, stages, selectedLink?.stage === null ? selectedLink.id : undefined);
   }
@@ -696,7 +704,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     return new Map(stages.map(stage => {
       const source = board().frames[stage];
       const folded = !!(source.collapsed && activeApproval(source));
-      const minY = Math.min(0, ...source.cards.map(card => card.y - (source.groups?.length ? 52 : 0)));
+      const minY = Math.min(0, ...source.cards.map(card => card.y - headroom(source)));
       const y = top + 154 - minY;
       const maxY = Math.max(0, ...source.cards.map(card => card.y + (card.h || 145) + (card.kind === 'note' ? 0 : 55)));
       const bottom = folded ? top + 72 : source.cards.length ? y + maxY + 32 : top + 430;
@@ -841,7 +849,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     if (!layout || !area?.clientWidth || !area?.clientHeight) return;
     const cards = board().frames[stage].cards;
     if (!cards.length) return { x: 45, y: 22 - layout.top, z: 1 };
-    const inset = board().frames[stage].groups?.length ? 22 : 0;
+    const inset = board().frames[stage].groups?.length || board().frames[stage].branches?.length ? 26 : 0;
     const left = Math.min(...cards.map(card => card.x)) - inset;
     const right = Math.max(...cards.map(card => card.x + card.w)) + inset;
     const bottom = Math.max(...cards.map(card => layout.y + card.y + (card.h || 145) + (card.kind === 'note' ? 0 : 55)));
@@ -1097,6 +1105,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       if (ids.has(frame().pick)) frame().pick = null;
       pruneShapes(frame());
       prunePhaseLinks(board(), activeStage(), ids);
+      pruneBranches(frame());
       resetTools();
       selection.clear();
     }, `${count === 1 ? 'Card' : `${count} cards`} removed from board`);
@@ -1304,7 +1313,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const asset = rev.asset;
     const restoreLabel = frame().pick === card.id ? 'Preferred' : 'Make preferred';
     modal({ title: card.caption, description: 'Card details and revision history', id: 'card',
-      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><section class="sb-asset" data-sb-asset hidden></section><dl class="sb-details-list"><dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}${rev.spatial3d ? `<dt>3D review</dt><dd>${esc(spatial3dSummary(rev.spatial3d) || 'Empty')}${safeURL(rev.spatial3d.view) ? ` · <a href="${esc(safeURL(rev.spatial3d.view))}" target="_blank" rel="noopener">Annotated view</a>` : ''}${modelURL(rev) ? ` ${button('focus3d', 'Open review', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id, disabled: frame().pick === card.id })}${button('revise', 'Add revision', 'plus', { value: card.id })}${card.revisions.length > 1 ? button('compare-revisions', 'Compare revisions', 'compare', { value: card.id }) : ''}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
+      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><section class="sb-asset" data-sb-asset hidden></section><dl class="sb-details-list">${laneDetail(card)}<dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}${rev.spatial3d ? `<dt>3D review</dt><dd>${esc(spatial3dSummary(rev.spatial3d) || 'Empty')}${safeURL(rev.spatial3d.view) ? ` · <a href="${esc(safeURL(rev.spatial3d.view))}" target="_blank" rel="noopener">Annotated view</a>` : ''}${modelURL(rev) ? ` ${button('focus3d', 'Open review', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id, disabled: frame().pick === card.id })}${button('revise', 'Add revision', 'plus', { value: card.id })}${card.revisions.length > 1 ? button('compare-revisions', 'Compare revisions', 'compare', { value: card.id }) : ''}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
       footer: `${button('remove-one', 'Remove from board', '', { css: 'sb-danger', value: card.id })}${submitButton('Save caption')}`,
       onSubmit(values) {
         const caption = trim(values.get('caption'));
@@ -1631,7 +1640,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const reviewView = review && safeURL(review.view);
     const brief = review ? spatial3dBrief(review, { title: selected.caption, file: safeURL(revision.url) || modelURL(liveRevision(revision)), view: reviewView }) : '';
     let context = [target.brief, frame().question,
-      related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`, ...shared.map((note) => `${note.caption}: ${note.text}`), brief].filter(Boolean).join('\n\n');
+      related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`,
+      selected && branchOf(frame(), selected) && `Direction: alternative ${laneLabel(frame(), selected)} of this phase (main direction: ${mainName(frame())}). Work on this alternative only.`, ...shared.map((note) => `${note.caption}: ${note.text}`), brief].filter(Boolean).join('\n\n');
     if (context.length > 27000) context = `${context.slice(0, 26900)}\n… (shortened; see the annotated view)`;
     const inputs = [];
     for (const [name, entry] of [[related?.title, related?.revision], [selected?.caption, revision]]) {
@@ -1852,6 +1862,103 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     }
   }
 
+  // Object and phase alternatives (Canvas 1.19).
+  function alternativeSources() {
+    const ids = new Set(selection);
+    for (const card of currentCards()) if (card.kind === 'note' && ids.has(card.pin?.cardId)) ids.add(card.id);
+    return currentCards().filter(card => ids.has(card.id));
+  }
+
+  function openAlternative() {
+    if (listMode || activeStage() === 'review') return;
+    const chosen = alternativeSources();
+    const layout = !chosen.length;
+    const sources = layout ? laneCards(frame(), MAIN) : chosen;
+    if (!sources.some(card => card.kind !== 'note')) { announce(layout ? 'Add a draft before branching this phase' : 'Select a draft or frame to branch'); return; }
+    const ids = sources.map(card => card.id);
+    const drafts = sources.filter(card => card.kind !== 'note');
+    const letter = nextLetter(frame());
+    const what = layout ? `the ${mainName(frame()).toLowerCase() === 'main' ? 'main' : mainName(frame())} layout` : drafts.length === 1 ? drafts[0].caption : `${drafts.length} drafts`;
+    modal({title: layout ? 'Alternative layout' : 'Duplicate or branch',
+      description: `An alternative of ${what} keeps the same asset and opens lane ${letter} beside the main direction. Edit it independently and make it the main direction later. A duplicate is a separate new asset.`,
+      body: `<label>Alternative name<input name="name" maxlength="60" autofocus placeholder="Alternative ${esc(letter)}"></label><p class="sb-progress-reason">Leave empty to call it Alternative ${esc(letter)}. Approvals and the current pick stay as they are.</p>`,
+      // Create alternative comes first so Enter creates the tracked branch; Duplicate is drawn to its left.
+      footer: `<button type="submit" class="sb-btn sb-primary" value="alternative">Create alternative</button>${layout ? '' : '<button type="submit" class="sb-btn" value="duplicate" style="order:-1">Duplicate</button>'}`,
+      onSubmit(values, form, submit) {
+        closeDialog();
+        if (submit?.getAttribute?.('value') === 'duplicate') {
+          let copies = [];
+          edit(() => { copies = duplicateCards(frame(), ids, { stamp: stamp(), makeId: uid }); selection = new Set(copies.map(card => card.id)); },
+            `${copies.length === 1 ? 'Card' : 'Cards'} duplicated as a new asset`);
+          if (copies[0]) showAddedCard(copies[0]);
+          return;
+        }
+        let made;
+        edit(() => { made = createAlternative(frame(), ids, { name: trim(values.get('name')), stamp: stamp(), makeId: uid }); selection = new Set(made.copies.map(card => card.id)); },
+          '');
+        if (!made) return;
+        announce(`Alternative ${made.branch.letter} · ${made.branch.name} created`, true);
+        const first = made.copies.find(card => card.kind !== 'note') || made.copies[0];
+        if (first) showAddedCard(first);
+      }});
+  }
+
+  function toggleLane(id, collapsed) {
+    if (!branchById(frame(), id)) return;
+    edit(() => {
+      setCollapsed(frame(), id, collapsed);
+      if (collapsed) for (const card of laneCards(frame(), id)) selection.delete(card.id);
+      else selection = new Set(laneCards(frame(), id).map(card => card.id));
+    });
+  }
+
+  function makeMain(id) {
+    const branch = branchById(frame(), id);
+    if (!branch) return;
+    edit(() => { promoteBranch(frame(), id, { stamp: stamp() }); }, `${branch.letter} · ${branch.name} is now the main direction. Approvals are unchanged`);
+  }
+
+  function renameAlternative(id) {
+    const branch = id === MAIN ? null : branchById(frame(), id);
+    if (id !== MAIN && !branch) return;
+    const current = branch ? branch.name : mainName(frame());
+    modal({title: branch ? `Rename alternative ${branch.letter}` : 'Rename main direction',
+      body: `<label>Name<input name="name" maxlength="60" autofocus required value="${esc(current)}"></label>`,
+      footer: submitButton('Rename'),
+      onSubmit(values) {
+        const name = trim(values.get('name'));
+        if (!name) throw new Error('Enter a name.');
+        closeDialog();
+        edit(() => renameLane(frame(), id, name), 'Renamed');
+      }});
+  }
+
+  function discardAlternative(id) {
+    const branch = branchById(frame(), id);
+    if (!branch) return;
+    const ids = new Set(laneCards(frame(), id).map(card => card.id));
+    if ([...ids].some(cardId => cardId === frame().pick || activeApproval(frame())?.cardId === cardId)) {
+      announce('This alternative holds the pick or an approval. Make it the main direction or choose another draft first.');
+      return;
+    }
+    edit(() => {
+      frame().cards = currentCards().filter(card => !ids.has(card.id));
+      pruneShapes(frame());
+      prunePhaseLinks(board(), activeStage(), ids);
+      pruneBranches(frame());
+      for (const cardId of ids) selection.delete(cardId);
+    }, `Alternative ${branch.letter} discarded`);
+  }
+
+  function laneDetail(card) {
+    const branch = branchOf(frame(), card);
+    if (branch) {
+      const source = named(card.alternativeOf);
+      return `<dt>Direction</dt><dd>Alternative ${esc(branch.letter)} · ${esc(branch.name)}${source ? ` · from ${esc(source.caption)}` : ''}</dd>`;
+    }
+    return frame().branches?.length ? `<dt>Direction</dt><dd>${esc(mainName(frame()))} · main direction</dd>` : '';
+  }
+
   function groupSelection() {
     if (selection.size < 2) return;
     const members = [...selection];
@@ -1908,7 +2015,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Canvas 1.18',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Canvas 1.19',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>3D cards</dt><dd>Double-click a card marked 3D to explore it in place. Drag to orbit, middle-drag or right-drag to pan, scroll to zoom, F frames the model and Escape returns to the board.</dd>
@@ -1919,6 +2026,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         <dt>Select</dt><dd>Shift + click to add cards or Shift + drag a box around them.</dd>
         <dt>Resize</dt><dd>Drag a selected corner. Hold Shift to keep proportions.</dd>
         <dt>Arrange</dt><dd>Ctrl or Cmd + G creates a frame. Drag its label to move the group.</dd>
+        <dt>Alternatives</dt><dd>Select a card or frame and press Ctrl or Cmd + D. Create alternative keeps the asset and opens a lane beside the main direction; Duplicate makes a separate copy. With nothing selected, Alternative layout branches the whole phase. Collapse a lane into a stack or make it the main direction. Approvals never change.</dd>
         <dt>Arrow</dt><dd>Drag the round arrow handle on a card, note or frame to another object. You can also click the handle and then the destination. Hold near an edge to scroll.</dd>
         <dt>Add</dt><dd>N creates a note. Paste a screenshot with Ctrl or Cmd + V.</dd>
         <dt>Revisit</dt><dd>Use History for approval history and Duplicate branch. Changes stay drafts until approved.</dd>
@@ -1933,6 +2041,11 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     else if (action === 'stage') { closeDialog(); activate(value); }
     else if (action === 'review-parent') reviewParent();
     else if (action === 'fork') duplicateBranch();
+    else if (action === 'alternative') openAlternative();
+    else if (action === 'lane-collapse' || action === 'lane-expand') toggleLane(value, action === 'lane-collapse');
+    else if (action === 'lane-main') makeMain(value);
+    else if (action === 'lane-rename') renameAlternative(value);
+    else if (action === 'lane-discard') discardAlternative(value);
     else if (action === 'inspect-history') inspectApproval(value);
     else if (action === 'fold') toggleFold(value);
     else if (action === 'draw') focusCard(named(value), 'draw');
@@ -2017,8 +2130,10 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   function paintShapes(cards) {
     const stage = activeStage();
     const layer = section()?.querySelector('.sb-shapes');
+    const laneLayer = section()?.querySelector('.sb-lanes');
+    if (laneLayer) laneLayer.outerHTML = lanes({...frame(), cards});
     if (layer && (frame().groups?.length || frame().links?.length)) {
-      layer.outerHTML = shapesMarkup({...frame(), cards}, stage,
+      layer.outerHTML = shapesMarkup({...frame(), cards: visibleCards({...frame(), cards})}, stage,
         {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined});
     }
     if (board().links?.length) {
@@ -2060,7 +2175,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       const right = Math.max(start.x,p.x), bottom = Math.max(start.y,p.y);
       gesture.marquee.style.cssText = `left:${left}px;top:${top}px;width:${right-left}px;height:${bottom-top}px`;
       gesture.selection = new Set(selection);
-      for (const card of currentCards()) {
+      for (const card of shownCards()) {
         if (card.x < right && card.y < bottom && card.x+card.w > left && card.y+card.h+(card.kind === 'note'?0:55) > top) {
           gesture.selection.add(card.id);
         }
@@ -2158,7 +2273,9 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const phase = event.target.closest('[data-sb-section]');
     if (phase) focusSection(phase);
     const source = named(event.target.closest('[data-sb-card]')?.dataset.sbCard);
-    const group = event.target.closest('[data-group-id]')?.dataset.groupId;
+    const frameId = event.target.closest('[data-group-id]')?.dataset.groupId;
+    const laneId = !frameId && event.target.closest('[data-branch-id]')?.dataset.branchId;
+    const group = frameId || laneId || undefined;
     const link = event.target.closest('[data-link-id]');
     const resize = event.target.closest('[data-resize]')?.dataset.resize;
     const object=arrowObject(event.target);
@@ -2186,7 +2303,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const box = event.shiftKey && !source && !group && !hand && !space && event.button === 0;
     if (box && !phase) focusPhase(stageAt(event.clientY));
     const pan = !resize && (hand || space || event.button === 1 || (!source && !group && !box));
-    const nextSelection = group ? new Set(groupIds(frame(),group)) :
+    const nextSelection = frameId ? new Set(groupIds(frame(),frameId)) : laneId ? new Set(laneCards(frame(),laneId).map(card => card.id)) :
       !source || selection.has(source.id) ? new Set(selection) : event.shiftKey ? new Set([...selection, source.id]) : new Set([source.id]);
     const dragging = pan ? [] : currentCards().filter(card => nextSelection.has(card.id) || nextSelection.has(card.pin?.cardId));
     gesture = { pointerId: event.pointerId, source: pan ? null : source, pan, dragging, group, resize, selection: nextSelection, multi: event.shiftKey,
@@ -2306,7 +2423,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     if (submit) submit.disabled = true;
     const alert = form.querySelector('.sb-error');
     if (alert) alert.hidden = true;
-    Promise.resolve().then(() => handler(new FormData(form), form)).catch(failDialog).finally(() => { if (submit) submit.disabled = false; });
+    Promise.resolve().then(() => handler(new FormData(form), form, submit)).catch(failDialog).finally(() => { if (submit) submit.disabled = false; });
   });
   dialog.addEventListener('input', (event) => {
     if (dialogID !== 'compare' || event.target.name !== 'zoom') return;
@@ -2343,6 +2460,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       if (selectedLink) deleteLink(selectedLink.id, selectedLink.stage); else removeCards();
     }
     else if ((event.metaKey || event.ctrlKey) && key === 'g') { event.preventDefault(); groupSelection(); }
+    else if ((event.metaKey || event.ctrlKey) && key === 'd' && !event.shiftKey) { event.preventDefault(); openAlternative(); }
     else if (key === 'escape' && (connecting || selectedLink)) { event.preventDefault(); resetTools(); render(); }
     else if (event.shiftKey && event.code === 'Digit1') { event.preventDefault(); saveViewport(); overview = true; render(); }
     else if ((event.metaKey || event.ctrlKey) && key === 'z') { event.preventDefault(); if (event.shiftKey) reverse(redos, undos); else reverse(); }
@@ -2404,6 +2522,9 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const target = data?.boards.find((entry) => entry.id === boardId);
     const card = target?.frames[stage]?.cards.find((entry) => entry.id === cardId);
     if (!card) throw new Error('This card is no longer on its storyboard.');
+    // A card in a collapsed alternative is shown by expanding its lane.
+    const lane = branchOf(target.frames[stage], card);
+    if (lane?.collapsed) { lane.collapsed = false; enqueueSave(); }
     closeDialog();
     showBoard(boardId);
     if (stage !== activeStage()) activate(stage);
