@@ -1215,7 +1215,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const asset = rev.asset;
     const restoreLabel = frame().pick === card.id ? 'Preferred' : 'Make preferred';
     modal({ title: card.caption, description: 'Card details and revision history', id: 'card',
-      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><dl class="sb-details-list"><dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id, disabled: frame().pick === card.id })}${button('revise', 'Add revision', 'plus', { value: card.id })}${card.revisions.length > 1 ? button('compare-revisions', 'Compare revisions', 'compare', { value: card.id }) : ''}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
+      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><section class="sb-asset" data-sb-asset hidden></section><dl class="sb-details-list"><dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id, disabled: frame().pick === card.id })}${button('revise', 'Add revision', 'plus', { value: card.id })}${card.revisions.length > 1 ? button('compare-revisions', 'Compare revisions', 'compare', { value: card.id }) : ''}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
       footer: `${button('remove-one', 'Remove from board', '', { css: 'sb-danger', value: card.id })}${submitButton('Save caption')}`,
       onSubmit(values) {
         const caption = trim(values.get('caption'));
@@ -1223,6 +1223,42 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         closeDialog();
         edit(() => { card.caption = caption; }, 'Card caption updated');
       },
+    });
+    showIdentity(card, board().id, activeStage());
+  }
+
+  // The permanent asset behind this placement. Captions and positions belong to the card.
+  async function showIdentity(card, boardId, stage) {
+    const slot = dialog.querySelector('[data-sb-asset]');
+    if (!slot) return;
+    const query = new URLSearchParams({ board: boardId, stage, card: card.id });
+    let asset;
+    try {
+      const response = await fetch(`/api/assets?${query}`);
+      asset = response.ok ? await response.json() : null;
+    } catch { asset = null; }
+    if (!slot.isConnected || dialogID !== 'card') return;
+    if (!asset?.id) {
+      slot.innerHTML = `<p class="sb-asset-note">${esc(saving || pendingSave ? 'An asset identity is assigned when this board is saved.' : 'No asset identity yet.')}</p>`;
+      slot.hidden = !(saving || pendingSave);
+      return;
+    }
+    const states = { approved: 'Approved', changes_pending: 'Draft changes', needs_review: 'Needs review', draft: 'Draft', unplaced: 'Not on a board' };
+    const roles = { concept_art: 'Concept art', image: 'Image', blender_source: 'Blender source', blender_object: 'Blender object', source_mesh: 'Source mesh', preview_3d: '3D preview', unreal: 'Unreal', material: 'Material', texture: 'Texture', animation: 'Animation', vfx: 'VFX', capture: 'Capture', archive: 'Archive', other: 'Other' };
+    const version = (n) => n ? `V${n}` : '—';
+    const branches = asset.placements.filter((p) => p.board !== boardId);
+    slot.innerHTML = `<div class="sb-asset-head"><strong>${esc(asset.name)}</strong><span class="sb-asset-status" data-status="${esc(asset.status)}">${esc(states[asset.status] || asset.status)}</span></div><dl class="sb-details-list"><dt>Asset type</dt><dd>${esc(asset.type)}</dd><dt>Current revision</dt><dd>${version(asset.currentRevision)}</dd><dt>Approved revision</dt><dd>${version(asset.approvedRevision)}</dd>${asset.phaseLabel ? `<dt>Production phase</dt><dd>${esc(asset.phaseLabel)}</dd>` : ''}${asset.representationList.length ? `<dt>Representations</dt><dd>${esc([...new Set(asset.representationList.map((r) => roles[r.role] || r.role))].join(', '))}</dd>` : ''}${branches.length ? `<dt>Also on</dt><dd>${esc(branches.map((p) => `${p.boardTitle || 'Board'} · ${p.stageLabel || p.stage}`).join(', '))}</dd>` : ''}${asset.dependencies.length ? `<dt>Depends on</dt><dd>${esc(asset.dependencies.map((d) => d.name).join(', '))}</dd>` : ''}</dl><div class="sb-inline"><input type="text" name="assetName" maxlength="120" aria-label="Asset name" value="${esc(asset.name)}"><button type="button" class="sb-btn" data-sb-rename-asset>Rename asset</button></div>`;
+    slot.hidden = false;
+    slot.querySelector('[data-sb-rename-asset]').addEventListener('click', async () => {
+      const name = trim(slot.querySelector('[name=assetName]').value);
+      if (!name || name === asset.name) return;
+      try {
+        const response = await fetch(`/api/assets/${encodeURIComponent(asset.id)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'The asset could not be renamed.');
+        announce('Asset renamed. Card captions and files are unchanged.');
+        if (slot.isConnected) showIdentity(card, boardId, stage);
+      } catch (error) { failDialog(error); }
     });
   }
 
@@ -1659,7 +1695,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Canvas 1.14',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Canvas 1.15',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>Move around</dt><dd>Drag the background to pan. Scroll to move between phases.</dd>

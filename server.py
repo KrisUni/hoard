@@ -18,6 +18,7 @@ sys.path.insert(0, str(HERE))    # python3 -I leaves the script's folder off the
 sys.dont_write_bytecode = True   # no __pycache__ next to the scripts
 from localdata import prepare
 from workspace import Workspace, Conflict
+from registry import Registry
 from jobs import Jobs
 from connections import Connections
 from snapshots import snapshot
@@ -88,6 +89,8 @@ class State:
     def __init__(self, cfg, root):
         self.cfg = cfg
         self.workspace = Workspace(root)
+        self.registry = Registry(self.workspace)
+        self.registry.sync()  # gives cards from earlier versions a permanent identity
         self.lib = library.Library(cfg)
         self.lock = threading.RLock()
         self.version = 0
@@ -277,6 +280,14 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"items":self.state.items, "sources":sources})
         if path.startswith("/api/workspace/"):
             return self.send_json(self.state.workspace.load(path[15:]))
+        if path == "/api/assets":
+            query = parse_qs(url.query)
+            if "card" in query:
+                return self.send_json(self.state.registry.placement(
+                    query.get("board", [""])[0], query.get("stage", [""])[0], query["card"][0]))
+            return self.send_json({"assets": self.state.registry.list()})
+        if path.startswith("/api/assets/") and path.count("/") == 3:
+            return self.send_json(self.state.registry.get(path[12:]))
         if path.startswith("/drafts/"):
             f = self.state.workspace.draft(path[8:])
             return self.send_bytes(f.read_bytes(), MIME.get(path.rsplit(".",1)[-1], "application/octet-stream"), "private, max-age=31536000, immutable")
@@ -343,6 +354,18 @@ class Handler(SimpleHTTPRequestHandler):
         self.path = "/" + STATIC[path]
         return super().do_GET()
 
+    def asset_post(self, parts, body):
+        registry = self.state.registry
+        if len(parts) == 1:
+            return registry.update(parts[0], body)
+        if parts[1:] == ["representations"]:
+            return registry.add_representation(parts[0], body)
+        if len(parts) == 4 and parts[1] == "representations" and parts[3] == "remove":
+            return registry.remove_representation(parts[0], parts[2])
+        if parts[1:] in (["dependencies"], ["dependencies", "remove"]):
+            return registry.set_dependency(parts[0], body, remove=len(parts) == 3)
+        raise FileNotFoundError(self.path)
+
     def post(self):
         url = urlparse(self.path)
         if url.path in ("/api/delete", "/api/actions"):
@@ -375,7 +398,16 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Invalid catalogue document")
                 if not all(isinstance(v,str) for v in [*data.get("aliases",{}).values(), *data.get("archived",[])]):
                     raise ValueError("Invalid alias or archive id")
-            return self.send_json(self.state.workspace.save(key, body["revision"], data))
+            saved = self.state.workspace.save(key, body["revision"], data)
+            if key == "boards":
+                try:
+                    self.state.registry.sync()
+                except (sqlite3.Error, ValueError, TypeError, KeyError) as e:
+                    # The board is saved. The registry catches up on the next save or start.
+                    print(f"Asset registry sync failed: {e}", file=sys.stderr)
+            return self.send_json(saved)
+        if url.path.startswith("/api/assets/"):
+            return self.send_json(self.asset_post(url.path.split("/")[3:], body))
         if url.path == "/api/snapshot":
             return self.send_json(snapshot(self.state, body["uid"], body.get("checkOnly", False)))
         if url.path == "/api/relink":
@@ -459,7 +491,7 @@ def main():
         url = f"http://127.0.0.1:{server.server_port}/?tab=board&build={UI_PREFIX.split('/')[2]}"
         if args.demo:
             url += "&demo=1"
-        print(f"Hoard Canvas 1.14 · {cfg.name} · {HERE}", flush=True)
+        print(f"Hoard Canvas 1.15 · {cfg.name} · {HERE}", flush=True)
         print(url, flush=True)
         if args.open:
             def launch():

@@ -80,7 +80,7 @@ class ServerIntegrationTest(unittest.TestCase):
             ("/?tab=board", (prefix + "studio.js").encode()),
             ("/index.html", (prefix + "storyboard.css").encode()),
             (prefix + "studio.js", b"./storyboard.js"),
-            (prefix + "storyboard.js", b"Canvas 1.14"),
+            (prefix + "storyboard.js", b"Canvas 1.15"),
             (prefix + "storyboard.css", b".sb-viewport"),
             (prefix + "canvas.css", b".sb-divider"),
             (prefix + "canvas.css", b".sb-resize"),
@@ -184,6 +184,27 @@ class ServerIntegrationTest(unittest.TestCase):
         restored = next(x for x in self.json("/api/lib")["items"] if x["uid"] == uid)
         self.assertEqual(restored["name"], "Granite")
         self.assertEqual(restored["originalName"], "Stone")
+        self.assertEqual(self.snapshot(), self.original)
+
+    def test_asset_registry_routes(self):
+        cards = [{"id": "bridge", "kind": "draft", "caption": "Bridge", "revisionId": "v1",
+                  "revisions": [{"id": "v1", "title": "Bridge", "url": "/drafts/x.glb"}]}]
+        boards = {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "concept",
+                              "frames": {"concept": {"cards": cards, "approvals": [], "approvalId": None}}}]}
+        self.json("/api/workspace/boards", {"revision": 0, "data": boards})
+        listed = self.json("/api/assets")["assets"]
+        self.assertEqual([(a["name"], a["currentRevision"], a["representations"]) for a in listed],
+                         [("Bridge", 1, ["preview_3d"])])
+        asset = self.json("/api/assets?board=east&stage=concept&card=bridge")
+        self.assertEqual(asset["id"], listed[0]["id"])
+        renamed = self.json("/api/assets/" + asset["id"], {"name": "East Approach Bridge"})
+        self.assertEqual(renamed["name"], "East Approach Bridge")
+        linked = self.json(f"/api/assets/{asset['id']}/representations",
+                           {"role": "unreal", "ref": {"path": "/Game/Env/SM_EastBridge"}})
+        self.assertIn("unreal", linked["representations"])
+        self.json("/api/assets/missing", expected=404)
+        self.json("/api/assets/" + asset["id"], {"name": ""}, expected=400)
+        self.assertEqual(self.json("/api/workspace/boards")["data"], boards)
         self.assertEqual(self.snapshot(), self.original)
 
     def test_upload_and_relink(self):

@@ -76,5 +76,7 @@ copiedRevision.dependencies[0].revisionId = 'new choice';
 buildCopy.approvals[1].snapshot.notes[0].text = 'Changed in exploration';
 rootCopy.frames.concept.cards[0].revisions.push({ id: 'c-v2' });
 assert.deepEqual(data, before);
+assert.equal(boards[0].forkedFrom, 'root');
+assert.ok(boards.slice(1).every((copy) => data.boards.some((b) => b.id === copy.forkedFrom && b.id !== copy.id)));
 assert.throws(() => forkBranch(data, 'missing', 'Exploration'), /storyboard could not be found/);
 console.log('PASS storyboard branch copy, nested pin remapping, approval history, and source isolation');

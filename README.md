@@ -4,13 +4,13 @@ A local workspace for game art direction. Requires Python 3.11+ and a modern bro
 
 ## Try it
 
-From the extracted hoard-canvas-1.14 directory run
+From the extracted hoard-canvas-1.15 directory run
 
 ```bash
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.14** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.15** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -63,9 +63,27 @@ Open an image using its three dots or double-click it. **Details** still opens t
 4. Choose **Save revision** to keep an editable draft. **Ask Agent** saves pending edits and opens a brief. Review **Include spatial brief** before submitting. It shares the image used in Focus, an annotated PNG, individual masks as applicable, pinned note text and placement instructions. White pixels indicate selected regions. A moved area has separate source and destination masks.
 5. The receiving tool determines how closely it follows a mask. Compare a returned image with the saved source before adding it. Generated drafts never advance the gate.
 
-### Upgrade from Canvas 1.13
+## Asset identities
 
-Stop the previous server and back up your workspace. Open the same workspace to keep existing boards, source links, drawings and approval history. Hoard reads old project positions from top to bottom and left to right, then stacks the projects in a single column. Notes retain their own coordinates. The camera stops at the top of Concept. For the demo, use the same explicit workspace path as before when running from a new folder. Alternatively, apply the separate incremental patch from inside an unmodified 1.13 directory with `git apply --check /path/to/Hoard-1.13-to-1.14.patch` followed by `git apply /path/to/Hoard-1.13-to-1.14.patch`. Install the full ZIP or apply the patch once. The ZIP already contains the changes.
+Every card with revisions now belongs to a permanent Hoard asset. The asset keeps its identity while you rename it, move its card to another phase, change the card caption, add revisions or remove the card from the board. Open **Details** on a card to see the asset name, type, current and approved revision numbers, production phase and what represents it, such as concept art, a GLB preview, a Blender source or an Unreal reference. **Rename asset** changes the display name only. Card captions, files and approvals stay as they are.
+
+Revision numbers (V1, V2 and so on) belong to the asset and never change. An asset shows one of these states.
+
+| State | Meaning |
+| --- | --- |
+| Approved | The approved revision is the current one. |
+| Draft changes | A newer draft exists. The approved revision stays pinned. |
+| Needs review | An input that the approval depended on has changed. |
+| Draft | Nothing has been approved for this asset yet. |
+| Not on a board | Its card was removed. Its history remains. |
+
+**Duplicate branch** now records which storyboard each copy came from. Cards in the copy keep the identity of the cards they were copied from, so one asset can be followed across alternatives. Boards duplicated before 1.15 keep separate identities. Hoard never merges assets because they share a name, file or digest.
+
+The registry lives in the workspace database beside the boards. It follows each board save and never edits the board, its approvals or any source file. The local API exposes it at `/api/assets` for the coming Blender and Unreal extensions. You can attach a Blender object or Unreal path to an asset with `POST /api/assets/<id>/representations`.
+
+### Upgrade from Canvas 1.14
+
+Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time 1.15 starts.
 
 ## Browsing the workspace
 

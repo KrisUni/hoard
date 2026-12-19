@@ -202,3 +202,12 @@
 .sb-library-drawer > div { display: flex; flex-direction: column; height: 100%; }
 .sb-library-drawer .sb-dialog-body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; }
 .sb-library-host { flex: 1 1 auto; min-height: 0; }
+
+.sb-asset { display: grid; gap: 9px; padding: 11px 12px; border: 1px solid var(--sb-line); border-radius: 8px; }
+.sb-asset-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
+.sb-asset-status { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; color: var(--sb-dim); white-space: nowrap; }
+.sb-asset-status[data-status="approved"] { color: var(--sb-mint); }
+.sb-asset-status[data-status="changes_pending"] { color: var(--sb-amber); }
+.sb-asset-status[data-status="needs_review"] { color: #ec9a52; }
+.sb-asset-note { margin: 0; font-size: 12px; color: var(--sb-dim); }
+.sb-asset input[name="assetName"] { flex: 1; min-width: 0; }
