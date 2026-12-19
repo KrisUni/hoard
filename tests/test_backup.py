@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from zipfile import ZipFile
 
+from registry import MIGRATIONS, Registry
 from workspace import Workspace
 from workspace_backup import audit_workspace, export_workspace, restore_workspace, snapshot_workspace
 
@@ -78,6 +79,37 @@ class WorkspaceBackupTests(unittest.TestCase):
             with sqlite3.connect(root / "jobs/jobs.sqlite3") as db:
                 self.assertEqual(db.execute("SELECT id FROM jobs").fetchone()[0], "one")
             self.assertEqual(len(list((root / "drafts").iterdir())), 1 if name == "before" else 2)
+
+    def test_upgrade_and_restore_preserve_placements_locks_and_links(self):
+        card = {"id": "span", "caption": "Bridge", "revisions": [{"id": "v1"}]}
+        board = {"id": "east", "frames": {"build": {"cards": [card]}}}
+        before = self.workspace.save("boards", 0, {"boards": [board]})
+        # A previous Canvas 1.19 workspace with a renamed asset.
+        with self.workspace._connect(write=True) as db:
+            db.executescript("\n".join(MIGRATIONS[:3]))
+            db.execute("PRAGMA user_version = 3")
+            db.execute("INSERT INTO hoard_assets(id, name, type) VALUES ('old', 'East Bridge', 'Prop')")
+            db.execute("""INSERT INTO hoard_placements(board_id, stage, card_id, asset_id)
+                          VALUES ('east', 'build', 'span', 'old')""")
+        store = self.base / "points"
+        original = snapshot_workspace(self.root, store)
+        registry = Registry(self.workspace)
+        registry.sync()
+        self.assertEqual(self.workspace.load("boards"), before)
+        registry.add_representation("old", {"role": "unreal", "ref": {"path": "/Game/Archtree/Bridge"}})
+        registry.set_lock("old", {"locked": True})
+        upgraded = snapshot_workspace(self.root, store)
+        restore_workspace(self.base / "after", upgraded["snapshot"])
+        restored = Registry(Workspace(self.base / "after"))
+        restored.sync()
+        found = restored.placement("east", "build", "span")
+        self.assertEqual((found["id"], found["name"], found["locked"]), ("old", "East Bridge", True))
+        self.assertEqual(found["representations"], ["unreal"])
+        restore_workspace(self.base / "rollback", original["snapshot"])
+        prior = Workspace(self.base / "rollback", read_only=True)
+        self.assertEqual(prior.load("boards"), before)
+        with prior._connect() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
 
     def test_concurrent_save_cancels_the_restore_point(self):
         from unittest.mock import patch
