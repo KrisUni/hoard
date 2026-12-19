@@ -114,9 +114,12 @@ function slopeMaterial() {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide, clipping: true,
     uniforms: { limit: { value: Math.cos(THREE.MathUtils.degToRad(44)) } },
-    vertexShader: `${CLIP_VERTEX}varying vec3 vNormal;
+    // World normals need the inverse transpose of the model matrix, or non-uniform scale bends them:
+    // normalMatrix is that for model-view; the view rotation is then undone.
+    vertexShader: `#include <common>
+    ${CLIP_VERTEX}varying vec3 vNormal;
     void main() {
-      vNormal = normalize(mat3(modelMatrix) * normal);
+      vNormal = inverseTransformDirection(normalMatrix * normal, viewMatrix);
       #include <begin_vertex>
       #include <project_vertex>
       #include <clipping_planes_vertex>
