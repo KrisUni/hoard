@@ -1,7 +1,7 @@
 // Object and phase alternatives inside one phase.
 import assert from 'node:assert/strict';
 import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollapsed, pruneBranches, visibleCards,
-  laneCards, mainCards, laneLabel, nextLetter, lanesMarkup, headroom, MAIN } from '../web/alternatives.js';
+  laneCards, mainCards, laneLabel, nextLetter, lanesMarkup, headroom, MAIN, laneOf, laneNotes, lanePlacement } from '../web/alternatives.js';
 
 let n = 0;
 const makeId = () => `id${++n}`;
@@ -116,4 +116,23 @@ assert.equal(lanesMarkup(f), '');
 assert.throws(() => createAlternative(frame(), ['note'], { makeId }), /at least one draft/);
 assert.throws(() => createAlternative(frame(), [], { makeId }), /Select a card/);
 assert.throws(() => promoteBranch(frame(), 'missing'), /no longer exists/);
+// 1.19.1: notes reach the lane they belong to, plus notes marked global.
+{
+  const phase = { branches: [{ id: 'a', letter: 'A', name: 'Wide' }], cards: [
+    { id: 'deck', kind: 'draft', x: 0, y: 0, w: 275, h: 155, revisionId: 'd1', revisions: [{ id: 'd1' }] },
+    { id: 'deckA', kind: 'draft', branch: 'a', x: 500, y: 0, w: 275, h: 155, revisionId: 'a1', revisions: [{ id: 'a1' }] },
+    { id: 'narrow', kind: 'note', text: 'Keep the deck narrow' },
+    { id: 'widen', kind: 'note', text: 'Widen the deck', pin: { cardId: 'deckA', revisionId: 'a1' } },
+    { id: 'oldA', kind: 'note', text: 'For an earlier A revision', branch: 'a', pin: { cardId: 'deckA', revisionId: 'a0' } },
+    { id: 'all', kind: 'note', text: 'Human scale', global: true },
+    { id: 'gone', kind: 'note', text: 'Lane removed', branch: 'zz' },
+  ] };
+  const ids = (list) => list.map((card) => card.id);
+  assert.equal(laneOf(phase, phase.cards[1]), 'a');
+  assert.equal(laneOf(phase, phase.cards[6]), MAIN, 'a note of a removed lane falls back to Main');
+  assert.deepEqual(ids(laneNotes(phase, 'a', 'a1')), ['widen', 'all']);
+  assert.deepEqual(ids(laneNotes(phase, MAIN, 'd1')), ['narrow', 'all', 'gone']);
+  assert.deepEqual(lanePlacement(phase, 'a'), { x: 500, y: 240 }, 'below the lane\'s cards');
+  assert.equal(lanePlacement(phase, 'missing'), null);
+}
 console.log('alternatives ok');

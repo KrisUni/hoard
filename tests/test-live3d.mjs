@@ -146,20 +146,20 @@ await wait(20);
 assert.equal(focusLoads, 1);
 assert.equal(focusOptions.url, model.url);
 assert.equal(focusOptions.title, 'Bridge block');
-assert.match(focusOptions.subtitle, /Whitebox · v1/);
+assert.equal(focusOptions.subtitle, 'Whitebox · v1 draft');
 assert.deepEqual(focusOptions.cameras, []);
 const labels = focusOptions.others.map(o => `${o.kind}:${o.label}`);
-assert.ok(labels.includes('model:Build · Bridge build'), labels.join());
-assert.ok(labels.includes('image:Concept · Concept (approved)'), labels.join());
-assert.ok(labels.includes('image:Whitebox · Sketch'), labels.join());
+assert.ok(labels.includes('model:Build · Bridge build · v1 draft'), labels.join());
+assert.ok(labels.includes('image:Concept · Concept · v1 approved'), labels.join());
+assert.ok(labels.includes('image:Whitebox · Sketch · v1 draft'), labels.join());
 assert.ok(!labels.some(l => l.includes('Bridge block')), 'the card is not compared with itself');
-const build = focusOptions.others.find(o => o.label === 'Build · Bridge build');
+const build = focusOptions.others.find(o => o.label === 'Build · Bridge build · v1 draft');
 assert.deepEqual(build.ref, {stage:'build', cardId:'build', revisionId:'b1'});
 assert.equal(build.url, buildModel.url);
 const sheet = Object.fromEntries(focusOptions.phases.map(p => [p.stage, p]));
 assert.equal(sheet.concept.kind, 'image');
-assert.equal(sheet.concept.note, 'Approved');
-assert.equal(sheet.whitebox.note, 'This card');
+assert.equal(sheet.concept.note, 'v1 approved');
+assert.equal(sheet.whitebox.note, 'This card · v1 draft');
 assert.equal(sheet.whitebox.url, model.url);
 assert.equal(sheet.build.kind, 'model');
 assert.equal(sheet.surface.kind, 'empty');
@@ -223,6 +223,14 @@ assert.match(job.context, /Pillar_4\.5 \[node 2\]: moved −2 m along X; rotated
 assert.match(job.context, /Preserve: centre/);
 assert.ok(job.inputs.some(i => i.url === model.url), 'the original model goes along');
 assert.ok(job.inputs.some(i => i.url === `/drafts/${'c'.repeat(64)}.png` && /3D review view/.test(i.name)), 'the annotated view goes along');
+// The exact data goes as its own JSON attachment, not inside the context (1.18.2).
+assert.ok(!job.context.includes('{"'), 'no JSON in the shared context');
+assert.equal(job.spatialData.name, 'Bridge-block-spatial-review.json');
+assert.equal(job.spatialData.document.format, 'hoard-spatial-review-v1');
+assert.equal(job.spatialData.document.model.card, 'block');
+assert.equal(job.spatialData.document.transforms[0].object, 'Pillar_4.5');
+assert.deepEqual(job.spatialData.files, [model.url, `/drafts/${'c'.repeat(64)}.png`]);
+assert.match(job.context, /Exact data: Bridge-block-spatial-review\.json/);
 
 // Reopening shows the saved review; a stale Focus cannot save over a newer draft.
 const stale = focusOptions;

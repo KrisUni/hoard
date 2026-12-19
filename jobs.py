@@ -53,6 +53,23 @@ def _text(value, label, maximum, optional=False):
     return value.strip()
 
 
+def _route(value):
+    """Where a job came from and where its drafts go back: the phase, its lane (alternative) and the source.
+    Stored with the job so results return to the same lane after renames, collapses and restarts."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError("A job route must describe its lane and source.")
+    route = {key: _text(value.get(key) or "", f"Route {key}", 240, optional=True)
+             for key in ("lane", "laneName", "card", "cardName", "revision")}
+    for key in ("notes", "globalNotes"):
+        ids = value.get(key, [])
+        if not isinstance(ids, list) or len(ids) > 200:
+            raise ValueError("A job route lists up to 200 notes.")
+        route[key] = [_text(item, "Note ID", 240) for item in ids]
+    return {key: item for key, item in route.items() if item not in ("", [])}
+
+
 def _number(value, label, low, high):
     if type(value) not in (int, float) or not low <= value <= high or not math.isfinite(value):
         raise ValueError(f"{label} must be between {low} and {high}.")
@@ -171,6 +188,8 @@ class Jobs:
     def _brief(self, job):
         fields = ("id", "board", "stage", "revision", "context", "request", "inputs", "maxVariants", "status")
         brief = {key: job[key] for key in fields}
+        if job.get("route"):
+            brief["route"] = job["route"]
         if job.get("agent"):
             brief.update(agent=job["agent"], model=job.get("model", ""))
         brief["destination"] = "Hoard job drafts"
@@ -189,8 +208,10 @@ class Jobs:
             name = _text(item.get("name"), "Input name", 240)
             url = _text(item.get("url") or "", "Input URL", 2048, optional=True)
             role = item.get("role")
-            if role not in (None, "spatial-original", "spatial-attachment"):
+            if role not in (None, "spatial-original", "spatial-attachment", "spatial-data"):
                 raise ValueError("Unknown shared input role.")
+            if role == "spatial-data" and not (url.startswith("/drafts/") and url.endswith(".json")):
+                raise ValueError("Spatial data must be a JSON file saved in Hoard.")
             if role is None:
                 references += 1
                 if references > MAX_JOB_REFERENCES:
@@ -294,7 +315,7 @@ class Jobs:
             "revision": _text(body.get("revision") or "", "Revision", 240, optional=True),
             "context": _text(body.get("context") or "", "Shared context", 28000, optional=True),
             "request": _text(body.get("request"), "Request", 4000), "maxVariants": variants,
-            "kind": method, "settings": settings, "dependencies": pins,
+            "kind": method, "settings": settings, "dependencies": pins, "route": _route(body.get("route")),
         }
 
     def _create(self, body, parent=None):
@@ -304,6 +325,8 @@ class Jobs:
         payload = self._prepare(body) if not parent else {
             key: parent[key] for key in ("stage", "board", "revision", "context", "request", "maxVariants", "kind", "settings")
         }
+        if parent and parent.get("route"):
+            payload["route"] = parent["route"]
         if parent:
             payload["dependencies"] = parent.get("dependencies", [])
         route = parent or body
@@ -343,7 +366,7 @@ class Jobs:
                 "results": [], "message": None,
                 "cost": {"amount": 0, "currency": "USD", "scope": "Hoard"},
                 "activity": [{"at": now, "status": "queued", "message": None}],
-                "bridgeKey": secrets.token_urlsafe(32) if payload["kind"] == "manual" and not agent else None,
+                "bridgeKey": "k" + secrets.token_urlsafe(32) if payload["kind"] == "manual" and not agent else None,
                 "_fingerprint": fingerprint, "_worker": None, "_launchPid": os.getpid() if launch else None,
             }
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",

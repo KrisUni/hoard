@@ -26,6 +26,16 @@ function transform(value) {
   return result;
 }
 
+// A measurement with an end on the compared model B names that model and its revision.
+function against(value) {
+  if (!value || typeof value !== 'object') return {};
+  const ends = Array.isArray(value.ends) && value.ends.length === 2 ? value.ends.map((end) => end === 'b' ? 'b' : 'a') : ['a', 'b'];
+  if (!ends.includes('b')) return {};
+  const ref = value.ref && typeof value.ref === 'object' ? Object.fromEntries(['stage', 'cardId', 'revisionId']
+    .map((key) => [key, text(value.ref[key], 80)]).filter(([, item]) => item)) : null;
+  return { against: { label: text(value.label, 200) || 'compared model', ends, ...(ref && Object.keys(ref).length && { ref }) } };
+}
+
 // Keep only well-formed entries, within limits. Returns null when there is nothing to keep.
 export function normalizeSpatial3d(value) {
   if (!value || typeof value !== 'object') return null;
@@ -48,7 +58,7 @@ export function normalizeSpatial3d(value) {
     objects: (Array.isArray(entry.objects) ? entry.objects : []).slice(0, 40).map((name) => text(name, 120)).filter(Boolean),
   } : null).filter(Boolean);
   const measurements = (Array.isArray(value.measurements) ? value.measurements : []).slice(0, LIMITS.measurements).map((entry, index) =>
-    finite(entry?.a, 3) && finite(entry?.b, 3) ? { id: id(entry.id, index), a: vector(entry.a), b: vector(entry.b) } : null).filter(Boolean);
+    finite(entry?.a, 3) && finite(entry?.b, 3) ? { id: id(entry.id, index), a: vector(entry.a), b: vector(entry.b), ...against(entry.against) } : null).filter(Boolean);
   if (!transforms.length && !pins.length && !strokes.length && !masks.length && !measurements.length) return null;
   const result = { version: VERSION, axes: 'z-up', units: 'metres', transforms, pins, strokes, masks, measurements };
   if (value.camera && typeof value.camera === 'object') result.camera = value.camera;
@@ -96,40 +106,68 @@ export function describeChange(original, proposed) {
 
 const point = (list) => `(${list.map((value) => +value.toFixed(2)).join(', ')})`;
 
-// Readable directions plus the exact data, for the agent's shared context.
-export function spatial3dBrief(value, { title = 'Model', file = '', view = '' } = {}) {
+export const DATA_FORMAT = 'hoard-spatial-review-v1';
+// Readable lines per section in the brief; the JSON attachment always has every entry.
+const BRIEF_ROWS = 40;
+
+// The complete review as one JSON document for an agent job: every transform, exact stroke points, masks,
+// measurements, the camera and the files it belongs to. Built from normalized data, so it is always valid.
+export function spatial3dData(value, { title = 'Model', file = '', view = '', revision = '', card = '', stage = '' } = {}) {
+  const spatial = normalizeSpatial3d(value);
+  if (!spatial) return null;
+  return { format: DATA_FORMAT, model: { title: text(title, 200), file: text(file, 2048), revision: text(revision, 240), card: text(card, 240), stage: text(stage, 100) },
+    ...(view && { annotatedView: text(view, 2048) }), ...spatial };
+}
+
+// Checks a parsed spatial data document: the format, Z-up metres and well-formed entries, nothing dropped.
+export function validSpatialData(document) {
+  if (!document || typeof document !== 'object' || document.format !== DATA_FORMAT) return false;
+  const spatial = normalizeSpatial3d(document);
+  if (!spatial || document.axes !== 'z-up' || document.units !== 'metres') return false;
+  return ['transforms', 'pins', 'strokes', 'masks', 'measurements'].every((key) =>
+    JSON.stringify(spatial[key]) === JSON.stringify(document[key] || []));
+}
+
+const more = (lines, list, row) => {
+  list.slice(0, BRIEF_ROWS).forEach((entry, index) => lines.push(row(entry, index)));
+  if (list.length > BRIEF_ROWS) lines.push(`- … and ${list.length - BRIEF_ROWS} more in the JSON attachment.`);
+};
+
+// Readable directions for the agent's shared context. The exact data travels as a separate JSON attachment
+// (dataFile), so this text never carries JSON and is never cut in the middle of it.
+export function spatial3dBrief(value, { title = 'Model', file = '', view = '', dataFile = '' } = {}) {
   const spatial = normalizeSpatial3d(value);
   if (!spatial) return '';
   const lines = [`3D spatial brief for ${title}${file ? ` (${file})` : ''}.`,
     'Coordinates are Hoard world space: Z up, metres, Blender convention. Object names are Blender object names; node is the glTF node index.'];
-  if (view) lines.push(`Annotated view: ${view}, from the camera saved below.`);
+  if (dataFile) lines.push(`Exact data: ${dataFile} (JSON attachment, format ${DATA_FORMAT}). It has every entry below, exact stroke points and the camera. Use it as the source of truth.`);
+  if (view) lines.push(`Annotated view: ${view}, from the camera saved with the review.`);
   if (spatial.transforms.length) {
-    lines.push('', 'Proposed transforms (apply these to the named objects):');
-    for (const entry of spatial.transforms) lines.push(`- ${entry.object}${entry.node != null ? ` [node ${entry.node}]` : ''}: ${describeChange(entry.original, entry.proposed)}. Location ${point(entry.original.location)} → ${point(entry.proposed.location)}.`);
+    lines.push('', `Proposed transforms (${spatial.transforms.length}; apply these to the named objects):`);
+    more(lines, spatial.transforms, (entry) => `- ${entry.object}${entry.node != null ? ` [node ${entry.node}]` : ''}: ${describeChange(entry.original, entry.proposed)}. Location ${point(entry.original.location)} → ${point(entry.proposed.location)}.`);
   }
   if (spatial.pins.length) {
-    lines.push('', 'Notes pinned on the model:');
-    spatial.pins.forEach((pin, index) => lines.push(`${index + 1}. ${pin.object ? `On ${pin.object} ` : ''}at ${point(pin.point)}: ${pin.text || '(no text)'}`));
+    lines.push('', `Notes pinned on the model (${spatial.pins.length}):`);
+    more(lines, spatial.pins, (pin, index) => `${index + 1}. ${pin.object ? `On ${pin.object} ` : ''}at ${point(pin.point)}: ${pin.text || '(no text)'}`);
   }
   if (spatial.masks.length) {
-    lines.push('', 'Masked regions (spheres):');
-    for (const mask of spatial.masks) lines.push(`- ${INTENTS.find(([key]) => key === mask.intent)[1]}: centre ${point(mask.center)}, radius ${metres(mask.radius)}${mask.objects.length ? `, touches ${mask.objects.join(', ')}` : ''}.`);
+    lines.push('', `Masked regions (${spatial.masks.length} spheres):`);
+    more(lines, spatial.masks, (mask) => `- ${INTENTS.find(([key]) => key === mask.intent)[1]}: centre ${point(mask.center)}, radius ${metres(mask.radius)}${mask.objects.length ? `, touches ${mask.objects.join(', ')}` : ''}.`);
     lines.push('Modify regions are where to change the model. Keep Preserve regions as they are. Remove regions should be taken away.');
   }
   if (spatial.strokes.length) {
     const touched = [...new Set(spatial.strokes.flatMap((stroke) => stroke.objects))];
-    lines.push('', `Drawings: ${plural(spatial.strokes.length, 'stroke')} on the model${touched.length ? `, over ${touched.join(', ')}` : ''}. See the annotated view.`);
+    const points = spatial.strokes.reduce((total, stroke) => total + stroke.points.length, 0);
+    lines.push('', `Drawings: ${plural(spatial.strokes.length, 'stroke')} with ${plural(points, 'point')} on the model${touched.length ? `, over ${touched.join(', ')}` : ''}. ${dataFile ? 'The exact paths are in the JSON attachment; the' : 'The'} annotated view shows them.`);
   }
   if (spatial.measurements.length) {
-    lines.push('', 'Measurements:');
-    for (const entry of spatial.measurements) {
+    lines.push('', `Measurements (${spatial.measurements.length}):`);
+    more(lines, spatial.measurements, (entry) => {
       const dx = entry.b[0] - entry.a[0], dy = entry.b[1] - entry.a[1], dz = entry.b[2] - entry.a[2];
-      lines.push(`- ${point(entry.a)} to ${point(entry.b)}: ${metres(Math.hypot(dx, dy, dz))}, height ${metres(Math.abs(dz))}.`);
-    }
+      const where = entry.against ? ` (${entry.against.ends.map((end) => end === 'b' ? `on ${entry.against.label}` : 'on this model').join(' to ')})` : '';
+      return `- ${point(entry.a)} to ${point(entry.b)}: ${metres(Math.hypot(dx, dy, dz))}, height ${metres(Math.abs(dz))}${where}.`;
+    });
   }
-  lines.push('', 'Return a complete new revision of the model as a draft. Keep everything that is not mentioned unchanged.', '', 'Exact data (JSON):',
-    // Stroke paths are long; the brief gives each stroke's bounds and the annotated view shows the shape.
-    JSON.stringify({ ...spatial, strokes: spatial.strokes.map(({ points, ...stroke }) => ({ ...stroke, points: points.length,
-      bounds: { min: [0, 1, 2].map((i) => Math.min(...points.map((p) => p[i]))), max: [0, 1, 2].map((i) => Math.max(...points.map((p) => p[i]))) } })) }));
+  lines.push('', 'Return a complete new revision of the model as a draft. Keep everything that is not mentioned unchanged.');
   return lines.join('\n');
 }

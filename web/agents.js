@@ -1,5 +1,6 @@
 import {openConnections} from './connections.js';
 import {spatialFileNames, spatialFiles, spatialInstructions} from './spatial.js';
+import {validSpatialData} from './spatial3d.js';
 
 const STATUS = {
   queued: 'Queued', working: 'Working', ready: 'Ready to review',
@@ -107,7 +108,21 @@ function timeLabel(value) {
   return new Date(value).toLocaleString(undefined, {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
 }
 
-export function openAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, onResult}) {
+// A 3D review's complete data as a JSON file in Hoard drafts. Checked before and after upload; never shortened.
+async function uploadSpatialData({name, document}, signal) {
+  const text = JSON.stringify(document);
+  if (!validSpatialData(JSON.parse(text))) throw new Error('The 3D review data is incomplete. Reopen the review and save it again.');
+  const blob = new Blob([text], {type: 'application/json'});
+  if (blob.size > MAX_FILE_BYTES) throw new Error('The 3D review data is larger than the 16 MiB sharing limit. Split the review before asking an agent.');
+  const upload = await fetch(`/api/upload?name=${encodeURIComponent(name)}`, {method: 'POST', body: blob, signal});
+  const uploaded = await upload.json().catch(() => ({}));
+  if (!upload.ok || !draftURL(uploaded.url)) throw new Error(uploaded.error || `Could not save ${name}.`);
+  const stored = await fetch(uploaded.url, {signal});
+  if (!stored.ok || await stored.text() !== text) throw new Error(`${name} did not save intact. Try again.`);
+  return uploaded.url;
+}
+
+export function openAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route, onResult}) {
   drawer?.close();
   styles();
 
@@ -153,6 +168,8 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
               <p class="agent-context">${escape(directions)}</p>
             </details>
           </div>` : ''}
+          ${spatialData ? `<label class="agent-reference"><input name="spatialData" type="checkbox" checked>
+            <span>3D review data</span><small>${escape(spatialData.name)} · complete JSON</small></label>` : ''}
           ${context ? `<label class="agent-reference"><input name="context" type="checkbox" checked>
             <span>Board context</span><small>Text</small></label>
             <p class="agent-context">${escape(context)}</p>` : ''}
@@ -218,7 +235,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
   let busy = false;
   let closed = false;
   let pending;
-  let uploadedSpatial;
+  let uploadedSpatial, uploadedData;
   let version = 0;
   let appliedVersion = 0;
   let connectionVersion = 0;
@@ -356,6 +373,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
           <dl>
             <dt>Job ID</dt><dd class="agent-mono">${escape(job.id)}</dd>
             ${job.parent ? `<dt>Previous job</dt><dd class="agent-mono">${escape(job.parent)}</dd>` : ''}
+            ${job.route?.laneName ? `<dt>Direction</dt><dd>${escape(job.route.laneName)}</dd>` : ''}
             ${job.revision ? `<dt>Revision</dt><dd class="agent-mono">${escape(job.revision)}</dd>` : ''}
             ${(job.dependencies || []).map((pin) =>
               `<dt>${escape(pin.stage)} revision</dt><dd class="agent-mono">${escape(pin.revisionId)}</dd>`).join('')}
@@ -521,7 +539,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
       const client = clients.get(selection);
       const kind = client ? 'manual' : selection;
       const payload = {
-        board, stage, revision, kind, dependencies: pins, request: data.get('request'),
+        board, stage, revision, kind, dependencies: pins, request: data.get('request'), ...(route && {route}),
         maxVariants: Number(data.get('maxVariants')), context: data.get('context') ? context : '',
         inputs: data.getAll('share').map((index) => inputs[index]),
       };
@@ -539,6 +557,14 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
         if (closed) return;
         payload.inputs.push(...uploadedSpatial);
         payload.context = [payload.context, `Spatial brief\n${directions}`].filter(Boolean).join('\n\n');
+      }
+      if (spatialData && data.get('spatialData')) {
+        status('Preparing 3D review data…');
+        uploadedData ??= await uploadSpatialData(spatialData, drawerRequests.signal);
+        if (closed) return;
+        // The model and annotated view the data refers to must reach the agent; Hoard refuses the job otherwise.
+        payload.inputs = payload.inputs.map((input) => (spatialData.files || []).includes(input.url) ? {...input, role: 'spatial-attachment'} : input);
+        payload.inputs.push({name: spatialData.name, url: uploadedData, role: 'spatial-data'});
       }
       const snapshot = JSON.stringify(payload);
       if (pending?.snapshot !== snapshot) pending = {snapshot, id: requestID()};
@@ -583,7 +609,8 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     if (action === 'bridge' || action === 'codex') {
       if (!bridge) return;
       const endpoint = `http://127.0.0.1:${location.port || '8765'}`;
-      const args = [bridge.script, '--endpoint', endpoint, '--job', job.id, '--key', job.bridgeKey];
+      // --key=value: a key may start with '-', which would otherwise read as an option.
+      const args = [bridge.script, '--endpoint', endpoint, '--job', job.id, `--key=${job.bridgeKey}`];
       const value = action === 'codex'
         ? `[mcp_servers.hoard_job]\ncommand = ${JSON.stringify(bridge.command)}\nargs = ${JSON.stringify(args)}\n`
         : JSON.stringify({mcpServers: {'hoard-job': {command: bridge.command, args}}}, null, 2);
@@ -598,7 +625,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
         const result = job.results[index];
         try {
           await onResult({...result, earlier: isEarlier(job, result), jobId: job.id,
-                          revision: job.revision, dependencies: job.dependencies});
+                          revision: job.revision, dependencies: job.dependencies, route: job.route || null});
           added.add(`${job.id}/${index}`);
           status('Draft added to the board.');
           control.textContent = 'Added';

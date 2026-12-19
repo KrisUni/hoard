@@ -48,6 +48,46 @@ class JobQueueTest(unittest.TestCase):
     def call(self, job, action, body=None):
         return self.jobs.handle("POST", f"/api/jobs/{job['id']}/{action}", body or {})
 
+    def test_spatial_review_data_travels_complete_and_attachments_must_be_available(self):
+        document = {"format": "hoard-spatial-review-v1", "axes": "z-up", "units": "metres",
+                    "transforms": [{"object": f"Object_{i}"} for i in range(120)]}
+        data = json.dumps(document).encode()
+        stored = self.workspace.upload("Bridge-spatial-review.json", data)
+        model = self.workspace.upload("bridge.glb", b"glTF model")
+        job = self.jobs.handle("POST", "/api/jobs", brief(inputs=[
+            {"name": "Bridge", "url": model["url"], "role": "spatial-attachment"},
+            {"name": "Bridge-spatial-review.json", "url": stored["url"], "role": "spatial-data"},
+        ]))
+        record = job["inputs"][1]
+        self.assertEqual(record["role"], "spatial-data")
+        self.assertEqual(record["sha256"], sha256(data).hexdigest())
+        self.assertEqual(json.loads(self.workspace.draft(record["draft"]).read_bytes()), document)
+        # A model that cannot be shared refuses the job before it is queued.
+        with self.assertRaisesRegex(ValueError, "could not be shared"):
+            self.jobs.handle("POST", "/api/jobs", brief(inputs=[
+                {"name": "Missing", "url": "/drafts/" + "a" * 64 + ".glb", "role": "spatial-attachment"}]))
+        with self.assertRaisesRegex(ValueError, "JSON file"):
+            self.jobs.handle("POST", "/api/jobs", brief(inputs=[{"name": "x", "url": model["url"], "role": "spatial-data"}]))
+        for bad in (b"not json", b"[1, 2]", b"\xff\xfe"):
+            with self.assertRaisesRegex(ValueError, "JSON"):
+                self.workspace.upload("review.json", bad)
+
+    def test_route_is_kept_for_results_and_retries(self):
+        route = {"lane": "branch-1", "laneName": "A · Wide", "card": "deckA", "cardName": "Deck",
+                 "revision": "a1", "notes": ["widen"], "globalNotes": ["all"]}
+        job = self.jobs.handle("POST", "/api/jobs", brief(route=route))
+        self.assertEqual(job["route"], route)
+        restart = Jobs(self.root, Workspace(self.root), start_worker=False)
+        self.addCleanup(restart.close)
+        stored = restart.handle("GET", f"/api/jobs/{job['id']}", {})
+        self.assertEqual(stored["route"], route, "the lane survives a restart")
+        self.call(job, "cancel")
+        retry = self.call(job, "retry", {"requestId": token()})
+        self.assertEqual(retry["route"], route, "a retry returns to the same lane")
+        self.assertEqual(self.jobs.handle("POST", "/api/jobs", brief())["route"], {})
+        with self.assertRaisesRegex(ValueError, "route"):
+            self.jobs.handle("POST", "/api/jobs", brief(route="lane A"))
+
     def test_persistence_idempotency_and_manual_result(self):
         request = brief()
         with ThreadPoolExecutor(max_workers=4) as executor:
@@ -201,7 +241,7 @@ class MCPIntegrationTest(unittest.TestCase):
         lines = "\n".join(json.dumps({"jsonrpc": "2.0", "id": index, "method": method, "params": params})
                           for index, (method, params) in enumerate(messages)) + "\n"
         run = subprocess.run([sys.executable, str(script), "--endpoint", endpoint, "--job", job["id"],
-                              "--key", job["bridgeKey"]], input=lines, text=True, capture_output=True,
+                              f"--key={job['bridgeKey']}"], input=lines, text=True, capture_output=True,
                              timeout=10, check=True)
         replies = [json.loads(line)["result"] for line in run.stdout.splitlines()]
         self.assertEqual(replies[0]["protocolVersion"], "2025-03-26")

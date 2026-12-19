@@ -46,6 +46,24 @@ export function laneCards(frame, id) {
   if (id === MAIN) return mainCards(frame);
   return (frame?.cards || []).filter((card) => card.branch === id && branchById(frame, id));
 }
+export const laneOf = (frame, card) => branchOf(frame, card)?.id || MAIN;
+// The lane a note belongs to: the lane of the card it is pinned to, else its own.
+function noteLane(frame, note) {
+  const target = note.pin?.cardId && (frame?.cards || []).find((card) => card.id === note.pin.cardId);
+  return laneOf(frame, target || note);
+}
+// Notes that apply to work in one lane: that lane's notes and notes marked global (note.global). Notes pinned to another
+// revision are left out. Main's notes never reach an alternative, nor the reverse.
+export function laneNotes(frame, lane, revisionId) {
+  return (frame?.cards || []).filter((card) => card.kind === 'note' && (!card.pin || card.pin.revisionId === revisionId) &&
+    (card.global === true || noteLane(frame, card) === lane));
+}
+// Where a draft returned to a lane goes: under that lane's cards, so lanes keep their width and order.
+export function lanePlacement(frame, lane) {
+  const box = bounds(laneCards(frame, lane).filter((card) => card.kind !== 'note')) || bounds(laneCards(frame, lane));
+  if (!box) return null;
+  return { x: box.x, y: box.bottom + 30 };
+}
 export const mainName = (frame) => String(frame?.mainName || '').trim() || 'Main';
 export function laneLabel(frame, card) {
   const branch = branchOf(frame, card);

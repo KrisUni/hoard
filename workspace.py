@@ -25,6 +25,8 @@ DRAFT_EXTENSIONS = {
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "tga", "exr", "tif", "tiff",
     "mp4", "webm", "glb", "fbx", "obj", "blend", "zip",
 }
+# Structured data shared with agent jobs (a 3D review's spatial JSON). Stored like drafts, never a draft result.
+DATA_EXTENSIONS = {"json"}
 DRAFT_FILENAME = re.compile(r"([0-9a-f]{64})\.([a-z0-9]+)")
 
 
@@ -268,8 +270,15 @@ class Workspace:
             raise ValueError("Provide a file name and non-empty draft contents.")
         name = name.replace("\\", "/").rsplit("/", 1)[-1]
         ext = Path(name).suffix.lower().removeprefix(".")
-        if ext not in DRAFT_EXTENSIONS or any(ord(char) < 32 for char in name):
+        if ext not in DRAFT_EXTENSIONS | DATA_EXTENSIONS or any(ord(char) < 32 for char in name):
             raise ValueError("This draft file type is unsupported.")
+        if ext in DATA_EXTENSIONS:
+            try:
+                document = json.loads(data.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                raise ValueError("Shared data must be valid UTF-8 JSON.") from None
+            if not isinstance(document, dict):
+                raise ValueError("Shared data must be a JSON object.")
         digest = hashlib.sha256(data).hexdigest()
         filename = f"{digest}.{ext}"
         blob = self.blobs / digest
@@ -294,7 +303,7 @@ class Workspace:
     def draft(self, filename):
         """Resolve a registered download name to its immutable local blob path."""
         match = DRAFT_FILENAME.fullmatch(filename)
-        if not match or match[2] not in DRAFT_EXTENSIONS:
+        if not match or match[2] not in DRAFT_EXTENSIONS | DATA_EXTENSIONS:
             raise FileNotFoundError(filename)
         with self._connect() as db:
             row = db.execute("SELECT digest FROM drafts WHERE filename = ?", (filename,)).fetchone()
