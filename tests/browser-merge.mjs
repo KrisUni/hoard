@@ -80,7 +80,7 @@ try {
   await page.click('[data-sb-section="concept"] .sb-footer [data-sb-action="replace-main"]');
   await page.waitForSelector('dialog[open] [data-sb-replace]');
   const impact = await page.textContent('dialog[open] [data-sb-impact]');
-  assert.match(impact, /Main's Bridge holds the approval of this phase, Whitebox is approved on it/);
+  assert.match(impact, /Main's Bridge \(shows v1\) holds the approval of this phase on v1, Whitebox is approved on v1/);
   assert.ok(await page.isChecked('dialog[open] [name=prefer]'));
   if (shots) await page.screenshot({ path: join(shots, 'merge-preview.png') });
   await page.click('dialog[open] button[type=submit]');
@@ -120,7 +120,7 @@ try {
   await page.click(`[data-sb-card="${bridgeA.id}"] .sb-card-name`);
   await page.click('[data-sb-section="concept"] .sb-footer [data-sb-action="card"]');
   await page.waitForSelector('dialog[open] .sb-tl-merges');
-  assert.match(await page.textContent('dialog[open] .sb-tl-merges'), /Brought into Main from A · Stone, replacing Bridge/);
+  assert.match(await page.textContent('dialog[open] .sb-tl-merges'), /v1 brought into Main from A · Stone, replacing Bridge v1/);
   await page.keyboard.press('Escape');
 
   // A locked asset blocks the merge with a reason.
@@ -134,10 +134,10 @@ try {
   await page.keyboard.press('Escape');
   await api(`/api/assets/${pillarAsset.id}/lock`, { locked: false, confirm: 'Pillar' });
 
-  // Removing the approved card asks first.
+  // Removing the approved card is refused until the approval is resolved (19-B).
   await page.click('[data-sb-card="bridge"] .sb-card-name');
   await page.click('[data-sb-section="concept"] .sb-footer [data-sb-action="remove"]');
-  await page.waitForSelector('dialog[open] [data-sb-impact]');
+  await page.waitForSelector('dialog[open] [data-sb-blockers]');
   await page.keyboard.press('Escape');
   assert.ok((await concept()).cards.some((c) => c.id === 'bridge'));
 

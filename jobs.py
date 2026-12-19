@@ -485,6 +485,17 @@ class Jobs:
                 raise ValueError("This job is unavailable to this connection.")
             return self._operate(db, job, body)
 
+    def active_sources(self, board):
+        """Cards that queued or working jobs on a board were started from (their route). Used by merge checks."""
+        with self._connect() as db:
+            rows = db.execute("SELECT data FROM jobs WHERE board = ? AND status IN ('queued','working')", (board,)).fetchall()
+        cards = set()
+        for (raw,) in rows:
+            route = json.loads(raw).get("route")
+            if isinstance(route, dict) and isinstance(route.get("card"), str) and route["card"]:
+                cards.add(route["card"])
+        return cards
+
     def revoke(self, agent):
         with self._connect(write=True) as db:
             for (raw,) in db.execute("SELECT data FROM jobs WHERE status IN ('queued','working')").fetchall():

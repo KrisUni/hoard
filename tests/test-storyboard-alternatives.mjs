@@ -225,11 +225,13 @@ const orphan=brief.onResult({name:'late',url:'/drafts/late.png',sha256:'late',jo
 await wait();
 assert.match(q('dialog').textContent,/made for B · Wide arch, which is no longer on this phase/);
 assert.equal(concept().cards.some(c=>c.revisions?.[0]?.url==='/drafts/late.png'),false,'nothing is added before a choice');
-for(const o of root.querySelectorAll('dialog [name=lane] option'))o.toggleAttribute('selected',o.getAttribute('value')===branch.id);
+const live=concept().branches[0].id;
+assert.notEqual(live,branch.id,'a lane id is never handed out twice, even after Make main (19-A)');
+for(const o of root.querySelectorAll('dialog [name=lane] option'))o.toggleAttribute('selected',o.getAttribute('value')===live);
 await submit();
 await orphan;
 await wait(250);
-assert.equal(concept().cards.find(c=>c.revisions?.[0]?.url==='/drafts/late.png').branch,branch.id);
+assert.equal(concept().cards.find(c=>c.revisions?.[0]?.url==='/drafts/late.png').branch,live);
 // Undo the late result so the discard's own undo is next.
 q('[data-sb-action="undo"]').click();
 await wait(250);

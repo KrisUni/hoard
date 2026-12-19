@@ -4,7 +4,7 @@
 // Nothing here writes to the board: restoring adds a new draft revision (see restoredRevision) and never edits
 // earlier revisions or approvals.
 
-import { branchOf, laneLabel, laneOf, MAIN } from './alternatives.js';
+import { branchOf, laneLabel, laneOf, MAIN, objectOf } from './alternatives.js';
 
 const activeApproval = (frame) => (frame?.approvals || []).find((approval) => approval.id === frame.approvalId) || null;
 const revisionsOf = (card) => (Array.isArray(card?.revisions) ? card.revisions : []).filter((r) => r && r.id);
@@ -42,10 +42,11 @@ export function rootOf(frame, card) {
   return current;
 }
 
-// The same object in the other lanes of the phase (alternatives of one source, in any direction).
+// The same object in the other lanes of the phase (alternatives of one source, in any direction), also after the card
+// they branched from was removed (objectOf).
 export function relatedCards(frame, card) {
-  const root = rootOf(frame, card);
-  return (frame?.cards || []).filter((item) => item.kind !== 'note' && item !== card && rootOf(frame, item) === root);
+  const object = objectOf(frame, card);
+  return (frame?.cards || []).filter((item) => item.kind !== 'note' && item !== card && objectOf(frame, item) === object);
 }
 
 const caption = (card) => card?.caption || 'Untitled';
@@ -74,10 +75,12 @@ export function changesOf(frame, card, revision, { summarize = () => '' } = {}) 
 
 function row(frame, card, revision, { summarize, stale, ancestor = false, snapshot = null } = {}) {
   const lane = branchOf(frame, card);
-  const approval = approvalState(frame, card, revision.id);
+  const approval = snapshot ? (snapshot.id === frame?.approvalId ? 'approved' : 'earlier') : approvalState(frame, card, revision.id);
   const parent = parentOf(card, revision);
   return {
-    key: `${card.id}:${revision.id}`, cardId: card.id, revisionId: revision.id, caption: caption(card),
+    // A revision kept only with an approval is keyed by that approval too: two snapshots of one revision stay distinct (20-B).
+    key: `${card.id}:${revision.id}${snapshot ? `:${snapshot.id}` : ''}`, cardId: card.id, revisionId: revision.id, caption: caption(card),
+    approvalId: snapshot?.id || '',
     version: versionOf(card, revision.id), title: revision.title || caption(card), kind: revision.kind || 'Draft',
     created: revision.created || snapshot?.created || '', author: revision.jobId ? 'agent' : 'person', jobId: revision.jobId || '',
     lane: (frame?.branches?.length) ? laneLabel(frame, card) : '', laneLetter: lane?.letter || '',
@@ -103,8 +106,8 @@ function lineTo(card, revisionId) {
 // Selective merges (1.21) a card took part in, newest first: { created, role: 'in' | 'out', other, laneName }.
 export function mergesOf(frame, cardId) {
   return [...(frame?.merges || [])].reverse().flatMap((merge) => (merge.cards || []).flatMap((entry) =>
-    entry.in === cardId ? [{ created: merge.created, role: 'in', other: entry.out, laneName: merge.laneName }]
-      : entry.out === cardId ? [{ created: merge.created, role: 'out', other: entry.in, laneName: merge.laneName }] : []));
+    entry.in === cardId ? [{ created: merge.created, role: 'in', revision: entry.inRevision, other: entry.out, otherRevision: entry.outRevision, laneName: merge.laneName }]
+      : entry.out === cardId ? [{ created: merge.created, role: 'out', revision: entry.outRevision, other: entry.in, otherRevision: entry.inRevision, laneName: merge.laneName }] : []));
 }
 
 // The timeline of a card on its phase: { rows, related }. Rows are newest first: this card, then revisions kept only
@@ -113,31 +116,39 @@ export function cardTimeline(frame, card, { summarize = () => '', stale = () => 
   if (!card || card.kind === 'note') return { rows: [], related: [], merges: [], inMain: true };
   const options = { summarize, stale };
   const rows = [...revisionsOf(card)].reverse().map((revision) => row(frame, card, revision, options));
-  // An approved revision no longer on the card survives in its approval snapshot.
-  const kept = new Set(revisionsOf(card).map((r) => r.id));
+  // An approved revision no longer on the card survives in its approval snapshot. Each approval keeps its own snapshot,
+  // so each is its own row, keyed by approval (20-B).
+  const onCard = new Set(revisionsOf(card).map((r) => r.id));
   for (const approval of [...(frame?.approvals || [])].reverse()) {
     const revision = approval.snapshot?.revision;
-    if (approval.cardId !== card.id || kept.has(approval.revisionId) || revision?.id !== approval.revisionId) continue;
-    kept.add(revision.id);
+    if (approval.cardId !== card.id || onCard.has(approval.revisionId) || revision?.id !== approval.revisionId) continue;
     rows.push(row(frame, card, revision, { ...options, snapshot: approval }));
   }
-  // Ancestry: an alternative started from a revision of another card, which may itself be an alternative.
+  // Ancestry: an alternative started from a revision of another card, which may itself be an alternative. `lineage`
+  // lists every branch point, so a removed card in between is skipped and the path to the original stays (19-B).
   const seen = new Set([card.id]);
-  let first = revisionsOf(card)[0];
-  while (first?.branchedFrom && !seen.has(first.branchedFrom.cardId)) {
-    const source = findCard(frame, first.branchedFrom.cardId);
-    if (!source) break;
+  const pointsOf = (revision) => revision?.lineage || (revision?.branchedFrom ? [revision.branchedFrom] : []);
+  let points = pointsOf(revisionsOf(card)[0]);
+  for (let i = 0; i < points.length; i++) {
+    const source = findCard(frame, points[i].cardId);
+    if (!source || seen.has(source.id) || !revisionsOf(source).some((r) => r.id === points[i].revisionId)) continue;
     seen.add(source.id);
-    const line = lineTo(source, first.branchedFrom.revisionId);
+    const line = lineTo(source, points[i].revisionId);
     rows.push(...line.map((revision) => row(frame, source, revision, { ...options, ancestor: true })));
-    first = line.at(-1);
+    points = pointsOf(line.at(-1));
+    i = -1;
   }
   const related = relatedCards(frame, card).map((item) => {
     const revision = revisionsOf(item).find((r) => r.id === item.revisionId) || revisionsOf(item).at(-1);
     return { cardId: item.id, caption: caption(item), lane: laneLabel(frame, item), inMain: laneOf(frame, item) === MAIN, revisionId: revision?.id || '',
       version: revision ? versionOf(item, revision.id) : 0, approval: revision ? approvalState(frame, item, revision.id) : '' };
   });
-  const merges = mergesOf(frame, card.id).map((entry) => ({ ...entry, otherCaption: entry.other ? caption(findCard(frame, entry.other)) : '' }));
+  // Versions come from the revision ids stored with the merge, so the line stays right after renames and new revisions.
+  const merges = mergesOf(frame, card.id).map((entry) => {
+    const other = entry.other ? findCard(frame, entry.other) : null;
+    const v = versionOf(card, entry.revision), ov = other ? versionOf(other, entry.otherRevision) : 0;
+    return { ...entry, version: v, otherCaption: entry.other ? `${caption(other)}${ov ? ` v${ov}` : ''}` : '' };
+  });
   return { rows, related, merges, inMain: laneOf(frame, card) === MAIN };
 }
 
@@ -145,7 +156,7 @@ export function cardTimeline(frame, card, { summarize = () => '', stale = () => 
 // agent job or branch origin of the original. The caller adds it with undo; approvals are never touched.
 export function restoredDraft(card, revision, { id, stamp }) {
   const copy = structuredClone(revision);
-  for (const key of ['jobId', 'earlier', 'branchedFrom', 'copiedFrom', 'restoredRevision', 'snapshot']) delete copy[key];
+  for (const key of ['jobId', 'earlier', 'branchedFrom', 'copiedFrom', 'restoredRevision', 'snapshot', 'lineage']) delete copy[key];
   const v = versionOf(card, revision.id);
   return { ...copy, id, created: stamp, parent: card.revisionId || revisionsOf(card).at(-1)?.id, restoredRevision: revision.id,
     notes: v ? `Restored from v${v}` : `Restored from ${revision.title || 'an earlier revision'}` };
@@ -168,16 +179,16 @@ export function timelineMarkup(timeline, { esc, preview = () => '', button, date
     const actions = [
       r.current && !r.ancestor ? '<span class="sb-tl-current">Current</span>' : '',
       !r.current && !r.ancestor && !r.snapshotOnly ? button('use-revision', 'Show this version', '', { value: `${r.cardId}:${r.revisionId}` }) : '',
-      !r.current || r.ancestor ? button('restore-revision', 'Restore as new draft', '', { value: `${thisCard.id}:${r.cardId}:${r.revisionId}` }) : '',
+      !r.current || r.ancestor ? button('restore-revision', 'Restore as new draft', '', { value: `${thisCard.id}:${r.cardId}:${r.revisionId}${r.approvalId ? `:${r.approvalId}` : ''}` }) : '',
     ].join('');
     return `${head}<div class="sb-history-item sb-tl-item${r.ancestor ? ' is-ancestor' : ''}${r.current && !r.ancestor ? ' is-current' : ''}" data-sb-timeline-row="${esc(r.key)}">
       <label class="sb-tl-pick" title="Choose two revisions to compare"><input type="checkbox" data-sb-timeline-pick value="${esc(r.key)}" aria-label="Compare ${esc(name.replace(/<[^>]*>/g, ''))}"></label>
-      ${preview(r.revision)}<div class="sb-history-copy"><strong>${name}</strong>${badge(r)}<span>${esc(meta(r))}</span>${r.changes.length ? `<span class="sb-tl-change">${esc(r.changes.join(' · '))}</span>` : ''}${r.notes && !r.changes.includes(r.notes) ? `<span>${esc(r.notes)}</span>` : ''}</div>
+      ${preview(r.revision, r)}<div class="sb-history-copy"><strong>${name}</strong>${badge(r)}<span>${esc(meta(r))}</span>${r.changes.length ? `<span class="sb-tl-change">${esc(r.changes.join(' · '))}</span>` : ''}${r.notes && !r.changes.includes(r.notes) ? `<span>${esc(r.notes)}</span>` : ''}</div>
       <div class="sb-tl-actions">${actions}</div></div>`;
   }).join('');
   const lanes = related.length ? `<p class="sb-tl-related">Also in ${related.map((item) => `${esc(item.lane || item.caption)} · v${item.version}${item.approval === 'approved' ? ' approved' : ''} ${button('timeline-lane', 'Compare', '', { css: 'sb-quiet', value: `${thisCard.id}:${item.cardId}:${item.revisionId}` })}${inMain && !item.inMain ? button('replace-main', 'Use in Main', '', { css: 'sb-quiet', value: item.cardId }) : ''}`).join(' ')}</p>` : '';
   const merged = merges.length ? `<ul class="sb-tl-merges">${merges.map((m) => `<li>${m.role === 'in'
-    ? `Brought into Main${m.laneName ? ` from ${esc(m.laneName)}` : ''}${m.other ? `, replacing ${esc(m.otherCaption)}` : ''}`
-    : `Moved aside${m.laneName ? ` to ${esc(m.laneName)}` : ''} when ${esc(m.otherCaption)} came into Main`}${m.created ? ` · ${esc(dateLabel(m.created))}` : ''}</li>`).join('')}</ul>` : '';
+    ? `${m.version ? `v${m.version} brought` : 'Brought'} into Main${m.laneName ? ` from ${esc(m.laneName)}` : ''}${m.other ? `, replacing ${esc(m.otherCaption)}` : ''}`
+    : `${m.version ? `v${m.version} moved` : 'Moved'} aside${m.laneName ? ` to ${esc(m.laneName)}` : ''} when ${esc(m.otherCaption)} came into Main`}${m.created ? ` · ${esc(dateLabel(m.created))}` : ''}</li>`).join('')}</ul>` : '';
   return `<section class="sb-timeline" data-sb-timeline><div class="sb-tl-head"><h3>Revision timeline</h3>${button('timeline-compare', 'Compare selected', 'compare', { disabled: true })}</div>${lanes}${merged}${items}</section>`;
 }

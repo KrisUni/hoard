@@ -31,15 +31,16 @@ Object.assign(frames.concept,{pick:'bridge',approvals:[approval],approvalId:'ok'
 Object.assign(frames.whitebox,{pick:'wb',approvalId:'w1',cards:[{id:'wb',kind:'draft',x:0,y:0,w:275,h:155,caption:'Blockout',revisionId:'wb-1',revisions:[rev('wb-1')]}],
   approvals:[{id:'w1',cardId:'wb',revisionId:'wb-1',snapshot:{caption:'Blockout',revision:rev('wb-1')},checks:{},rationale:'',dependencies:[{boardId:'board',stage:'concept',cardId:'bridge',revisionId:'bridge-1'}]}]});
 let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
-let jobs=[], locked=new Set(), asked=[];
+let jobs=[], locked=new Set(), asked=[], jobsDown=false, rejectSave=0;
 globalThis.fetch=async(path,opt={})=>{
   let data;
   if(path==='/api/workspace/boards'){
+    if(opt.method==='POST'&&rejectSave){const status=rejectSave;rejectSave=0;return {ok:false,status,json:async()=>({error:'Saved elsewhere'})};}
     if(opt.method==='POST'){const body=JSON.parse(opt.body);assert.equal(body.revision,state.revision);state={revision:state.revision+1,data:body.data};}
     data=state;
   } else if(path==='/api/catalogue') data={items:[]};
   else if(path==='/api/workspace/library') data={data:{}};
-  else if(path==='/api/jobs') data={jobs};
+  else if(path==='/api/jobs'){ if(jobsDown) return {ok:false,status:500,json:async()=>({})}; data={jobs}; }
   else if(path.startsWith('/api/assets?')){const card=new URLSearchParams(path.split('?')[1]).get('card');asked.push(card);data={id:'asset-'+card,locked:locked.has(card)};}
   else throw Error('Unexpected '+path);
   return {ok:true,json:async()=>structuredClone(data)};
@@ -51,7 +52,8 @@ const concept=()=>state.data.boards[0].frames.concept;
 const card=id=>concept().cards.find(c=>c.id===id);
 const tap=async(id,extra={})=>{const el=q(`[data-sb-card="${id}"]`),area=el.closest('.sb-viewport');for(const t of ['pointerdown','pointerup'])dispatch(t==='pointerdown'?el:area,t,{pointerId:3,button:0,clientX:50,clientY:50,detail:1,...extra});await wait(400);};
 const submit=async()=>{dispatch(q('dialog form'),'submit',{});await wait(250);};
-await mountStoryboard(root,{openAgent(){}});
+let brief;
+await mountStoryboard(root,{openAgent(x){brief=x;}});
 await wait();
 q('[data-map-board="board"]').click();
 await wait();
@@ -66,7 +68,7 @@ assert.ok(root.querySelector('dialog').open);
 const body=q('[data-sb-replace]').textContent;
 assert.match(body,/Stone bridge v1/); assert.match(body,/replaces Main's Bridge v1, which moves to A · Stone/);
 const impact=q('[data-sb-impact]').textContent;
-assert.match(impact,/holds the approval of this phase/); assert.match(impact,/Whitebox is approved on it/); assert.match(impact,/keeps the approval in A · Stone/);
+assert.match(impact,/Main's Bridge \(shows v1\) holds the approval of this phase on v1, Whitebox is approved on v1\. Approvals stay with this card in A · Stone\. Whitebox stays valid/);
 assert.ok(q('dialog [name=prefer]').hasAttribute('checked'),'preferred moves only with the box ticked, which it is by default');
 assert.deepEqual(asked.sort(),['bridge','bridge-a'],'locks are checked for both cards');
 const approvals=JSON.stringify(concept().approvals), whitebox=JSON.stringify(state.data.boards[0].frames.whitebox);
@@ -115,23 +117,30 @@ assert.match(q('[data-sb-blockers]').textContent,/Gate is locked/);
 q('dialog').close();
 locked=new Set();
 
-// Removing the approved card asks first and names what depends on it.
+// 19-B: the approved, preferred card cannot be removed until that is resolved; nothing changes.
 await tap('bridge');
 q('.sb-work.is-active .sb-footer [data-sb-action="remove"]').click();
 await wait(250);
-assert.ok(root.querySelector('dialog').open,'removing the approved card asks');
-assert.match(q('[data-sb-impact]').textContent,/Bridge holds the approval of this phase, Whitebox is approved on it/);
-await submit();
-assert.equal(card('bridge'),undefined);
-assert.equal(concept().approvals.length,1,'the approval stays in Decision history');
-q('[data-sb-action="undo"]').click();
-await wait(250);
+assert.match(q('[data-sb-blockers]').textContent,/Bridge holds the approval of this phase/);
+assert.equal(root.querySelector('dialog button[type=submit]'),null);
+q('dialog').close();
 assert.ok(card('bridge'));
-// A plain draft is removed without a question.
+assert.equal(concept().approvalId,'ok');
+// A card an alternative was branched from asks first and names it.
 await tap('gate');
 q('.sb-work.is-active .sb-footer [data-sb-action="remove"]').click();
 await wait(250);
+assert.match(q('[data-sb-impact]').textContent,/Gate Stone gate was branched from it/);
+await submit();
 assert.equal(card('gate'),undefined);
+q('[data-sb-action="undo"]').click();
+await wait(250);
+assert.ok(card('gate'));
+// A plain draft is removed without a question.
+await tap('gate-a');
+q('.sb-work.is-active .sb-footer [data-sb-action="remove"]').click();
+await wait(250);
+assert.equal(card('gate-a'),undefined);
 q('[data-sb-action="undo"]').click();
 await wait(250);
 
@@ -144,5 +153,96 @@ q(`[data-sb-action="lane-discard"][data-sb-value="branch-1"]`).click();
 await wait(250);
 assert.ok(concept().branches?.length,'not discarded');
 assert.match(root.textContent,/holds the pick or an approval|is used by Whitebox/);
+
+q('[data-sb-action="undo"]').click();
+await wait(250);
+assert.equal(card('bridge').branch,undefined);
+
+// 21-B: a job started after the preview opened blocks at confirmation; nothing is saved.
+await tap('bridge-a');
+q('.sb-work.is-active .sb-footer [data-sb-action="replace-main"]').click();
+await wait(250);
+jobs=[{id:'late',status:'queued',board:'board',route:{card:'bridge-a'}}];
+await submit();
+assert.ok(root.querySelector('dialog').open,'the dialog stays open');
+assert.match(q('dialog .sb-error').textContent,/agent job is still working on Stone bridge/);
+assert.equal(card('bridge-a').branch,'branch-1'); assert.equal(concept().merges,undefined);
+// Job status that cannot be read is unknown: it blocks, and pressing again retries.
+jobs=[]; jobsDown=true;
+await submit();
+assert.match(q('dialog .sb-error').textContent,/could not check running agent jobs/);
+jobsDown=false;
+// 21-F: a rejected save takes the merge back out; no merge record, the pick is unchanged, no success message.
+rejectSave=409;
+await submit();
+await wait(400);
+assert.equal(concept().merges,undefined);
+assert.equal(concept().pick,'bridge');
+assert.match(root.querySelector('.sb-toast').textContent,/The merge was taken back; nothing changed/);
+assert.doesNotMatch(root.querySelector('.sb-toast').textContent,/is now in Main/);
+await wait(300);
+assert.equal(state.data.boards[0].frames.concept.cards.find(c=>c.id==='bridge').branch,undefined,'the saved board never held the merge');
+
+// 21-A: two cards of one lane claiming the same Main card ask which one replaces it.
+await tap('bridge-a');
+await tap('gate-a');
+q('.sb-work.is-active .sb-footer [data-sb-action="replace-main"]').click();
+await wait(250);
+assert.equal(root.querySelectorAll('dialog [data-sb-replace-target]').length,0,'distinct targets need no choice');
+q('dialog').close();
+
+// 21-E: Make main with a draft whose inputs changed needs an explicit review tick.
+q('[data-sb-action="lane-main"][data-sb-value="branch-1"]').click();
+await wait(250);
+assert.match(q('[data-sb-stale-inputs]').textContent,/inputs of Stone gate changed/);
+await submit();
+assert.match(q('dialog .sb-error').textContent,/Tick that you reviewed/);
+assert.equal(concept().mainName,undefined);
+q('dialog [name=reviewed]').setAttribute('checked','');
+await submit();
+assert.equal(concept().mainName,'Stone');
+assert.equal(concept().approvalId,'ok','promotion is not approval');
+
+// 19-A / 21-C: a result follows its source card. Ask from Bridge in the previous main lane, swap Bridge into Main,
+// then deliver: the draft lands in Main beside its source.
+const demotedLane=concept().branches[0].id;
+await tap('bridge');
+q('.sb-work.is-active .sb-framehead [data-sb-action="agent"]').click();
+await wait(250);
+assert.deepEqual([brief.route.lane,brief.route.card],[demotedLane,'bridge']);
+const bridgeRoute=brief.route;
+await tap('bridge');
+q('.sb-work.is-active .sb-footer [data-sb-action="replace-main"]').click();
+await wait(250);
+await submit();
+await wait(300);
+assert.equal(card('bridge').branch,undefined,'Bridge is back in Main');
+await brief.onResult({name:'Late bridge',url:'/drafts/late-bridge.png',sha256:'lb',jobId:'job-1',route:bridgeRoute});
+await wait(300);
+const late=concept().cards.find(c=>c.revisions?.some(r=>r.url==='/drafts/late-bridge.png'));
+assert.ok(late,'the result was added');
+assert.equal(late.branch,undefined,'it went to Main, where its source is now');
+assert.match(root.querySelector('.sb-toast').textContent,/where Bridge is now/);
+// A result whose source card is gone asks, and adds nothing when the choice is cancelled.
+await tap('gate');
+q('.sb-work.is-active .sb-framehead [data-sb-action="agent"]').click();
+await wait(250);
+const gateRoute=brief.route;
+assert.equal(gateRoute.card,'gate');
+await tap('gate');
+q('.sb-work.is-active .sb-footer [data-sb-action="remove"]').click();
+await wait(250);
+if(root.querySelector('dialog')?.open&&root.querySelector('dialog [data-sb-impact]')) await submit();
+assert.equal(card('gate'),undefined);
+const cardsBefore=concept().cards.length, approvalsBefore=JSON.stringify(concept().approvals);
+const pending=brief.onResult({name:'Orphan gate',url:'/drafts/orphan.png',sha256:'og',jobId:'job-2',route:gateRoute}).catch(e=>e);
+await wait(250);
+assert.match(q('dialog').textContent,/made from Gate, which is no longer on this phase/);
+q('dialog').close(); dispatch(q('dialog'),'close');
+const outcome=await pending;
+assert.match(String(outcome?.message||outcome),/stays in the job/);
+await wait(250);
+assert.equal(concept().cards.length,cardsBefore,'nothing added');
+assert.equal(JSON.stringify(concept().approvals),approvalsBefore,'no approval changed');
 
 console.log('PASS storyboard merge: Replace in Main, impact, preferred opt-out, undo, blockers, removal confirmation, lane discard protection');

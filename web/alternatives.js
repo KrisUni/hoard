@@ -47,6 +47,31 @@ export function laneCards(frame, id) {
   return (frame?.cards || []).filter((card) => card.branch === id && branchById(frame, id));
 }
 export const laneOf = (frame, card) => branchOf(frame, card)?.id || MAIN;
+
+// The object a card is (1.21): alternatives carry `object`, the id of the first card of their line, which survives the
+// removal of that card. Older boards follow alternativeOf; a dangling alternativeOf names the removed original.
+// A card that is no one's alternative (including a duplicate) is its own object.
+export function objectOf(frame, card) {
+  if (!card) return null;
+  const seen = new Set();
+  let current = card;
+  while (!current.object && current.alternativeOf && !seen.has(current.id)) {
+    seen.add(current.id);
+    const source = (frame?.cards || []).find((item) => item.id === current.alternativeOf && item.kind !== 'note');
+    if (!source) return current.alternativeOf;
+    current = source;
+  }
+  return current.object || current.id;
+}
+
+// A lane id that was never used on this phase, even by a discarded lane, so a late agent result can never land in a
+// different lane that happens to reuse an old id (19-A). frame.laneSeq remembers the highest number handed out.
+function newLaneId(frame) {
+  const used = (frame.branches || []).map((branch) => Number(/^branch-(\d+)$/.exec(branch.id)?.[1]) || 0);
+  const next = Math.max(Number(frame.laneSeq) || 0, ...used) + 1;
+  frame.laneSeq = next;
+  return `branch-${next}`;
+}
 // The lane a note belongs to: the lane of the card it is pinned to, else its own.
 function noteLane(frame, note) {
   const target = note.pin?.cardId && (frame?.cards || []).find((card) => card.id === note.pin.cardId);
@@ -95,6 +120,7 @@ function copyCards(frame, ids, { dx = 0, dy = 0, stamp, makeId = newId, track = 
     delete copy.branch;
     delete copy.alternativeOf;
     delete copy.copiedFrom;
+    delete copy.object;
     copy.x = (Number(card.x) || 0) + dx;
     copy.y = (Number(card.y) || 0) + dy;
     if (card.kind !== 'note') {
@@ -102,12 +128,16 @@ function copyCards(frame, ids, { dx = 0, dy = 0, stamp, makeId = newId, track = 
       const revision = { ...structuredClone(source), id: makeId(), created: stamp };
       // Only this copy's own origin is recorded: never the source revision's branch, copy or restore origin (1.19.4).
       for (const key of ['jobId', 'earlier', 'branchedFrom', 'copiedFrom', 'restoredRevision']) delete revision[key];
-      if (track) { revision.parent = source.id; revision.branchedFrom = { cardId: card.id, revisionId: source.id }; }
+      // lineage lists every branch point back to the original, so the history survives the removal of a card in between.
+      const first = (card.revisions || [])[0];
+      const before = first?.lineage || (first?.branchedFrom ? [first.branchedFrom] : []);
+      delete revision.lineage;
+      if (track) { revision.parent = source.id; revision.branchedFrom = { cardId: card.id, revisionId: source.id }; revision.lineage = [revision.branchedFrom, ...before]; }
       else { delete revision.parent; revision.copiedFrom = { cardId: card.id, revisionId: source.id }; }
       revisions.set(source.id, revision.id);
       copy.revisions = [revision];
       copy.revisionId = revision.id;
-      if (track) copy.alternativeOf = card.id; else copy.copiedFrom = card.id;
+      if (track) { copy.alternativeOf = card.id; copy.object = objectOf(frame, card); } else copy.copiedFrom = card.id;
     }
     return copy;
   });
@@ -149,7 +179,7 @@ export function createAlternative(frame, ids, { name, stamp = new Date().toISOSt
   const parents = [...new Set(sources.map((card) => branchOf(frame, card)?.id || null))];
   const letter = nextLetter(frame);
   const branch = {
-    id: nextID(frame.branches, 'branch'), letter, name: String(name || '').trim().slice(0, 60) || `Alternative ${letter}`,
+    id: newLaneId(frame), letter, name: String(name || '').trim().slice(0, 60) || `Alternative ${letter}`,
     kind: sources.filter((card) => card.kind !== 'note').length === 1 ? 'object' : 'phase',
     from: sources.filter((card) => card.kind !== 'note').map((card) => card.id), parent: parents.length === 1 ? parents[0] : null,
     created: stamp, collapsed: false,
@@ -189,7 +219,7 @@ export function promoteBranch(frame, id, { stamp = new Date().toISOString() } = 
   let demoted = null;
   if (formerMain.length) {
     const letter = branch.letter;
-    demoted = { id: nextID(frame.branches, 'branch'), letter, name: mainName(frame) === 'Main' ? 'Previous main' : mainName(frame),
+    demoted = { id: newLaneId(frame), letter, name: mainName(frame) === 'Main' ? 'Previous main' : mainName(frame),
       kind: 'phase', from: [], parent: null, created: stamp, collapsed: false };
     for (const card of formerMain) card.branch = demoted.id;
   }

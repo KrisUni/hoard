@@ -210,6 +210,21 @@ def _active_approval(frame):
                  and approval_id is not None), None)
 
 
+def added_merges(previous, proposed):
+    """Selective merges (frame.merges) present in `proposed` but not in `previous`: [(board_id, stage, card_ids)]."""
+    def records(data):
+        out = {}
+        for board_id, board in _Boards(data).boards.items():
+            for stage, frame in (board.get("frames") or {}).items():
+                for merge in (frame or {}).get("merges") or [] if isinstance(frame, dict) else []:
+                    if isinstance(merge, dict) and _text(merge.get("id")):
+                        cards = {c.get(k) for c in merge.get("cards") or [] if isinstance(c, dict) for k in ("in", "out")}
+                        out[(board_id, stage, merge["id"])] = {c for c in cards if isinstance(c, str) and c}
+        return out
+    before = records(previous)
+    return [(key[0], key[1], cards) for key, cards in records(proposed).items() if key not in before]
+
+
 class _Boards:
     """Read-only helpers over one storyboard document, mirroring the canvas rules."""
 
@@ -469,6 +484,12 @@ class Registry:
             source = _text(card.get("alternativeOf"))
             if not asset and source:
                 asset = bound.get((board_id, stage, source)) or released.get((board_id, stage, source))
+            # Canvas 1.21: `object` names the first card of the line, also after that card was removed.
+            obj = _text(card.get("object"))
+            if not asset and obj and obj != card_id:
+                asset = bound.get((board_id, stage, obj)) or released.get((board_id, stage, obj)) or only(
+                    r["asset_id"] for r in db.execute(
+                        "SELECT asset_id FROM hoard_removed_cards WHERE board_id = ? AND card_id = ?", (board_id, obj)))
             for ancestor in ([] if asset else boards.lineage(board_id)):
                 asset = inherited(ancestor, stage, card_id)
                 if asset:
@@ -585,10 +606,20 @@ class Registry:
             db.execute("""INSERT INTO hoard_representations (id, asset_id, role, ref, label, revision_id, origin)
                           VALUES (?, ?, ?, ?, ?, ?, 'derived')""", (str(uuid4()), asset, role, ref, label, revision))
 
+        # A pin on a removed card still names its asset, so removing a card never silently drops the inputs of
+        # approvals that depend on it (19-B).
+        removed = {}
+        for r in db.execute("SELECT board_id, card_id, asset_id FROM hoard_removed_cards"):
+            removed.setdefault((r["board_id"], r["card_id"]), set()).add(r["asset_id"])
+
         def target(pin):
             if not isinstance(pin, dict):
                 return None
-            return bound.get((pin.get("boardId"), pin.get("stage"), pin.get("cardId")))
+            found = bound.get((pin.get("boardId"), pin.get("stage"), pin.get("cardId")))
+            if found:
+                return found
+            assets = removed.get((pin.get("boardId"), pin.get("cardId"))) or set()
+            return next(iter(assets)) if len(assets) == 1 else None
 
         deps = set()
         for key, card in current.items():
@@ -601,6 +632,15 @@ class Registry:
                     deps.update((asset, target(pin), "draft_input") for pin in revision.get("dependencies") or [])
             parent = boards.boards[key[0]].get("parent")
             deps.add((asset, target(parent), "parent_board"))
+        # An active approval whose card is no longer on the board keeps its inputs on the card's asset.
+        for board_id, board in boards.boards.items():
+            for stage, frame in (board.get("frames") or {}).items():
+                approval = _active_approval(frame) if isinstance(frame, dict) else None
+                if not approval or (board_id, stage, approval.get("cardId")) in current:
+                    continue
+                asset = target({"boardId": board_id, "stage": stage, "cardId": approval.get("cardId")})
+                if asset:
+                    deps.update((asset, target(pin), "approval_input") for pin in approval.get("dependencies") or [])
         for asset, depends_on, role in deps:
             if depends_on and depends_on != asset:
                 db.execute("INSERT OR IGNORE INTO hoard_dependencies VALUES (?, ?, ?, 'derived')",
