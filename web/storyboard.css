@@ -242,3 +242,10 @@
 .sb-live3d-info:empty { display: none; }
 .sb-live3d-bar button { pointer-events: auto; padding: 3px 9px; border: 1px solid var(--sb-line); border-radius: 6px; color: var(--sb-text); background: #171b1be6; font-size: 11px; }
 .sb-live3d-bar button:hover { border-color: var(--sb-mint); }
+/* Selective merging (1.21) */
+.sb-impact { margin: 10px 0; padding: 0 0 0 16px; font-size: 12px; color: var(--sb-dim); }
+.sb-impact li { margin: 3px 0; }
+.sb-impact b { color: var(--sb-text, inherit); font-weight: 600; }
+.sb-tl-merges { margin: 4px 0 0; padding: 0; list-style: none; color: var(--sb-dim); font-size: 11px; }
+.sb-tl-merges li::before { content: '⇄ '; color: var(--sb-mint, inherit); }
+div.sb-warning p { margin: 4px 0; }

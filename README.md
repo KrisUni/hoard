@@ -10,7 +10,7 @@ From the extracted hoard-canvas-1.20 directory run
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.20** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.21** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -68,16 +68,32 @@ Ctrl/Cmd + D asks whether to duplicate or to **Create alternative**. Enter creat
 
 Edit, draw on, revise and approve any alternative independently. The storyboard continues vertically. Alternatives expand horizontally within their phase. Drag a lane's header to move it. Its tools appear on hover:
 
-- **Make main** turns the alternative into the main direction. Hoard first lists the cards that become main and the cards that move to an alternative, and changes nothing until you confirm. The former main direction becomes an alternative with the same letter. Cards keep their positions, revisions and approvals. Make main always swaps whole lanes; replacing a single object arrives with selective merging in 1.21.
+- **Make main** turns the alternative into the main direction. Hoard first lists the cards that become main and the cards that move to an alternative, and changes nothing until you confirm. The former main direction becomes an alternative with the same letter. Cards keep their positions, revisions and approvals. Make main always swaps whole lanes; to bring in single objects, use **Replace in Main** below.
 - **Collapse** folds the lane into a small stack of cards. Click the stack to expand it.
 - **Rename** names the lane. The main direction can be renamed too.
-- **Discard** removes the lane's cards. Undo brings them back. A lane holding the pick or the approval cannot be discarded.
+- **Discard** removes the lane's cards. Undo brings them back. A lane cannot be discarded while it holds the pick or the approval, or while a later phase is approved on one of its cards or another storyboard references one.
 
-**Details** shows the direction a card belongs to, and **Ask agent** tells the agent which alternative it works on. An agent working on an alternative reads only that lane's shared notes and notes marked **Applies to every direction**; Main's notes stay out of an alternative's job, and the reverse. A new note belongs to the lane of the card it is pinned to. The job remembers its lane, so its drafts return there after a rename, a collapse or a restart, whichever lane you open the drawer from. If the lane has been discarded, Hoard asks where the draft goes. In the asset browser each placement shows its direction, and an asset shows its **Active branch**: the direction of its approved, picked or main placement in its latest phase. Merging parts of alternatives arrives with 1.21.
+**Details** shows the direction a card belongs to, and **Ask agent** tells the agent which alternative it works on. An agent working on an alternative reads only that lane's shared notes and notes marked **Applies to every direction**; Main's notes stay out of an alternative's job, and the reverse. A new note belongs to the lane of the card it is pinned to. The job remembers its lane, so its drafts return there after a rename, a collapse or a restart, whichever lane you open the drawer from. If the lane has been discarded, Hoard asks where the draft goes. In the asset browser each placement shows its direction, and an asset shows its **Active branch**: the direction of its approved, picked or main placement in its latest phase.
+
+### Replace in Main
+
+Bring single objects from an alternative into the main direction without swapping whole lanes. Select one or more cards in an alternative and choose **Replace in Main** in the toolbar or in card **Details**. From a Main card, **Use in Main** next to a lane under **Also in** does the same for that lane's version.
+
+Each chosen card swaps places with the same object in Main, found through the alternative's origin. The replaced card moves into the alternative's lane, at the spot the incoming card left: nothing is deleted, and doing the same from the other side swaps it back. A card that exists only in the alternative is added under Main's cards. Notes pinned to a card travel with it, and frames and arrows keep their place in each lane. Undo reverses the whole merge.
+
+Before anything changes, Hoard lists what comes in, what moves aside and what depends on the cards it moves:
+
+- **Approvals stay with their card.** If the replaced card holds the phase's approval, it keeps it in the alternative's lane, and later phases approved on it stay valid until you approve this phase again. The phase then shows **Approval pinned · Draft changed**.
+- **The pick moves only with your consent.** When the replaced card is the preferred draft, a ticked box makes the incoming card preferred instead. Untick it to keep the pick where it is.
+- **Blocked, with the reason:** a locked asset, an agent job still working on either card, or an agent draft whose inputs (earlier approvals) changed since it was made. Review that draft first.
+
+An alternative shares its asset with the card it came from, so a merge never adds or removes assets or dependencies in the registry: the asset browser simply shows the placements in their new directions. The merge is recorded on the phase (`merges`) and the timeline shows **Brought into Main** and **Moved aside**. No registry schema step.
+
+**Removing a card** that holds the pick or the approval, that a later phase is approved on or that another storyboard references now asks first and names what depends on it. The approval stays in Decision history and can be restored with its card.
 
 ## Revision timeline
 
-**Details** on a card shows its revision timeline, newest first. Each revision says who made it (you, or the agent job), when, in which direction, what it changed (a new file, a 3D review and its proposed transforms, a restore, where an alternative or duplicate came from) and exactly which revision is approved: **Approved** for the active approval, **Approved earlier** for an approval that was later replaced. A revision that is no longer on the card but was approved appears as **Kept with approval**, from the copy stored with that approval. An alternative also lists the revisions of the card it branched from, up to the branch point, and **Also in** names the same object in the other lanes.
+**Details** on a card shows its revision timeline, newest first. Each revision says who made it (you, or the agent job), when, in which direction, what it changed (a new file, a 3D review and its proposed transforms, a restore, where an alternative or duplicate came from) and exactly which revision is approved: **Approved** for the active approval, **Approved earlier** for an approval that was later replaced. A revision that is no longer on the card but was approved appears as **Kept with approval**, from the copy stored with that approval. An alternative also lists the revisions of the card it branched from, up to the branch point, and **Also in** names the same object in the other lanes. Merges into and out of Main are listed above the revisions.
 
 - Tick two revisions and choose **Compare selected**. Models open in 3D Focus with the newer revision as A and the other as B, already in Compare; images open side by side. Both sides name their version, direction and approval. When A is not the card's current draft, 3D Focus is read-only: reviews are saved from the current draft.
 - **Compare** next to a lane in **Also in** opens this card and that lane's version of the same object as A and B. In 3D Focus, the same object in the other lanes is listed first under **Other lanes**.
@@ -246,7 +262,7 @@ do
 done
 ```
 
-`tests/browser-focus3d.mjs`, `tests/browser-alternatives.mjs`, `tests/browser-compare.mjs`, `tests/browser-timeline.mjs` and the other `tests/browser-*.mjs` files are optional checks in a real browser. Each needs Playwright with Chromium, starts its own server on a temporary workspace and skips itself when Playwright is missing.
+`tests/browser-focus3d.mjs`, `tests/browser-alternatives.mjs`, `tests/browser-compare.mjs`, `tests/browser-timeline.mjs`, `tests/browser-merge.mjs` and the other `tests/browser-*.mjs` files are optional checks in a real browser. Each needs Playwright with Chromium, starts its own server on a temporary workspace and skips itself when Playwright is missing.
 
 ```bash
 node tests/browser-focus3d.mjs
@@ -258,4 +274,5 @@ node tests/browser-alternatives.mjs
 
 ```bash
 node tests/browser-timeline.mjs
+node tests/browser-merge.mjs
 ```

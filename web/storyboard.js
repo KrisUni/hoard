@@ -14,6 +14,7 @@ import { historyMarkup } from './history.js';
 import { cardTimeline, timelineMarkup, restoredDraft, versionOf, relatedCards } from './timeline.js';
 import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollapsed, pruneBranches, visibleCards,
   laneCards, laneLabel, nextLetter, lanesMarkup, headroom, branchOf, branchById, mainName, MAIN, laneOf, laneNotes, lanePlacement } from './alternatives.js';
+import { replacePlan, applyReplace, mergeImpact, mergeBlockers, holdsSomething, impactWords } from './merge.js';
 import { mountCollections } from './collections.js';
 
 const ENDPOINT = '/api/workspace/boards';
@@ -635,6 +636,9 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     if (!listMode && stage !== 'review' && selected.some(card => card.kind !== 'note')) tools.push(button('alternative','Alternative','branch',{...compact, title:'Create a tracked alternative (Ctrl or Cmd + D)'}));
     else if (!listMode && stage !== 'review' && !selected.length && count) tools.push(button('alternative','Alternative layout','branch',{...compact, title:'Branch this phase into an alternative layout'}));
     if (selected.length === 2 && selected.every(card => card.kind !== 'note')) tools.push(button('compare','Compare','compare',compact));
+    const selectedDrafts = selected.filter(card => card.kind !== 'note');
+    if (stage !== 'review' && selectedDrafts.length && new Set(selectedDrafts.map(card => laneOf(source, card))).size === 1 && laneOf(source, selectedDrafts[0]) !== MAIN)
+      tools.push(button('replace-main','Replace in Main','check',{...compact, title:'Swap these cards into the main direction. The cards they replace move to this alternative.'}));
     if (selected.length) tools.push(button('remove','Remove from board','close',{css:'sb-quiet sb-danger',iconOnly:true}));
     if (approved && !current && stage !== 'review') {
       tools.push(button('history','Approved version','history',compact));
@@ -1160,11 +1164,22 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       asset: { uid: id, id: locator, name, tab, thumb, offline, digest, sha256, version, path, source: sourceName, file } }], { point });
   }
 
-  function removeCards() {
+  // Removing a card that holds the pick, an approval or something that depends on it asks first (1.19.6).
+  // The approval itself stays in Decision history and can be restored with its card.
+  function removeCards(confirmed = false) {
     if (!selection.size) return;
     const ids = new Set(selection);
     const count = currentCards().filter((card) => ids.has(card.id)).length;
     if (!count) return;
+    const held = confirmed ? [] : mergeImpact(impactContext(), currentCards().filter((card) => ids.has(card.id))).filter(holdsSomething);
+    if (held.length) {
+      modal({ title: `Remove ${count === 1 ? held[0].caption : `${count} cards`}?`, id: 'remove-confirm',
+        description: 'Other work depends on what you are removing.',
+        body: `<ul class="sb-impact" data-sb-impact>${held.map((entry) => `<li><b>${esc(entry.caption)}</b> ${esc(impactWords(entry).join(', '))}.</li>`).join('')}</ul><p>Approvals stay in Decision history and can be restored with their card. Later phases that depend on it will ask for review. Undo puts everything back.</p>`,
+        footer: submitButton('Remove anyway'),
+        onSubmit() { closeDialog(); selection = ids; removeCards(true); } });
+      return;
+    }
     edit(() => {
       frame().cards = currentCards().filter((card) => !ids.has(card.id));
       if (ids.has(frame().pick)) frame().pick = null;
@@ -1378,7 +1393,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const asset = rev.asset;
     const restoreLabel = frame().pick === card.id ? 'Preferred' : 'Make preferred';
     modal({ title: card.caption, description: 'Card details and revision history', id: 'card',
-      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><section class="sb-asset" data-sb-asset hidden></section><dl class="sb-details-list">${laneDetail(card)}<dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}${rev.spatial3d ? `<dt>3D review</dt><dd>${esc(spatial3dSummary(rev.spatial3d) || 'Empty')}${safeURL(rev.spatial3d.view) ? ` · <a href="${esc(safeURL(rev.spatial3d.view))}" target="_blank" rel="noopener">Annotated view</a>` : ''}${modelURL(rev) ? ` ${button('focus3d', 'Open review', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id, disabled: frame().pick === card.id })}${button('revise', 'Add revision', 'plus', { value: card.id })}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
+      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><section class="sb-asset" data-sb-asset hidden></section><dl class="sb-details-list">${laneDetail(card)}<dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}${rev.spatial3d ? `<dt>3D review</dt><dd>${esc(spatial3dSummary(rev.spatial3d) || 'Empty')}${safeURL(rev.spatial3d.view) ? ` · <a href="${esc(safeURL(rev.spatial3d.view))}" target="_blank" rel="noopener">Annotated view</a>` : ''}${modelURL(rev) ? ` ${button('focus3d', 'Open review', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id, disabled: frame().pick === card.id })}${laneOf(frame(), card) !== MAIN ? button('replace-main', 'Replace in Main', 'check', { value: card.id }) : ''}${button('revise', 'Add revision', 'plus', { value: card.id })}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
       footer: `${button('remove-one', 'Remove from board', '', { css: 'sb-danger', value: card.id })}${submitButton('Save caption')}`,
       onSubmit(values) {
         const caption = trim(values.get('caption'));
@@ -2151,12 +2166,77 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const main = laneCards(frame(), MAIN);
     modal({ title: `Make ${branch.letter} · ${branch.name} the main direction?`, id: 'make-main',
       description: 'Whole lanes swap. Cards keep their positions, revisions and approvals.',
-      body: `<dl class="sb-details-list" data-sb-make-main><dt>Becomes main</dt><dd>${list(laneCards(frame(), id))}</dd><dt>${main.length ? `Moves to alternative ${esc(branch.letter)}` : 'Main direction'}</dt><dd>${main.length ? list(main) : 'Empty'}</dd></dl><p>To swap in one object only, wait for selective merging.</p>`,
+      body: `<dl class="sb-details-list" data-sb-make-main><dt>Becomes main</dt><dd>${list(laneCards(frame(), id))}</dd><dt>${main.length ? `Moves to alternative ${esc(branch.letter)}` : 'Main direction'}</dt><dd>${main.length ? list(main) : 'Empty'}</dd></dl><p>To swap in one object only, select it and use Replace in Main.</p>`,
       footer: submitButton('Make main'),
       onSubmit() {
         if (!branchById(frame(), id)) throw new Error('This alternative no longer exists.');
         closeDialog();
         edit(() => { promoteBranch(frame(), id, { stamp: stamp() }); }, `${branch.letter} · ${branch.name} is now the main direction. Approvals are unchanged`);
+      } });
+  }
+
+  // What depends on cards of this phase: shared by Replace in Main, card removal and lane discard.
+  function impactContext(extra = {}) {
+    const target = board();
+    return { board: target, boards: data.boards, stage: activeStage(), stages: stageKeys(target),
+      labels: Object.fromEntries(Object.entries(STAGES).map(([key, entry]) => [key, entry.label])),
+      // An agent draft made from earlier approvals that have since changed needs review before it reaches Main.
+      inputsChanged: (card) => { const pins = activeRevision(card)?.dependencies; return Array.isArray(pins) && pins.length > 0 && stale({ dependencies: pins, snapshot: { revision: null } }); },
+      ...extra };
+  }
+
+  // Running jobs and locks come from the server; when it cannot answer, the save itself still refuses locked edits.
+  async function liveImpact(cards) {
+    const target = board(), stage = activeStage();
+    const jobs = await fetch('/api/jobs', { cache: 'no-store' }).then((r) => r.ok ? r.json() : {}).then((body) => body.jobs || []).catch(() => []);
+    const locks = new Set();
+    await Promise.all(cards.map((card) => fetch(`/api/assets?board=${encodeURIComponent(target.id)}&stage=${encodeURIComponent(stage)}&card=${encodeURIComponent(card.id)}`, { cache: 'no-store' })
+      .then((r) => r.ok ? r.json() : {}).then((asset) => { if (asset?.locked === true) locks.add(card.id); }).catch(() => {})));
+    return { jobs, locked: (id) => locks.has(id) };
+  }
+
+  // Replace in Main (1.21): chosen alternative cards swap places with the same objects in Main. Replaced cards move to the
+  // alternative, approvals stay with their cards, and the pick moves only when the person leaves the box ticked.
+  async function openReplace(ids) {
+    let plan;
+    try { plan = replacePlan(frame(), ids); } catch (error) { announce(error.message); return; }
+    const target = board(), stage = activeStage();
+    const cards = plan.pairs.flatMap((pair) => [pair.incoming, pair.outgoing].filter(Boolean));
+    const live = await liveImpact(cards);
+    if (board() !== target || activeStage() !== stage) return;
+    const impact = mergeImpact(impactContext(live), cards);
+    const by = new Map(impact.map((entry) => [entry.card.id, entry]));
+    const blockers = mergeBlockers(plan, impact);
+    const lane = plan.branch ? `${plan.branch.letter} · ${plan.branch.name}` : 'the alternative';
+    const v = (card) => `v${Math.max(1, versionOf(card, card.revisionId))}`;
+    const main = mainName(frame());
+    const rows = plan.pairs.map(({ incoming, outgoing }) => `<dt>${esc(incoming.caption || 'Untitled')} ${v(incoming)}</dt><dd>${outgoing
+      ? `replaces ${esc(main)}'s ${esc(outgoing.caption || 'Untitled')} ${v(outgoing)}, which moves to ${esc(lane)}`
+      : 'is new in this alternative and is added to Main'}</dd>`).join('');
+    const held = plan.pairs.filter((pair) => pair.outgoing && holdsSomething(by.get(pair.outgoing.id)));
+    const notes = held.map(({ outgoing }) => {
+      const entry = by.get(outgoing.id);
+      const keeps = [entry.approved ? 'the approval' : '', entry.earlierApprovals ? 'its earlier approvals' : ''].filter(Boolean).join(' and ');
+      return `<li>${esc(main)}'s <b>${esc(entry.caption)}</b> ${esc(impactWords(entry).join(', '))}.${keeps ? ` It keeps ${keeps} in ${esc(lane)}.` : ''}${entry.downstream.length ? ` ${esc(entry.downstream.join(', '))} stay${entry.downstream.length === 1 ? 's' : ''} valid until you approve this phase again.` : ''}</li>`;
+    }).join('');
+    const picked = plan.pairs.find((pair) => pair.outgoing && frame().pick === pair.outgoing.id);
+    const prefer = picked ? `<label class="sb-check"><input type="checkbox" name="prefer" value="yes" checked><span>Make ${esc(picked.incoming.caption || 'Untitled')} from ${esc(lane)} the preferred draft. Approve again to move the approval.</span></label>` : '';
+    modal({ title: `Replace in ${mainName(frame())}`, id: 'replace-main',
+      description: `From ${lane}. Cards keep their revisions and approvals; nothing is deleted.`,
+      body: `<dl class="sb-details-list" data-sb-replace>${rows}</dl>${notes ? `<ul class="sb-impact" data-sb-impact>${notes}</ul>` : ''}${blockers.length ? `<div class="sb-warning" data-sb-blockers>${blockers.map((reason) => `<p>${esc(reason)}</p>`).join('')}</div>` : prefer}<p>Undo reverses the whole merge.</p>`,
+      footer: blockers.length ? '' : submitButton(plan.pairs.length === 1 ? 'Replace' : `Replace ${plan.pairs.length} cards`),
+      onSubmit(values) {
+        if (blockers.length) throw new Error(blockers[0]);
+        let fresh;
+        try { fresh = replacePlan(frame(), ids); } catch (error) { throw new Error(error.message); }
+        if (fresh.pairs.some((pair, i) => pair.outgoing?.id !== plan.pairs[i]?.outgoing?.id)) throw new Error('The board changed. Open Replace in Main again.');
+        closeDialog();
+        let result;
+        edit(() => {
+          result = applyReplace(frame(), fresh, { prefer: values.get('prefer') === 'yes', stamp: stamp(), id: uid() });
+          selection = new Set(fresh.pairs.map((pair) => pair.incoming.id));
+        }, '');
+        if (result) announce(`${fresh.pairs.length === 1 ? `${fresh.pairs[0].incoming.caption} is` : `${fresh.pairs.length} cards are`} now in ${mainName(frame())}. ${result.pickMoved ? 'Preferred draft moved; approvals are unchanged' : 'Approvals are unchanged'}`, true);
       } });
   }
 
@@ -2181,6 +2261,12 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const ids = new Set(laneCards(frame(), id).map(card => card.id));
     if ([...ids].some(cardId => cardId === frame().pick || activeApproval(frame())?.cardId === cardId)) {
       announce('This alternative holds the pick or an approval. Make it the main direction or choose another draft first.');
+      return;
+    }
+    // A lane discard never asks: anything that depends on its cards blocks it (1.19.6). Remove single cards to confirm instead.
+    const pinned = mergeImpact(impactContext(), laneCards(frame(), id)).find((entry) => entry.downstream.length || entry.children.length);
+    if (pinned) {
+      announce(`${pinned.caption} is used by ${[...pinned.downstream, ...pinned.children.map((title) => `storyboard ${title}`)].join(', ')}. Discard keeps it until that changes.`);
       return;
     }
     edit(() => {
@@ -2257,7 +2343,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Canvas 1.20',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Canvas 1.21',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>3D cards</dt><dd>Double-click a card marked 3D to explore it in place. Drag to orbit, middle-drag or right-drag to pan, scroll to zoom, F frames the model and Escape returns to the board.</dd>
@@ -2268,7 +2354,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         <dt>Select</dt><dd>Shift + click to add cards or Shift + drag a box around them.</dd>
         <dt>Resize</dt><dd>Drag a selected corner. Hold Shift to keep proportions.</dd>
         <dt>Arrange</dt><dd>Ctrl or Cmd + G creates a frame. Drag its label to move the group.</dd>
-        <dt>Alternatives</dt><dd>Select a card or frame and press Ctrl or Cmd + D. Create alternative keeps the asset and opens a lane beside the main direction; Duplicate makes a separate copy. With nothing selected, Alternative layout branches the whole phase. Collapse a lane into a stack or make it the main direction. Approvals never change.</dd>
+        <dt>Alternatives</dt><dd>Select a card or frame and press Ctrl or Cmd + D. Create alternative keeps the asset and opens a lane beside the main direction; Duplicate makes a separate copy. With nothing selected, Alternative layout branches the whole phase. Collapse a lane into a stack or make it the main direction. Replace in Main brings single cards in and moves the cards they replace aside. Approvals never change.</dd>
         <dt>Arrow</dt><dd>Drag the round arrow handle on a card, note or frame to another object. You can also click the handle and then the destination. Hold near an edge to scroll.</dd>
         <dt>Add</dt><dd>N creates a note. Paste a screenshot with Ctrl or Cmd + V.</dd>
         <dt>Revisit</dt><dd>Use History for approval history and Duplicate branch. Changes stay drafts until approved.</dd>
@@ -2347,6 +2433,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     }
     else if (action === 'move-placement') movePlacement(named(value));
     else if (action === 'remove') removeCards();
+    else if (action === 'replace-main') openReplace(value ? [value] : [...selection]);
     else if (action === 'remove-one') { closeDialog(); selection = new Set([value]); removeCards(); }
     else if (action === 'fit-all') fitAll();
     else if (action === 'fit') fitView();

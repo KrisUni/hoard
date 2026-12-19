@@ -10,7 +10,7 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 | 1.18 | Spatial annotations and transform drafts | In progress, first major milestone |
 | 1.19 | Object and phase branching | In progress · stabilization released as 1.19.1 |
 | 1.20 | Revision timeline and comparison | In progress |
-| 1.21 | Selective merging and dependency validation | Planned |
+| 1.21 | Selective merging and dependency validation | In progress |
 | 1.22 | Blender extension and export | Planned |
 | 1.23 | Bidirectional Blender editing | Planned |
 | 1.24 | Unreal read-only integration | Planned |
@@ -52,7 +52,7 @@ Done so far
 - Schema 4 retains removed placements for identity recovery on undo. Schema 5 adds persistent locks. Back up before upgrading. Use a pre-upgrade restore point to return to a previous build.
 - **Lock asset** and **Unlock asset** use `POST /api/assets/<id>/lock` with a boolean `locked`. Unlock also requires the asset name in `confirm`. Board saves reconcile and check locked placements in one transaction. Rejected edits return HTTP 423. Agents can still produce independent drafts.
 - The asset browser edits manual references in place through `POST /api/assets/<id>/representations/<rid>`. Generated and revision-derived links remain read-only.
-- Dependency edits show downstream impact. The server rejects new manual cycles across both explicit and derived edges. Approval-derived inputs survive manual removal. Merge-time validation belongs to 1.21.
+- Dependency edits show downstream impact. The server rejects new manual cycles across both explicit and derived edges. Approval-derived inputs survive manual removal. Merge-time validation arrived with 1.21.
 
 ### 1.15–1.19 stabilization (released as 1.19.1)
 
@@ -140,7 +140,7 @@ Still to do for 1.19
 - After **Make main** the main lane can sit on the right, because cards keep their positions.
 - 1.19.5, decided: **Make main** keeps promoting the whole lane and will show which cards it moves before it does. Replacing a single object belongs to 1.21.
 - 1.19.2, decided: an approved whitebox alternative reaches Build only through an explicit **Carry to Build**, never automatically.
-- Lane discard versus card deletion and dependency protection (1.19.6), and lifecycle tests (1.19.7).
+- Lane discard versus card deletion and dependency protection (1.19.6), and lifecycle tests (1.19.7): done in 1.21.
 
 ## 1.20 revision timeline and comparison
 
@@ -162,3 +162,21 @@ Still to do for 1.20
 - Timeline entry points from the asset browser and from 3D Focus itself.
 - Agent names on agent revisions (the job id is shown today).
 
+
+## 1.21 selective merging and dependency validation
+
+Decided with the user: replacing single objects is a per-card swap; the replaced card moves into the alternative's lane (moved aside, never deleted); approvals stay with their card and the pick moves only with an explicit, pre-ticked choice; Carry to Build (1.19.2) stays out of 1.21. Built on lanes, `alternativeOf`, approvals with their pins and `web/timeline.js`. No registry schema step: an alternative shares its asset with its source, so a merge never changes the asset dependency graph or creates a cycle.
+
+Done so far
+
+- `web/merge.js`: `replacePlan` (counterpart in Main through the `alternativeOf` chain, else the same root; one lane at a time), `applyReplace` (swap positions and lanes, pinned notes travel, frames and arrows swap references, optional pick move, a `frame.merges` record), and `mergeImpact` / `mergeBlockers` shared with removal and discard.
+- **Replace in Main** from the selection toolbar, card Details and **Use in Main** under **Also in**. The preview lists incoming and outgoing cards and what depends on them: the pick, the active and earlier approvals, later phases approved on the card, child storyboards, running agent jobs and locks.
+- Blocks with a reason: a locked asset (checked through `GET /api/assets?board=&stage=&card=`, and the board save still refuses with HTTP 423), a running agent job routed to either card, and an incoming agent draft whose pinned inputs changed.
+- The timeline lists **Brought into Main** and **Moved aside** for each card.
+- **1.19.6** Removing a card that holds the pick or approval, that a later phase is approved on or that a child storyboard references asks first. Discarding a lane is also refused when a later phase or a child storyboard depends on one of its cards.
+- **1.19.7** `tests/browser-merge.mjs` runs the lifecycle in Chromium: branch, replace one object, registry placements, undo and redo, reload, timeline, lock blocker, removal confirmation, Make main and protected discard. Unit cases in `tests/test-merge.mjs` and the dialogs in `tests/test-storyboard-merge.mjs`.
+
+Still to do for 1.21
+
+- Merging into an alternative other than Main (Main is the only target today).
+- Carry to Build (1.19.2), decided but deliberately left out of 1.21.
