@@ -404,6 +404,8 @@ class Handler(SimpleHTTPRequestHandler):
             return registry.set_lock(parts[0], body)
         if parts[1:] == ["representations"]:
             return registry.add_representation(parts[0], body)
+        if len(parts) == 3 and parts[1] == "representations":
+            return registry.add_representation(parts[0], body, parts[2])
         if len(parts) == 4 and parts[1] == "representations" and parts[3] == "remove":
             return registry.remove_representation(parts[0], parts[2])
         if parts[1:] in (["dependencies"], ["dependencies", "remove"]):

@@ -750,32 +750,45 @@ class Registry:
                            "WHERE id = ?", (value, asset_id))
         return self.get(asset_id)
 
-    def add_representation(self, asset_id, body):
+    def add_representation(self, asset_id, body, representation_id=None):
         """Record a source that Hoard cannot infer, such as a Blender object or Unreal path."""
         if not isinstance(body, dict):
             raise ValueError("Describe the representation.")
         role = _clean(body.get("role"), "representation role", ROLES)
         ref = body.get("ref")
         if not isinstance(ref, dict) or not ref or len(ref) > 8 or not all(
-                isinstance(k, str) and k and isinstance(v, str) and 0 < len(v) <= 1024
+                isinstance(k, str) and k and isinstance(v, str) and v.strip() and len(v) <= 1024
                 and not any(ord(ch) < 32 for ch in v) for k, v in ref.items()):
             raise ValueError("A representation needs a reference of short text fields, such as file and object.")
         label = _clean(body["label"], "label") if body.get("label") else None
         with self.lock, self.workspace._connect(write=True) as db:
             self._editable(db, asset_id)
-            db.execute("""INSERT OR IGNORE INTO hoard_representations (id, asset_id, role, ref, label, origin)
-                          VALUES (?, ?, ?, ?, ?, 'manual')""", (str(uuid4()), asset_id, role, _json(ref), label))
+            if representation_id is not None:
+                self._manual(db, asset_id, representation_id)
+                # Preserve the ID, and leave the old link intact on a duplicate or failed edit.
+                changed = db.execute("""UPDATE OR IGNORE hoard_representations SET role = ?, ref = ?, label = ?
+                                        WHERE id = ? AND asset_id = ? AND origin = 'manual'""",
+                                     (role, _json(ref), label, representation_id, asset_id))
+                if not changed.rowcount:
+                    raise ValueError("This asset already has that link.")
+            else:
+                db.execute("""INSERT OR IGNORE INTO hoard_representations (id, asset_id, role, ref, label, origin)
+                              VALUES (?, ?, ?, ?, ?, 'manual')""", (str(uuid4()), asset_id, role, _json(ref), label))
         return self.get(asset_id)
+
+    @staticmethod
+    def _manual(db, asset_id, representation_id):
+        row = db.execute("SELECT origin FROM hoard_representations WHERE id = ? AND asset_id = ?",
+                         (representation_id, asset_id)).fetchone()
+        if not row:
+            raise FileNotFoundError(representation_id)
+        if row["origin"] != "manual":
+            raise ValueError("Revision links are read-only. Add a new revision to change the source.")
 
     def remove_representation(self, asset_id, representation_id):
         with self.lock, self.workspace._connect(write=True) as db:
             self._editable(db, asset_id)
-            row = db.execute("SELECT origin FROM hoard_representations WHERE id = ? AND asset_id = ?",
-                             (representation_id, asset_id)).fetchone()
-            if not row:
-                raise FileNotFoundError(representation_id)
-            if row["origin"] != "manual":
-                raise ValueError("This representation comes from a board revision. Remove the revision instead.")
+            self._manual(db, asset_id, representation_id)
             db.execute("DELETE FROM hoard_representations WHERE id = ?", (representation_id,))
         return self.get(asset_id)
 

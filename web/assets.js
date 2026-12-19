@@ -18,10 +18,17 @@ const when = (time) => { const d = time ? new Date(time) : null; return d && !Nu
 function describeRef(entry) {
   const ref = entry.ref || {};
   if (ref.file && ref.object) return `${ref.file} · ${ref.object}`;
-  return entry.label || ref.path || ref.locator || ref.file || ref.url || Object.values(ref).join(' · ');
+  const path = ref.path || ref.locator || ref.file || ref.url || Object.values(ref).join(' · ');
+  return entry.label && entry.label !== path ? `${entry.label} · ${path}` : path;
+}
+
+function pathKey(role, ref = {}) {
+  return ['path', 'file', 'locator', 'url'].find((key) => Object.hasOwn(ref, key)) ||
+    (role === 'unreal' ? 'path' : 'file');
 }
 
 export function createAssetView({ request, esc, render, openOnBoard, notify }) {
+  let editing = null;
   let assets = null, types = [], stages = {}, selected = null, detail = null, dialog = null;
   let filters = { type: '', phase: '', status: '' }, sort = 'updated', loading = 0;
   const byId = (id) => assets?.find((asset) => asset.id === id);
@@ -100,8 +107,11 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
       <div class="ha-columns">
         <section><h3>On boards</h3>${list(full.placements, 'Not on a board. Its history is kept.', (p, i) =>
           `<li><span>${esc(p.boardTitle || 'Storyboard')} · ${esc(p.stageLabel || p.stage)}${p.branch ? ` · ${esc(p.branch)}` : ''}${p.currentRevision ? ` · ${version(p.currentRevision)}` : ''}</span>${state(p.status)}<button type="button" data-ha-act="open" data-ha-index="${i}">Open</button></li>`)}</section>
-        <section><h3>Representations</h3>${list(full.representationList, 'No files recorded yet.', (r) =>
-          `<li><span><b>${esc(ROLE_LABELS[r.role] || r.role)}</b> ${esc(describeRef(r))}</span>${r.revision ? `<small>${version(r.revision)}</small>` : ''}</li>`)}</section>
+        <section><h3>Representations</h3>${list(full.representationList, 'No files recorded yet.', (r, i) =>
+          `<li><span title="${esc(describeRef(r))}"><b>${esc(ROLE_LABELS[r.role] || r.role)}</b> ${esc(describeRef(r))}</span>
+            ${r.origin !== 'manual' ? `<small>${version(r.revision)} · Read-only</small>` : full.locked ? '<small>Manual</small>' :
+              `<div class="ha-edit"><button type="button" data-ha-act="edit-link" data-ha-index="${i}">Relink</button><button type="button" data-ha-act="remove-link" data-ha-index="${i}">Remove</button></div>`}</li>`)}
+          ${full.locked ? '' : '<button type="button" class="ha-add" data-ha-act="add-link">+ Add link</button>'}</section>
         <section><h3>Depends on</h3>${list(full.dependencies, 'Nothing recorded.', (d) =>
           `<li><button type="button" class="ha-link" data-ha-asset="${esc(d.asset)}">${esc(d.name || 'Asset')}</button><small>${esc(DEPENDENCY_LABELS[d.role] || d.role)}</small></li>`)}
           <h3>Used by</h3>${list(full.dependents, 'Nothing recorded.', (d) =>
@@ -117,20 +127,34 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
         '<button type="button" data-ha-act="rename">Rename asset</button><button type="button" data-ha-act="type">Change type</button><button type="button" data-ha-act="lock">Lock asset</button>'}</div></div>`;
   }
 
+  function representationFields() {
+    const role = editing?.role || 'blender_object', ref = editing?.ref || {};
+    const object = role === 'blender_object';
+    return `<label>Link type<select name="role" data-ha-role>${Object.entries(ROLE_LABELS).map(([id, label]) =>
+      `<option value="${id}" ${role === id ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+      <label>File or Unreal path<input name="path" required maxlength="1024" placeholder="EastBridge.blend or /Game/Archtree/SM_Bridge" value="${esc(ref[pathKey(role, ref)] || '')}"></label>
+      <label data-ha-object ${object ? '' : 'hidden'}>Blender object<input name="object" maxlength="1024" ${object ? 'required' : ''} value="${esc(ref.object || '')}"></label>
+      <label>Label (optional)<input name="label" maxlength="200" value="${esc(editing?.label || '')}"></label>
+      <small class="hc-muted">Hoard records this reference without opening or changing the source file.</small>`;
+  }
+
   function dialogHTML() {
     if (!dialog) return '';
     const asset = detail || byId(selected);
-    const title = { rename: 'Rename asset', type: 'Change type', lock: 'Lock asset', unlock: 'Unlock asset' }[dialog];
+    const title = { rename: 'Rename asset', type: 'Change type', lock: 'Lock asset', unlock: 'Unlock asset',
+      'add-link': 'Add link', 'edit-link': 'Edit or relink', 'remove-link': 'Remove link' }[dialog];
     let field = dialog === 'rename'
       ? `<input name="name" type="text" maxlength="200" required value="${esc(asset?.name || '')}"><div class="hc-muted">Changes the asset’s display name. Card captions and files stay as they are.</div>`
       : `<select name="type">${types.map((t) => `<option value="${esc(t)}" ${asset?.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
     if (dialog === 'lock') field = `<p>Protect <b>${esc(asset.name)}</b> across all boards and alternatives. You can still view and reposition its cards. Approval stays unchanged.</p>`;
     if (dialog === 'unlock') field = `<label>Type <b>${esc(asset.name)}</b> to unlock this asset on every board.
       <input name="confirm" autocomplete="off" required></label>`;
+    if (dialog === 'add-link' || dialog === 'edit-link') field = representationFields();
+    if (dialog === 'remove-link') field = `<p>Remove the link to <b>${esc(describeRef(editing))}</b>? The source file stays in place.</p>`;
     return `<div class="hc-overlay"><form class="hc-dialog" data-ha-form role="dialog" aria-modal="true" aria-label="${title}">
       <strong>${title}</strong>${field}
       <p class="hc-muted" role="alert" hidden></p>
-      <div class="hc-actions"><button type="submit" class="hc-primary">${['lock', 'unlock'].includes(dialog) ? title : 'Save'}</button><button type="button" data-ha-act="cancel">Cancel</button></div></form></div>`;
+      <div class="hc-actions"><button type="submit" class="hc-primary">${['lock', 'unlock', 'remove-link'].includes(dialog) ? title : 'Save'}</button><button type="button" data-ha-act="cancel">Cancel</button></div></form></div>`;
   }
 
   return {
@@ -167,6 +191,11 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
       const act = action.dataset.haAct;
       if (act === 'cancel') dialog = null;
       else if (['rename', 'type', 'lock', 'unlock'].includes(act)) dialog = act;
+      else if (['add-link', 'edit-link', 'remove-link'].includes(act)) {
+        editing = act === 'add-link' ? null : detail.representationList[Number(action.dataset.haIndex)];
+        if (detail.locked || (act !== 'add-link' && editing?.origin !== 'manual')) return true;
+        dialog = act;
+      }
       else if (act === 'open') {
         const placement = detail?.placements?.[Number(action.dataset.haIndex) || 0];
         if (placement) Promise.resolve(openOnBoard?.(placement)).catch((error) => notify(error.message));
@@ -177,6 +206,12 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
     },
 
     change(target) {
+      if (target.dataset?.haRole !== undefined) {
+        const object = target.value === 'blender_object';
+        target.form.querySelector('[data-ha-object]').hidden = !object;
+        target.form.querySelector('[name=object]').required = object;
+        return true;
+      }
       const key = target.dataset?.haFilter;
       if (!key) return false;
       if (key === 'sort') sort = target.value; else filters[key] = target.value;
@@ -200,6 +235,21 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
           suffix = '/lock';
           body = dialog === 'lock' ? { locked: true } : { locked: false, confirm: read('confirm') };
           message = body.locked ? 'Asset locked.' : 'Asset unlocked.';
+        } else if (dialog === 'remove-link') {
+          suffix = `/representations/${encodeURIComponent(editing.id)}/remove`;
+          body = {};
+          message = 'Link removed. Source files are unchanged.';
+        } else if (dialog === 'add-link' || dialog === 'edit-link') {
+          const role = read('role');
+          const ref = editing?.role === role ? { ...editing.ref } : {};
+          ref[pathKey(role, ref)] = read('path');
+          if (role === 'blender_object') {
+            if (!read('object')) throw new Error('Enter a Blender object name.');
+            ref.object = read('object');
+          }
+          suffix = '/representations' + (editing ? '/' + encodeURIComponent(editing.id) : '');
+          body = { role, ref, label: read('label') };
+          message = 'Link saved. Source files are unchanged.';
         } else {
           body = dialog === 'rename' ? { name: read('name') } : { type: read('type') };
           message = body.name ? 'Asset renamed. Card captions and files are unchanged.' : 'Asset type updated.';

@@ -84,3 +84,8 @@
 .hc .ha-views figcaption {font-size:11px;color:var(--hc-muted)}
 .hc .ha-model {display:flex;flex-direction:column;gap:6px}
 .hc .ha-model a {color:var(--hc-mint)}
+.hc .ha-columns .ha-add {font-size:11px;padding:4px 8px;margin-top:8px}
+.hc [data-ha-form] {max-height:90%;overflow:auto;overflow-wrap:anywhere}
+.hc [data-ha-form] label:not([hidden]) {display:grid;gap:5px}
+.hc [data-ha-form] [role=alert] {color:#ffd590;margin:0}
+.hc .ha-list li .ha-edit {display:flex;gap:4px;flex-shrink:0}

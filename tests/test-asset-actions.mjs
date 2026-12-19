@@ -47,3 +47,25 @@ assert.equal(asset.status, 'approved');
 click('type');
 await submit({ type: 'Prop' });
 assert.deepEqual(posts.at(-1), ['/api/assets/a', { type: 'Prop' }]);
+
+asset.representationList = [
+  { id: 'm', role: 'blender_object', origin: 'manual', ref: { file: 'East.blend', object: 'Bridge', scene: 'Archtree' } },
+  { id: 'd', role: 'preview_3d', origin: 'derived', revision: 1, ref: { url: '/drafts/mesh.glb' } },
+];
+assert.match(html(), /V1 · Read-only/);
+assert.equal(html().split('data-ha-act="edit-link"').length, 2);
+click('edit-link', { haIndex: '1' });
+assert.ok(!view.dialogOpen);
+click('edit-link', { haIndex: '0' });
+assert.match(html(), /value="East.blend"/);
+await submit({ role: 'blender_object', path: 'West.blend', object: 'Bridge_02', label: 'New' });
+assert.deepEqual(posts.at(-1), ['/api/assets/a/representations/m', { role: 'blender_object',
+  ref: { file: 'West.blend', object: 'Bridge_02', scene: 'Archtree' }, label: 'New' }]);
+click('add-link');
+await submit({ role: 'unreal', path: '/Game/Archtree/SM_Bridge' });
+assert.deepEqual(posts.at(-1), ['/api/assets/a/representations',
+  { role: 'unreal', ref: { path: '/Game/Archtree/SM_Bridge' }, label: '' }]);
+click('remove-link', { haIndex: '0' });
+assert.match(html(), /source file stays in place/);
+await submit();
+assert.deepEqual(posts.at(-1), ['/api/assets/a/representations/m/remove', {}]);
