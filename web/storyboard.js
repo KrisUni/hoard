@@ -308,6 +308,11 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         conflict.conflict = true;
         throw conflict;
       }
+      if (response.status === 423) {
+        const { error } = await response.json();
+        announce(error);
+        throw new Error(error);
+      }
       if (!response.ok) throw new Error('Hoard could not save the board.');
       const result = await response.json();
       serverRevision = result.revision;
@@ -1351,7 +1356,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       ? `<dt>3D preview</dt><dd>${esc([model.stats?.triangles != null ? `${model.stats.triangles.toLocaleString()} triangles` : '', size ? `${size.map((v) => (+v).toFixed(2)).join(' × ')} m (W × D × H)` : ''].filter(Boolean).join(' · ') || 'Ready')}${model.glb ? ` · <a href="${esc(safeURL(model.glb))}" target="_blank" rel="noopener" download>GLB</a>` : ''}${boardId === board().id && stage === activeStage() ? ` ${button('focus3d', 'Open in 3D Focus', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>`
       : `<dt>3D preview</dt><dd>${esc({ queued: 'Waiting to generate', working: 'Generating…', unavailable: 'Install Blender and restart Hoard to generate it', failed: model.error || 'Failed' }[model.status] || model.status)}${model.status === 'failed' ? ' <button type="button" class="sb-btn sb-quiet" data-sb-retry-preview>Retry</button>' : ''}</dd>`;
     const views = model?.status === 'ready' ? Object.entries(model.views || {}).map(([name, url]) => `<figure><img alt="${esc(name)} view" src="${esc(safeURL(url))}"><figcaption>${esc(name[0].toUpperCase() + name.slice(1))}</figcaption></figure>`).join('') : '';
-    slot.innerHTML = `<div class="sb-asset-head"><strong>${esc(asset.name)}</strong><span class="sb-asset-status" data-status="${esc(asset.status)}">${esc(states[asset.status] || asset.status)}</span></div><dl class="sb-details-list"><dt>Asset type</dt><dd>${esc(asset.type)}</dd><dt>Current revision</dt><dd>${version(asset.currentRevision)}</dd><dt>Approved revision</dt><dd>${version(asset.approvedRevision)}</dd>${asset.phaseLabel ? `<dt>Production phase</dt><dd>${esc(asset.phaseLabel)}</dd>` : ''}${asset.representationList.length ? `<dt>Representations</dt><dd>${esc([...new Set(asset.representationList.map((r) => roles[r.role] || r.role))].join(', '))}</dd>` : ''}${branches.length ? `<dt>Also on</dt><dd>${esc(branches.map((p) => `${p.boardTitle || 'Board'} · ${p.stageLabel || p.stage}`).join(', '))}</dd>` : ''}${asset.dependencies.length ? `<dt>Depends on</dt><dd>${esc(asset.dependencies.map((d) => d.name).join(', '))}</dd>` : ''}${previewRow}</dl>${views ? `<div class="sb-asset-views">${views}</div>` : ''}<div class="sb-inline"><input type="text" name="assetName" maxlength="120" aria-label="Asset name" value="${esc(asset.name)}"><button type="button" class="sb-btn" data-sb-rename-asset>Rename asset</button></div>`;
+    slot.innerHTML = `<div class="sb-asset-head"><strong>${esc(asset.name)}</strong><span class="sb-asset-status" data-status="${esc(asset.status)}">${esc(states[asset.status] || asset.status)}</span></div><dl class="sb-details-list"><dt>Asset type</dt><dd>${esc(asset.type)}</dd><dt>Current revision</dt><dd>${version(asset.currentRevision)}</dd><dt>Approved revision</dt><dd>${version(asset.approvedRevision)}</dd>${asset.phaseLabel ? `<dt>Production phase</dt><dd>${esc(asset.phaseLabel)}</dd>` : ''}${asset.representationList.length ? `<dt>Representations</dt><dd>${esc([...new Set(asset.representationList.map((r) => roles[r.role] || r.role))].join(', '))}</dd>` : ''}${branches.length ? `<dt>Also on</dt><dd>${esc(branches.map((p) => `${p.boardTitle || 'Board'} · ${p.stageLabel || p.stage}`).join(', '))}</dd>` : ''}${asset.dependencies.length ? `<dt>Depends on</dt><dd>${esc(asset.dependencies.map((d) => d.name).join(', '))}</dd>` : ''}${previewRow}</dl>${views ? `<div class="sb-asset-views">${views}</div>` : ''}${asset.locked ? '<p class="sb-asset-note">Locked · Unlock in Library → Hoard assets</p>' : `<div class="sb-inline"><input type="text" name="assetName" maxlength="120" aria-label="Asset name" value="${esc(asset.name)}"><button type="button" class="sb-btn" data-sb-rename-asset>Rename asset</button></div>`}`;
     slot.hidden = false;
     slot.querySelector('[data-sb-retry-preview]')?.addEventListener('click', async () => {
       try {
@@ -1365,7 +1370,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     if (model && (model.status === 'queued' || model.status === 'working')) {
       setTimeout(() => { if (slot.isConnected && dialogID === 'card') showIdentity(card, boardId, stage); }, 4000);
     }
-    slot.querySelector('[data-sb-rename-asset]').addEventListener('click', async () => {
+    slot.querySelector('[data-sb-rename-asset]')?.addEventListener('click', async () => {
       const name = trim(slot.querySelector('[name=assetName]').value);
       if (!name || name === asset.name) return;
       try {

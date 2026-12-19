@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from registry import MIGRATIONS, Registry
+from registry import AssetLocked, MIGRATIONS, Registry
 from workspace import Workspace
 
 
@@ -289,6 +289,60 @@ class RegistryTests(unittest.TestCase):
             self.registry.update(bridge, {"type": "Spaceship"})
         removed = self.registry.remove_representation(bridge, manual[0]["id"])
         self.assertEqual(removed["representations"], ["unreal"])
+
+    def test_lock_survives_restart_and_guards_all_placements_in_one_transaction(self):
+        bridge = card("bridge", revision("v1"))
+        data = {"boards": [board("east", {"concept": [bridge, card("tree", revision("t1"))]})]}
+        frame = data["boards"][0]["frames"]["concept"]
+        approve(frame, "bridge", "v1")
+        self.save(data)
+        asset = self.asset_for("east", "concept", "bridge")["id"]
+        target = self.asset_for("east", "concept", "tree")["id"]
+        rep = self.registry.add_representation(asset, {"role": "unreal", "ref": {"path": "/Game/Bridge"}})
+        self.registry.set_lock(asset, {"locked": True})
+        self.workspace = Workspace(self.workspace.root)
+        self.registry = Registry(self.workspace)
+        self.registry.sync()
+        self.assertTrue(self.registry.get(asset)["locked"])
+        self.assertEqual(self.registry.get(asset)["status"], "approved")
+        with self.assertRaises(AssetLocked):
+            self.registry.update(asset, {"type": "Prop"})
+        with self.assertRaises(AssetLocked):
+            self.registry.add_representation(asset, {"role": "unreal", "ref": {"path": "/Game/Other"}})
+        with self.assertRaises(AssetLocked):
+            self.registry.remove_representation(asset, rep["representationList"][0]["id"])
+        with self.assertRaises(AssetLocked):
+            self.registry.set_dependency(asset, {"asset": target})
+        bridge.update(x=350, y=19)
+        frame["cards"][1]["caption"] = "New tree"
+        frame["cards"].append(card("independent", revision("copy")))
+        self.save(data)
+        self.assertNotEqual(self.asset_for("east", "concept", "independent")["id"], asset)
+        before = self.workspace.load("boards")
+        for change in (
+                lambda f: f["cards"].pop(0),
+                lambda f: f.update(approvalId=None),
+                lambda f: f["cards"][0]["revisions"][0].update(url="/drafts/new.glb"),
+                lambda f: f["cards"][0]["revisions"].append(revision("agent", jobId="job-1")),
+                lambda f: f["cards"][0].update(branch="new"),
+                lambda f: f["cards"].append(card("alt", revision("alt"), alternativeOf="bridge"))):
+            changed = copy.deepcopy(data)
+            change(changed["boards"][0]["frames"]["concept"])
+            with self.assertRaises(AssetLocked):
+                self.save(changed)
+        fork = dict(copy.deepcopy(data["boards"][0]), id="west", forkedFrom="east")
+        with self.assertRaises(AssetLocked):
+            self.save({"boards": [*data["boards"], fork]})
+        self.assertEqual(before, self.workspace.load("boards"))
+        self.assertEqual(len(self.registry.get(asset)["revisionHistory"]), 1)
+        self.assertEqual(len(self.registry.list()), 3)
+        with self.assertRaises(ValueError):
+            self.registry.set_lock(asset, {"locked": False, "confirm": "wrong"})
+        self.registry.set_lock(asset, {"locked": False, "confirm": "bridge"})
+        self.assertEqual(self.registry.get(asset)["status"], "approved")
+        bridge["revisions"].append(revision("v2"))
+        self.save(data)
+        self.assertEqual(len(self.registry.get(asset)["revisionHistory"]), 2)
 
     def test_schema_version_and_newer_workspace(self):
         with sqlite3.connect(self.workspace.database) as db:

@@ -65,7 +65,7 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
 
   function tile(asset) {
     const thumb = safe(asset.thumbnail);
-    const meta = [asset.type, asset.phaseLabel, asset.activeBranch, version(asset.currentRevision)].filter(Boolean).join(' · ');
+    const meta = [asset.locked && 'Locked', asset.type, asset.phaseLabel, asset.activeBranch, version(asset.currentRevision)].filter(Boolean).join(' · ');
     return `<button type="button" class="hc-tile ha-tile ${selected === asset.id ? 'selected' : ''}" data-ha-asset="${esc(asset.id)}" aria-pressed="${selected === asset.id}">
       <div class="hc-art"><span class="hc-fallback">◇</span>${thumb ? `<img loading="lazy" src="${esc(thumb)}" alt="">` : ''}${state(asset.status)}</div>
       <div class="hc-tile-label"><strong>${esc(asset.name)}</strong><small>${esc(meta)}</small></div></button>`;
@@ -84,7 +84,7 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
     const asset = byId(selected);
     if (!asset) return '';
     const full = detail?.id === asset.id ? detail : null;
-    const facts = [asset.type, asset.phaseLabel, asset.activeBranch && `Active branch: ${asset.activeBranch}`,
+    const facts = [(full || asset).locked && 'Locked', asset.type, asset.phaseLabel, asset.activeBranch && `Active branch: ${asset.activeBranch}`,
       asset.currentRevision && `${version(asset.currentRevision)} current`,
       asset.approvedRevision && `${version(asset.approvedRevision)} approved`,
       `${asset.revisions} revision${asset.revisions === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
@@ -113,18 +113,24 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
     return `<div class="hc-detail ha-detail"><div class="ha-head"><strong>${esc(asset.name)}</strong>${state(asset.status)}</div>
       <p class="hc-muted">${esc(facts)}</p>${body}
       <div class="hc-actions">${full?.placements?.length ? '<button type="button" class="hc-primary" data-ha-act="open" data-ha-index="0">Open on board</button>' : ''}
-      <button type="button" data-ha-act="rename">Rename asset</button><button type="button" data-ha-act="type">Change type</button></div></div>`;
+      ${(full || asset).locked ? '<button type="button" data-ha-act="unlock">Unlock asset</button>' :
+        '<button type="button" data-ha-act="rename">Rename asset</button><button type="button" data-ha-act="type">Change type</button><button type="button" data-ha-act="lock">Lock asset</button>'}</div></div>`;
   }
 
   function dialogHTML() {
     if (!dialog) return '';
-    const asset = byId(selected);
-    const field = dialog === 'rename'
+    const asset = detail || byId(selected);
+    const title = { rename: 'Rename asset', type: 'Change type', lock: 'Lock asset', unlock: 'Unlock asset' }[dialog];
+    let field = dialog === 'rename'
       ? `<input name="name" type="text" maxlength="200" required value="${esc(asset?.name || '')}"><div class="hc-muted">Changes the asset’s display name. Card captions and files stay as they are.</div>`
       : `<select name="type">${types.map((t) => `<option value="${esc(t)}" ${asset?.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
-    return `<div class="hc-overlay"><form class="hc-dialog" data-ha-form role="dialog" aria-modal="true" aria-label="${dialog === 'rename' ? 'Rename asset' : 'Change type'}">
-      <strong>${dialog === 'rename' ? 'Rename asset' : 'Change type'}</strong>${field}
-      <div class="hc-actions"><button type="submit" class="hc-primary">Save</button><button type="button" data-ha-act="cancel">Cancel</button></div></form></div>`;
+    if (dialog === 'lock') field = `<p>Protect <b>${esc(asset.name)}</b> across all boards and alternatives. You can still view and reposition its cards. Approval stays unchanged.</p>`;
+    if (dialog === 'unlock') field = `<label>Type <b>${esc(asset.name)}</b> to unlock this asset on every board.
+      <input name="confirm" autocomplete="off" required></label>`;
+    return `<div class="hc-overlay"><form class="hc-dialog" data-ha-form role="dialog" aria-modal="true" aria-label="${title}">
+      <strong>${title}</strong>${field}
+      <p class="hc-muted" role="alert" hidden></p>
+      <div class="hc-actions"><button type="submit" class="hc-primary">${['lock', 'unlock'].includes(dialog) ? title : 'Save'}</button><button type="button" data-ha-act="cancel">Cancel</button></div></form></div>`;
   }
 
   return {
@@ -160,7 +166,7 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
       if (!action) return false;
       const act = action.dataset.haAct;
       if (act === 'cancel') dialog = null;
-      else if (act === 'rename' || act === 'type') dialog = act;
+      else if (['rename', 'type', 'lock', 'unlock'].includes(act)) dialog = act;
       else if (act === 'open') {
         const placement = detail?.placements?.[Number(action.dataset.haIndex) || 0];
         if (placement) Promise.resolve(openOnBoard?.(placement)).catch((error) => notify(error.message));
@@ -184,17 +190,30 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
     },
 
     async submit(form) {
-      const field = form.querySelector('[name]');
-      const value = String(field?.value || '').trim();
-      if (!value || !selected) return;
-      const body = dialog === 'rename' ? { name: value } : { type: value };
+      if (!selected || !dialog || form.dataset.busy) return;
+      const read = (name) => String(form.querySelector(`[name="${name}"]`)?.value || '').trim();
+      const id = selected;
+      let suffix = '', body, message;
+      form.dataset.busy = '1';
       try {
-        detail = await request(`/api/assets/${encodeURIComponent(selected)}`, body);
-        dialog = null;
+        if (dialog === 'lock' || dialog === 'unlock') {
+          suffix = '/lock';
+          body = dialog === 'lock' ? { locked: true } : { locked: false, confirm: read('confirm') };
+          message = body.locked ? 'Asset locked.' : 'Asset unlocked.';
+        } else {
+          body = dialog === 'rename' ? { name: read('name') } : { type: read('type') };
+          message = body.name ? 'Asset renamed. Card captions and files are unchanged.' : 'Asset type updated.';
+        }
+        const result = await request(`/api/assets/${encodeURIComponent(id)}${suffix}`, body);
+        if (selected === id) { detail = result; dialog = null; }
         await load();
-        notify(body.name ? 'Asset renamed. Card captions and files are unchanged.' : 'Asset type updated.');
-      } catch (error) { notify(error.message); }
-      render();
+        notify(message);
+        render();
+      } catch (error) {
+        const alert = form.querySelector('[role=alert]');
+        alert.hidden = false;
+        alert.textContent = error.message;
+      } finally { delete form.dataset.busy; }
     },
   };
 }

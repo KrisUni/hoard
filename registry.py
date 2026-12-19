@@ -126,6 +126,12 @@ MIGRATIONS = [
         PRIMARY KEY (board_id, card_id, asset_id)
     );
     """,
+    # 5: independent of approval status and of the currently displayed direction.
+    """
+    CREATE TABLE hoard_asset_locks (
+        asset_id TEXT PRIMARY KEY REFERENCES hoard_assets(id)
+    );
+    """,
 ]
 
 TYPES = ("Environment", "Prop", "Character", "Material", "Texture", "Animation", "VFX",
@@ -363,6 +369,26 @@ def _representations(stage, revision):
     return found
 
 
+class AssetLocked(ValueError):
+    pass
+
+
+def _protected(db, boards):
+    """Compare protected content by placement, ignoring canvas layout and folding."""
+    result = {}
+    for row in db.execute("""SELECT p.* FROM hoard_placements p
+                             JOIN hoard_asset_locks l ON l.asset_id = p.asset_id"""):
+        key = row["board_id"], row["stage"], row["card_id"]
+        frame = boards.frame(*key[:2]) or {}
+        cards = [{k: v for k, v in card.items() if k not in ("x", "y", "w", "h")}
+                 for card in frame.get("cards", []) if isinstance(card, dict) and card.get("id") == key[2]]
+        approvals = [a for a in frame.get("approvals") or [] if isinstance(a, dict) and a.get("cardId") == key[2]]
+        active = _active_approval(frame)
+        result[(row["asset_id"], *key)] = (cards, approvals, active if active in approvals else None,
+                                            boards.preference(*key), boards.boards[key[0]].get("parent"))
+    return result
+
+
 class Registry:
     def __init__(self, workspace):
         self.workspace = workspace
@@ -389,7 +415,19 @@ class Registry:
             boards = _Boards(json.loads(row["data"]) if row else {})
             return self._sync(db, boards)
 
-    def _sync(self, db, boards):
+    @classmethod
+    def reconcile(cls, db, previous, proposed):
+        """Use the board writer's transaction so a rejected branch leaves no partial history."""
+        before = _protected(db, _Boards(previous))
+        boards = _Boards(proposed)
+        cls._sync(db, boards)
+        after = _protected(db, boards)
+        for key in before.keys() | after.keys():
+            if before.get(key) != after.get(key):
+                cls._editable(db, key[0])
+
+    @classmethod
+    def _sync(cls, db, boards):
         existing = {(r["board_id"], r["stage"], r["card_id"]): r["asset_id"]
                     for r in db.execute("SELECT board_id, stage, card_id, asset_id FROM hoard_placements")}
         current = {}
@@ -450,12 +488,13 @@ class Registry:
             db.execute("INSERT OR IGNORE INTO hoard_removed_cards VALUES (?, ?, ?)", (key[0], key[2], asset))
             db.execute("DELETE FROM hoard_placements WHERE board_id = ? AND stage = ? AND card_id = ?", key)
 
-        new_revisions = self._revisions(db, boards, current, bound)
-        self._states(db, boards, current, bound)
-        self._derived(db, boards, current, bound)
+        new_revisions = cls._revisions(db, boards, current, bound)
+        cls._states(db, boards, current, bound)
+        cls._derived(db, boards, current, bound)
         return {"assets": len(set(bound.values())), "created": created, "revisions": new_revisions}
 
-    def _revisions(self, db, boards, current, bound):
+    @staticmethod
+    def _revisions(db, boards, current, bound):
         known = {(r["asset_id"], r["revision_id"]): r["preview"]
                  for r in db.execute("SELECT asset_id, revision_id, preview FROM hoard_revisions")}
         numbers = {r["asset_id"]: r["n"] for r in db.execute(
@@ -490,7 +529,8 @@ class Registry:
             db.execute("UPDATE hoard_assets SET updated = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?", (asset,))
         return added
 
-    def _states(self, db, boards, current, bound):
+    @staticmethod
+    def _states(db, boards, current, bound):
         for key, card in current.items():
             board_id, stage, card_id = key
             approval = _active_approval(boards.frame(board_id, stage))
@@ -528,7 +568,8 @@ class Registry:
                        (lead["status"], lead["current_revision"], lead["approved_revision"], lead["stage"],
                         board_id, asset))
 
-    def _derived(self, db, boards, current, bound):
+    @staticmethod
+    def _derived(db, boards, current, bound):
         db.execute("DELETE FROM hoard_representations WHERE origin = 'derived'")
         db.execute("DELETE FROM hoard_dependencies WHERE origin = 'derived'")
         reps = {}
@@ -598,6 +639,7 @@ class Registry:
             "SELECT role FROM hoard_representations WHERE asset_id = ?", (row["id"],))})
         return {
             "id": row["id"], "name": row["name"], "type": row["type"], "status": row["status"],
+            "locked": bool(db.execute("SELECT 1 FROM hoard_asset_locks WHERE asset_id = ?", (row["id"],)).fetchone()),
             "phase": row["phase"], "phaseLabel": STAGES.get(row["phase"]),
             "currentRevision": numbers.get(row["current_revision"]),
             "approvedRevision": numbers.get(row["approved_revision"]),
@@ -668,6 +710,30 @@ class Registry:
         if not db.execute("SELECT 1 FROM hoard_assets WHERE id = ?", (asset_id,)).fetchone():
             raise FileNotFoundError(asset_id)
 
+    @staticmethod
+    def _editable(db, asset_id):
+        row = db.execute("""SELECT a.name, l.asset_id FROM hoard_assets a
+                            LEFT JOIN hoard_asset_locks l ON a.id = l.asset_id WHERE a.id = ?""",
+                         (asset_id,)).fetchone()
+        if not row:
+            raise FileNotFoundError(asset_id)
+        if row["asset_id"]:
+            raise AssetLocked(f'{row["name"]} is locked. Undo the edit or unlock it in Library → Hoard assets.')
+
+    def set_lock(self, asset_id, body):
+        if not isinstance(body, dict) or type(body.get("locked")) is not bool:
+            raise ValueError("Choose lock or unlock.")
+        with self.lock, self.workspace._connect(write=True) as db:
+            self._require(db, asset_id)
+            if body["locked"]:
+                db.execute("INSERT OR IGNORE INTO hoard_asset_locks VALUES (?)", (asset_id,))
+            else:
+                name = db.execute("SELECT name FROM hoard_assets WHERE id = ?", (asset_id,)).fetchone()[0]
+                if body.get("confirm") != name:
+                    raise ValueError("Type the asset name to confirm unlocking.")
+                db.execute("DELETE FROM hoard_asset_locks WHERE asset_id = ?", (asset_id,))
+        return self.get(asset_id)
+
     def update(self, asset_id, changes):
         """Rename the display name or set the type. Files and card captions stay as they are."""
         if not isinstance(changes, dict) or not set(changes) <= {"name", "type"} or not changes:
@@ -678,7 +744,7 @@ class Registry:
         if "type" in changes:
             fields["type"] = _clean(changes["type"], "asset type", TYPES)
         with self.lock, self.workspace._connect(write=True) as db:
-            self._require(db, asset_id)
+            self._editable(db, asset_id)
             for field, value in fields.items():
                 db.execute(f"UPDATE hoard_assets SET {field} = ?, updated = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "
                            "WHERE id = ?", (value, asset_id))
@@ -696,13 +762,14 @@ class Registry:
             raise ValueError("A representation needs a reference of short text fields, such as file and object.")
         label = _clean(body["label"], "label") if body.get("label") else None
         with self.lock, self.workspace._connect(write=True) as db:
-            self._require(db, asset_id)
+            self._editable(db, asset_id)
             db.execute("""INSERT OR IGNORE INTO hoard_representations (id, asset_id, role, ref, label, origin)
                           VALUES (?, ?, ?, ?, ?, 'manual')""", (str(uuid4()), asset_id, role, _json(ref), label))
         return self.get(asset_id)
 
     def remove_representation(self, asset_id, representation_id):
         with self.lock, self.workspace._connect(write=True) as db:
+            self._editable(db, asset_id)
             row = db.execute("SELECT origin FROM hoard_representations WHERE id = ? AND asset_id = ?",
                              (representation_id, asset_id)).fetchone()
             if not row:
@@ -720,7 +787,7 @@ class Registry:
         if target == asset_id:
             raise ValueError("An asset cannot depend on itself.")
         with self.lock, self.workspace._connect(write=True) as db:
-            self._require(db, asset_id)
+            self._editable(db, asset_id)
             self._require(db, target)
             if remove:
                 db.execute("DELETE FROM hoard_dependencies WHERE asset_id = ? AND depends_on = ? AND role = ? "

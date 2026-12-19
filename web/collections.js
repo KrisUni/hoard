@@ -5,7 +5,11 @@ const uid = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+M
 const clone = v => JSON.parse(JSON.stringify(v));
 async function request(path, body) {
   const r = await fetch(path, body === undefined ? {} : {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if (!r.ok) throw new Error(r.status === 409 ? 'Library changed elsewhere. Reloaded the latest version.' : 'Request failed ('+r.status+'): '+(await r.text()).slice(0,200));
+  if (!r.ok) {
+    if (r.status === 409) throw new Error('Library changed elsewhere. Reloaded the latest version.');
+    const result = await r.json().catch(() => ({}));
+    throw new Error(result.error || 'Request failed (' + r.status + ').');
+  }
   return r.json();
 }
 export async function mountCollections(root, {sendToBoard, openOnBoard, compact=false}={}) {
