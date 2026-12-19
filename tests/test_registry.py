@@ -290,6 +290,38 @@ class RegistryTests(unittest.TestCase):
         removed = self.registry.remove_representation(bridge, manual[0]["id"])
         self.assertEqual(removed["representations"], ["unreal"])
 
+    def test_dependency_impact_includes_pins_and_rejects_transitive_cycles(self):
+        data = {"boards": [board("east", {"concept": [card("stone", revision("s1"))],
+                                          "whitebox": [card("bridge", revision("b1"))],
+                                          "build": [card("gate", revision("g1"))]})]}
+        frames = data["boards"][0]["frames"]
+        approve(frames["concept"], "stone", "s1")
+        pin = {"boardId": "east", "stage": "concept", "cardId": "stone", "revisionId": "s1"}
+        approve(frames["whitebox"], "bridge", "b1", [pin])
+        self.save(data)
+        stone = self.asset_for("east", "concept", "stone")["id"]
+        bridge = self.asset_for("east", "whitebox", "bridge")["id"]
+        gate = self.asset_for("east", "build", "gate")["id"]
+        self.registry.set_dependency(gate, {"asset": bridge})
+        manual = {"asset": stone, "role": "material"}
+        self.assertEqual(len(self.registry.set_dependency(bridge, manual)["dependencies"]), 2)
+        detail = self.registry.set_dependency(bridge, manual, remove=True)
+        self.assertEqual(detail["dependencies"], [{"asset": stone, "name": "stone", "role": "approval_input",
+                                                   "origin": "derived"}])
+        self.assertEqual(self.registry.get(stone)["impact"], [{"asset": bridge, "name": "bridge"},
+                                                               {"asset": gate, "name": "gate"}])
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            self.registry.set_dependency(stone, {"asset": gate})
+        with self.assertRaisesRegex(ValueError, "cycle"):
+            self.registry.set_dependency(stone, {"asset": bridge})
+        with self.assertRaises(ValueError):
+            self.registry.set_dependency(gate, {"asset": stone, "role": "approval_input"})
+        self.registry.set_dependency(bridge, {"asset": stone, "role": "approval_input"}, remove=True)
+        self.assertEqual(self.registry.get(bridge)["dependencies"], detail["dependencies"])
+        self.assertEqual(self.workspace.load("boards")["data"], data)
+        self.registry.set_dependency(gate, {"asset": bridge}, remove=True)
+        self.assertEqual(len(self.registry.get(stone)["impact"]), 1)
+
     def test_lock_survives_restart_and_guards_all_placements_in_one_transaction(self):
         bridge = card("bridge", revision("v1"))
         data = {"boards": [board("east", {"concept": [bridge, card("tree", revision("t1"))]})]}

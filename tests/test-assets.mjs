@@ -14,7 +14,8 @@ const detail=id=>({...assets.find(a=>a.id===id),
   placements:[{board:'east',boardTitle:'East approach',stage:'whitebox',stageLabel:'Whitebox',card:'card-'+id,status:'changes_pending',currentRevision:2},
     {board:'east',boardTitle:'East approach',stage:'whitebox',stageLabel:'Whitebox',card:'alt-'+id,status:'draft',currentRevision:3,branch:'B · Rope'}],
   representationList:[{role:'blender_object',ref:{file:'EastBridge.blend',object:'Bridge_Main'},origin:'manual'},{role:'preview_3d',ref:{url:'/drafts/x.glb'},label:'Bridge',revision:2,origin:'derived'}],
-  dependencies:[{asset:'a',name:'Fallen bell tower',role:'approval_input'}],dependents:[],
+  dependencies:[{asset:'a',name:'Fallen bell tower',role:'approval_input',origin:'derived'},
+    {asset:'a',name:'Fallen bell tower',role:'uses',origin:'manual'}],dependents:[],impact:[{asset:'ccc',name:'Stone kit'}],
   revisionHistory:[{number:1,title:'First',author:'person',created:'2026-01-01T00:00:00Z'},{number:2,title:'Second',author:'agent',created:'2026-01-02T00:00:00Z'}],
   preview:{status:'ready',glb:'/drafts/x.glb',views:{front:'/drafts/f.png',side:'/drafts/s.png',top:'/drafts/t.png'},stats:{triangles:384,bounds:{dimensions:[6,2,3.15]}}}});
 const posts=[];
@@ -24,8 +25,9 @@ globalThis.fetch=async(path,opt={})=>{
   else if(path==='/api/workspace/library') data={revision:0,data:{}};
   else if(path==='/api/assets') data={assets,types:['Environment','Prop','Other'],stages:{concept:'Concept',whitebox:'Whitebox'}};
   else if(path.startsWith('/api/assets/')) {
-    const id=decodeURIComponent(path.slice(12));
-    if(opt.method==='POST') {const body=JSON.parse(opt.body);posts.push([id,body]);assets=assets.map(a=>a.id===id?{...a,...body}:a);}
+    const id=decodeURIComponent(path.slice(12).split('/')[0]);
+    if(opt.method==='POST') {const body=JSON.parse(opt.body);posts.push([path.slice(12),body]);
+      if (path.endsWith('/'+id)||path.endsWith('/lock')) assets=assets.map(a=>a.id===id?{...a,...body}:a);}
     data=detail(id);
   } else throw Error('Unexpected '+path);
   return {ok:true,json:async()=>structuredClone(data),text:async()=>''};
@@ -83,4 +85,35 @@ await click('[data-ha-act=rename]');
 root.onkeydown(event(q('[data-ha-form] input'),{key:'Escape'}));await wait();
 assert.equal(root.querySelector('[data-ha-form]'),null);
 assert.equal(q('.hc-heading h2').textContent,'Hoard assets');
-console.log('PASS Hoard assets view: filters, search, detail, open on board, rename, type');
+const save=async()=>{root.onsubmit(event(q('[data-ha-form]')));await wait();};
+await click('[data-ha-act=add-link]');
+await choose('[data-ha-form] [name=role]','unreal');
+assert.equal(q('[data-ha-object]').hidden,true);
+q('[data-ha-form] [name=path]').value='/Game/Archtree/Bridge';
+await save();
+assert.deepEqual(posts.at(-1),['bb/representations',{role:'unreal',ref:{path:'/Game/Archtree/Bridge'},label:''}]);
+assert.equal(root.querySelectorAll('[data-ha-act=remove-dependency]').length,1);
+assert.ok(q('.ha-detail').textContent.includes('Pinned · approval input'));
+await click('[data-ha-act=add-dependency]');
+assert.ok(q('[data-ha-form]').textContent.includes('Stone kit'));
+assert.equal(root.querySelector('[name=asset] option[value=bb]'),null);
+assert.ok(q('[name=asset] option[value=ccc]').hasAttribute('disabled'));
+root.oninput(event(Object.assign(q('[data-ha-search]'),{value:'tower'})));
+assert.equal(root.querySelector('[name=asset] option[value=ccc]'),null);
+pick(q('[name=asset]'),'a');
+pick(q('[name=role]'),'material');
+await save();
+assert.deepEqual(posts.at(-1),['bb/dependencies',{asset:'a',role:'material'}]);
+await click('[data-ha-act=remove-dependency]');
+assert.ok(q('[data-ha-form]').textContent.includes('Pinned inputs stay in place'));
+await save();
+assert.deepEqual(posts.at(-1),['bb/dependencies/remove',{asset:'a',role:'uses'}]);
+await click('[data-ha-act=lock]');
+await save();
+for(const act of ['rename','add-link','remove-link','add-dependency','remove-dependency'])
+  assert.equal(root.querySelector('[data-ha-act='+act+']'),null);
+await click('[data-ha-act=unlock]');
+q('[name=confirm]').value='East Approach Bridge';
+await save();
+assert.deepEqual(posts.at(-1),['bb/lock',{locked:false,confirm:'East Approach Bridge'}]);
+console.log('PASS Hoard assets view, editing, search, locks, manual links and dependencies');

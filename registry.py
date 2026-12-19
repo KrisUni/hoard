@@ -152,7 +152,8 @@ RECIPE_STAGES = {
 # Roles that a person can attach explicitly, beside those derived from revisions.
 ROLES = {"concept_art", "image", "blender_source", "blender_object", "source_mesh", "preview_3d",
          "unreal", "material", "texture", "animation", "vfx", "capture", "archive", "other"}
-DEPENDENCY_ROLES = {"approval_input", "draft_input", "parent_board", "uses", "material", "other"}
+MANUAL_ROLES = {"uses", "material", "other"}
+DEPENDENCY_ROLES = MANUAL_ROLES | {"approval_input", "draft_input", "parent_board"}
 STATUSES = ("approved", "changes_pending", "needs_review", "draft", "unplaced")
 EXTENSION_ROLES = {
     "blend": "blender_source", "fbx": "source_mesh", "obj": "source_mesh",
@@ -694,7 +695,21 @@ class Registry:
                                      "role": r["role"], "origin": r["origin"]}
                                     for r in db.execute("SELECT * FROM hoard_dependencies WHERE depends_on = ?",
                                                         (asset_id,))]
+            result["impact"] = [{"asset": other, "name": names[other]}
+                                for other in self._downstream(db, asset_id)]
             return result
+
+    @staticmethod
+    def _downstream(db, asset_id):
+        # UNION deduplicates diamonds and terminates even on cyclic legacy graphs.
+        return [r[0] for r in db.execute("""
+            WITH RECURSIVE affected(id) AS (
+                SELECT asset_id FROM hoard_dependencies WHERE depends_on = ?
+                UNION
+                SELECT d.asset_id FROM hoard_dependencies d JOIN affected a ON d.depends_on = a.id
+            )
+            SELECT a.id FROM affected a JOIN hoard_assets h ON h.id = a.id
+            WHERE a.id != ? ORDER BY h.name COLLATE NOCASE, a.id""", (asset_id, asset_id))]
 
     def placement(self, board_id, stage, card_id):
         with self.workspace._connect() as db:
@@ -796,7 +811,8 @@ class Registry:
         if not isinstance(body, dict):
             raise ValueError("Choose a dependency.")
         target = _clean(body.get("asset"), "dependency")
-        role = _clean(body.get("role", "uses"), "dependency role", DEPENDENCY_ROLES)
+        # Legacy manual entries using reserved roles can still be removed.
+        role = _clean(body.get("role", "uses"), "dependency role", DEPENDENCY_ROLES if remove else MANUAL_ROLES)
         if target == asset_id:
             raise ValueError("An asset cannot depend on itself.")
         with self.lock, self.workspace._connect(write=True) as db:
@@ -806,6 +822,8 @@ class Registry:
                 db.execute("DELETE FROM hoard_dependencies WHERE asset_id = ? AND depends_on = ? AND role = ? "
                            "AND origin = 'manual'", (asset_id, target, role))
             else:
+                if target in self._downstream(db, asset_id):
+                    raise ValueError("That asset already depends on this one. Adding it would create a cycle.")
                 db.execute("INSERT OR IGNORE INTO hoard_dependencies VALUES (?, ?, ?, 'manual')",
                            (asset_id, target, role))
         return self.get(asset_id)

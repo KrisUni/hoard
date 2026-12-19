@@ -273,6 +273,7 @@ export async function mountCollections(root, {sendToBoard, openOnBoard, compact=
   };
   let timer;
   root.oninput = e => {
+    if(scope==='hoard'&&hoard.input(e.target))return;
     if(e.target.matches('.hc-search')) {
       query=e.target.value; limit=100; clearTimeout(timer);
       timer=setTimeout(()=>{
