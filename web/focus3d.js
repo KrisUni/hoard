@@ -394,7 +394,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   let selected = null;
   const hiddenObjects = new Set();
   const measures = [];
-  let pending = null, hover = null;
+  let pending = null, pendingSide = 'a', hover = null;
   const section = { axis: 'off', offset: .5, flip: false };
   const plane = new THREE.Plane();
   const view = { projection: 'perspective', lens: 35, aspect: 16 / 9, orthoHeight: 10, gate: false };
@@ -405,6 +405,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   let figureAt = null, placing = false;
   let cameraList = Array.isArray(cameras) ? structuredClone(cameras) : [];
   let activeCamera = null;
+  // A's label names its phase, revision and approval state, as B's does.
+  const labelA = subtitle ? `${title} · ${subtitle}` : title;
   const compare = { id: '', other: null, model: null, mode: 'slider', opacity: .5, split: .5, showB: false, loading: 0 };
   let frameRequest = 0;
   let closed = false;
@@ -879,31 +881,62 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
 
   // ----- picking and measuring -----
-  function pointerNDC(event) {
+  // Which model is drawn under the pointer ('a', 'b' or 'both' when B is overlaid) and the pointer in that view.
+  function pointerView(event) {
     const rect = canvas.getBoundingClientRect();
-    let x = (event.clientX - rect.left) / rect.width, y = (event.clientY - rect.top) / rect.height;
-    if (compare.model && compare.mode === 'side') { if (x > .5) return null; x *= 2; }
-    return new THREE.Vector2(x * 2 - 1, -(y * 2 - 1));
+    let x = (event.clientX - rect.left) / rect.width;
+    const y = (event.clientY - rect.top) / rect.height;
+    const mode = compare.model ? compare.mode : null;
+    let side = 'a';
+    if (mode === 'side') { side = x > .5 ? 'b' : 'a'; x = side === 'b' ? (x - .5) * 2 : x * 2; }
+    else if (mode === 'slider' && x > compare.split) side = 'b';
+    else if (mode === 'ab' && compare.showB) side = 'b';
+    else if (mode === 'overlay' || mode === 'difference') side = 'both';
+    return { ndc: new THREE.Vector2(x * 2 - 1, -(y * 2 - 1)), side };
   }
-  function hit(event) {
-    if (!model) return null;
-    const ndc = pointerNDC(event);
-    if (!ndc) return null;
-    if (compare.model && compare.mode === 'side') { updateProjection(size().width / 2 / size().height); }
-    raycaster.setFromCamera(ndc, camera);
-    const found = raycaster.intersectObject(model, true).find((entry) => entry.object.visible && isVisible(entry.object) &&
-      (section.axis === 'off' || plane.distanceToPoint(entry.point) >= -1e-6));
-    if (compare.model && compare.mode === 'side') updateProjection();
-    return found || null;
-  }
-  function isVisible(object) {
-    for (let node = object; node && node !== model; node = node.parent) if (!node.visible) return false;
+  // True, with a message, when the pointer is over B, which only measuring can use.
+  function overB(event) {
+    if (pointerView(event).side !== 'b') return false;
+    say('B is read-only. Switch to A to add notes, drawings, masks or changes.');
     return true;
   }
-  function screenOf(point) {
+  // The pointer on model A. Null over B: notes, drawings, masks and changes belong to A, this card.
+  function pointerNDC(event) {
+    const { ndc, side } = pointerView(event);
+    return side === 'b' ? null : ndc;
+  }
+  // The nearest visible surface under the pointer. Only measuring (compareToo) can hit model B;
+  // a hit on B carries found.side = 'b'.
+  function hit(event, { compareToo = false, quiet = false } = {}) {
+    if (!model) return null;
+    const { ndc, side } = pointerView(event);
+    const targets = side === 'a' ? [model] : side === 'b' ? (compareToo ? [compare.model] : []) : compareToo ? [model, compare.model] : [model];
+    if (!targets.length) { if (!quiet) say('B is read-only. Switch to A to add notes, drawings, masks or changes.'); return null; }
+    const halfView = compare.model && compare.mode === 'side';
+    if (halfView) updateProjection(size().width / 2 / size().height);
+    raycaster.setFromCamera(ndc, camera);
+    let found = null;
+    for (const target of targets) {
+      const entry = raycaster.intersectObject(target, true).find((item) => item.object.visible && isVisible(item.object, target) &&
+        (section.axis === 'off' || plane.distanceToPoint(item.point) >= -1e-6));
+      if (entry && (!found || entry.distance < found.distance)) found = { ...entry, side: target === model ? 'a' : 'b' };
+    }
+    if (halfView) updateProjection();
+    return found;
+  }
+  function isVisible(object, owner = model) {
+    for (let node = object; node && node !== owner; node = node.parent) if (!node.visible) return false;
+    return true;
+  }
+  // A world point in canvas pixels. In side-by-side compare, side picks the half it is drawn in.
+  function screenOf(point, side = 'a') {
     const rect = canvas.getBoundingClientRect();
+    const halfView = compare.model && compare.mode === 'side';
+    if (halfView) updateProjection(size().width / 2 / size().height);
     const projected = point.clone().project(camera);
-    return [(projected.x + 1) / 2 * rect.width, (1 - projected.y) / 2 * rect.height, projected.z];
+    if (halfView) updateProjection();
+    const width = halfView ? rect.width / 2 : rect.width, left = halfView && side === 'b' ? rect.width / 2 : 0;
+    return [left + (projected.x + 1) / 2 * width, (1 - projected.y) / 2 * rect.height, projected.z];
   }
   // Snap to the nearest corner of the hit triangle when it is within 12 px.
   function snapped(found, event) {
@@ -914,7 +947,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (found.face && geometry?.attributes.position) {
       for (const index of [found.face.a, found.face.b, found.face.c]) {
         const vertex = new THREE.Vector3().fromBufferAttribute(geometry.attributes.position, index).applyMatrix4(found.object.matrixWorld);
-        const [x, y] = screenOf(vertex);
+        const [x, y] = screenOf(vertex, found.side);
         const gap = Math.hypot(x - mouse[0], y - mouse[1]);
         if (gap < distance) { best = vertex; distance = gap; }
       }
@@ -949,18 +982,20 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     const list = query('.f3-measures');
     list.innerHTML = measures.length ? measures.map((entry, index) => {
       const result = C.measure(C.toZup(entry.a.toArray()), C.toZup(entry.b.toArray()));
-      return `<div class="f3-measure" data-f3-measure-row="${index}"><div><strong>${C.metres(result.distance)}</strong><small>Horizontal ${C.metres(result.horizontal)} · Height ${C.metres(result.vertical)}</small></div><button type="button" class="hf-button hf-icon" data-f3-measure="${index}" title="Remove measurement" aria-label="Remove measurement ${index + 1}">${icon('remove', 16)}</button></div>`;
+      return `<div class="f3-measure" data-f3-measure-row="${index}"><div><strong>${C.metres(result.distance)}</strong><small>Horizontal ${C.metres(result.horizontal)} · Height ${C.metres(result.vertical)}${entry.against ? ` · ${entry.against.ends?.every((end) => end === 'b') ? 'on' : 'to'} B · ${esc(entry.against.label)}` : ''}</small></div><button type="button" class="hf-button hf-icon" data-f3-measure="${index}" title="Remove measurement" aria-label="Remove measurement ${index + 1}">${icon('remove', 16)}</button></div>`;
     }).join('') : `<p class="hf-layer-empty">${pending ? 'Click the second point.' : 'No measurements yet.'}</p>`;
     query('[data-f3-action="clearMeasures"]').hidden = !measures.length;
     request();
   }
   function measureClick(event) {
-    const found = hit(event);
+    const found = hit(event, { compareToo: true });
     if (!found) { say('Click on the model to measure.'); return; }
     const { point } = snapped(found, event);
-    if (!pending) { pending = point; hover = null; renderMeasures(); return; }
+    if (!pending) { pending = point; pendingSide = found.side; hover = null; renderMeasures(); return; }
     remember();
-    measures.push({ id: uid(), a: pending, b: point });
+    const onB = pendingSide === 'b' || found.side === 'b';
+    measures.push({ id: uid(), a: pending, b: point, ...(onB && compare.other && { against: { label: compare.other.label, ref: compare.other.ref || null,
+      ends: [pendingSide === 'b' ? 'b' : 'a', found.side === 'b' ? 'b' : 'a'] } }) });
     pending = hover = null;
     renderMeasures();
     const result = C.measure(C.toZup(measures.at(-1).a.toArray()), C.toZup(point.toArray()));
@@ -969,10 +1004,10 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
   function moveCursor(event) {
     if (tool !== 'measure' && tool !== 'pin' && !placing) { cursor.hidden = true; return; }
-    const found = hit(event);
+    const found = hit(event, { compareToo: tool === 'measure' && !placing, quiet: true });
     if (!found) { cursor.hidden = true; if (pending && hover) { hover = null; renderMeasures(); } return; }
     const { point, snapped: onVertex } = snapped(found, event);
-    const [x, y] = screenOf(point);
+    const [x, y] = screenOf(point, found.side);
     cursor.hidden = false;
     cursor.classList.toggle('is-snapped', onVertex);
     cursor.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
@@ -998,7 +1033,12 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         if (ticket !== compare.loading || closed) return;
         compare.model = cloneModel(source);
         scenes.b.add(compare.model);
-        say(`Comparing with ${other.label}`);
+        // Revisions of one model share the file; each keeps its proposal as transforms. Show B as proposed.
+        const transforms = normalizeSpatial3d(other.spatial)?.transforms || [];
+        const matched = transforms.length ? applyTransforms(compare.model, transforms) : 0;
+        compare.transforms = transforms.length;
+        applyShading();
+        say(`Comparing with ${other.label}${transforms.length ? ` · ${matched} of ${transforms.length} proposed transform${transforms.length === 1 ? '' : 's'} applied` : ''}`);
       } catch {
         if (ticket !== compare.loading) return;
         say(`${other.label} could not be loaded.`);
@@ -1023,13 +1063,13 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     const swap = query('[data-f3-action="swap"]');
     swap.hidden = !other || compare.mode !== 'ab';
     swap.lastChild.textContent = compare.showB ? 'Show A' : 'Show B';
-    out('compare').textContent = other ? `A is this card. B is ${other.label}.${other.kind === 'model' ? ' Both use the same world coordinates.' : ' Concept art is shown in the camera frame.'}` : '';
+    out('compare').textContent = other ? `A is this card (${labelA}). B is ${other.label}.${other.kind === 'model' ? ' Both use the same world coordinates.' : ' Concept art is shown in the camera frame.'}` : '';
     splitter.hidden = !other || compare.mode !== 'slider';
     splitter.style.left = `${compare.split * 100}%`;
     splitter.setAttribute('aria-valuenow', String(Math.round(compare.split * 100)));
     badge.hidden = !other || (compare.mode !== 'ab' && compare.mode !== 'side');
     badge.classList.toggle('is-side', compare.mode === 'side');
-    badge.innerHTML = compare.mode === 'side' ? `<span>A · ${esc(title)}</span><span>B · ${esc(other?.label)}</span>` : `<span>${compare.showB ? `B · ${esc(other?.label)}` : `A · ${esc(title)}`}</span>`;
+    badge.innerHTML = compare.mode === 'side' ? `<span>A · ${esc(labelA)}</span><span>B · ${esc(other?.label)}</span>` : `<span>${compare.showB ? `B · ${esc(other?.label)}` : `A · ${esc(labelA)}`}</span>`;
     scenes.b.background = compare.mode === 'overlay' || compare.mode === 'difference' ? null : new THREE.Color(BACKGROUND);
     showReference();
     placeGate();
@@ -1149,7 +1189,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       pins: pins.map((pin) => ({ ...pin, point: C.toZup(pin.point), normal: pin.normal ? C.toZup(pin.normal) : undefined })),
       strokes: strokes.map((stroke) => ({ ...stroke, points: stroke.points.map(C.toZup) })),
       masks: masks.map((mask) => ({ ...mask, center: C.toZup(mask.center) })),
-      measurements: measures.map((entry) => ({ id: entry.id, a: C.toZup(entry.a.toArray()), b: C.toZup(entry.b.toArray()) })),
+      measurements: measures.map((entry) => ({ id: entry.id, a: C.toZup(entry.a.toArray()), b: C.toZup(entry.b.toArray()), ...(entry.against && { against: entry.against }) })),
     });
   }
   const signature = () => JSON.stringify(reviewData());
@@ -1160,7 +1200,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     return {
       locals: model ? objectsOf(model).map((object) => [object.position.toArray(), object.quaternion.toArray(), object.scale.toArray()]) : [],
       pins: structuredClone(pins), strokes: structuredClone(strokes), masks: structuredClone(masks),
-      measures: measures.map((entry) => ({ id: entry.id, a: entry.a.toArray(), b: entry.b.toArray() })),
+      measures: measures.map((entry) => ({ id: entry.id, a: entry.a.toArray(), b: entry.b.toArray(), against: entry.against })),
     };
   }
   function restore(saved) {
@@ -1176,7 +1216,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     strokes = saved.strokes;
     masks = saved.masks;
     measures.length = 0;
-    measures.push(...saved.measures.map((entry) => ({ id: entry.id, a: toVector(entry.a), b: toVector(entry.b) })));
+    measures.push(...saved.measures.map((entry) => ({ id: entry.id, a: toVector(entry.a), b: toVector(entry.b), against: entry.against })));
     pending = hover = null;
     refreshReview();
   }
@@ -1370,6 +1410,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     return point ? { point, object: null } : null;
   }
   function startSketch(event) {
+    if (overB(event)) return;
     const found = hit(event);
     if (tool === 'mask') {
       if (!found) { say('Start a mask on the model.'); return; }
@@ -1477,6 +1518,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
 
   // Notes pinned to the model: numbered markers that dim when the model hides them.
   function pinClick(event) {
+    if (overB(event)) return;
     const found = hit(event);
     if (!found) { say('Click on the model to pin a note.'); return; }
     if (pins.length >= LIMITS.pins) { say('This review has as many notes as it can keep.'); return; }
@@ -1627,22 +1669,27 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     finish();
     onAsk();
   }
-  // A review saved earlier: proposed transforms, notes, drawings, masks, measurements and its camera.
-  function loadReview(value) {
-    const review = normalizeSpatial3d(value);
-    if (!review) return;
+  // Place the objects of a model where a review proposed them, matched by glTF node, else by name. Returns how many matched.
+  function applyTransforms(target, transforms = []) {
     const used = new Set();
-    for (const object of objectsOf(model)) {
+    for (const object of objectsOf(target)) {
       const node = nodeOf(object);
-      const entry = review.transforms.find((item) => !used.has(item) && (item.node != null && node != null ? item.node === node : item.object === nameOf(object)));
+      const entry = transforms.find((item) => !used.has(item) && (item.node != null && node != null ? item.node === node : item.object === nameOf(object)));
       if (!entry) continue;
       used.add(entry);
       setWorld(object, entry.proposed);
     }
+    return used.size;
+  }
+  // A review saved earlier: proposed transforms, notes, drawings, masks, measurements and its camera.
+  function loadReview(value) {
+    const review = normalizeSpatial3d(value);
+    if (!review) return;
+    const used = applyTransforms(model, review.transforms);
     pins = review.pins.map((pin) => ({ ...pin, point: C.fromZup(pin.point), normal: pin.normal ? C.fromZup(pin.normal) : null }));
     strokes = review.strokes.map((stroke) => ({ ...stroke, points: stroke.points.map(C.fromZup) }));
     masks = review.masks.map((mask) => ({ ...mask, center: C.fromZup(mask.center) }));
-    measures.push(...review.measurements.map((entry) => ({ id: entry.id, a: toVector(C.fromZup(entry.a)), b: toVector(C.fromZup(entry.b)) })));
+    measures.push(...review.measurements.map((entry) => ({ id: entry.id, a: toVector(C.fromZup(entry.a)), b: toVector(C.fromZup(entry.b)), against: entry.against })));
     if (review.camera) {
       applyCamera(review.camera);
       activeCamera = null;
@@ -1651,7 +1698,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       placeGate();
     }
     refreshReview();
-    if (used.size < review.transforms.length) say(`${review.transforms.length - used.size} proposed transform${review.transforms.length - used.size === 1 ? '' : 's'} did not match an object in this model.`);
+    if (used < review.transforms.length) say(`${review.transforms.length - used} proposed transform${review.transforms.length - used === 1 ? '' : 's'} did not match an object in this model.`);
   }
 
   // ----- drawing -----
@@ -2034,18 +2081,21 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     setTool, frame: () => frameObject(),
     get tool() { return tool; },
     get cameras() { return structuredClone(cameraList); },
-    get measurements() { return measures.map((entry) => ({ a: C.toZup(entry.a.toArray()), b: C.toZup(entry.b.toArray()), ...C.measure(C.toZup(entry.a.toArray()), C.toZup(entry.b.toArray())) })); },
+    get measurements() { return measures.map((entry) => ({ a: C.toZup(entry.a.toArray()), b: C.toZup(entry.b.toArray()), against: entry.against || null, ...C.measure(C.toZup(entry.a.toArray()), C.toZup(entry.b.toArray())) })); },
     get pose() { return poseRecord({ id: 'current', name: 'Current view' }); },
     get selected() { return selected ? nameOf(selected) : null; },
     // Select an object by its Blender name (tests and tools).
     selectObject(name) { const object = model && objectsOf(model).find((entry) => nameOf(entry) === name || entry.name === name); select(object || null); return !!object; },
     get review() { return reviewData(); },
+    // Model B in compare: its label and each object's world location (Z-up), for tests and tools.
+    get compared() { return compare.model ? { label: compare.other?.label, objects: objectsOf(compare.model).map((object) => ({ name: nameOf(object), location: worldOf(object).location })) } : null; },
+    get badge() { return badge.hidden ? '' : badge.textContent; },
     get dirty() { return isDirty(); },
     save, undo, redo,
     // Screen position (client pixels) of a Z-up point, for tests and tools.
-    project(point) {
+    project(point, side = 'a') {
       const rect = canvas.getBoundingClientRect();
-      const [x, y] = screenOf(new THREE.Vector3(...C.fromZup(point)));
+      const [x, y] = screenOf(new THREE.Vector3(...C.fromZup(point)), side);
       return [rect.left + x, rect.top + y];
     },
   };

@@ -26,6 +26,16 @@ function transform(value) {
   return result;
 }
 
+// A measurement with an end on the compared model B names that model and its revision.
+function against(value) {
+  if (!value || typeof value !== 'object') return {};
+  const ends = Array.isArray(value.ends) && value.ends.length === 2 ? value.ends.map((end) => end === 'b' ? 'b' : 'a') : ['a', 'b'];
+  if (!ends.includes('b')) return {};
+  const ref = value.ref && typeof value.ref === 'object' ? Object.fromEntries(['stage', 'cardId', 'revisionId']
+    .map((key) => [key, text(value.ref[key], 80)]).filter(([, item]) => item)) : null;
+  return { against: { label: text(value.label, 200) || 'compared model', ends, ...(ref && Object.keys(ref).length && { ref }) } };
+}
+
 // Keep only well-formed entries, within limits. Returns null when there is nothing to keep.
 export function normalizeSpatial3d(value) {
   if (!value || typeof value !== 'object') return null;
@@ -48,7 +58,7 @@ export function normalizeSpatial3d(value) {
     objects: (Array.isArray(entry.objects) ? entry.objects : []).slice(0, 40).map((name) => text(name, 120)).filter(Boolean),
   } : null).filter(Boolean);
   const measurements = (Array.isArray(value.measurements) ? value.measurements : []).slice(0, LIMITS.measurements).map((entry, index) =>
-    finite(entry?.a, 3) && finite(entry?.b, 3) ? { id: id(entry.id, index), a: vector(entry.a), b: vector(entry.b) } : null).filter(Boolean);
+    finite(entry?.a, 3) && finite(entry?.b, 3) ? { id: id(entry.id, index), a: vector(entry.a), b: vector(entry.b), ...against(entry.against) } : null).filter(Boolean);
   if (!transforms.length && !pins.length && !strokes.length && !masks.length && !measurements.length) return null;
   const result = { version: VERSION, axes: 'z-up', units: 'metres', transforms, pins, strokes, masks, measurements };
   if (value.camera && typeof value.camera === 'object') result.camera = value.camera;
@@ -124,7 +134,8 @@ export function spatial3dBrief(value, { title = 'Model', file = '', view = '' } 
     lines.push('', 'Measurements:');
     for (const entry of spatial.measurements) {
       const dx = entry.b[0] - entry.a[0], dy = entry.b[1] - entry.a[1], dz = entry.b[2] - entry.a[2];
-      lines.push(`- ${point(entry.a)} to ${point(entry.b)}: ${metres(Math.hypot(dx, dy, dz))}, height ${metres(Math.abs(dz))}.`);
+      const where = entry.against ? ` (${entry.against.ends.map((end) => end === 'b' ? `on ${entry.against.label}` : 'on this model').join(' to ')})` : '';
+      lines.push(`- ${point(entry.a)} to ${point(entry.b)}: ${metres(Math.hypot(dx, dy, dz))}, height ${metres(Math.abs(dz))}${where}.`);
     }
   }
   lines.push('', 'Return a complete new revision of the model as a draft. Keep everything that is not mentioned unchanged.', '', 'Exact data (JSON):',

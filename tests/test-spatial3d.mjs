@@ -48,4 +48,14 @@ const json = JSON.parse(brief.slice(brief.lastIndexOf('\n') + 1));
 assert.equal(json.strokes[0].points, 3);
 assert.deepEqual(json.strokes[0].bounds, { min: [0, 0, 0], max: [1, 1, 1] });
 assert.ok(brief.length < 28000);
+// A measurement with an end on the compared model names that model and revision (1.17.2).
+{
+  const measured = normalizeSpatial3d({ measurements: [
+    { id: 'm1', a: [2, 0, 3], b: [2, 0, .3], against: { label: 'v2 draft · Bridge', ends: ['b', 'b'], ref: { stage: 'whitebox', cardId: 'bridge', revisionId: 'b-2', extra: 'x' } } },
+    { id: 'm2', a: [0, 0, 0], b: [1, 0, 0], against: { label: 'ignored', ends: ['a', 'a'] } },
+  ] });
+  assert.deepEqual(measured.measurements[0].against, { label: 'v2 draft · Bridge', ends: ['b', 'b'], ref: { stage: 'whitebox', cardId: 'bridge', revisionId: 'b-2' } });
+  assert.equal(measured.measurements[1].against, undefined, 'both ends on A is a plain measurement');
+  assert.match(spatial3dBrief(measured), /on v2 draft · Bridge to on v2 draft · Bridge/);
+}
 console.log('spatial3d ok');

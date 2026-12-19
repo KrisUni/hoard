@@ -1791,6 +1791,19 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   }
 
   // 3D Focus: inspect one model. Saved cameras belong to the board, in Blender's Z-up metres.
+  // Every label says which revision it shows and whether that exact revision is approved, so a newer draft of an
+  // approved card is never shown as approved. Each entry carries its revision's proposal (spatial3d).
+  function approvalOf(owner, stage, card, revision) {
+    const phase = owner.frames[stage];
+    const record = activeApproval(phase);
+    if (record?.cardId === card.id && record.revisionId === revision?.id) return 'approved';
+    return record?.cardId === card.id ? 'draft · approved is v' + (card.revisions.findIndex((r) => r.id === record.revisionId) + 1) : 'draft';
+  }
+  function revisionLabel(owner, stage, card, revision) {
+    const version = card.revisions.indexOf(revision) + 1;
+    const state = approvalOf(owner, stage, card, revision);
+    return `v${version} ${state === 'approved' ? 'approved' : state}`;
+  }
   function focusTargets(owner, stage, card) {
     const others = [], phases = [];
     const stages = stageKeys(owner);
@@ -1801,11 +1814,12 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       const image = !model && drawable(live) ? safeURL(mediaURL(live)) : '';
       if (!model && !image) return null;
       return { id: `${key}:${item.id}:${revision.id}`, kind: model ? 'model' : 'image', url: model || image, label: text, group,
-        ref: { stage: key, cardId: item.id, revisionId: revision.id } };
+        ref: { stage: key, cardId: item.id, revisionId: revision.id }, approved: approvalOf(owner, key, item, revision) === 'approved',
+        ...(model && revision.spatial3d && { spatial: duplicate(revision.spatial3d) }) };
     };
-    card.revisions.forEach((revision, index) => {
+    card.revisions.forEach((revision) => {
       if (revision === activeRevision(card)) return;
-      const found = entry(stage, card, revision, 'This card', `v${index + 1} · ${revision.title || card.caption}`);
+      const found = entry(stage, card, revision, 'This card', `${revisionLabel(owner, stage, card, revision)} · ${revision.title || card.caption}`);
       if (found) others.push(found);
     });
     for (const key of stages) {
@@ -1814,20 +1828,26 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       const approved = activeApproval(phase);
       for (const item of phase.cards) {
         if (item.kind === 'note' || item === card) continue;
-        const revision = activeRevision(item);
-        if (!revision) continue;
-        const found = entry(key, item, revision, label(key), `${label(key)} · ${item.caption || 'Untitled'}${approved?.cardId === item.id ? ' (approved)' : ''}`);
-        if (found) others.push(found);
+        const shown = [activeRevision(item)];
+        // An approved card whose newer draft is active offers its approved revision too.
+        const approvedRevision = approved?.cardId === item.id ? item.revisions.find((r) => r.id === approved.revisionId) : null;
+        if (approvedRevision && approvedRevision !== shown[0]) shown.push(approvedRevision);
+        for (const revision of shown) {
+          if (!revision) continue;
+          const found = entry(key, item, revision, label(key), `${label(key)} · ${item.caption || 'Untitled'} · ${revisionLabel(owner, key, item, revision)}`);
+          if (found) others.push(found);
+        }
       }
       // One card per phase for the camera sheet: this card, else the approved one, else the chosen one, else the first visual.
       const pick = phase.cards.includes(card) ? card : phase.cards.find((item) => item.id === approved?.cardId) ||
         phase.cards.find((item) => item.id === phase.pick) || phase.cards.find((item) => item.kind !== 'note' && entry(key, item, activeRevision(item) || {}, '', ''));
       const revision = !pick ? null : pick === card ? activeRevision(card) : approved?.cardId === pick.id ? (pick.revisions.find((r) => r.id === approved.revisionId) || activeRevision(pick)) : activeRevision(pick);
       const found = pick && revision ? entry(key, pick, revision, '', '') : null;
+      const state = pick && revision ? approvalOf(owner, key, pick, revision) : '';
       phases.push({ stage: key, label: label(key), caption: pick?.caption || '', kind: found?.kind || 'empty', url: found?.url || '',
-        note: !pick ? '' : pick === card ? 'This card' : approved?.cardId === pick.id ? 'Approved' : phase.pick === pick.id ? 'Chosen' : 'Draft' });
+        note: !pick ? '' : `${pick === card ? 'This card · ' : ''}${revisionLabel(owner, key, pick, revision)}${state !== 'approved' && phase.pick === pick.id && pick !== card ? ' · chosen' : ''}` });
     }
-    return { others: others.slice(0, 60), phases };
+    return { others, phases };
   }
 
   async function openFocus3d(card) {
@@ -1844,10 +1864,9 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     let module;
     try { module = await loadFocus3d(); } catch { announce('3D Focus could not start.'); return; }
     const { others, phases } = focusTargets(owner, stage, card);
-    const version = card.revisions.indexOf(revision) + 1;
     try {
       module.openFocus3d({
-        root, url, title: card.caption, subtitle: `${STAGES[stage]?.label || stage} · v${version}`,
+        root, url, title: card.caption, subtitle: `${STAGES[stage]?.label || stage} · ${revisionLabel(owner, stage, card, revision)}`,
         cameras: duplicate(owner.cameras || []), others, phases,
         onCameras(list) {
           if (!data.boards.includes(owner)) throw new Error('This board is no longer open. Cameras were not saved.');
