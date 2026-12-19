@@ -1,5 +1,6 @@
 // Test fixture: a GLB of named boxes, given in Hoard's Z-up metres and written Y-up as glTF requires.
-// Optional per box: { rotation: glTF quaternion [x, y, z, w], parentScale: glTF [x, y, z] } puts the box under a scaled parent.
+// Optional per box: { rotation: glTF quaternion [x, y, z, w], parentScale: glTF [x, y, z] } puts the box under a scaled parent;
+// normal: glTF [x, y, z] writes that vertex normal everywhere instead of the face normals (smooth or wrong normals).
 export function glb(boxes) {
   const chunks = [], accessors = [], views = [], meshes = [], nodes = [];
   let offset = 0;
@@ -24,7 +25,7 @@ export function glb(boxes) {
       const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
       const length = Math.hypot(...n) || 1;
       const base = vertices.length;
-      for (const i of quad) { vertices.push(corners[i]); normals.push(n.map((value) => value / length)); }
+      for (const i of quad) { vertices.push(corners[i]); normals.push(options.normal || n.map((value) => value / length)); }
       indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     }
     const lo = [0, 1, 2].map((i) => Math.min(...corners.map((c) => c[i])));

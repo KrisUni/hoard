@@ -68,7 +68,7 @@ const HINTS = {
   camera: 'Frame a view and save it. Saved cameras belong to this board and work for every model on it.',
   compare: 'Compare with another draft or with concept art, from the same viewpoint.',
 };
-const SHADING = [['shaded', 'Shaded'], ['wireframe', 'Wireframe'], ['orientation', 'Face orientation'], ['slope', 'Walkable slope']];
+const SHADING = [['shaded', 'Shaded'], ['wireframe', 'Wireframe'], ['orientation', 'Face orientation'], ['slope', 'Walkable slope (geometry estimate)']];
 const OVERLAYS = [
   ['grid', 'Grid', '1 m floor grid'],
   ['bounds', 'Bounds', 'Bounding box with width, depth and height'],
@@ -114,22 +114,27 @@ function slopeMaterial() {
   return new THREE.ShaderMaterial({
     side: THREE.DoubleSide, clipping: true,
     uniforms: { limit: { value: Math.cos(THREE.MathUtils.degToRad(44)) } },
-    // World normals need the inverse transpose of the model matrix, or non-uniform scale bends them:
-    // normalMatrix is that for model-view; the view rotation is then undone.
-    vertexShader: `#include <common>
-    ${CLIP_VERTEX}varying vec3 vNormal;
+    // Walkability is judged from each triangle's geometric face normal in world space, taken from the world position
+    // derivatives: exact under non-uniform scale, rotation and instancing, and the same with smooth or flat normals
+    // and from any camera angle. It is a geometry estimate, not Unreal's navigation or collision.
+    vertexShader: `${CLIP_VERTEX}varying vec3 vWorld;
     void main() {
-      vNormal = inverseTransformDirection(normalMatrix * normal, viewMatrix);
       #include <begin_vertex>
+      vec4 world = vec4(transformed, 1.);
+      #ifdef USE_INSTANCING
+        world = instanceMatrix * world;
+      #endif
+      vWorld = (modelMatrix * world).xyz;
       #include <project_vertex>
       #include <clipping_planes_vertex>
     }`,
     fragmentShader: `#include <clipping_planes_pars_fragment>
     uniform float limit;
-    varying vec3 vNormal;
+    varying vec3 vWorld;
     void main() {
       #include <clipping_planes_fragment>
-      vec3 n = normalize(vNormal) * (gl_FrontFacing ? 1. : -1.);
+      // Faces the viewer; flipped for back faces so it is the outward normal.
+      vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld))) * (gl_FrontFacing ? 1. : -1.);
       float light = .55 + .45 * max(dot(n, normalize(vec3(-.3, 1., .5))), 0.);
       vec3 color = n.y >= limit ? vec3(.45, .86, .6) : n.y > .17 ? vec3(.95, .42, .42) : vec3(.42, .46, .46);
       gl_FragColor = vec4(color * light, 1.);
@@ -514,6 +519,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       // Fit the box as seen along the view direction, inside the camera frame.
       camera.position.copy(sphere.center).addScaledVector(direction, radius * 4);
       camera.lookAt(sphere.center);
+      camera.updateMatrixWorld(true);  // lookAt changes the rotation only; the fit needs this view's axes
       const right = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
       const up = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
       let wide = 0, tall = 0;
@@ -538,6 +544,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       useProjection('perspective');
       camera.position.copy(controls.target).add(new THREE.Vector3(1, .7, 1.25));
       frameObject(model);
+      say('Perspective view');
       return;
     }
     // Blender's numpad views: front looks along +Y (glTF -Z), right along -X, top straight down.
@@ -995,6 +1002,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     const found = hit(event, { compareToo: true });
     if (!found) { say('Click on the model to measure.'); return; }
     const { point } = snapped(found, event);
+    if (!pending && measures.length >= LIMITS.measurements) { say(`This review has as many measurements as it can keep (${LIMITS.measurements}).`); return; }
     if (!pending) { pending = point; pendingSide = found.side; hover = null; renderMeasures(); return; }
     remember();
     const onB = pendingSide === 'b' || found.side === 'b';
@@ -1270,6 +1278,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (event.value) { dragStart = state(); return; }
     const before = dragStart;
     dragStart = null;
+    if (before && overTransformLimit(before)) return;
     if (before && JSON.stringify(before.locals) !== JSON.stringify(state().locals)) {
       remember(before);
       if (selected && isChanged(selected)) say(`${nameOf(selected)}: ${describeChange(originals.get(selected).world, worldOf(selected))}`);
@@ -1317,6 +1326,13 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     query('.f3-changes').innerHTML = changed.length ? changed.map((object) => `<button type="button" class="hf-layer f3-change" data-f3-changed="${objects.indexOf(object)}" aria-pressed="${object === selected}"><span>${esc(nameOf(object))}</span><small>${esc(describeChange(originals.get(object).world, worldOf(object)))}</small></button>`).join('')
       : '<p class="hf-layer-empty">No objects changed.</p>';
   }
+  // A review keeps at most LIMITS.transforms changed objects. Going over undoes the change instead of losing one on save.
+  function overTransformLimit(before) {
+    if (changedObjects().length <= LIMITS.transforms) return false;
+    restore(before);
+    say(`A review can propose changes to ${LIMITS.transforms} objects. Reset one before changing another.`);
+    return true;
+  }
   // Typed values are world space, Z up, as Blender shows them for objects without a parent.
   function setField(field) {
     if (!selected) return;
@@ -1340,6 +1356,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       quaternion.fromArray(C.objectQuaternionFromZup(C.quaternionFromEuler(euler)));
     }
     setWorldMatrix(selected, new THREE.Matrix4().compose(position, quaternion, scale));
+    if (overTransformLimit(before)) return;
     if (JSON.stringify(before.locals) !== JSON.stringify(state().locals)) remember(before);
     afterTransform();
   }
@@ -1431,7 +1448,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
   function addSketchPoint(event) {
     const found = surfacePoint(event, sketch.anchor);
-    if (!found || sketch.points.length >= LIMITS.points) return;
+    if (!found) return;
+    if (sketch.points.length >= LIMITS.points) { say(`A drawing keeps ${LIMITS.points} points. Release and start a new stroke to continue.`); return; }
     if (found.object) { sketch.objects.add(nameOf(found.object)); sketch.anchor = found.point.clone(); }
     sketch.points.push(found.point.toArray());
     clearSketch();
@@ -1975,7 +1993,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (shortcut) { event.preventDefault(); setTool(shortcut[0]); return; }
     const views = { 1: 'front', 3: 'right', 7: 'top' };
     if (views[key]) { event.preventDefault(); standardView(views[key]); }
-    else if (key === '5') { event.preventDefault(); useProjection(view.projection === 'perspective' ? 'orthographic' : 'perspective'); }
+    else if (key === '5') { event.preventDefault(); useProjection(view.projection === 'perspective' ? 'orthographic' : 'perspective'); say(view.projection === 'perspective' ? 'Perspective' : 'Orthographic'); }
     else if (key === '0' && activeCamera) { event.preventDefault(); applyCamera(activeCamera); }
     else if (key === 'f') { event.preventDefault(); frameObject(); }
     else if (key === 'b' && compare.other) { event.preventDefault(); compare.mode = 'ab'; compare.showB = !compare.showB; syncCompare(); }

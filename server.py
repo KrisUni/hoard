@@ -50,7 +50,7 @@ UI_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charse
 
 MIME = {"mp4": "video/mp4", "webm": "video/webm", "zip": "application/zip", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp", "bmp": "image/bmp",
         "gif": "image/gif", "glb": "model/gltf-binary", "gltf": "model/gltf+json", "obj": "text/plain",
-        "fbx": "application/octet-stream"}
+        "fbx": "application/octet-stream", "json": "application/json"}
 BROWSER_IMAGES = ("png", "jpg", "jpeg", "webp", "bmp")
 
 

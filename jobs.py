@@ -189,8 +189,10 @@ class Jobs:
             name = _text(item.get("name"), "Input name", 240)
             url = _text(item.get("url") or "", "Input URL", 2048, optional=True)
             role = item.get("role")
-            if role not in (None, "spatial-original", "spatial-attachment"):
+            if role not in (None, "spatial-original", "spatial-attachment", "spatial-data"):
                 raise ValueError("Unknown shared input role.")
+            if role == "spatial-data" and not (url.startswith("/drafts/") and url.endswith(".json")):
+                raise ValueError("Spatial data must be a JSON file saved in Hoard.")
             if role is None:
                 references += 1
                 if references > MAX_JOB_REFERENCES:

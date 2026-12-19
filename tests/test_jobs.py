@@ -48,6 +48,30 @@ class JobQueueTest(unittest.TestCase):
     def call(self, job, action, body=None):
         return self.jobs.handle("POST", f"/api/jobs/{job['id']}/{action}", body or {})
 
+    def test_spatial_review_data_travels_complete_and_attachments_must_be_available(self):
+        document = {"format": "hoard-spatial-review-v1", "axes": "z-up", "units": "metres",
+                    "transforms": [{"object": f"Object_{i}"} for i in range(120)]}
+        data = json.dumps(document).encode()
+        stored = self.workspace.upload("Bridge-spatial-review.json", data)
+        model = self.workspace.upload("bridge.glb", b"glTF model")
+        job = self.jobs.handle("POST", "/api/jobs", brief(inputs=[
+            {"name": "Bridge", "url": model["url"], "role": "spatial-attachment"},
+            {"name": "Bridge-spatial-review.json", "url": stored["url"], "role": "spatial-data"},
+        ]))
+        record = job["inputs"][1]
+        self.assertEqual(record["role"], "spatial-data")
+        self.assertEqual(record["sha256"], sha256(data).hexdigest())
+        self.assertEqual(json.loads(self.workspace.draft(record["draft"]).read_bytes()), document)
+        # A model that cannot be shared refuses the job before it is queued.
+        with self.assertRaisesRegex(ValueError, "could not be shared"):
+            self.jobs.handle("POST", "/api/jobs", brief(inputs=[
+                {"name": "Missing", "url": "/drafts/" + "a" * 64 + ".glb", "role": "spatial-attachment"}]))
+        with self.assertRaisesRegex(ValueError, "JSON file"):
+            self.jobs.handle("POST", "/api/jobs", brief(inputs=[{"name": "x", "url": model["url"], "role": "spatial-data"}]))
+        for bad in (b"not json", b"[1, 2]", b"\xff\xfe"):
+            with self.assertRaisesRegex(ValueError, "JSON"):
+                self.workspace.upload("review.json", bad)
+
     def test_persistence_idempotency_and_manual_result(self):
         request = brief()
         with ThreadPoolExecutor(max_workers=4) as executor:

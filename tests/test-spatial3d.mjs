@@ -1,6 +1,6 @@
 // Spatial 3D reviews: validation, summaries and the agent brief.
 import assert from 'node:assert/strict';
-import { normalizeSpatial3d, spatial3dSummary, describeChange, spatial3dBrief, LIMITS } from '../web/spatial3d.js';
+import { normalizeSpatial3d, spatial3dSummary, describeChange, spatial3dBrief, spatial3dData, validSpatialData, DATA_FORMAT, LIMITS } from '../web/spatial3d.js';
 
 assert.equal(normalizeSpatial3d(null), null);
 assert.equal(normalizeSpatial3d({ pins: [{ point: [1, 2] }] }), null, 'malformed entries are dropped');
@@ -44,9 +44,7 @@ assert.match(brief, /1\. On Pillar_2\.5 at \(0\.5, 0, 0\.3\): Make this look par
 assert.match(brief, /- Remove: centre \(0\.5, 0, 1\), radius 80 cm, touches Pillar_2\.5\./);
 assert.match(brief, /Annotated view: Bridge annotated view\.png/);
 assert.match(brief, /13 m, height 12 m/);
-const json = JSON.parse(brief.slice(brief.lastIndexOf('\n') + 1));
-assert.equal(json.strokes[0].points, 3);
-assert.deepEqual(json.strokes[0].bounds, { min: [0, 0, 0], max: [1, 1, 1] });
+assert.ok(!brief.includes('{'), 'the brief carries no JSON');
 assert.ok(brief.length < 28000);
 // A measurement with an end on the compared model names that model and revision (1.17.2).
 {
@@ -57,5 +55,35 @@ assert.ok(brief.length < 28000);
   assert.deepEqual(measured.measurements[0].against, { label: 'v2 draft · Bridge', ends: ['b', 'b'], ref: { stage: 'whitebox', cardId: 'bridge', revisionId: 'b-2' } });
   assert.equal(measured.measurements[1].against, undefined, 'both ends on A is a plain measurement');
   assert.match(spatial3dBrief(measured), /on v2 draft · Bridge to on v2 draft · Bridge/);
+}
+// 1.18.2: the complete review travels as JSON next to a readable brief. A review at every limit (200 transforms,
+// 200 strokes of 500 points, 100 measurements, 100 notes, 50 masks) keeps every entry and every stroke point.
+{
+  const transform = (x) => ({ location: [x, 0, 0], rotation: [1, 0, 0, 0], scale: [1, 1, 1] });
+  const full = normalizeSpatial3d({
+    transforms: Array.from({ length: LIMITS.transforms }, (_, i) => ({ node: i, object: `Object_${i}`, original: transform(0), proposed: transform(i / 10) })),
+    strokes: Array.from({ length: LIMITS.strokes }, (_, i) => ({ id: `s${i}`, points: Array.from({ length: LIMITS.points }, (_, j) => [i, j / 100, 1.23456]) })),
+    measurements: Array.from({ length: LIMITS.measurements }, (_, i) => ({ id: `m${i}`, a: [0, 0, 0], b: [i, 0, 1] })),
+    pins: Array.from({ length: LIMITS.pins }, (_, i) => ({ id: `p${i}`, point: [i, 0, 0], text: `Note ${i}` })),
+    masks: Array.from({ length: LIMITS.masks }, (_, i) => ({ id: `k${i}`, center: [i, 0, 0], radius: 1, intent: 'preserve' })),
+  });
+  const data = spatial3dData(full, { title: 'Bridge', file: '/drafts/x.glb', view: '/drafts/v.png', revision: 'r2', card: 'bridge', stage: 'whitebox' });
+  assert.equal(data.format, DATA_FORMAT);
+  assert.deepEqual(data.model, { title: 'Bridge', file: '/drafts/x.glb', revision: 'r2', card: 'bridge', stage: 'whitebox' });
+  const received = JSON.parse(JSON.stringify(data));
+  assert.ok(validSpatialData(received), 'the received document validates');
+  assert.equal(received.transforms.length, 200);
+  assert.equal(received.strokes.length, 200);
+  assert.ok(received.strokes.every((stroke) => stroke.points.length === 500), 'exact stroke points, not bounds');
+  assert.deepEqual(received.strokes[7].points[499], [7, 4.99, 1.2346]);
+  assert.equal(received.measurements.length, 100);
+  assert.ok(!validSpatialData({ ...received, transforms: [...received.transforms, { object: 'bad' }] }), 'a malformed entry fails validation');
+  assert.ok(!validSpatialData({ ...received, format: 'other' }));
+  const text = spatial3dBrief(full, { title: 'Bridge', dataFile: 'Bridge-spatial-review.json' });
+  assert.match(text, /Exact data: Bridge-spatial-review\.json \(JSON attachment, format hoard-spatial-review-v1\)/);
+  assert.match(text, /Proposed transforms \(200;/);
+  assert.match(text, /… and 160 more in the JSON attachment/);
+  assert.match(text, /200 strokes with 100000 points/);
+  assert.ok(text.length < 20000, `the readable brief stays well inside the shared context: ${text.length}`);
 }
 console.log('spatial3d ok');

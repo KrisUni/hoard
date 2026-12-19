@@ -9,7 +9,7 @@ import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
 import { openFocus } from './focus.js';
 import { spatialLayer } from './spatial.js';
-import { normalizeSpatial3d, spatial3dBrief, spatial3dSummary } from './spatial3d.js';
+import { normalizeSpatial3d, spatial3dBrief, spatial3dData, spatial3dSummary } from './spatial3d.js';
 import { historyMarkup } from './history.js';
 import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollapsed, pruneBranches, visibleCards,
   laneCards, laneLabel, nextLetter, lanesMarkup, headroom, branchOf, branchById, mainName, MAIN } from './alternatives.js';
@@ -1675,11 +1675,20 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     // A 3D review travels as a written brief plus its annotated view; the model file itself is the original.
     const review = normalizeSpatial3d(revision?.spatial3d);
     const reviewView = review && safeURL(review.view);
-    const brief = review ? spatial3dBrief(review, { title: selected.caption, file: safeURL(revision.url) || modelURL(liveRevision(revision)), view: reviewView }) : '';
+    const modelFile = review ? safeURL(revision.url) || modelURL(liveRevision(revision)) : '';
+    const dataName = review ? `${(selected.caption || 'model').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'model'}-spatial-review.json` : '';
+    // The complete review travels as a separate JSON attachment; the brief is readable directions only.
+    const spatialData = review ? { name: dataName, document: spatial3dData(review, { title: selected.caption, file: modelFile, view: reviewView,
+      revision: revision.id, card: selected.id, stage }), files: [modelFile, reviewView].filter(Boolean) } : undefined;
+    const brief = review ? spatial3dBrief(review, { title: selected.caption, file: modelFile, view: reviewView, dataFile: dataName }) : '';
     let context = [target.brief, frame().question,
       related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`,
       selected && branchOf(frame(), selected) && `Direction: alternative ${laneLabel(frame(), selected)} of this phase (main direction: ${mainName(frame())}). Work on this alternative only.`, ...shared.map((note) => `${note.caption}: ${note.text}`), brief].filter(Boolean).join('\n\n');
-    if (context.length > 27000) context = `${context.slice(0, 26900)}\n… (shortened; see the annotated view)`;
+    // Shorten at a paragraph, never mid-line; exact spatial data is in its attachment, not here.
+    if (context.length > 27000) {
+      const cut = context.lastIndexOf('\n', 26800);
+      context = `${context.slice(0, cut > 20000 ? cut : 26800)}\n… (shortened${spatialData ? '; every entry is in the spatial JSON attachment' : ''})`;
+    }
     const inputs = [];
     for (const [name, entry] of [[related?.title, related?.revision], [selected?.caption, revision]]) {
       if (!name || !entry) continue;
@@ -1691,7 +1700,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const revisionID = revision?.id || `stage:${target.id}:${stage}`;
     const preferredAtStart = pickedRevision()?.id;
     const sourceAtStart = selected?.id;
-    openAgent({ stage: activeStage(), board: target.id, context, inputs, spatial, revision: revisionID, dependencies: pinned,
+    openAgent({ stage: activeStage(), board: target.id, context, inputs, spatial, spatialData, revision: revisionID, dependencies: pinned,
       onResult(result) {
         const current = data.boards.find((entry) => entry.id === target.id);
         if (!current) return;
