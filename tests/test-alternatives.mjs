@@ -135,4 +135,20 @@ assert.throws(() => promoteBranch(frame(), 'missing'), /no longer exists/);
   assert.deepEqual(lanePlacement(phase, 'a'), { x: 500, y: 410 }, 'below the lane\'s cards and notes, covering nothing');
   assert.equal(lanePlacement(phase, 'missing'), null);
 }
+// 1.19.4: a note pinned to an earlier revision of the source. The copy carries only the active revision, so the note
+// pins the copy's revision, remembers the version it was about and stays out of agent context there, as on the source.
+{
+  const phase = frame();
+  phase.cards[2].pin = { cardId: 'pillar', revisionId: 'pillar-v1' };
+  assert.deepEqual(laneNotes(phase, MAIN, 'pillar-v2').map((c) => c.id), [], 'on the source it is not context for v2');
+  const { copies: [alt, note] } = createAlternative(phase, ['pillar'], { stamp, makeId });
+  assert.ok(alt.revisions.some((r) => r.id === note.pin.revisionId), 'the copied note pins a revision the copy has');
+  assert.deepEqual(note.pin, { cardId: alt.id, revisionId: alt.revisionId, from: { cardId: 'pillar', revisionId: 'pillar-v1', version: 1 } });
+  assert.deepEqual(laneNotes(phase, alt.branch, alt.revisionId).map((c) => c.id), []);
+  // A note on the active revision is still context on the copy.
+  const fresh = frame();
+  const { copies: [alt2, note2] } = createAlternative(fresh, ['pillar'], { stamp, makeId });
+  assert.equal(note2.pin.from, undefined);
+  assert.deepEqual(laneNotes(fresh, alt2.branch, alt2.revisionId).map((c) => c.id), [note2.id]);
+}
 console.log('alternatives ok');

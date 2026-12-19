@@ -196,7 +196,7 @@ function figure(color) {
 }
 
 export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras = [], others = [], phases = [], initialTool = 'select', spatial = null,
-  onCameras, onDetails, onSave, onAsk, onClose } = {}) {
+  compareWith = '', onCameras, onDetails, onSave, onAsk, onClose } = {}) {
   const existing = root.querySelector('.hoard-focus3d[open]');
   if (existing) return existing.focus3d;
   const engine = sharedEngine();  // throws a friendly error without WebGL
@@ -2121,6 +2121,13 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     syncTransformPanel();
     syncDirty();
     stage.focus({ preventScroll: true });
+    // Opened from the revision timeline: start in Compare with the chosen revision as B.
+    if (compareWith && others.some((entry) => entry.id === compareWith)) {
+      setTool('compare');
+      const select = query('[data-f3-input="compare"]');
+      if (select) select.value = compareWith;
+      return setCompare(compareWith);
+    }
   }).catch(() => {
     if (closed) return;
     message.textContent = 'This model could not be loaded. Its card is unchanged.';

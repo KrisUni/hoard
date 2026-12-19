@@ -88,6 +88,8 @@ try {
   // Make it the main direction: the pick is unchanged.
   await page.hover(`.sb-lane-header[data-branch-id="${concept.branches[0].id}"]`);
   await page.click(`[data-sb-action="lane-main"][data-sb-value="${concept.branches[0].id}"]`);
+  await page.waitForSelector('[data-sb-make-main]');
+  await page.click('dialog[open] button[type=submit]');
   await page.waitForTimeout(700);
   concept = await stored();
   assert.equal(concept.mainName, 'Ancient stone');
