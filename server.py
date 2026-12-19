@@ -11,7 +11,7 @@ import sys
 import tomllib
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))    # python3 -I leaves the script's folder off the path
@@ -19,6 +19,7 @@ sys.dont_write_bytecode = True   # no __pycache__ next to the scripts
 from localdata import prepare
 from workspace import Workspace, Conflict
 from registry import Registry
+from previews import Previews, blender_path
 from jobs import Jobs
 from connections import Connections
 from snapshots import snapshot
@@ -101,6 +102,7 @@ class State:
         self.stopped = threading.Event()
         self.scan()
         self.jobs = Jobs(root, self.workspace, read_input=self.read_input)
+        self.previews = Previews(self.workspace, root, self.preview_source, blender_path(cfg.blender))
 
     def scan(self):
         with self.scan_lock:
@@ -121,6 +123,8 @@ class State:
                                    "name": Path(path).name.removesuffix(".json.gz").removesuffix(".fbx")})
                 self.items = self.workspace.reconcile(self.lib.items + mapped)
                 self.version += 1
+            if getattr(self, "previews", None):
+                self.previews.wake()
 
     def watch(self):
         def loop():
@@ -178,6 +182,25 @@ class State:
             data = self.lib.read_file(item["id"])
             if data:
                 return data, MIME.get(item["ext"], "application/octet-stream")
+
+    def preview_source(self, uid):
+        """A readable loose catalogue file for the preview worker, never a caller-provided path."""
+        with self.lock:
+            item = next((a for a in self.items if a["uid"] == uid and not a["offline"]), None)
+        if not item or item["tab"] == "anim" or not item.get("file"):
+            return None
+        kind, path = self.lib.path_of(item["id"])
+        if kind not in ("files", "kits") or not path:
+            return None
+        return {"path": path, "ext": item.get("ext", ""), "url": "/file/" + quote(item["id"])}
+
+    def asset_detail(self, detail):
+        previews = self.previews.for_revisions(detail["id"])
+        for revision in detail["revisionHistory"]:
+            revision["preview"] = previews.get(revision["id"])
+        current = next((r for r in detail["revisionHistory"] if r["number"] == detail["currentRevision"]), None)
+        detail["preview"] = current and current["preview"]
+        return detail
 
     def read_input(self, url):
         result = self.lookup(url)
@@ -283,11 +306,15 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/assets":
             query = parse_qs(url.query)
             if "card" in query:
-                return self.send_json(self.state.registry.placement(
-                    query.get("board", [""])[0], query.get("stage", [""])[0], query["card"][0]))
+                return self.send_json(self.state.asset_detail(self.state.registry.placement(
+                    query.get("board", [""])[0], query.get("stage", [""])[0], query["card"][0])))
             return self.send_json({"assets": self.state.registry.list()})
         if path.startswith("/api/assets/") and path.count("/") == 3:
-            return self.send_json(self.state.registry.get(path[12:]))
+            return self.send_json(self.state.asset_detail(self.state.registry.get(path[12:])))
+        if path == "/api/previews":
+            return self.send_json(self.state.previews.index())
+        if path.startswith("/api/previews/") and path.count("/") == 3:
+            return self.send_json(self.state.previews.get(path[14:]))
         if path.startswith("/drafts/"):
             f = self.state.workspace.draft(path[8:])
             return self.send_bytes(f.read_bytes(), MIME.get(path.rsplit(".",1)[-1], "application/octet-stream"), "private, max-age=31536000, immutable")
@@ -402,12 +429,16 @@ class Handler(SimpleHTTPRequestHandler):
             if key == "boards":
                 try:
                     self.state.registry.sync()
+                    self.state.previews.wake()
                 except (sqlite3.Error, ValueError, TypeError, KeyError) as e:
                     # The board is saved. The registry catches up on the next save or start.
                     print(f"Asset registry sync failed: {e}", file=sys.stderr)
             return self.send_json(saved)
         if url.path.startswith("/api/assets/"):
-            return self.send_json(self.asset_post(url.path.split("/")[3:], body))
+            result = self.asset_post(url.path.split("/")[3:], body)
+            return self.send_json(self.state.asset_detail(result))
+        if url.path.startswith("/api/previews/") and url.path.endswith("/retry") and url.path.count("/") == 4:
+            return self.send_json(self.state.previews.retry(url.path.split("/")[3]))
         if url.path == "/api/snapshot":
             return self.send_json(snapshot(self.state, body["uid"], body.get("checkOnly", False)))
         if url.path == "/api/relink":
@@ -467,6 +498,7 @@ def build_server(cfg, port=8765, workspace=None, watch=True):
     state.jobs.connections = state.connections
     if watch:
         state.watch()
+        state.previews.start()
     return httpd
 
 
@@ -509,6 +541,7 @@ def main():
             pass
         finally:
             state.stopped.set()
+            state.previews.close()
             state.jobs.close()
 
 

@@ -23,8 +23,6 @@ from pathlib import PurePosixPath
 import threading
 from uuid import uuid4
 
-SCHEMA_VERSION = 1
-
 # Ordered schema migrations. Append new steps; never edit a released one.
 MIGRATIONS = [
     """
@@ -86,6 +84,34 @@ MIGRATIONS = [
         CHECK (asset_id != depends_on)
     );
     CREATE INDEX IF NOT EXISTS hoard_dependencies_target ON hoard_dependencies(depends_on);
+    """,
+    # 2: content-addressed 3D previews (see previews.py)
+    """
+    CREATE TABLE IF NOT EXISTS hoard_preview_sources (
+        kind TEXT NOT NULL CHECK (kind IN ('draft', 'catalogue')),
+        ref TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        ext TEXT NOT NULL,
+        stamp TEXT,
+        PRIMARY KEY (kind, ref)
+    );
+    CREATE INDEX IF NOT EXISTS hoard_preview_sources_digest ON hoard_preview_sources(digest);
+    CREATE TABLE IF NOT EXISTS hoard_previews (
+        digest TEXT NOT NULL,
+        recipe INTEGER NOT NULL,
+        ext TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('queued', 'working', 'ready', 'failed', 'unavailable')),
+        source TEXT NOT NULL,
+        glb TEXT,
+        thumb TEXT,
+        views TEXT,
+        report TEXT,
+        error TEXT,
+        tool TEXT,
+        attempts INTEGER NOT NULL DEFAULT 0,
+        updated TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        PRIMARY KEY (digest, recipe)
+    );
     """,
 ]
 

@@ -81,9 +81,15 @@ Revision numbers (V1, V2 and so on) belong to the asset and never change. An ass
 
 The registry lives in the workspace database beside the boards. It follows each board save and never edits the board, its approvals or any source file. The local API exposes it at `/api/assets` for the coming Blender and Unreal extensions. You can attach a Blender object or Unreal path to an asset with `POST /api/assets/<id>/representations`.
 
+### 3D previews
+
+When a card holds a `.blend`, `.fbx`, `.obj` or `.glb` draft, or a mesh from the catalogue, Hoard prepares a portable preview in the background. With Blender on PATH, or named under `[tools] blender` in library.toml, it exports a GLB and renders a thumbnail with front, side and top views. It also records triangle and vertex counts, dimensions, objects and materials. The card shows the thumbnail as soon as it is ready, and **Details** shows the counts, dimensions in metres, the views and a GLB download. A GLB source is used as it is and never re-exported. Without Blender, a GLB is still its own preview, and other files wait until Blender is found on a later start.
+
+Previews are keyed by file content, so identical files share one preview and a changed file gets a new one. Hoard copies each source into a private folder in the workspace and runs Blender with factory settings and auto-run scripts disabled. Scripts embedded in a .blend never run, and the original file is never opened in place or written. If a preview fails, **Details** gives the reason and a **Retry** button. The Blender log stays under `previews/logs` in the workspace. Dimensions use Blender's Z-up metres. Blender treats OBJ and glTF files as Y-up and converts them.
+
 ### Upgrade from Canvas 1.14
 
-Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time 1.15 starts.
+Stop the previous server and back up your workspace. Open the same workspace. On the first start Hoard gives every existing card an asset identity and numbers its revisions in their saved order. Existing boards, drawings and approval history are unchanged. Canvas 1.14 ignores the new tables and can still open the workspace. Cards it adds receive their identity the next time 1.15 starts. Existing 3D drafts receive previews in the background after the first start.
 
 ## Browsing the workspace
 

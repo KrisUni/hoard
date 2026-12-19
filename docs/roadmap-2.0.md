@@ -43,10 +43,10 @@ Done so far
 - Dependencies are derived from approval pins, draft inputs and parent boards, or attached explicitly.
 - Local API: `GET /api/assets`, `GET /api/assets?board=&stage=&card=`, `GET /api/assets/<id>`, `POST /api/assets/<id>` (name, type), `POST /api/assets/<id>/representations`, `POST /api/assets/<id>/representations/<rid>/remove`, `POST /api/assets/<id>/dependencies[/remove]`.
 - Card Details shows the asset identity and can rename the asset.
+- `previews.py` and `preview_script.py` generate content-addressed 3D previews: a GLB (the source itself for GLB), a 16:9 thumbnail, front, side and top orthographic views and a report (triangles, vertices, Z-up bounds, objects, materials). Each preview runs in a private copy with Blender `--factory-startup --disable-autoexec`, one at a time, behind the same worker lock as local jobs. Cards show thumbnails, and Details shows stats, views, a GLB link and Retry. Routes: `GET /api/previews`, `GET /api/previews/<digest>`, `POST /api/previews/<digest>/retry`. Asset detail includes `preview` per revision.
 
 Still to do for 1.15
 
-- GLB preview generation and automatic thumbnails for 3D sources (Blender headless export where Blender is installed).
 - An asset browser in the Library tab, with type and phase filters.
 - Incremental backups. Whole-workspace export already includes the registry because it lives in the same database.
 - Locked state for assets, and editing representations and dependencies in the interface.

@@ -111,14 +111,26 @@ function button(action, label, glyph = '', options = {}) {
   return `<button type="button" class="sb-btn ${css}${iconOnly ? ' sb-icon' : ''}" data-sb-action="${esc(action)}"${value === undefined ? '' : ` data-sb-value="${esc(value)}"`}${disabled ? ' disabled' : ''}${pressed === undefined ? '' : ` aria-pressed="${pressed}"`} title="${esc(label)}"${iconOnly ? ` aria-label="${esc(label)}"` : ''}>${glyph ? icon(glyph) : ''}${iconOnly ? '' : `<span${compact ? ' class="sb-label-sm"' : ''}>${esc(label)}</span>`}</button>`;
 }
 
+// Generated 3D previews, keyed by source content (see previews.py). Refreshed by each mounted board.
+let generated = { sources: {}, previews: {} };
+const MODEL_FILE = /\.(glb|gltf|fbx|obj|blend)$/i;
+
+function generatedPreview(revision) {
+  if (!revision) return null;
+  const digest = (typeof revision.url === 'string' && generated.sources[`draft:${revision.url}`]) ||
+    (revision.asset?.uid && generated.sources[`catalogue:${revision.asset.uid}`]);
+  return digest ? generated.previews[digest] || null : null;
+}
+
 function mediaURL(revision) {
   if (!revision) return '';
   if (revision.preview) return revision.preview;
   const first = revision.previews?.[0];
   if (typeof first === 'string') return first;
   if (first?.url) return first.url;
-  if (revision.url) return revision.url;
-  return revision.asset?.thumb && revision.asset.id && !revision.asset.offline ? `/thumb/${encodeURIComponent(revision.asset.id)}?s=1024` : '';
+  const rendered = generatedPreview(revision)?.thumb || '';
+  if (revision.url) return rendered && MODEL_FILE.test(revision.url.split(/[?#]/)[0]) ? rendered : revision.url;
+  return revision.asset?.thumb && revision.asset.id && !revision.asset.offline ? `/thumb/${encodeURIComponent(revision.asset.id)}?s=1024` : rendered;
 }
 
 function safeURL(url) {
@@ -135,7 +147,8 @@ function preview(revision, { controls = false, label = '', height, fallback } = 
   const video = matchMedia(url, /\.(webm|mp4)$/i);
   const image = url.startsWith('/thumb/') || matchMedia(url, /\.(jpe?g|png|gif|webp)$/i);
   const glyph = video ? 'film' : revision ? 'cube' : 'image';
-  const hint = fallback || (revision?.earlier ? 'Earlier brief' : revision?.kind) || (revision?.asset?.offline ? 'Source offline' : 'No preview');
+  const pending = { queued: 'Preparing 3D preview', working: 'Preparing 3D preview', failed: '3D preview failed' }[generatedPreview(revision)?.status];
+  const hint = fallback || (revision?.earlier ? 'Earlier brief' : pending || revision?.kind) || (revision?.asset?.offline ? 'Source offline' : 'No preview');
   const placeholder = `<div class="sb-preview-placeholder"${image || video ? ' hidden' : ''}>${icon(glyph, 26)}<span>${esc(hint)}</span></div>`;
   const content = image ? `<img draggable="false" decoding="async" alt="${esc(label)}" src="${esc(url)}">` : video ? `<video preload="metadata" playsinline ${controls ? 'controls' : 'muted'} aria-label="${esc(label)}" src="${esc(url)}"></video>` : '';
   return `<div class="sb-preview"${height ? ` style="height:${height}px"` : ''}>${content}${image && revision?.markup ? (revision.markup.version === 2 ? spatialLayer : markupLayer)(revision.markup, {url,fit:controls ? 'contain' : 'cover'}) : ''}${placeholder}</div>`;
@@ -284,6 +297,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       serverRevision = result.revision;
       committed = snapshot;
       saveError = null;
+      clearTimeout(previewTimer);
+      previewTimer = setTimeout(refreshPreviews, 1500);  // new 3D drafts are discovered after a save
       rememberLocal(JSON.stringify(data) === JSON.stringify(snapshot));
     } catch (error) {
       saveError = error;
@@ -918,7 +933,24 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   let catalog = new Map();
   let archived = new Set();
 
+  let previewTimer;
+  async function refreshPreviews() {
+    clearTimeout(previewTimer);
+    try {
+      const response = await fetch('/api/previews');
+      if (!response.ok) return;
+      const next = await response.json();
+      const changed = JSON.stringify([next.sources, next.previews]) !== JSON.stringify([generated.sources, generated.previews]);
+      generated = next;
+      if (changed && data && !mapActive && !gesture && !otherDialog() && !isFolding(host)) render();
+      if (root.isConnected && Object.values(next.previews || {}).some((p) => p.status === 'queued' || p.status === 'working')) {
+        previewTimer = setTimeout(refreshPreviews, 4000);
+      }
+    } catch { /* Cards keep their placeholder until previews can be read. */ }
+  }
+
   async function refreshAssets() {
+    void refreshPreviews();
     try {
       const [assetResponse, metadataResponse] = await Promise.all([fetch('/api/catalogue'), fetch('/api/workspace/library')]);
       if (assetResponse.ok) catalog = new Map((await assetResponse.json()).items.map((item) => [item.uid, item]));
@@ -1247,8 +1279,26 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const roles = { concept_art: 'Concept art', image: 'Image', blender_source: 'Blender source', blender_object: 'Blender object', source_mesh: 'Source mesh', preview_3d: '3D preview', unreal: 'Unreal', material: 'Material', texture: 'Texture', animation: 'Animation', vfx: 'VFX', capture: 'Capture', archive: 'Archive', other: 'Other' };
     const version = (n) => n ? `V${n}` : '—';
     const branches = asset.placements.filter((p) => p.board !== boardId);
-    slot.innerHTML = `<div class="sb-asset-head"><strong>${esc(asset.name)}</strong><span class="sb-asset-status" data-status="${esc(asset.status)}">${esc(states[asset.status] || asset.status)}</span></div><dl class="sb-details-list"><dt>Asset type</dt><dd>${esc(asset.type)}</dd><dt>Current revision</dt><dd>${version(asset.currentRevision)}</dd><dt>Approved revision</dt><dd>${version(asset.approvedRevision)}</dd>${asset.phaseLabel ? `<dt>Production phase</dt><dd>${esc(asset.phaseLabel)}</dd>` : ''}${asset.representationList.length ? `<dt>Representations</dt><dd>${esc([...new Set(asset.representationList.map((r) => roles[r.role] || r.role))].join(', '))}</dd>` : ''}${branches.length ? `<dt>Also on</dt><dd>${esc(branches.map((p) => `${p.boardTitle || 'Board'} · ${p.stageLabel || p.stage}`).join(', '))}</dd>` : ''}${asset.dependencies.length ? `<dt>Depends on</dt><dd>${esc(asset.dependencies.map((d) => d.name).join(', '))}</dd>` : ''}</dl><div class="sb-inline"><input type="text" name="assetName" maxlength="120" aria-label="Asset name" value="${esc(asset.name)}"><button type="button" class="sb-btn" data-sb-rename-asset>Rename asset</button></div>`;
+    const model = asset.preview;
+    const size = model?.stats?.bounds?.dimensions;
+    const previewRow = !model ? '' : model.status === 'ready'
+      ? `<dt>3D preview</dt><dd>${esc([model.stats?.triangles != null ? `${model.stats.triangles.toLocaleString()} triangles` : '', size ? `${size.map((v) => (+v).toFixed(2)).join(' × ')} m (W × D × H)` : ''].filter(Boolean).join(' · ') || 'Ready')}${model.glb ? ` · <a href="${esc(safeURL(model.glb))}" target="_blank" rel="noopener" download>GLB</a>` : ''}</dd>`
+      : `<dt>3D preview</dt><dd>${esc({ queued: 'Waiting to generate', working: 'Generating…', unavailable: 'Install Blender and restart Hoard to generate it', failed: model.error || 'Failed' }[model.status] || model.status)}${model.status === 'failed' ? ' <button type="button" class="sb-btn sb-quiet" data-sb-retry-preview>Retry</button>' : ''}</dd>`;
+    const views = model?.status === 'ready' ? Object.entries(model.views || {}).map(([name, url]) => `<figure><img alt="${esc(name)} view" src="${esc(safeURL(url))}"><figcaption>${esc(name[0].toUpperCase() + name.slice(1))}</figcaption></figure>`).join('') : '';
+    slot.innerHTML = `<div class="sb-asset-head"><strong>${esc(asset.name)}</strong><span class="sb-asset-status" data-status="${esc(asset.status)}">${esc(states[asset.status] || asset.status)}</span></div><dl class="sb-details-list"><dt>Asset type</dt><dd>${esc(asset.type)}</dd><dt>Current revision</dt><dd>${version(asset.currentRevision)}</dd><dt>Approved revision</dt><dd>${version(asset.approvedRevision)}</dd>${asset.phaseLabel ? `<dt>Production phase</dt><dd>${esc(asset.phaseLabel)}</dd>` : ''}${asset.representationList.length ? `<dt>Representations</dt><dd>${esc([...new Set(asset.representationList.map((r) => roles[r.role] || r.role))].join(', '))}</dd>` : ''}${branches.length ? `<dt>Also on</dt><dd>${esc(branches.map((p) => `${p.boardTitle || 'Board'} · ${p.stageLabel || p.stage}`).join(', '))}</dd>` : ''}${asset.dependencies.length ? `<dt>Depends on</dt><dd>${esc(asset.dependencies.map((d) => d.name).join(', '))}</dd>` : ''}${previewRow}</dl>${views ? `<div class="sb-asset-views">${views}</div>` : ''}<div class="sb-inline"><input type="text" name="assetName" maxlength="120" aria-label="Asset name" value="${esc(asset.name)}"><button type="button" class="sb-btn" data-sb-rename-asset>Rename asset</button></div>`;
     slot.hidden = false;
+    slot.querySelector('[data-sb-retry-preview]')?.addEventListener('click', async () => {
+      try {
+        const response = await fetch(`/api/previews/${encodeURIComponent(model.digest)}/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'The preview could not be queued.');
+        void refreshPreviews();
+        if (slot.isConnected) showIdentity(card, boardId, stage);
+      } catch (error) { failDialog(error); }
+    });
+    if (model && (model.status === 'queued' || model.status === 'working')) {
+      setTimeout(() => { if (slot.isConnected && dialogID === 'card') showIdentity(card, boardId, stage); }, 4000);
+    }
     slot.querySelector('[data-sb-rename-asset]').addEventListener('click', async () => {
       const name = trim(slot.querySelector('[name=assetName]').value);
       if (!name || name === asset.name) return;

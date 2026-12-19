@@ -211,3 +211,7 @@
 .sb-asset-status[data-status="needs_review"] { color: #ec9a52; }
 .sb-asset-note { margin: 0; font-size: 12px; color: var(--sb-dim); }
 .sb-asset input[name="assetName"] { flex: 1; min-width: 0; }
+.sb-asset-views { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.sb-asset-views figure { margin: 0; display: grid; gap: 4px; }
+.sb-asset-views img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; border: 1px solid var(--sb-line); background: var(--sb-panel); }
+.sb-asset-views figcaption { font-size: 11px; color: var(--sb-dim); }
