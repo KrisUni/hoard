@@ -4,6 +4,7 @@ import { arrowObject, endpoint, startArrow } from './arrows.js';
 import { shapesMarkup, arrowHandle, groupCards, ungroup, linkCards, unlink, pruneShapes, groupIds,
   linkPhases, phaseLinksMarkup, prunePhaseLinks } from './shapes.js';
 import { markupLayer } from './markup.js';
+import { createWheelLock, wheelZoomFactor, ZOOM_STEP } from './camera.js';
 import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
 import { openFocus } from './focus.js';
@@ -186,7 +187,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   let legacyView;
   let phaseLayout = new Map();
   let cameraAnimation = 0;
-  let wheelTarget;
+  let wheelTarget, zoomTarget;
+  const wheelLock = createWheelLock();
   let foldAnimation = false;
   let viewportMoved = false;
   let selection = new Set();
@@ -896,6 +898,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   function stopCamera() {
     cameraAnimation++;
     wheelTarget = null;
+    zoomTarget = null;
   }
 
   function revealStage(stage) {
@@ -928,17 +931,37 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     requestAnimationFrame(step);
   }
 
-  function zoomAt(factor, clientX, clientY) {
+  function zoomAt(factor, clientX, clientY, animate = false) {
     const rect = viewport()?.getBoundingClientRect();
     if (!rect || !view) return;
-    stopCamera();
     const x = clientX === undefined ? rect.width / 2 : clientX - rect.left;
     const y = clientY === undefined ? rect.height / 2 : clientY - rect.top;
-    const zoom = clamp(view.z * factor, Math.min(view.z, .12), 5);
-    const ratio = zoom / view.z;
-    view = { x: x - (x - view.x) * ratio, y: y - (y - view.y) * ratio, z: zoom };
-    applyView();
-    rememberView();
+    // Repeated button or key presses build on the zoom still animating, not on the frame shown.
+    const from = zoomTarget && zoomTarget.x === x && zoomTarget.y === y ? zoomTarget.z : view.z;
+    const zoom = clamp(from * factor, Math.min(view.z, .12), 5);
+    stopCamera();
+    const start = view;
+    const at = (z) => ({ x: x - (x - start.x) * (z / start.z), y: y - (y - start.y) * (z / start.z), z });
+    if (!animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || Math.abs(zoom / start.z - 1) < .01) {
+      view = at(zoom);
+      applyView();
+      rememberView();
+      return;
+    }
+    zoomTarget = { x, y, z: zoom };
+    const animation = cameraAnimation;
+    const area = viewport();
+    const started = performance.now();
+    function step(time) {
+      if (animation !== cameraAnimation || area !== viewport()) return;
+      const progress = 1 - (1 - clamp((time - started) / 140, 0, 1)) ** 3;
+      view = at(start.z * (zoom / start.z) ** progress);
+      applyView();
+      rememberView();
+      if (progress < 1) requestAnimationFrame(step);
+      else zoomTarget = null;
+    }
+    requestAnimationFrame(step);
   }
 
   function scrollCamera(dx, dy, smooth) {
@@ -2101,8 +2124,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     else if (action === 'remove-one') { closeDialog(); selection = new Set([value]); removeCards(); }
     else if (action === 'fit-all') fitAll();
     else if (action === 'fit') fitView();
-    else if (action === 'zoom-in') zoomAt(1.2);
-    else if (action === 'zoom-out') zoomAt(1 / 1.2);
+    else if (action === 'zoom-in') zoomAt(ZOOM_STEP, undefined, undefined, true);
+    else if (action === 'zoom-out') zoomAt(1 / ZOOM_STEP, undefined, undefined, true);
     else if (action === 'hand') { hand = !hand; render(); }
     else if (action === 'list') { resetTools(); listMode = !listMode; render(); }
     else if (action === 'select-list') selectCard(value, event.shiftKey);
@@ -2353,9 +2376,11 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       return;
     }
     if (event.ctrlKey || event.metaKey) {
-      zoomAt(Math.exp(-clamp(dy, -150, 150) * .002), event.clientX, event.clientY);
+      zoomAt(wheelZoomFactor(event.deltaY || 0, mode), event.clientX, event.clientY);
     } else {
-      scrollCamera(event.shiftKey && !dx ? dy : dx, event.shiftKey && !dx ? 0 : dy, mode > 0);
+      const sideways = event.shiftKey && !dx;
+      const locked = wheelLock(sideways ? dy : dx, sideways ? 0 : dy, event.timeStamp || performance.now());
+      if (locked.dx || locked.dy) scrollCamera(locked.dx, locked.dy, mode > 0);
     }
   }, { passive: false });
 
@@ -2474,8 +2499,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     else if (key === 'n') { event.preventDefault(); openNote(null, pointer && worldPoint(pointer.x, pointer.y)); }
     else if (key === ' ' && !event.target.closest('button')) { event.preventDefault(); space = true; }
     else if (key === 'f') { event.preventDefault(); fitView(); }
-    else if (key === '+' || key === '=') { event.preventDefault(); zoomAt(1.2); }
-    else if (key === '-') { event.preventDefault(); zoomAt(1 / 1.2); }
+    else if (key === '+' || key === '=') { event.preventDefault(); zoomAt(ZOOM_STEP, undefined, undefined, true); }
+    else if (key === '-') { event.preventDefault(); zoomAt(1 / ZOOM_STEP, undefined, undefined, true); }
     else if (key === 'escape' && selection.size) { selection.clear(); render(); }
     else if (key === 'escape') { event.preventDefault(); goToMap(); }
     else if (key === 'enter' && event.target.matches('[data-sb-card]')) {
