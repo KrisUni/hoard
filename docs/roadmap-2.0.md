@@ -54,7 +54,7 @@ Done so far
 - The asset browser edits manual references in place through `POST /api/assets/<id>/representations/<rid>`. Generated and revision-derived links remain read-only.
 - Dependency edits show downstream impact. The server rejects new manual cycles across both explicit and derived edges. Approval-derived inputs survive manual removal. Merge-time validation belongs to 1.21.
 
-### 1.15–1.19 stabilization (before 1.20)
+### 1.15–1.19 stabilization (released as 1.19.1)
 
 Fixes from an external review of 1.19 and two reported canvas issues. Each has a regression test.
 
@@ -137,8 +137,7 @@ Done so far
 Still to do for 1.19
 
 - Alternatives across phases: an alternative of an approved whitebox that carries through Build. Each phase branches on its own today.
-- Branch-aware 3D Focus comparison (A/B between lanes in one click).
 - After **Make main** the main lane can sit on the right, because cards keep their positions.
-- Promoting a whole lane versus replacing one object (1.19.5) needs a design decision; replacing may belong to 1.21.
-- Copied notes pinned to an earlier revision, and duplicates of alternatives keeping both `branchedFrom` and `copiedFrom` (1.19.4).
+- 1.19.5, decided: **Make main** keeps promoting the whole lane and will show which cards it moves before it does. Replacing a single object belongs to 1.21.
+- 1.19.2, decided: an approved whitebox alternative reaches Build only through an explicit **Carry to Build**, never automatically.
 - Lane discard versus card deletion and dependency protection (1.19.6), and lifecycle tests (1.19.7).

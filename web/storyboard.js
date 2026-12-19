@@ -2176,7 +2176,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Canvas 1.19',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Canvas 1.19.1',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>3D cards</dt><dd>Double-click a card marked 3D to explore it in place. Drag to orbit, middle-drag or right-drag to pan, scroll to zoom, F frames the model and Escape returns to the board.</dd>
