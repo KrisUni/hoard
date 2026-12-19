@@ -72,6 +72,22 @@ class JobQueueTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "JSON"):
                 self.workspace.upload("review.json", bad)
 
+    def test_route_is_kept_for_results_and_retries(self):
+        route = {"lane": "branch-1", "laneName": "A · Wide", "card": "deckA", "cardName": "Deck",
+                 "revision": "a1", "notes": ["widen"], "globalNotes": ["all"]}
+        job = self.jobs.handle("POST", "/api/jobs", brief(route=route))
+        self.assertEqual(job["route"], route)
+        restart = Jobs(self.root, Workspace(self.root), start_worker=False)
+        self.addCleanup(restart.close)
+        stored = restart.handle("GET", f"/api/jobs/{job['id']}", {})
+        self.assertEqual(stored["route"], route, "the lane survives a restart")
+        self.call(job, "cancel")
+        retry = self.call(job, "retry", {"requestId": token()})
+        self.assertEqual(retry["route"], route, "a retry returns to the same lane")
+        self.assertEqual(self.jobs.handle("POST", "/api/jobs", brief())["route"], {})
+        with self.assertRaisesRegex(ValueError, "route"):
+            self.jobs.handle("POST", "/api/jobs", brief(route="lane A"))
+
     def test_persistence_idempotency_and_manual_result(self):
         request = brief()
         with ThreadPoolExecutor(max_workers=4) as executor:

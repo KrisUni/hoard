@@ -12,7 +12,7 @@ import { spatialLayer } from './spatial.js';
 import { normalizeSpatial3d, spatial3dBrief, spatial3dData, spatial3dSummary } from './spatial3d.js';
 import { historyMarkup } from './history.js';
 import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollapsed, pruneBranches, visibleCards,
-  laneCards, laneLabel, nextLetter, lanesMarkup, headroom, branchOf, branchById, mainName, MAIN } from './alternatives.js';
+  laneCards, laneLabel, nextLetter, lanesMarkup, headroom, branchOf, branchById, mainName, MAIN, laneOf, laneNotes, lanePlacement } from './alternatives.js';
 import { mountCollections } from './collections.js';
 
 const ENDPOINT = '/api/workspace/boards';
@@ -1118,7 +1118,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       w: dimensions.w || 280, h: dimensions.h || 158, revisionId: revision.id, revisions: [revision] };
   }
 
-  function createCandidates(inputs, { point, toBoard = board(), toStage = toBoard.stage, revisionCardId, priorRevisionId } = {}) {
+  function createCandidates(inputs, { point, toBoard = board(), toStage = toBoard.stage, revisionCardId, priorRevisionId, lane } = {}) {
     if (!inputs.length) return;
     const dest = toBoard.frames[toStage];
     if (!dest) return;
@@ -1134,8 +1134,11 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
           if (!input.earlier) parentCard.revisionId = revision.id;
           lastCard = parentCard;
         } else {
-          const place = point ? { x: point.x + i * 300, y: point.y } : placement(dest);
+          const inLane = lane && !point ? lanePlacement(dest, lane) : null;
+          const place = point ? { x: point.x + i * 300, y: point.y } : inLane ? { x: inLane.x + i * 300, y: inLane.y } : placement(dest);
           lastCard = makeCard(revision, place);
+          // A draft returned to an alternative joins that lane; Main and an unknown lane leave it in Main.
+          if (lane && lane !== MAIN && branchById(dest, lane)) lastCard.branch = lane;
           dest.cards.push(lastCard);
         }
       });
@@ -1276,7 +1279,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   function openNote(card = null, point = null) {
     const items = candidates();
     const choices = items.map((item) => `<option value="${esc(item.id)}"${card?.pin?.cardId === item.id ? ' selected' : ''}>${esc(item.caption)}</option>`).join('');
-    modal({ title: card ? 'Edit note' : 'Add note', body: `<label>Label<input name="label" type="text" maxlength="50" value="${esc(card?.caption || 'Note')}"></label><label>Note<textarea name="text" maxlength="1200" required autofocus>${esc(card?.text || '')}</textarea></label>${items.length ? `<label>Pin to current revision<select name="pin"><option value="">Unpinned</option>${choices}</select></label>` : ''}<label class="sb-check"><input name="share" type="checkbox"${card?.private === false ? ' checked' : ''}><span>Include in the agent brief</span></label>`, footer: `${card ? button('remove-one', 'Remove from board', '', { value: card.id, css: 'sb-danger' }) : ''}${submitButton(card ? 'Save note' : 'Add note')}`,
+    modal({ title: card ? 'Edit note' : 'Add note', body: `<label>Label<input name="label" type="text" maxlength="50" value="${esc(card?.caption || 'Note')}"></label><label>Note<textarea name="text" maxlength="1200" required autofocus>${esc(card?.text || '')}</textarea></label>${items.length ? `<label>Pin to current revision<select name="pin"><option value="">Unpinned</option>${choices}</select></label>` : ''}<label class="sb-check"><input name="share" type="checkbox"${card?.private === false ? ' checked' : ''}><span>Include in the agent brief</span></label>${frame().branches?.length || card?.global ? `<label class="sb-check"><input name="global" type="checkbox"${card?.global ? ' checked' : ''}><span>Applies to every direction</span></label>` : ''}`, footer: `${card ? button('remove-one', 'Remove from board', '', { value: card.id, css: 'sb-danger' }) : ''}${submitButton(card ? 'Save note' : 'Add note')}`,
       onSubmit(values) {
         const content = trim(values.get('text'));
         if (!content) throw new Error('Write a note first.');
@@ -1289,7 +1292,11 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
           updated.caption = trim(values.get('label')) || 'Note';
           updated.text = content;
           updated.private = !values.has('share');
+          if (values.has('global')) updated.global = true; else delete updated.global;
           updated.pin = samePin || (pin && { cardId: pin.id, revisionId: pin.revisionId }) || null;
+          // A new note belongs to the lane of the card it is pinned to, else of the selected card.
+          const owner = pin || (!card && currentCards().find((item) => selection.has(item.id) && item.kind !== 'note'));
+          if (!card && owner && branchOf(frame(), owner)) updated.branch = owner.branch;
           if (!card) {
             currentCards().push(updated);
             selection = new Set([updated.id]);
@@ -1573,7 +1580,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         const checks = Object.fromEntries(stageInfo.checks.map((check) => [check, selectedChecks.has(check)]));
         const rationale = trim(values.get('rationale'));
         const frozen = duplicate({ ...revision, ...(captured || {}), asset: revision.asset });
-        const notes = currentFrame.cards.filter((card) => card.kind === 'note' && (!card.pin || card.pin.revisionId === revision.id));
+        const notes = laneNotes(currentFrame, laneOf(currentFrame, selected), revision.id);
         const approval = { id: uid(), cardId: selected.id, revisionId: revision.id, rationale, checks,
           dependencies: pins, created: stamp(), snapshot: { caption: selected.caption, revision: frozen,
             brief: target.brief, notes: duplicate(notes) } };
@@ -1688,7 +1695,11 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const selected = focusedCard || selectedCards().find((card) => card.kind !== 'note') || pickCard;
     const revision = activeRevision(selected);
     const related = inheritedReference();
-    const shared = currentCards().filter((card) => card.kind === 'note' && card.private === false && (!card.pin || card.pin.revisionId === revision?.id));
+    // Only this lane's shared notes and notes marked global: Main's notes never reach an alternative's job, nor the reverse.
+    const lane = selected ? laneOf(frame(), selected) : MAIN;
+    const laneName = frame().branches?.length ? (lane === MAIN ? mainName(frame()) : laneLabel(frame(), selected)) : '';
+    const shared = laneNotes(frame(), lane, revision?.id).filter((card) => card.private === false);
+    const laneShared = shared.filter((note) => note.global !== true), globalShared = shared.filter((note) => note.global === true);
     const pinned = dependencies();
     const hasArt = rev => rev?.markup?.layers?.length || rev?.markup?.paths?.length;
     const annotated = hasArt(revision) ? revision : hasArt(related?.revision) ? related.revision : null;
@@ -1707,7 +1718,9 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const brief = review ? spatial3dBrief(review, { title: selected.caption, file: modelFile, view: reviewView, dataFile: dataName }) : '';
     let context = [target.brief, frame().question,
       related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`,
-      selected && branchOf(frame(), selected) && `Direction: alternative ${laneLabel(frame(), selected)} of this phase (main direction: ${mainName(frame())}). Work on this alternative only.`, ...shared.map((note) => `${note.caption}: ${note.text}`), brief].filter(Boolean).join('\n\n');
+      selected && branchOf(frame(), selected) && `Direction: alternative ${laneLabel(frame(), selected)} of this phase (main direction: ${mainName(frame())}). Work on this alternative only.`,
+      laneShared.length && `${laneName ? `Notes for ${laneName}` : 'Notes'}:\n${laneShared.map((note) => `- ${note.caption}: ${note.text}`).join('\n')}`,
+      globalShared.length && `Notes for every direction:\n${globalShared.map((note) => `- ${note.caption}: ${note.text}`).join('\n')}`, brief].filter(Boolean).join('\n\n');
     // Shorten at a paragraph, never mid-line; exact spatial data is in its attachment, not here.
     if (context.length > 27000) {
       const cut = context.lastIndexOf('\n', 26800);
@@ -1724,16 +1737,44 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const revisionID = revision?.id || `stage:${target.id}:${stage}`;
     const preferredAtStart = pickedRevision()?.id;
     const sourceAtStart = selected?.id;
-    openAgent({ stage: activeStage(), board: target.id, context, inputs, spatial, spatialData, revision: revisionID, dependencies: pinned,
-      onResult(result) {
+    // Where this job came from and where its drafts return, stored with the job (survives renames, collapses, restarts).
+    const route = { lane, laneName, card: selected?.id || '', cardName: selected?.caption || '', revision: revision?.id || '',
+      notes: laneShared.map((note) => note.id), globalNotes: globalShared.map((note) => note.id) };
+    openAgent({ stage: activeStage(), board: target.id, context, inputs, spatial, spatialData, revision: revisionID, dependencies: pinned, route,
+      async onResult(result) {
         const current = data.boards.find((entry) => entry.id === target.id);
-        if (!current) return;
+        if (!current) throw new Error('This board is no longer open. The draft stays in the job.');
         const active = current.frames[stage];
+        const back = result.route || (result.jobId ? {} : route);
+        const toLane = await resultLane(active, back);
         const currentRevision = activeRevision(active.cards.find((card) => card.id === active.pick));
         const sourceChanged = sourceAtStart && activeRevision(active.cards.find(card => card.id === sourceAtStart))?.id !== revisionID;
         const earlier = !!result.earlier || !!sourceChanged || current.stage !== stage || currentRevision?.id !== preferredAtStart;
-        createCandidates([{ ...result, earlier, sourceRevision: result.revision || revisionID, dependencies: result.dependencies ?? pinned }], { toBoard: current, toStage: stage });
+        createCandidates([{ ...result, earlier, sourceRevision: result.revision || revisionID, dependencies: result.dependencies ?? pinned }], { toBoard: current, toStage: stage, lane: toLane });
+        const branch = toLane !== MAIN && branchById(active, toLane);
+        if (branch?.collapsed) announce(`Draft added to ${branch.letter} · ${branch.name}, which is collapsed`, true);
       },
+    });
+  }
+
+  // The lane a job's draft returns to. A job without a lane (older jobs, phases without alternatives) goes to Main.
+  // If its lane was discarded, the person chooses where it goes; the job keeps the draft until then.
+  function resultLane(phase, route = {}) {
+    const lane = route.lane || MAIN;
+    if (lane === MAIN || branchById(phase, lane)) return Promise.resolve(lane);
+    const lanes = [[MAIN, mainName(phase)], ...(phase.branches || []).map((branch) => [branch.id, `${branch.letter} · ${branch.name}`])];
+    return new Promise((resolve, reject) => {
+      modal({ title: 'Choose where this draft goes',
+        description: `It was made for ${route.laneName || 'an alternative'}, which is no longer on this phase. The pick and approvals stay as they are.`,
+        body: `<label>Add to<select name="lane" autofocus required><option value="">Choose a direction…</option>${lanes.map(([id, name]) => `<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select></label>`,
+        footer: submitButton('Add draft'),
+        onSubmit(values) {
+          const chosen = values.get('lane');
+          if (!lanes.some(([id]) => id === chosen)) throw new Error('Choose a direction.');
+          resolve(chosen);
+          closeDialog();
+        } });
+      dialog.addEventListener('close', () => reject(new Error('No direction chosen. The draft stays in the job.')), { once: true });
     });
   }
 

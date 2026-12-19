@@ -23,6 +23,8 @@ Object.assign(frames.concept,{question:'Which crossing?',pick:'bridge',approvals
   {id:'bridge',kind:'draft',x:0,y:0,w:275,h:155,caption:'Bridge',revisionId:'bridge-1',revisions:[rev('bridge-1','Bridge')]},
   {id:'pillar',kind:'draft',x:320,y:0,w:275,h:155,caption:'Pillar',revisionId:'pillar-2',revisions:[rev('pillar-1','Pillar'),rev('pillar-2','Pillar')]},
   {id:'moss',kind:'note',x:320,y:260,w:220,h:120,caption:'Note',text:'Mossy base',pin:{cardId:'pillar',revisionId:'pillar-2'}},
+  {id:'narrow',kind:'note',x:0,y:260,w:220,h:120,caption:'Deck',text:'Keep the deck narrow',private:false},
+  {id:'scale',kind:'note',x:0,y:420,w:220,h:120,caption:'Scale',text:'Human scale everywhere',private:false,global:true},
 ]});
 let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
 globalThis.fetch=async(path,opt={})=>{
@@ -48,7 +50,7 @@ await mountStoryboard(root,{openAgent:x=>{brief=x;}});
 await wait();
 q('[data-map-board="board"]').click();
 await wait();
-assert.equal(root.querySelectorAll('[data-sb-card]').length,3);
+assert.equal(root.querySelectorAll('[data-sb-card]').length,5);
 assert.equal(root.querySelector('.sb-lanes'),null,'no lanes before the first alternative');
 assert.ok(q('.sb-work.is-active [data-sb-action="alternative"]').textContent.includes('Alternative layout'));
 
@@ -81,10 +83,44 @@ assert.ok(q(`[data-sb-card="${copy.id}"]`).classList.contains('is-alternative'))
 assert.equal(q(`[data-sb-card="${copy.id}"] .sb-option.is-branch`).textContent,'A');
 assert.ok(q(`[data-sb-card="${copy.id}"]`).classList.contains('is-selected'),'the new alternative is selected');
 
-// The agent works on the alternative only.
+// 1.19.1: A gets its own shared note through the note dialog (pinned to A's copy, so it joins lane A).
+dispatch(document,'keydown',{key:'n'});
+await wait();
+q('dialog [name=text]').value='Widen the deck';
+for(const o of root.querySelectorAll('dialog [name=pin] option'))o.toggleAttribute('selected',o.getAttribute('value')===copy.id);
+assert.ok(q('dialog [name=global]'),'a phase with alternatives offers global notes');
+q('dialog [name=global]').closest('label').remove();  // unchecked (this FormData stub reads every named field)
+await submit();
+const widen=concept().cards.find(c=>c.text==='Widen the deck');
+assert.equal(widen.branch,branch.id,'the note joins the lane of its card');
+assert.equal(widen.global,undefined);
+// The agent works on the alternative only: A's notes and global notes, never Main's.
+await tap(copy.id);
 q('.sb-work.is-active .sb-framehead [data-sb-action="agent"]').click();
 await wait();
 assert.match(brief.context,/Direction: alternative A · Ancient stone of this phase \(main direction: Main\)/);
+assert.match(brief.context,/Notes for A · Ancient stone:\n- Note: Widen the deck/);
+assert.match(brief.context,/Notes for every direction:\n- Scale: Human scale everywhere/);
+assert.doesNotMatch(brief.context,/Keep the deck narrow/,'Main notes stay out of A');
+assert.deepEqual({...brief.route,notes:undefined,globalNotes:undefined},{lane:branch.id,laneName:'A · Ancient stone',card:copy.id,cardName:'Pillar',revision:copy.revisionId,notes:undefined,globalNotes:undefined});
+assert.deepEqual(brief.route.notes,[widen.id]);
+assert.deepEqual(brief.route.globalNotes,['scale']);
+const forA=brief;
+// Main's job sees Main and global notes only.
+await tap('bridge');
+q('.sb-work.is-active .sb-framehead [data-sb-action="agent"]').click();
+await wait();
+assert.match(brief.context,/Notes for Main:\n- Deck: Keep the deck narrow/);
+assert.doesNotMatch(brief.context,/Widen the deck/);
+assert.equal(brief.route.lane,'@main');
+// A's result returns to lane A even when the drawer was opened from Main; pick and approval stay.
+const result=(name)=>({name,url:`/drafts/${name}.png`,sha256:name,jobId:'job-a',route:forA.route,revision:forA.route.revision});
+await brief.onResult(result('wide-a'));
+await wait(250);
+const returned=concept().cards.find(c=>c.revisions?.[0]?.url==='/drafts/wide-a.png');
+assert.equal(returned.branch,branch.id,'the draft joins lane A');
+assert.equal(concept().pick,'bridge');
+assert.equal(JSON.stringify(concept().approvals),approvals);
 
 // Collapse into a stack and expand again.
 q(`[data-sb-action="lane-collapse"][data-sb-value="${branch.id}"]`).click();
@@ -92,7 +128,7 @@ await wait(250);
 assert.equal(concept().branches[0].collapsed,true);
 assert.equal(root.querySelector(`[data-sb-card="${copy.id}"]`),null,'collapsed cards are not drawn');
 assert.ok(q('.sb-stack').textContent.includes('Ancient stone'));
-assert.ok(q('.sb-stack small').textContent.includes('2 cards'));
+assert.ok(q('.sb-stack small').textContent.includes('4 cards'),q('.sb-stack small').textContent);
 assert.ok(q('.sb-stack img').getAttribute('src').endsWith('pillar-2.png'));
 q('.sb-stack').click();
 await wait(250);
@@ -176,6 +212,19 @@ q(`[data-sb-action="lane-discard"][data-sb-value="${layout.id}"]`).click();
 await wait(250);
 assert.equal(concept().cards.length,count-layoutCards.length);
 assert.ok(!concept().branches.some(b=>b.id===layout.id));
+// A result for the discarded lane asks where it goes, and only adds it once a direction is chosen.
+const orphan=brief.onResult({name:'late',url:'/drafts/late.png',sha256:'late',jobId:'job-b',route:{lane:layout.id,laneName:'B · Wide arch'}});
+await wait();
+assert.match(q('dialog').textContent,/made for B · Wide arch, which is no longer on this phase/);
+assert.equal(concept().cards.some(c=>c.revisions?.[0]?.url==='/drafts/late.png'),false,'nothing is added before a choice');
+for(const o of root.querySelectorAll('dialog [name=lane] option'))o.toggleAttribute('selected',o.getAttribute('value')===branch.id);
+await submit();
+await orphan;
+await wait(250);
+assert.equal(concept().cards.find(c=>c.revisions?.[0]?.url==='/drafts/late.png').branch,branch.id);
+// Undo the late result so the discard's own undo is next.
+q('[data-sb-action="undo"]').click();
+await wait(250);
 q('[data-sb-action="undo"]').click();
 await wait(250);
 assert.ok(concept().branches.some(b=>b.id===layout.id));

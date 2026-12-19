@@ -122,7 +122,7 @@ async function uploadSpatialData({name, document}, signal) {
   return uploaded.url;
 }
 
-export function openAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, onResult}) {
+export function openAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route, onResult}) {
   drawer?.close();
   styles();
 
@@ -373,6 +373,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
           <dl>
             <dt>Job ID</dt><dd class="agent-mono">${escape(job.id)}</dd>
             ${job.parent ? `<dt>Previous job</dt><dd class="agent-mono">${escape(job.parent)}</dd>` : ''}
+            ${job.route?.laneName ? `<dt>Direction</dt><dd>${escape(job.route.laneName)}</dd>` : ''}
             ${job.revision ? `<dt>Revision</dt><dd class="agent-mono">${escape(job.revision)}</dd>` : ''}
             ${(job.dependencies || []).map((pin) =>
               `<dt>${escape(pin.stage)} revision</dt><dd class="agent-mono">${escape(pin.revisionId)}</dd>`).join('')}
@@ -538,7 +539,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
       const client = clients.get(selection);
       const kind = client ? 'manual' : selection;
       const payload = {
-        board, stage, revision, kind, dependencies: pins, request: data.get('request'),
+        board, stage, revision, kind, dependencies: pins, request: data.get('request'), ...(route && {route}),
         maxVariants: Number(data.get('maxVariants')), context: data.get('context') ? context : '',
         inputs: data.getAll('share').map((index) => inputs[index]),
       };
@@ -623,7 +624,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
         const result = job.results[index];
         try {
           await onResult({...result, earlier: isEarlier(job, result), jobId: job.id,
-                          revision: job.revision, dependencies: job.dependencies});
+                          revision: job.revision, dependencies: job.dependencies, route: job.route || null});
           added.add(`${job.id}/${index}`);
           status('Draft added to the board.');
           control.textContent = 'Added';
