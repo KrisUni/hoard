@@ -241,7 +241,7 @@ class MCPIntegrationTest(unittest.TestCase):
         lines = "\n".join(json.dumps({"jsonrpc": "2.0", "id": index, "method": method, "params": params})
                           for index, (method, params) in enumerate(messages)) + "\n"
         run = subprocess.run([sys.executable, str(script), "--endpoint", endpoint, "--job", job["id"],
-                              "--key", job["bridgeKey"]], input=lines, text=True, capture_output=True,
+                              f"--key={job['bridgeKey']}"], input=lines, text=True, capture_output=True,
                              timeout=10, check=True)
         replies = [json.loads(line)["result"] for line in run.stdout.splitlines()]
         self.assertEqual(replies[0]["protocolVersion"], "2025-03-26")

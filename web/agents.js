@@ -609,7 +609,8 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     if (action === 'bridge' || action === 'codex') {
       if (!bridge) return;
       const endpoint = `http://127.0.0.1:${location.port || '8765'}`;
-      const args = [bridge.script, '--endpoint', endpoint, '--job', job.id, '--key', job.bridgeKey];
+      // --key=value: a key may start with '-', which would otherwise read as an option.
+      const args = [bridge.script, '--endpoint', endpoint, '--job', job.id, `--key=${job.bridgeKey}`];
       const value = action === 'codex'
         ? `[mcp_servers.hoard_job]\ncommand = ${JSON.stringify(bridge.command)}\nargs = ${JSON.stringify(args)}\n`
         : JSON.stringify({mcpServers: {'hoard-job': {command: bridge.command, args}}}, null, 2);

@@ -366,7 +366,7 @@ class Jobs:
                 "results": [], "message": None,
                 "cost": {"amount": 0, "currency": "USD", "scope": "Hoard"},
                 "activity": [{"at": now, "status": "queued", "message": None}],
-                "bridgeKey": secrets.token_urlsafe(32) if payload["kind"] == "manual" and not agent else None,
+                "bridgeKey": "k" + secrets.token_urlsafe(32) if payload["kind"] == "manual" and not agent else None,
                 "_fingerprint": fingerprint, "_worker": None, "_launchPid": os.getpid() if launch else None,
             }
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
