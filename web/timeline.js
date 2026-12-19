@@ -4,7 +4,7 @@
 // Nothing here writes to the board: restoring adds a new draft revision (see restoredRevision) and never edits
 // earlier revisions or approvals.
 
-import { branchOf, laneLabel } from './alternatives.js';
+import { branchOf, laneLabel, laneOf, MAIN } from './alternatives.js';
 
 const activeApproval = (frame) => (frame?.approvals || []).find((approval) => approval.id === frame.approvalId) || null;
 const revisionsOf = (card) => (Array.isArray(card?.revisions) ? card.revisions : []).filter((r) => r && r.id);
@@ -100,10 +100,17 @@ function lineTo(card, revisionId) {
   return out;
 }
 
+// Selective merges (1.21) a card took part in, newest first: { created, role: 'in' | 'out', other, laneName }.
+export function mergesOf(frame, cardId) {
+  return [...(frame?.merges || [])].reverse().flatMap((merge) => (merge.cards || []).flatMap((entry) =>
+    entry.in === cardId ? [{ created: merge.created, role: 'in', other: entry.out, laneName: merge.laneName }]
+      : entry.out === cardId ? [{ created: merge.created, role: 'out', other: entry.in, laneName: merge.laneName }] : []));
+}
+
 // The timeline of a card on its phase: { rows, related }. Rows are newest first: this card, then revisions kept only
 // with an approval, then the ancestry of an alternative. `related` lists the same object in the other lanes.
 export function cardTimeline(frame, card, { summarize = () => '', stale = () => false } = {}) {
-  if (!card || card.kind === 'note') return { rows: [], related: [] };
+  if (!card || card.kind === 'note') return { rows: [], related: [], merges: [], inMain: true };
   const options = { summarize, stale };
   const rows = [...revisionsOf(card)].reverse().map((revision) => row(frame, card, revision, options));
   // An approved revision no longer on the card survives in its approval snapshot.
@@ -127,10 +134,11 @@ export function cardTimeline(frame, card, { summarize = () => '', stale = () => 
   }
   const related = relatedCards(frame, card).map((item) => {
     const revision = revisionsOf(item).find((r) => r.id === item.revisionId) || revisionsOf(item).at(-1);
-    return { cardId: item.id, caption: caption(item), lane: laneLabel(frame, item), revisionId: revision?.id || '',
+    return { cardId: item.id, caption: caption(item), lane: laneLabel(frame, item), inMain: laneOf(frame, item) === MAIN, revisionId: revision?.id || '',
       version: revision ? versionOf(item, revision.id) : 0, approval: revision ? approvalState(frame, item, revision.id) : '' };
   });
-  return { rows, related };
+  const merges = mergesOf(frame, card.id).map((entry) => ({ ...entry, otherCaption: entry.other ? caption(findCard(frame, entry.other)) : '' }));
+  return { rows, related, merges, inMain: laneOf(frame, card) === MAIN };
 }
 
 // A revision to restore as a new draft on `card`: a copy of the chosen one, on top of the current draft, without the
@@ -147,7 +155,7 @@ const APPROVAL = { approved: 'Approved', earlier: 'Approved earlier' };
 
 // Markup for the Details timeline. Helpers come from the storyboard so the look matches the rest of the dialog.
 export function timelineMarkup(timeline, { esc, preview = () => '', button, dateLabel = (v) => v, thisCard }) {
-  const { rows, related } = timeline;
+  const { rows, related, merges = [], inMain = true } = timeline;
   if (!rows.length) return '';
   const meta = (r) => [r.author === 'agent' ? `Agent job${r.jobId ? ` ${r.jobId.slice(0, 8)}` : ''}` : 'You', r.lane,
     r.created ? dateLabel(r.created) : ''].filter(Boolean).join(' · ');
@@ -167,6 +175,9 @@ export function timelineMarkup(timeline, { esc, preview = () => '', button, date
       ${preview(r.revision)}<div class="sb-history-copy"><strong>${name}</strong>${badge(r)}<span>${esc(meta(r))}</span>${r.changes.length ? `<span class="sb-tl-change">${esc(r.changes.join(' · '))}</span>` : ''}${r.notes && !r.changes.includes(r.notes) ? `<span>${esc(r.notes)}</span>` : ''}</div>
       <div class="sb-tl-actions">${actions}</div></div>`;
   }).join('');
-  const lanes = related.length ? `<p class="sb-tl-related">Also in ${related.map((item) => `${esc(item.lane || item.caption)} · v${item.version}${item.approval === 'approved' ? ' approved' : ''} ${button('timeline-lane', 'Compare', '', { css: 'sb-quiet', value: `${thisCard.id}:${item.cardId}:${item.revisionId}` })}`).join(' ')}</p>` : '';
-  return `<section class="sb-timeline" data-sb-timeline><div class="sb-tl-head"><h3>Revision timeline</h3>${button('timeline-compare', 'Compare selected', 'compare', { disabled: true })}</div>${lanes}${items}</section>`;
+  const lanes = related.length ? `<p class="sb-tl-related">Also in ${related.map((item) => `${esc(item.lane || item.caption)} · v${item.version}${item.approval === 'approved' ? ' approved' : ''} ${button('timeline-lane', 'Compare', '', { css: 'sb-quiet', value: `${thisCard.id}:${item.cardId}:${item.revisionId}` })}${inMain && !item.inMain ? button('replace-main', 'Use in Main', '', { css: 'sb-quiet', value: item.cardId }) : ''}`).join(' ')}</p>` : '';
+  const merged = merges.length ? `<ul class="sb-tl-merges">${merges.map((m) => `<li>${m.role === 'in'
+    ? `Brought into Main${m.laneName ? ` from ${esc(m.laneName)}` : ''}${m.other ? `, replacing ${esc(m.otherCaption)}` : ''}`
+    : `Moved aside${m.laneName ? ` to ${esc(m.laneName)}` : ''} when ${esc(m.otherCaption)} came into Main`}${m.created ? ` · ${esc(dateLabel(m.created))}` : ''}</li>`).join('')}</ul>` : '';
+  return `<section class="sb-timeline" data-sb-timeline><div class="sb-tl-head"><h3>Revision timeline</h3>${button('timeline-compare', 'Compare selected', 'compare', { disabled: true })}</div>${lanes}${merged}${items}</section>`;
 }

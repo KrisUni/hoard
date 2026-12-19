@@ -30,7 +30,7 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:var(--panel);border:1px so
 
 <main class="band"><div class="wrap">
   <h1>Hoard, live in your browser</h1>
-  <p class="lead">This is the real Hoard interface from branch <code>claude/hoard-1.20</code> (Canvas 1.20). A stand-in server inside the page answers its requests, keeps your edits in this browser, and plays a demo agent that sends a draft back a few seconds after you queue a job.</p>
+  <p class="lead">This is the real Hoard interface from branch <code>claude/hoard-1.21</code> (Canvas 1.21). A stand-in server inside the page answers its requests, keeps your edits in this browser, and plays a demo agent that sends a draft back a few seconds after you queue a job.</p>
   <a class="open" href="app.html?tab=board">Open Hoard</a>
   <p class="note">Works best on a laptop or desktop with a trackpad. <b>Reset</b>, bottom right inside the app, puts the board back to the start.</p>
 
@@ -46,6 +46,9 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:var(--panel);border:1px so
         <li><b>Compare two revisions</b><span>Tick v1 and v2, then <b>Compare selected</b>. 3D Focus opens comparing them: v2 is A (read-only, because it isn't the current draft), v1 is B, and both are labelled.</span></li>
         <li><b>Restore as a new draft</b><span>In Details, choose <b>Restore as new draft</b> on v1. A v4 appears on top, marked “Restored from v1”; the approval stays on v1. <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Z</kbd> undoes it.</span></li>
         <li><b>The alternative's history</b><span>Open Details on lane A's Bridge: its timeline continues below “Before the branch” with Main's v3 to v1. <b>Compare</b> next to Main opens both lanes as A and B.</span></li>
+        <li><b>Replace one object in Main</b><span>Click lane A's Bridge, then <b>Replace in Main</b> in the bar above the question. The preview says Main's Bridge holds the approval and keeps it in lane A, and that later phases stay valid. Leave “Make … the preferred draft” ticked and click <b>Replace</b>. The bridges swap places; Whitebox now reads “Approval pinned · Draft changed”.</span></li>
+        <li><b>See the merge, then undo it</b><span>Open <b>Details</b> on the Bridge now in Main: the timeline says “Brought into Main from A · Wide deck”. <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Z</kbd> puts both bridges back.</span></li>
+        <li><b>Removing the approved card asks</b><span>Select Main's approved Bridge and click the <b>×</b> in the bar. Hoard names what depends on it before removing anything. Press <kbd>Esc</kbd> to keep it.</span></li>
         <li><b>Make main asks first</b><span>Hover lane A's header and choose <b>Make main</b>: Hoard lists which cards become main and which move aside before anything changes.</span></li>
         <li><b>Open 3D Focus</b><span>Click the <b>···</b> on Main's Bridge card, then 3D Focus. The header says “v3 draft · approved is v1”.</span></li>
         <li><b>Compare and measure on B</b><span>Press <kbd>K</kbd>; the other lane comes first. Pick “v2 draft”, choose <b>Side by side</b>. B shows its pillar at 2 m, A at 5 m. Press <kbd>1</kbd> for the front view, <kbd>T</kbd> to measure, and click two points on B's pillar.</span></li>
