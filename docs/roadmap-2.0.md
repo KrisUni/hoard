@@ -54,6 +54,23 @@ Done so far
 - The asset browser edits manual references in place through `POST /api/assets/<id>/representations/<rid>`. Generated and revision-derived links remain read-only.
 - Dependency edits show downstream impact. The server rejects new manual cycles across both explicit and derived edges. Approval-derived inputs survive manual removal. Merge-time validation belongs to 1.21.
 
+### 1.15–1.19 stabilization (before 1.20)
+
+Fixes from an external review of 1.19 and two reported canvas issues. Each has a regression test.
+
+- **Canvas input.** A mostly vertical or horizontal trackpad scroll keeps its axis until a short pause; diagonal pans and real turns stay free (`web/camera.js`). Pinch zoom follows deltas faster and continuously, a Ctrl + wheel notch is one 1.4× step, and +/− zoom 1.5× with a 140 ms eased animation that respects reduced motion. `tests/test-camera.mjs`, `tests/browser-camera.mjs`.
+- **1.15.5 identity.** Verified through the UI: rename the shared bridge, remove its original card, save, undo, restart; both placements keep the original asset, name, links and history, and a plain duplicate gets a new asset. `tests/browser-identity.mjs`.
+- **1.17.1 approval labels.** Compare options, the phase sheet and the Focus subtitle name the revision and whether that exact revision is approved. An approved revision missing from its card comes from the approval snapshot, else shows "Approved revision unavailable".
+- **1.17.2 picking.** Picking follows what is drawn under the pointer in slider, side by side, A/B and overlay. Measurements can use B and record it (`against`); notes, drawings, masks and changes cannot touch B. Snapping and the cursor use the correct half in side by side.
+- **1.17.3 walkable slope.** World-space geometric face normals from position derivatives: exact under non-uniform scale and independent of vertex normals and camera; labelled a geometry estimate. Orthographic standard views now fit the whole model.
+- **1.18.1 unsaved work.** Close, Esc, Details and Ask Agent share one guard; closing during a save waits; edits made during a save stay dirty. Reviews and cameras are reported saved only once the server accepts the board (`persisted()`); a retry after a failed save reuses the revision already on the board. The page warns before unloading unsaved work.
+- **1.18.2 agent handoff.** A `hoard-spatial-review-v1` JSON attachment (role `spatial-data`) carries every transform, exact stroke points, masks, measurements and the camera; validated before upload and re-read after. The readable brief has no JSON and at most 40 rows per section. The model and annotated view must be shareable or the job is refused before queuing. The editor enforces every limit. The server stores JSON only as shared data, never as a draft result.
+- **1.18.3 proposals in compare.** B and the phase sheet apply each revision's saved transforms.
+- **1.19.1 lane isolation.** Agent context and approval snapshots take only the lane's notes plus notes marked global. Each job stores a `route` (lane, source card and revision, note ids); results return to that lane after renames, collapses, retries and restarts, and a discarded lane asks for a destination.
+- Bridge keys never start with `-`, and copied MCP configurations use `--key=<key>`.
+
+Still to verify on the Arch Linux target machine: the Archtree regression cases, Firefox, real trackpad feel (scroll lock and pinch speed), and the 16 MiB per-file limit with real assets.
+
 ## 1.16 interactive 3D cards
 
 Done so far
@@ -97,7 +114,7 @@ Done so far
 - Draw (D) with screen-width lines on the surface (`Line2`, vendored), Pin note (P) with numbered markers that dim when hidden, and Mask (M) as spheres with Modify, Preserve or Remove intent and the objects they touch.
 - Undo and redo across transforms, notes, drawings, masks and measurements. Closing with unsaved changes asks first.
 - **Save revision** adds a new draft revision with the same model file and a `spatial3d` record: version, Z-up axes, metres, transforms (`node`, `object`, `original` and `proposed`, each with location, rotation as w, x, y, z, Euler degrees and scale), pins, strokes, masks, measurements, the review camera and an annotated view PNG of the camera frame in drafts. Earlier revisions and approvals are untouched. `web/spatial3d.js` validates the record, summarizes it and writes the agent brief.
-- **Ask Agent** saves, then opens the agent with the brief and exact JSON in the shared context, the original model, the annotated view and the inherited reference such as approved concept art.
+- **Ask Agent** saves, then opens the agent with a readable brief in the shared context, the complete review as a separate JSON attachment, the original model, the annotated view and the inherited reference such as approved concept art.
 - Checked against Blender 4.0: a saved proposal and review camera recreated in Blender give the same picture as the annotated view.
 - Tests: `tests/test-spatial3d.mjs`, object transforms in `tests/test-coords.mjs`, the storyboard side in `tests/test-live3d.mjs` and the whole flow in `tests/browser-focus3d.mjs`.
 
@@ -121,3 +138,7 @@ Still to do for 1.19
 
 - Alternatives across phases: an alternative of an approved whitebox that carries through Build. Each phase branches on its own today.
 - Branch-aware 3D Focus comparison (A/B between lanes in one click).
+- After **Make main** the main lane can sit on the right, because cards keep their positions.
+- Promoting a whole lane versus replacing one object (1.19.5) needs a design decision; replacing may belong to 1.21.
+- Copied notes pinned to an earlier revision, and duplicates of alternatives keeping both `branchedFrom` and `copiedFrom` (1.19.4).
+- Lane discard versus card deletion and dependency protection (1.19.6), and lifecycle tests (1.19.7).
