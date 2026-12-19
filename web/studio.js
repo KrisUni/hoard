@@ -8,6 +8,26 @@ const $ = id => document.getElementById(id);
 const tabs = [...document.querySelectorAll('#tabbar [data-tab]')];
 const query = new URLSearchParams(location.search);
 let board, catalogue, viewer, active, lastScan;
+
+// Keep the same palette as users move between tools.
+function initTheme() {
+  const button = $('themeBtn');
+  let light = false;
+  try { light = localStorage.getItem('hoardWorkspaceTheme') === 'light'; } catch { /* Storage is optional. */ }
+  function apply() {
+    document.documentElement.classList.toggle('light', light);
+    button.textContent = light ? '☾' : '☀';
+    button.title = light ? 'Switch to dark theme' : 'Switch to light theme';
+    button.setAttribute('aria-label', button.title);
+  }
+  apply();
+  button.onclick = () => {
+    light = !light;
+    apply();
+    try { localStorage.setItem('hoardWorkspaceTheme', light ? 'light' : 'dark'); } catch { /* Session only. */ }
+  };
+}
+initTheme();
 const get = async (path, body) => {
   const res = await fetch(path, body === undefined ? {} : {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
@@ -46,7 +66,7 @@ async function navigate(tab) {
     t.setAttribute('aria-pressed', String(t.dataset.tab === tab));
   }
   if (tab === 'board') {
-    board ??= mountStoryboard($('boardRoot'), {openAgent});
+    board ??= mountStoryboard($('boardRoot'), {openAgent, demo:query.get('demo') === '1'});
     await board;
   } else if (tab === 'collections') {
     if (!catalogue) catalogue = mountCollections($('collectionsRoot'), {sendToBoard});

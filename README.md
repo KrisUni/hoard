@@ -4,13 +4,13 @@ A local workspace for game art direction. Requires Python 3.11+ and a modern bro
 
 ## Try it
 
-From the extracted hoard-canvas-1.9 directory run
+From the extracted hoard-canvas-1.14 directory run
 
 ```bash
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.9** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.14** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -20,9 +20,13 @@ python3 -I start_vertical.py --demo --workspace "/path/to/previous/workspace"
 
 For a real project use `python3 -I start_vertical.py ~/Projects/MyGame`. Keep your previous project and workspace paths to continue with the same data. The ordinary `server.py` entry point remains available for a fixed port.
 
-1. Click **East approach** on the map. Move the Archtree concepts, add a note and choose a draft. Click **Open whitebox** and confirm the direction. Whitebox opens below Concept, across a dotted divider. Scroll back up to see the concepts at any time. Approval spends no credits and runs no tools.
+On a fresh demo map, open **East approach** and click **Fit all** to see a single sheet from Concept through Review. Scroll to move down the sheet, or click a card and press **F** to frame that phase. **Fold to map** folds the sheet back into its named map. If your workspace already contains boards, **Add full demo** adds a separate example and preserves the existing boards.
+
+The first five decisions are illustrative. After Whitebox, Build breaks the crossing into mesh parts, Surface and motion tests stone and lantern light, In game shows a placeholder for gameplay footage, and Review leaves the handoff in draft. Replace the examples and repeat the checks before using them in production.
+
+1. Open **Root causeway** or **Pilgrim’s lift** to start with just Concept. Move a card, add a note and choose a draft. Click **Open whitebox** and confirm the direction. Whitebox opens below Concept, across a dotted divider. Scroll back up to see the concepts at any time. Approval spends no credits and runs no tools.
 2. Open **Ask agent**. Choose **Blender whitebox**, set dimensions and queue drafts. The fixed crossing recipe uses the dimensions. It retains the text as a brief and does not infer a 3D model from art. You can also import your own draft.
-3. Add a result to the board. Compare alternatives, choose one and complete the checks before moving on. Use the board menu to start another board. Material, animation and VFX workflows support human review and external creation.
+3. Add a result to the board. Compare alternatives, choose one and complete the checks before moving on. Use **New storyboard** on the map to start another board. Material, animation and VFX workflows support human review and external creation.
 4. Use **Library** to rename, tag, group, reorder, archive or restore. One asset can belong to several collections. Changing a card caption affects that placement only.
 
 ![Two real Blender drafts with matching overview and profile views](docs/whiteboxes.jpg)
@@ -31,7 +35,7 @@ The release ZIP includes these editable examples in examples/whiteboxes. The dem
 
 ## Edit a board without losing an approval
 
-The map is the home screen. Drag a cover to organise storyboards, add notes, or select the link tool and click two covers. Drag empty space to pan. Scroll to zoom, use search to locate a board, and click its cover to unfold it. **Overview** or Escape returns to the map after any active tool or selection is cleared. The animation respects reduced motion.
+The storyboard map stacks projects as wide, folded strips. Drag a strip up or down to reorder projects, or focus it and use the arrow keys. You can still add notes and link two projects. Scroll to pan and use Ctrl or Cmd with the wheel to zoom. Click a strip to unfold the editable canvas. Each dotted crease follows the height of that phase, including collapsed sections. The sheet opens directly to your saved zoom. Lower phases continue below the window. Choose **Fit all** to see all phases together. Use the wheel or click to skip the motion. **Fold to map** or Escape returns to the map after any active tool or selection is cleared. The animation respects reduced motion.
 
 Each storyboard shares one camera across all its phases. Dotted creases mark phase boundaries. Click a card to select it. **Choose** sets the preferred draft. Approval saves a specific revision and opens the next phase. Stage decisions remain in history even if you remove their cards.
 
@@ -41,10 +45,10 @@ Each storyboard shares one camera across all its phases. Dotted creases mark pha
 | Pan and zoom | Drag blank space or hold Space and drag. Ctrl or Cmd + wheel zooms around the pointer. F fits the stage. Zoom out to see the route from concept to review. Shift + 1 opens the full history. |
 | Edit one item | Select and drag its corners to resize. Hold Shift to maintain proportions. Double-click an image to open Focus. Use **Details** for its revision history or **Add revision** for a new draft. |
 | Select several | Shift + click or Shift + drag a box. Choose **Frame** or Ctrl/Cmd + G to name the group. Drag the label to move all members. The × on the label ungroups them. |
-| Connect an input to an output | Select a card, choose **Arrow**, then click a card in the same or another open phase. Click the line and press Delete to remove it. Arrows are visual and do not bypass approvals. |
+| Draw an arrow | Drag the round arrow handle on a card, note or frame label to another object in any open phase. Hold near the edge to scroll. You can also click the handle and then the destination, or hold Alt and drag the object. Esc cancels. Select the line and press Delete to remove it. Arrows are visual and do not change approvals. |
 | Draw | Select an image or image preview and choose **Draw**. Save the overlay as a revision. The source bytes stay untouched. |
 | Paste and annotate | Paste an image with Ctrl/Cmd + V. N creates a note. |
-| Explore another direction | Choose **Duplicate branch** in the board menu or History. This copies all phases and nested boards, including pins and approval history. Source files remain shared. Agent jobs are not run or duplicated. |
+| Explore another direction | Choose **Duplicate branch** in History. This copies all phases and nested boards, including pins and approval history. Source files remain shared. Agent jobs are not run or duplicated. |
 | Recover a decision | In History, inspect an approval thumbnail. Open the phase and use Stage settings → Decision history to restore a valid earlier approval. |
 
 For example, after a Whitebox and Build approval, draw a new doorway on the preferred Concept. The approved version stays pinned until you approve the new draft. Approving the change flags dependent decisions for review, keeps the later drafts and requires fresh checks. Rearranging, grouping and resizing cards never require reapproval. Stages that were already open remain editable while review is pending. A missing or outdated preceding decision blocks new approvals. The checks are enforced by the local storyboard interface.
@@ -59,9 +63,13 @@ Open an image using its three dots or double-click it. **Details** still opens t
 4. Choose **Save revision** to keep an editable draft. **Ask Agent** saves pending edits and opens a brief. Review **Include spatial brief** before submitting. It shares the image used in Focus, an annotated PNG, individual masks as applicable, pinned note text and placement instructions. White pixels indicate selected regions. A moved area has separate source and destination masks.
 5. The receiving tool determines how closely it follows a mask. Compare a returned image with the saved source before adding it. Generated drafts never advance the gate.
 
-### Upgrade from Canvas 1.4
+### Upgrade from Canvas 1.13
 
-Stop the previous server and back up your workspace. Open the same workspace to keep existing boards, source links, drawings and approval history. Hoard uses the last active phase’s saved camera for the new shared canvas. For the demo, use the same explicit workspace path as before when running from a new folder. Alternatively, apply the separate incremental patch from inside an unmodified 1.4 directory with `git apply --check /path/to/Hoard-1.4-to-1.9.patch` followed by `git apply /path/to/Hoard-1.4-to-1.9.patch`. Install the full ZIP or apply the patch once. The ZIP already contains the changes.
+Stop the previous server and back up your workspace. Open the same workspace to keep existing boards, source links, drawings and approval history. Hoard reads old project positions from top to bottom and left to right, then stacks the projects in a single column. Notes retain their own coordinates. The camera stops at the top of Concept. For the demo, use the same explicit workspace path as before when running from a new folder. Alternatively, apply the separate incremental patch from inside an unmodified 1.13 directory with `git apply --check /path/to/Hoard-1.13-to-1.14.patch` followed by `git apply /path/to/Hoard-1.13-to-1.14.patch`. Install the full ZIP or apply the patch once. The ZIP already contains the changes.
+
+## Browsing the workspace
+
+Use the top tabs to move between the storyboard, Library, Animations, Assets, VFX, Textures, Materials and Proposals. The theme button switches between light and dark backgrounds across tabs. Media previews retain their original colors. In the asset tabs, click a card to open its inspector and press Escape or use the close button to reclaim the space. With a multi-selection, the first Escape clears the selection.
 
 ## Open your project
 

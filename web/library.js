@@ -32,23 +32,6 @@ const fileUrl = (it) => `/file/${encodeURIComponent(it.id)}`;
 const fmtSize = (n) => n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round((n || 0) / 1e3)) + ' KB';
 const pickOf = (it) => picks.find((p) => p.id === it.id);
 
-// ---------- theme toggle ----------
-(function initTheme() {
-  const btn = $('themeBtn');
-  if (!btn) return;
-  const apply = (light) => {
-    document.body.classList.toggle('light', light);
-    btn.textContent = light ? '☾' : '☀';
-    btn.title = light ? 'Switch to dark theme' : 'Switch to light theme';
-  };
-  apply(localStorage.getItem('hoardTheme') === 'light');
-  btn.onclick = () => {
-    const next = !document.body.classList.contains('light');
-    localStorage.setItem('hoardTheme', next ? 'light' : 'dark');
-    apply(next);
-  };
-})();
-
 // ---------- rich list state ----------
 const richState = {
   listName: null,
@@ -114,9 +97,13 @@ window.__hoardConfirm = confirmAction;
 
 // ---------- tabs ----------
 function setTab(t) {
+  if (current && current.tab !== t) clearDetail();
   tab = t;
   document.body.dataset.tab = t;
-  for (const b of document.querySelectorAll('#tabbar button')) b.classList.toggle('on', b.dataset.tab === t);
+  for (const b of document.querySelectorAll('#tabbar [data-tab]')) {
+    b.classList.toggle('on', b.dataset.tab === t);
+    b.setAttribute('aria-pressed',String(b.dataset.tab === t));
+  }
   $('app').hidden = t !== 'anim';
   $('prop').hidden = t !== 'proposals';
   $('lib').hidden = !TABS[t];
@@ -128,6 +115,8 @@ function setTab(t) {
     history.replaceState(null, '', u);
     return;
   }
+  $('lbTitle').textContent = TABS[t];
+  $('lbSearch').placeholder = 'Search ' + TABS[t] + '…';
   selected = new Set();
   if (scope.type === 'list' && !lists.some((l) => l.name === scope.name && l.tab === t)) scope = { type: 'all' };
   if (scope.type === 'src' && !items.some((i) => i.tab === t && i.source === scope.source)) scope = { type: 'all' };
@@ -505,13 +494,19 @@ function refresh() {
     const hay = `${it.name} ${it.originalName || ''} ${it.group || ''} ${it.kind} ${it.ue || ''} ${sources[it.source] || ''}`.toLowerCase();
     return q.every((w) => hay.includes(w));
   });
-  const scopeText = scope.type === 'all' ? 'All' : scope.type === 'picks' ? '★ Picks'
+  const scopeText = scope.type === 'all' ? 'All ' + TABS[tab] : scope.type === 'picks' ? '★ Picks'
     : scope.type === 'list' ? (lists.find((l) => l.name === scope.name) || {}).title || scope.name
     : `${sources[scope.source] || scope.source}${scope.prefix ? ' / ' + scope.prefix : ''}`;
   $('lbScope').textContent = scopeText;
   if ($('lbDelFolder')) $('lbDelFolder').hidden = true;
   $('lbShown').textContent = shown.length.toLocaleString();
   grid.innerHTML = '';
+  if (!shown.length) {
+    const empty = document.createElement('p');
+    empty.className = 'workspace-empty';
+    empty.textContent = tabItems().length ? 'No matches in this view. Try clearing the filters.' : 'No ' + TABS[tab].toLowerCase() + ' in this workspace.';
+    grid.appendChild(empty);
+  }
   rendered = 0;
   more();
   $('lbGridWrap').scrollTop = 0;
@@ -603,7 +598,7 @@ function clickCard(it, e) {
   if (e.ctrlKey || e.metaKey) {
     if (selected.size === 0 && current) selected.add(current.id);
     if (selected.has(it.id) && selected.size > 1) selected.delete(it.id); else selected.add(it.id);
-  } else if (e.shiftKey && current) {
+  } else if (e.shiftKey && current && shown.some(x => x.id === current.id)) {
     const a = shown.findIndex((x) => x.id === current.id), b = shown.findIndex((x) => x.id === it.id);
     if (selected.size === 0) selected.add(current.id);
     for (let i = Math.min(a, b); i <= Math.max(a, b); i++) if (!shown[i].missing) selected.add(shown[i].id);
@@ -662,6 +657,8 @@ function select(it, keepMode, keepSelection) {
   if (!it || it.missing) return;
   if (!keepSelection && selected.size) { selected = new Set(); markMulti(); }
   current = it;
+  $('lbDetail').hidden = false;
+  $('lib').classList.add('inspecting');
   for (const c of document.querySelectorAll('#lbGrid .card.sel')) c.classList.remove('sel');
   const c = document.querySelector(`#lbGrid .card[data-id="${CSS.escape(it.id)}"]`);
   if (c) { c.classList.add('sel'); c.scrollIntoView({ block: 'nearest' }); }
@@ -723,8 +720,17 @@ function showPreview() {
   }
 }
 
+$('lbClose').onclick = () => clearDetail();
 function clearDetail() {
   current = null;
+  selected.clear();
+  $('lib').classList.remove('inspecting');
+  $('lbDetail').hidden = true;
+  for (const c of document.querySelectorAll('#lbGrid .card.sel, #lbGrid .card.multi')) c.classList.remove('sel', 'multi');
+  const u = new URL(location.href);
+  u.searchParams.delete('item');
+  u.searchParams.delete('view');
+  history.replaceState(null, '', u);
   stop3d();
   stopFlip();
   $('lbPrev').innerHTML = '<div class="empty">Select an item</div>';
@@ -840,6 +846,7 @@ function playFlip(box, it) {
   const [cols, rows] = it.flipbook;
   let t0 = performance.now();
   img.onload = () => {
+    if (!cv.isConnected) return;
     const fw = img.width / cols, fh = img.height / rows;
     cv.width = Math.round(fw); cv.height = Math.round(fh);
     const ctx = cv.getContext('2d');
@@ -861,6 +868,7 @@ function stop3d() {
   if (!three) return;
   cancelAnimationFrame(three.raf);
   three.ro.disconnect();
+  three.controls.dispose();
   three.renderer.dispose();
   three.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
   three = null;
@@ -1038,7 +1046,11 @@ addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowUp') j = i - cols;
   else if (e.key === 'p' || e.key === 'P') { togglePick(); return; }
   else if (e.key === '/') { $('lbSearch').focus(); e.preventDefault(); return; }
-  else if (e.key === 'Escape') { if (selected.size) { selected = new Set(); markMulti(); renderInfo(); } return; }
+  else if (e.key === 'Escape') {
+    if (selected.size > 1) { selected.clear(); markMulti(); renderInfo(); }
+    else if (current) clearDetail();
+    return;
+  }
   if (j === null) return;
   e.preventDefault();
   j = Math.max(0, Math.min(shown.length - 1, j));
@@ -1080,7 +1092,7 @@ async function poll() {
 
 async function init() {
   await Promise.all([load(), loadPicks()]);
-  document.title = `${lib_name} · Hoard`;
+  document.title = `${lib_name} · Hoard Canvas 1.14`;
   if (params.get('q')) $('lbSearch').value = params.get('q');
   const want = params.get('list');
   const l = want && lists.find((x) => x.name === want);
@@ -1090,7 +1102,7 @@ async function init() {
   if (src) { const [source, ...rest] = src.split('/'); scope = { type: 'src', source, prefix: rest.join('/') }; }
   if (TABS[t] && document.body.dataset.tab === t) setTab(t);
   const item = params.get('item');
-  if (item && byId.has(item)) {
+  if (item && byId.get(item)?.tab === tab && TABS[tab]) {
     select(byId.get(item));
     const v = params.get('view');
     if (v && previewModes(current).includes(v)) { mode = v; renderPreviewBar(previewModes(current)); showPreview(); }

@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
+const source = name => readFileSync(new URL('../web/' + name,import.meta.url),'utf8');
+const {window,document} = parseHTML(source('index.html'));
+const q = selector => document.querySelector(selector);
+const tabs = ['assets','vfx','textures','materials'];
+const items = tabs.map(tab => ({tab, id:tab, uid:tab, name:tab + ' example', source:'demo', group:'', kind:'Study'}));
+const responses = {
+  '/api/lib': {items, sources:{demo:'Demo'}, version:'1'},
+  '/api/version': {lib:'1'}, '/api/lists':[], '/api/libpicks':[], '/api/proposals':[],
+  '/api/catalogue': {items}, '/api/workspace/library': {revision:0, data:{}},
+};
+Object.assign(globalThis, {
+  window, document, location:new URL('http://localhost/?tab=assets'), Event:window.Event,
+  history:{replaceState(_state,_title,url){location.href=url.href;}},
+  IntersectionObserver:class {observe(){}}, CSS:{escape:s=>s},
+  addEventListener:window.addEventListener.bind(window), setInterval:()=>{},
+  fetch:async path => {
+    assert.ok(path in responses,path);
+    return {ok:true,json:async()=>structuredClone(responses[path])};
+  },
+});
+window.HTMLElement.prototype.scrollIntoView = () => {};
+// Linkedom provides a getter but no setter for the kind filter.
+Object.defineProperty(window.HTMLSelectElement.prototype,'value',{
+  get(){return this._value || '';}, set(v){this._value=v;},
+});
+assert.ok(q('link[href$="/workspace.css"]'));
+assert.ok(!q('link[href$="/paper.css"]'));
+assert.equal(q('#app .workspace-head h1').textContent,'Animations');
+await import('../web/studio.js');
+await import('../web/proposals.js');
+// The tab shell and unrendered study cards don't use Three.js.
+const library = source('library.js').replace(/^import .*?;/gm,'');
+await import('data:text/javascript;base64,'+Buffer.from(library).toString('base64'));
+const tick = () => new Promise(resolve=>setTimeout(resolve,0));
+await tick();
+const go = async tab => {
+  q('#tabbar [data-tab="'+tab+'"]').click();
+  await tick();
+  assert.equal(document.body.dataset.tab,tab);
+  assert.equal(document.querySelectorAll('.page:not([hidden])').length,1);
+  assert.equal(q('#tabbar .on').dataset.tab,tab);
+};
+for (const tab of tabs) {
+  await go(tab);
+  assert.equal(q('#lbTitle').textContent.toLowerCase(),tab);
+  assert.ok(q('#lbDetail').hidden);
+  assert.ok(!q('#lib').classList.contains('inspecting'));
+  q('.card').click();
+  assert.equal(q('#lbInfo h2').textContent,tab+' example');
+  assert.ok(!q('#lbDetail').hidden);
+  assert.ok(q('#lib').classList.contains('inspecting'));
+  q('#lbClose').click();
+  assert.ok(q('#lbDetail').hidden);
+  assert.equal(location.searchParams.has('item'),false);
+  q('.card').click();
+}
+await go('proposals');
+assert.ok(q('#lbDetail').hidden);
+assert.ok(q('#propView .workspace-empty'));
+q('#themeBtn').click();
+await go('collections');
+assert.equal(q('.hc-top h1').textContent,'Library');
+assert.equal(document.querySelectorAll('.hc-tile').length,items.length);
+assert.ok(document.documentElement.classList.contains('light'));
+q('#themeBtn').click();
+assert.ok(!document.documentElement.classList.contains('light'));
+console.log('PASS shared workspace theme, tab routing, item inspector and empty proposals');

@@ -51,7 +51,7 @@ const mount = (boards, layout) => mountMap(root, {
 
 let dispose = mount([east]);
 assert.equal(root.querySelectorAll('[data-map-board]').length, 1);
-assert.equal(q('.hm-version').textContent, 'Canvas 1.9');
+assert.equal(q('.hm-version').textContent, 'Canvas 1.14');
 assert.equal(q('.hm-cover img').getAttribute('src'), '/tower.jpg');
 assert.equal(root.querySelectorAll('.hm-folds i').length, 3);
 assert.equal(q('.hm-pip-approved').title, 'Concept, approved');
@@ -65,14 +65,14 @@ assert.equal(created, true);
 
 action('note').click();
 const note = q('[data-map-note]');
-assert.ok(saved.notes[0].x > saved.positions.east.x + 648);
+assert.ok(saved.notes[0].x > saved.positions.east.x + 1080);
 const textarea = q('[data-map-note-text]');
 textarea.value = '\nUse the doorway <reference>';
 dispatch(textarea, 'input');
 gesture(q('[data-map-note-grip]'), 50, -20);
 assert.equal(saved.notes[0].text, textarea.value);
 assert.equal(saved.notes[0].x, Number.parseFloat(note.style.left));
-assert.ok(saved.notes[0].x > 700);
+assert.ok(saved.notes[0].x > 1080);
 dispose();
 
 const staleCamera = {...saved, camera: {x: 90000, y: 90000, z: 2}};
@@ -89,7 +89,8 @@ input.value = 'west';
 dispatch(input, 'input');
 assert.equal(root.querySelectorAll('[data-map-result]').length, 1);
 dispatch(input, 'keydown', {key: 'Enter'});
-assert.equal(saved.positions.west.x, 724);
+assert.deepEqual(saved.positions.west, {x:0,y:176});
+assert.equal(cover('west').style.left,cover('east').style.left);
 assert.equal(q('.hm-search').hidden, true);
 assert.ok(saved.camera.x < 0);
 
@@ -99,8 +100,10 @@ assert.ok(cover('east').classList.contains('is-link-source'));
 cover('west').click();
 assert.deepEqual(saved.links, [{from: 'east', to: 'west'}]);
 const previousPath = q('.hm-links path').getAttribute('d');
-gesture(cover('west'), 74, 31);
-assert.ok(saved.positions.west.y > 0);
+gesture(cover('west'), 74, -180);
+assert.deepEqual(saved.positions.west,{x:0,y:0});
+assert.deepEqual(saved.positions.east,{x:0,y:176});
+assert.equal(cover('west').querySelector('.hm-sheet').textContent,'01');
 assert.notEqual(q('.hm-links path').getAttribute('d'), previousPath);
 dispatch(cover('west'), 'click', {detail: 1});
 assert.equal(opened.length, 1, 'Dragging a cover should not open it');
@@ -126,6 +129,15 @@ q('[data-map-delete-note]').click();
 assert.deepEqual(saved.notes, []);
 action('fit').click();
 assert.equal(saved.camera.z <= 1, true);
+dispose();
+
+dispose = mount([east,west], {positions:{east:{x:386,y:0},west:{x:0,y:0}},camera:{x:9000,y:4000,z:2}});
+assert.equal(cover('east').style.top,'176px');
+assert.equal(cover('west').style.top,'0px');
+assert.doesNotMatch(q('.hm-world').style.transform,/9000/);
+dispatch(cover('east'),'keydown',{key:'ArrowUp'});
+assert.equal(cover('east').style.top,'0px');
+assert.equal(cover('west').style.top,'176px');
 dispose();
 
 dispose = mount([]);

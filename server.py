@@ -457,7 +457,9 @@ def main():
         state = server.RequestHandlerClass.state
         print(f"Workspace: {state.workspace.root} ({len(state.items)} catalogue records)", flush=True)
         url = f"http://127.0.0.1:{server.server_port}/?tab=board&build={UI_PREFIX.split('/')[2]}"
-        print(f"Hoard Canvas 1.9 · {cfg.name} · {HERE}", flush=True)
+        if args.demo:
+            url += "&demo=1"
+        print(f"Hoard Canvas 1.14 · {cfg.name} · {HERE}", flush=True)
         print(url, flush=True)
         if args.open:
             def launch():

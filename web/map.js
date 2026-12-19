@@ -1,4 +1,5 @@
-const COVER = { width: 648, height: 416 };
+const COVER = { width: 1080, height: 116 };
+const ROW = COVER.height + 60;
 const NOTE = { width: 238, height: 184 };
 const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 2.5;
@@ -39,25 +40,16 @@ function coverPreview(board, keys, preview) {
   return `<span class="hm-cover-empty">${icon('map', 86)}</span>`;
 }
 
-export function mountMap(host, {boards, project, stages, recipes, layout = {}, preview, esc, openBoard, newBoard, onChange, status = 'Saved', stale = () => false}) {
+export function mountMap(host, {boards, project, stages, recipes, layout = {}, preview, esc, openBoard, newBoard, addDemo, onChange, status = 'Saved', stale = () => false}) {
   const boardById = new Map(boards.map(board => [board.id, board]));
-  const positions = Object.fromEntries(boards.filter(board => Object.hasOwn(layout.positions || {}, board.id) && finitePoint(layout.positions[board.id]))
-    .map(board => [board.id, {...layout.positions[board.id]}]));
-  const occupied = Object.values(positions);
-  const unpositioned = [];
-  let slot = 0;
-  for (const board of boards) {
-    if (Object.hasOwn(positions, board.id)) continue;
-    let point;
-    do {
-      point = {x: (slot % 3) * (COVER.width + 76), y: Math.floor(slot / 3) * (COVER.height + 70)};
-      slot += 1;
-    } while (occupied.some(item => Math.abs(item.x - point.x) < COVER.width + 12 && Math.abs(item.y - point.y) < COVER.height + 12));
-    Object.defineProperty(positions, board.id, {value: point, writable: true, enumerable: true, configurable: true});
-    occupied.push(point);
-    unpositioned.push(board.id);
-  }
-
+  // Convert older free-form maps to reading order without reordering board data.
+  const prior = layout.positions || {};
+  const positioned = boards.filter(board => Object.hasOwn(prior,board.id) && finitePoint(prior[board.id]));
+  positioned.sort((a,b) => prior[a.id].y - prior[b.id].y || prior[a.id].x - prior[b.id].x);
+  const known = new Set(positioned.map(board => board.id));
+  const colors = new Map(boards.map((board,index) => [board.id, index % 3]));
+  const order = [...positioned, ...boards.filter(board => !known.has(board.id))].map(board => board.id);
+  const positions = Object.fromEntries(order.map((id,i) => [id, {x:0,y:i*ROW}]));
   const notes = (Array.isArray(layout.notes) ? layout.notes : []).filter(note => typeof note?.id === 'string' && finitePoint(note))
     .map(note => ({id: note.id, x: note.x, y: note.y, text: String(note.text || '')}));
   const links = [];
@@ -65,10 +57,10 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     if (boardById.has(link?.from) && boardById.has(link?.to) && link.from !== link.to &&
       !links.some(item => sameLink(item, link.from, link.to))) links.push({from: link.from, to: link.to});
   }
-  let camera = finitePoint(layout.camera) && Number.isFinite(layout.camera.z)
+  let camera = layout.arrangement === 'stack' && finitePoint(layout.camera) && Number.isFinite(layout.camera.z)
     ? {x: layout.camera.x, y: layout.camera.y, z: limitZoom(layout.camera.z)}
     : null;
-  let automaticCamera = !camera || unpositioned.length > 0;
+  let automaticCamera = !camera || known.size < boards.length;
   let pointer, dragged, persistTimer, connectFrom;
   let mode = 'select';
   let space = false;
@@ -78,7 +70,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
   const button = (action, text, glyph, {compact = false, primary = false, pressed, disabled = false} = {}) =>
     `<button type="button" class="hm-btn${compact ? ' hm-btn-icon' : ''}${primary ? ' hm-primary' : ''}" data-map-action="${action}" title="${esc(text)}" aria-label="${esc(text)}"${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}${disabled ? ' disabled' : ''}>${icon(glyph)}${compact ? '' : `<span>${esc(text)}</span>`}</button>`;
 
-  function coverMarkup(board) {
+  function coverMarkup(board, index) {
     const type = recipe(board);
     const keys = type?.stages || [];
     const progress = keys.map(key => {
@@ -91,21 +83,30 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
       return {title, markup: `<i class="hm-pip hm-pip-${state}${current ? ' is-current' : ''}" title="${title}"></i>`};
     });
     const accessibleProgress = progress.length ? `. ${progress.map(item => item.title).join('. ')}` : '';
-    return `<button type="button" class="hm-cover" data-map-board="${esc(board.id)}" style="${positionStyle(positions[board.id])}" aria-label="Open ${esc(label(board))} storyboard${accessibleProgress}">
-      <span class="hm-cover-art">${coverPreview(board, keys, preview)}<span class="hm-folds" aria-hidden="true"><i></i><i></i><i></i></span></span>
-      <span class="hm-cover-footer">
-        <span class="hm-cover-copy"><strong>${esc(label(board))}</strong><span><span class="hm-stage">${esc(stage(board))}</span>${type ? `<span class="hm-recipe">${esc(type.label)}</span>` : ''}</span></span>
-        <span class="hm-cover-side"><span class="hm-progress" aria-hidden="true">${progress.map(item => item.markup).join('')}</span><span class="hm-open" aria-hidden="true">Open ${icon('arrow', 19)}</span></span>
+    const sheet = String(index + 1).padStart(2, '0');
+    return `<button type="button" class="hm-cover hm-ink-${colors.get(board.id)}" data-map-board="${esc(board.id)}" style="${positionStyle(positions[board.id])}" aria-label="Open ${esc(label(board))} storyboard${accessibleProgress}">
+      <span class="hm-cover-art">
+        <svg class="hm-contours" viewBox="0 0 1080 116" fill="none" stroke="currentColor" aria-hidden="true">
+          ${Array.from({length:32}, (_, i) => `<path transform="translate(${i*15} 0)" d="M470 -10 C503 39 378 9 455 68 S556 118 480 139"/>`).join('')}
+        </svg>
+        <span class="hm-sheet">${sheet}</span>
+        <span class="hm-plate">${coverPreview(board, keys, preview)}</span>
+        <span class="hm-name"><strong>${esc(label(board))}</strong><small>${board.walkthrough ? 'Full demo' : esc(type?.label || 'Storyboard')}</small></span>
+        <span class="hm-stage">${esc(stage(board))}</span>
+        <span class="hm-progress" aria-hidden="true">${progress.map(item => item.markup).join('')}</span>
+        <span class="hm-open" aria-hidden="true">${icon('arrow', 23)}</span>
+        <span class="hm-folds" aria-hidden="true"><i></i><i></i><i></i></span>
       </span>
     </button>`;
   }
 
   host.innerHTML = `<section class="hm" aria-label="Storyboard map">
     <header class="hm-header">
-      <div class="hm-heading"><div class="hm-project-line"><span class="hm-project">${icon('map', 15)}<span>${esc(project)}</span></span><span class="hm-version">Canvas 1.9</span></div><h1>Storyboard map</h1></div>
+      <div class="hm-heading"><div class="hm-project-line"><span class="hm-project">${icon('map', 15)}<span>${esc(project)}</span></span><span class="hm-version">Canvas 1.14</span></div><h1>Storyboard map</h1></div>
       <div class="hm-header-actions">
         <span class="sb-status hm-status" role="status">${esc(status)}</span>
         ${button('search', 'Find storyboard', 'search', {compact: true, pressed: false, disabled: !boards.length})}
+        ${addDemo ? button('demo', 'Add full demo', 'map') : ''}
         ${button('new', 'New storyboard', 'plus', {primary: true})}
       </div>
       <div class="hm-search" hidden>
@@ -118,7 +119,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
         <div class="hm-world">
           <svg class="hm-links" width="1" height="1" aria-hidden="true"></svg>
           <div class="hm-link-controls"></div>
-          <div class="hm-boards">${boards.map(coverMarkup).join('')}</div>
+          <div class="hm-boards">${order.map((id,i) => coverMarkup(boardById.get(id),i)).join('')}</div>
           <div class="hm-notes"></div>
         </div>
       </div>
@@ -132,7 +133,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
           ${button('note', 'Add note', 'note')}
           ${button('link', 'Connect storyboards', 'link', {compact: true, pressed: false, disabled: boards.length < 2})}
         </div>
-        <div class="hm-instructions" id="hm-instructions" role="status">Drag to pan · Scroll to zoom</div>
+        <div class="hm-instructions" id="hm-instructions" role="status">Drag to reorder · Scroll to pan · Ctrl + scroll to zoom</div>
         <div class="hm-tools hm-zoom" role="group" aria-label="Map zoom">
           ${button('out', 'Zoom out', 'minus', {compact: true})}
           <output aria-label="Zoom level"></output>
@@ -162,7 +163,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
   function persist() {
     clearTimeout(persistTimer);
     persistTimer = null;
-    onChange(structuredClone({...layout, positions, notes, links, camera}));
+    onChange(structuredClone({...layout, arrangement:'stack', positions, notes, links, camera}));
   }
 
   function schedulePersist() {
@@ -235,10 +236,12 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
       const y1 = from.y + (vertical ? below ? COVER.height : 0 : COVER.height / 2);
       const x2 = to.x + (vertical ? COVER.width / 2 : left ? 0 : COVER.width);
       const y2 = to.y + (vertical ? below ? 0 : COVER.height : COVER.height / 2);
-      const midX = (x1 + x2) / 2;
+      const side = Math.abs(to.y - from.y) > ROW * 1.5;
+      const midX = side ? COVER.width + 36 : (x1 + x2) / 2;
       const midY = (y1 + y2) / 2;
       const curve = vertical ? `${x1} ${midY} ${x2} ${midY}` : `${midX} ${y1} ${midX} ${y2}`;
-      paths.push(`<path d="M ${x1} ${y1} C ${curve} ${x2} ${y2}"/><circle cx="${x1}" cy="${y1}" r="3"/><circle cx="${x2}" cy="${y2}" r="3"/>`);
+      if (side) paths.push(`<path d="M ${COVER.width} ${from.y+COVER.height/2} H ${midX} V ${to.y+COVER.height/2} H ${COVER.width}"/>`);
+      else paths.push(`<path d="M ${x1} ${y1} C ${curve} ${x2} ${y2}"/><circle cx="${x1}" cy="${y1}" r="3"/><circle cx="${x2}" cy="${y2}" r="3"/>`);
       const title = esc(`Remove connection between ${label(boardById.get(link.from))} and ${label(boardById.get(link.to))}`);
       controls.push(`<button type="button" class="hm-unlink" data-from="${esc(link.from)}" data-to="${esc(link.to)}" title="${title}" aria-label="${title}" style="${positionStyle({x: midX, y: midY})}">${icon('close', 12)}</button>`);
     }
@@ -264,17 +267,12 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     const offset = (notes.length % 5) * 23;
     const note = {id: uid(), text: '', x: (-camera.x - NOTE.width * camera.z / 2) / camera.z + offset,
       y: (-camera.y - NOTE.height * camera.z / 2) / camera.z + offset};
-    // Put the first note beside the illustration when there is room on screen.
-    const {width} = size();
-    const first = positions[boards[0]?.id];
-    if (boards.length === 1 && !notes.length && first) {
-      const right = first.x + COVER.width + 26;
-      if ((right + NOTE.width) * camera.z + camera.x < width / 2 - 20) {
-        note.x = right;
-        note.y = first.y + 48;
-      }
+    if (!notes.length && order.length <= 4 && order.length) {
+      note.x = COVER.width + 26;
+      note.y = 0;
     }
     notes.push(note);
+    if (!inView(note, NOTE)) { fit(); paintCamera(); }
     automaticCamera = false;
     noteLayer.insertAdjacentHTML('beforeend', noteMarkup(note));
     noteLayer.lastElementChild.querySelector('textarea').focus({preventScroll: true});
@@ -288,7 +286,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     for (const name of ['select', 'pan', 'link']) action(name).setAttribute('aria-pressed', String(mode === name));
     for (const [id, cover] of covers) cover.classList.toggle('is-link-source', id === from);
     instructions.textContent = mode === 'link' ? (from ? 'Choose a second storyboard · Esc to cancel' : 'Choose a storyboard to connect · Esc to cancel')
-      : 'Drag to pan · Scroll to zoom';
+      : 'Drag to reorder · Scroll to pan · Ctrl + scroll to zoom';
   }
 
   function activateBoard(id) {
@@ -366,6 +364,10 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     }
     const command = target.closest('[data-map-action]')?.dataset.mapAction;
     if (command === 'search') toggleSearch(search.hidden);
+    else if (command === 'demo' && addDemo) {
+      if (persistTimer) persist();
+      addDemo();
+    }
     else if (command === 'new') {
       if (persistTimer) persist();
       newBoard();
@@ -402,9 +404,25 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
   }
 
   function place(item, x, y) {
+    if (item.cover) x = 0;
     Object.assign(item.point, {x, y});
     Object.assign(item.node.style, {left: `${x}px`, top: `${y}px`});
     if (item.cover) paintLinks();
+  }
+
+  function reorder(item, target) {
+    const id = item.node.dataset.mapBoard;
+    order.splice(order.indexOf(id),1);
+    order.splice(Math.max(0, Math.min(order.length, target)),0,id);
+    order.forEach((key,i) => {
+      const row = covers.get(key);
+      positions[key].y = i * ROW;
+      row.style.top = positions[key].y + 'px';
+      row.querySelector('.hm-sheet').textContent = String(i+1).padStart(2,'0');
+    });
+    const parent = item.node.parentNode;
+    parent.insertBefore(item.node,covers.get(order[order.indexOf(id)+1]) || null);
+    paintLinks();
   }
 
   function down(event) {
@@ -443,6 +461,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     if (!pointer || event.pointerId !== pointer.id) return;
     if (dragged) {
       if (event.type === 'pointerup') {
+        if (pointer.item?.cover) reorder(pointer.item, Math.round(pointer.item.point.y / ROW));
         automaticCamera = false;
         persist();
       } else if (pointer.item) place(pointer.item, pointer.base.x, pointer.base.y);
@@ -460,10 +479,10 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     if (editing(event.target) && !event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
     const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? size().height : 1;
-    if (event.shiftKey || (Math.abs(event.deltaX) > Math.abs(event.deltaY) && !event.ctrlKey && !event.metaKey)) {
+    if (!event.ctrlKey && !event.metaKey) {
       automaticCamera = false;
-      camera.x -= (event.deltaX || event.deltaY) * factor;
-      if (event.deltaX) camera.y -= event.deltaY * factor;
+      camera.x -= (event.deltaX || (event.shiftKey ? event.deltaY : 0)) * factor;
+      if (!event.shiftKey) camera.y -= (event.deltaY || 0) * factor;
       paintCamera();
       schedulePersist();
       return;
@@ -510,7 +529,10 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
       const step = event.shiftKey ? 38 : 10;
       const [x, y] = direction.map(unit => unit * step);
       automaticCamera = false;
-      if (item) place(item, item.point.x + x, item.point.y + y);
+      if (item?.cover) {
+        reorder(item, order.indexOf(item.node.dataset.mapBoard) + Math.sign(y));
+        item.node.focus({preventScroll:true});
+      } else if (item) place(item, item.point.x + x, item.point.y + y);
       else {
         camera.x -= x;
         camera.y -= y;
@@ -547,9 +569,8 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
   window.addEventListener('blur', releaseSpace, options);
   const resize = () => {
     if (automaticCamera) {
-      fit();
-      const latest = positions[unpositioned.at(-1)];
-      if (latest && !inView(latest, COVER)) fitBounds([{...latest, ...COVER}]);
+      if (order.length <= 4) fit();
+      else fitBounds(order.slice(0,4).map(id => ({...positions[id], ...COVER})));
     }
     paintCamera();
   };

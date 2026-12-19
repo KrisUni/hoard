@@ -742,7 +742,7 @@ async function init() {
   if (params.get('q')) $('search').value = params.get('q');
   renderTree();
   renderPicks();
-  status('');
+  status(clips.length ? 'Select a clip to preview' : 'No animation clips in this workspace.');
   // ?list=<name>: that shortlist opened, its first clip playing; ?clip=<path>: that clip
   const want = params.get('list');
   const el = want && [...document.querySelectorAll('#tree .list')].find((x) => x.dataset.list === want);
