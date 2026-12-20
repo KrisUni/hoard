@@ -15,7 +15,7 @@ from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringPropert
 from . import convert, scene
 from .client import Hoard, HoardError
 
-CACHE = {"status": None, "assets": [], "proposals": {}, "message": ""}
+CACHE = {"status": None, "assets": [], "proposals": {}, "plans": [], "message": ""}
 LIVE_SECONDS = 30.0
 _LIVE = {"thread": None, "result": None, "digest": ("", None, "")}
 _ITEMS = {}  # Blender requires enum item strings to stay referenced
@@ -76,11 +76,12 @@ def _fetch(hoard, file, digest):
     for place in places:
         if place.get("proposals"):
             proposals[convert.place_key(place)] = hoard.proposals(place["board"], place["stage"], place["card"])["proposals"]
-    return {"status": status, "proposals": proposals, "assets": [] if places else hoard.assets()["assets"]}
+    return {"status": status, "proposals": proposals, "assets": [] if places else hoard.assets()["assets"],
+            "plans": hoard.plans()["plans"]}
 
 
 def _store(result):
-    CACHE.update(status=result["status"], proposals=result["proposals"])
+    CACHE.update(status=result["status"], proposals=result["proposals"], plans=result.get("plans") or [])
     if result["assets"] or not convert.flatten_places(result["status"].get("matches")):
         CACHE["assets"] = result["assets"]
 
@@ -147,8 +148,41 @@ def _apply_plan(context, include_moved):
 
 
 def _pending_applied(context):
-    """The newest apply record not sent to Hoard yet: the next draft carries it."""
-    return next((r for r in scene.applied_records(context.scene) if not r.get("sent")), None)
+    """The newest apply record not sent to Hoard yet: the next draft carries it. Plans report through their job."""
+    return next((r for r in scene.applied_records(context.scene) if not r.get("sent") and not r.get("job")), None)
+
+
+def _plan(context):
+    plans = CACHE["plans"]
+    return next((p for p in plans if p["id"] == context.window_manager.hoard.plan), plans[0] if plans else None)
+
+
+def _plan_items(self, context):
+    items = [(p["id"], f"{p['boardTitle'] or 'Board'} · {len(p['steps'])} step{'s' if len(p['steps']) != 1 else ''}"
+              + (f" · by {p['by']}" if p.get("by") else ""), p["created"]) for p in CACHE["plans"]]
+    _ITEMS["plan"] = items or [("", "No plan waiting", "")]
+    return _ITEMS["plan"]
+
+
+def _planned(context, include_moved):
+    plan = _plan(context)
+    if not plan:
+        raise ValueError("No plan is waiting. Stage one in Hoard: on a phase, Apply, then Refresh here.")
+    return plan, convert.plan_steps(plan["steps"], scene.found_objects(plan["objects"]), include_moved)
+
+
+def _report_plans(context, hoard):
+    """Send plan records Hoard has not received yet (Hoard was not reachable when they were applied)."""
+    records = scene.applied_records(context.scene)
+    sent = 0
+    for record in records:
+        if record.get("job") and record.get("unreported"):
+            hoard.plan_step(record["job"], "result", {"record": record["unreported"]})
+            record.pop("unreported")
+            sent += 1
+    if sent:
+        scene.save_applied(context.scene, records)
+    return sent
 
 
 def _proposal_items(self, context):
@@ -184,6 +218,7 @@ class HOARD_PG_state(bpy.types.PropertyGroup):
     scope: EnumProperty(name="Send", items=[("selection", "Selection", "Selected objects"),
                                             ("scene", "Scene", "Every visible object")], default="selection")
     proposal: EnumProperty(name="Review", items=_proposal_items, description="A saved 3D review: proposed changes and notes")
+    plan: EnumProperty(name="Plan", items=_plan_items, description="A plan staged in Hoard: saved 3D reviews applied in order")
     live: BoolProperty(name="Keep up to date", default=False, update=_live_changed,
                        description="Ask Hoard every 30 seconds in the background while Blender is open")
 
@@ -213,7 +248,9 @@ class HOARD_OT_refresh(_HoardOperator):
 
     def run(self, context):
         file = scene.blend_file()
-        _store(_fetch(_hoard(context), file, _digest(file)))
+        hoard = _hoard(context)
+        _report_plans(context, hoard)
+        _store(_fetch(hoard, file, _digest(file)))
         places = _places()
         if not places:
             return "Not linked to a Hoard card yet." if file else "Save the .blend to link it to a card."
@@ -369,6 +406,69 @@ class HOARD_OT_apply_proposal(_HoardOperator):
                 + (f"; left alone: {', '.join(skipped[:5])}" if skipped else "") + ". Save to keep it.")
 
 
+class HOARD_OT_apply_plan(_HoardOperator):
+    bl_idname = "hoard.apply_plan"
+    bl_label = "Apply plan"
+    bl_description = ("Apply a plan staged in Hoard, step by step, after you check the dry run. Ctrl+Z undoes it; "
+                      "Restore puts the objects back later. The file is not saved")
+    bl_options = {"REGISTER", "UNDO"}
+
+    include_moved: BoolProperty(name="Also apply objects moved since the review", default=False)
+
+    def invoke(self, context, event):
+        try:
+            self._lines = convert.plan_step_lines(_planned(context, True)[1])
+        except (HoardError, ValueError) as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        return context.window_manager.invoke_props_dialog(self, width=560, title="Apply plan", confirm_text="Apply")
+
+    def draw(self, context):
+        layout = self.layout
+        for line in getattr(self, "_lines", [])[:40]:
+            layout.label(text=line[:110])
+        layout.prop(self, "include_moved")
+        layout.label(text="Nothing is saved. Hoard records what was applied.", icon="INFO")
+
+    def run(self, context):
+        plan, planned = _planned(context, self.include_moved)
+        counts = convert.plan_counts(planned)
+        if not counts["apply"]:
+            raise ValueError("Nothing to apply" + (f": {counts['moved']} object(s) moved since the review. Tick \"Also "
+                                                    "apply objects moved since the review\"." if counts["moved"] else "."))
+        hoard = _hoard(context)
+        hoard.plan_step(plan["id"], "claim")
+        done, stopped = len(planned), None
+        for index, step in enumerate(planned):
+            applied = []
+            try:
+                for row in step["rows"]:
+                    if row["apply"]:
+                        scene.set_world([row], "proposed")
+                        applied.append(row)
+            except Exception as error:      # put this step back, keep the earlier ones
+                scene.set_world(applied, "before")
+                done, stopped = index, {"step": index, "message": f"Blender could not change an object: {error}"}
+                break
+        at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        record = convert.plan_record(planned, tool="blender", by=_prefs(context).name, at=at, file=scene.blend_file(),
+                                     engine=bpy.app.version_string, done=done, stopped=stopped)
+        local = {"format": convert.APPLIED_FORMAT, "board": plan["board"], "stage": "", "card": "", "revision": "",
+                 "version": 0, "title": f"Plan from {plan['boardTitle']}", "by": record["by"], "at": at,
+                 "file": record["file"], "objects": convert.plan_objects(record), "skipped": [], "job": plan["id"],
+                 "sent": True}
+        try:
+            job = hoard.plan_step(plan["id"], "result", {"record": record})
+            note = job.get("message") or ""
+        except HoardError as error:
+            local["unreported"] = record
+            note = f"Hoard was not told ({error}); Refresh sends it."
+        if local["objects"]:
+            scene.save_applied(context.scene, [local] + scene.applied_records(context.scene))
+        CACHE["plans"] = [p for p in CACHE["plans"] if p["id"] != plan["id"]]
+        return f"{convert.plan_summary(record).capitalize()}. {note} Save to keep it."
+
+
 class HOARD_OT_restore(_HoardOperator):
     bl_idname = "hoard.restore"
     bl_label = "Restore"
@@ -386,8 +486,17 @@ class HOARD_OT_restore(_HoardOperator):
         restored = scene.set_world(rows, "before")
         scene.save_applied(context.scene, records[1:])
         left = [r["object"] for r in rows if not r["apply"]]
-        return (f"Restored {len(restored)} object{'s' if len(restored) != 1 else ''} from before v{record['version']}"
-                + (f"; left alone (changed or gone since): {', '.join(left[:5])}" if left else "") + ".")
+        told = ""
+        if record.get("job") and not record.get("unreported"):
+            try:
+                _hoard(context).plan_step(record["job"], "restore", {
+                    "objects": restored, "by": _prefs(context).name,
+                    "left": [{"object": r["object"], "reason": r.get("reason") or r["status"]} for r in rows if not r["apply"]]})
+            except HoardError as error:
+                told = f" Hoard was not told: {error}"
+        what = "the plan" if record.get("job") else f"v{record['version']}"
+        return (f"Restored {len(restored)} object{'s' if len(restored) != 1 else ''} from before {what}"
+                + (f"; left alone (changed or gone since): {', '.join(left[:5])}" if left else "") + "." + told)
 
 
 class HOARD_PT_panel(bpy.types.Panel):
@@ -410,6 +519,14 @@ class HOARD_PT_panel(bpy.types.Panel):
         row.prop(state, "live", text="Keep up to date")
         if CACHE["message"]:
             layout.label(text=CACHE["message"][:90])
+        if CACHE["plans"]:
+            box = layout.box()
+            box.label(text=f"Plans from Hoard · {len(CACHE['plans'])}", icon="SEQUENCE")
+            box.prop(state, "plan", text="")
+            box.operator("hoard.apply_plan", icon="CHECKMARK")
+        records = scene.applied_records(context.scene)
+        if records and records[0].get("job"):
+            layout.operator("hoard.restore", text="Restore before plan", icon="LOOP_BACK")
         places = _places()
         if CACHE["status"] is not None and not places:
             box = layout.box()
@@ -443,14 +560,13 @@ class HOARD_PT_panel(bpy.types.Panel):
         row.operator("hoard.show_proposal")
         row.operator("hoard.clear_proposal")
         box.operator("hoard.apply_proposal", icon="CHECKMARK")
-        records = scene.applied_records(context.scene)
-        if records:
+        if records and not records[0].get("job"):
             box.operator("hoard.restore", text=f"Restore before v{records[0]['version']}", icon="LOOP_BACK")
 
 
 CLASSES = (HOARD_AP_preferences, HOARD_PG_state, HOARD_OT_refresh, HOARD_OT_link, HOARD_OT_send,
            HOARD_OT_import_cameras, HOARD_OT_send_cameras, HOARD_OT_show_proposal, HOARD_OT_clear_proposal,
-           HOARD_OT_apply_proposal, HOARD_OT_restore, HOARD_PT_panel)
+           HOARD_OT_apply_proposal, HOARD_OT_apply_plan, HOARD_OT_restore, HOARD_PT_panel)
 
 
 def register():
@@ -465,4 +581,4 @@ def unregister():
     del bpy.types.WindowManager.hoard
     for cls in reversed(CLASSES):
         bpy.utils.unregister_class(cls)
-    CACHE.update(status=None, assets=[], proposals={}, message="")
+    CACHE.update(status=None, assets=[], proposals={}, plans=[], message="")
