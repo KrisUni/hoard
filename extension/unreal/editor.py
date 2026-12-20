@@ -19,10 +19,10 @@ import glob
 import hashlib
 import json
 from pathlib import Path
-import uuid
 import os
 import shutil
 import tempfile
+import uuid
 
 import unreal
 
@@ -477,10 +477,23 @@ def _reconnect(hoard):
             if item["op"] == "restore":
                 _restore_report(body, targets, by_label, "Restore interrupted")
             else:
-                # Earlier steps were verified. Only claim targets actually observed in this step.
+                # A crash can land between the location and scale setters. Ask before
+                # attributing an intermediate pose to Hoard rather than a later user edit.
                 body["stopped"] = {"step": pending["step"], "message": "Editor interrupted. Inspect the level."}
-                body["residual"] = [t for t in targets if len(by_label.get(t["label"], [])) == 1
-                                    and _matches(t, _transform(by_label[t["label"]][0]))]
+                body["residual"] = []
+                for target in targets:
+                    name = target["label"]
+                    matches = by_label.get(name, [])
+                    if len(matches) != 1:
+                        continue
+                    actual = _transform(matches[0])
+                    if _matches(pending["before"][name], actual):
+                        continue
+                    if not _matches(target, actual) and not _ask([
+                            f"{name} moved during an interrupted step in {level}.",
+                            "Record this pose for Restore? Choose No if you edited it yourself."]):
+                        continue
+                    body["residual"].append({"label": name, **actual})
         _deliver(hoard, item["job"], item["op"], body)
 
 
@@ -512,8 +525,9 @@ def apply_plan(hoard, plan):
     report = {"actors": actors, "includeMoved": include, "level": level, "receipt": uuid.uuid4().hex,
               "engine": unreal.SystemLibrary.get_engine_version(), "by": os.environ.get("HOARD_NAME", "")[:80]}
     for index, step in enumerate(preview["steps"]):
+        before = {t["label"]: _transform(by_label[t["label"]][0]) for t in step["actors"]}
         _checkpoint(hoard, plan["id"], "result", report,
-                           {"level": level, "targets": step["actors"], "step": index})
+                    {"level": level, "targets": step["actors"], "step": index, "before": before})
         if index == 0:
             hoard.plan_step(plan["id"], "claim", {"receipt": report["receipt"]})
         error, residual = _write_step(f"Hoard: {step['label']}", step["actors"], by_label)
@@ -534,7 +548,7 @@ def apply_plans():
         _dialog([str(error)])
         return
     if not plans:
-        _dialog(["No plans are waiting. Stage one in Hoard: on a phase, Apply, Stage a plan, for Unreal."])
+        _dialog(["No plans are waiting. Choose Stage changes on a Hoard phase, then stage a plan for Unreal."])
         return
     lines = []
     for plan in plans:

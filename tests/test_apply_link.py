@@ -376,6 +376,17 @@ class ApplyFailures(PlanFixture):
         self.assertIn("restored", self.job())
         self.assertEqual(self.actors[0].modified, writes)
 
+    def test_interruption_between_setters(self):
+        self.begin()
+        bridge = self.actors[0]
+        with patch.object(bridge, "set_actor_scale3d", side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.editor.apply_plans()
+        self.assertEqual(self.job()["status"], "working")
+        self.fake, self.editor = self.load(actors=self.actors)
+        self.editor.restore_last_apply()
+        self.assertNear(at(bridge), BRIDGE_AT)
+        self.assertIn("restored", self.job())
+
     def test_interruption_during_step(self):
         self.begin()
         write = self.editor._write_step

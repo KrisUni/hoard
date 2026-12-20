@@ -6,6 +6,8 @@ Fetched data is kept as plain Python values (never bpy references), so undo and 
 """
 
 import datetime
+import json
+import uuid
 import os
 import threading
 import textwrap
@@ -169,22 +171,37 @@ def _plan_items(self, context):
 def _planned(context, include_moved):
     plan = _plan(context)
     if not plan:
-        raise ValueError("No plan is waiting. Stage one in Hoard: on a phase, Apply, then Refresh here.")
+        raise ValueError("No plan is waiting. Stage one in Hoard: on a phase, choose Stage changes, then Refresh here.")
     return plan, convert.plan_steps(plan["steps"], scene.found_objects(plan["objects"]), include_moved)
 
 
+REPORTS = "hoard_plan_reports"
+
+
+def _queue_report(context, job, op, body):
+    # A restore may remove the final local undo record before Hoard answers.
+    # Keep delivery separate, in order, and include retries in a saved .blend.
+    queue = json.loads(context.scene.get(REPORTS, "[]"))
+    queue.append([job, op, {**body, "receipt": uuid.uuid4().hex}])
+    context.scene[REPORTS] = json.dumps(queue)
+
+
 def _report_plans(context, hoard):
-    """Send plan records Hoard has not received yet (Hoard was not reachable when they were applied)."""
     records = scene.applied_records(context.scene)
-    sent = 0
     for record in records:
-        if record.get("job") and record.get("unreported"):
-            hoard.plan_step(record["job"], "result", {"record": record["unreported"]})
-            record.pop("unreported")
-            sent += 1
-    if sent:
-        scene.save_applied(context.scene, records)
-    return sent
+        if record.get("job") and record.get("unreported"):  # upgrade a pending 1.26 report
+            _queue_report(context, record["job"], "result", {"record": record.pop("unreported")})
+            scene.save_applied(context.scene, records)
+    queue = json.loads(context.scene.get(REPORTS, "[]"))
+    last = None
+    while queue:
+        last = hoard.plan_step(*queue[0])
+        queue.pop(0)
+        if queue:
+            context.scene[REPORTS] = json.dumps(queue)
+        else:
+            del context.scene[REPORTS]
+    return last
 
 
 def _proposal_items(self, context):
@@ -385,7 +402,7 @@ class HOARD_OT_apply_proposal(_HoardOperator):
                       "Ctrl+Z undoes it; Restore puts them back later. The file is not saved")
     bl_options = {"REGISTER", "UNDO"}
 
-    include_moved: BoolProperty(name="Also apply objects moved since the review", default=False)
+    include_moved: BoolProperty(name="Also apply objects moved since the review", default=False, options={"SKIP_SAVE"})
 
     page: IntProperty(name="Page", default=1, min=1, options={"SKIP_SAVE"})
 
@@ -430,7 +447,7 @@ class HOARD_OT_apply_plan(_HoardOperator):
                       "Restore puts the objects back later. The file is not saved")
     bl_options = {"REGISTER", "UNDO"}
 
-    include_moved: BoolProperty(name="Also apply objects moved since the review", default=False)
+    include_moved: BoolProperty(name="Also apply objects moved since the review", default=False, options={"SKIP_SAVE"})
 
     page: IntProperty(name="Page", default=1, min=1, options={"SKIP_SAVE"})
 
@@ -473,11 +490,11 @@ class HOARD_OT_apply_plan(_HoardOperator):
                  "version": 0, "title": f"Plan from {plan['boardTitle']}", "by": record["by"], "at": at,
                  "file": record["file"], "objects": convert.plan_objects(record), "skipped": [], "job": plan["id"],
                  "sent": True}
+        _queue_report(context, plan["id"], "result", {"record": record})
         try:
-            job = hoard.plan_step(plan["id"], "result", {"record": record})
+            job = _report_plans(context, hoard)
             note = job.get("message") or ""
         except HoardError as error:
-            local["unreported"] = record
             note = f"Hoard was not told ({error}); Refresh sends it."
         if local["objects"]:
             scene.save_applied(context.scene, [local] + scene.applied_records(context.scene))
@@ -504,13 +521,14 @@ class HOARD_OT_restore(_HoardOperator):
         record["objects"] = [o for o in record["objects"] if o["object"] in left]
         scene.save_applied(context.scene, records if left else records[1:])
         told = ""
-        if record.get("job") and not record.get("unreported"):
+        if record.get("job"):
+            _queue_report(context, record["job"], "restore", {
+                "objects": restored, "by": _prefs(context).name,
+                "left": [{"object": r["object"], "reason": r.get("reason") or r["status"]} for r in rows if not r["apply"]]})
             try:
-                _hoard(context).plan_step(record["job"], "restore", {
-                    "objects": restored, "by": _prefs(context).name,
-                    "left": [{"object": r["object"], "reason": r.get("reason") or r["status"]} for r in rows if not r["apply"]]})
+                _report_plans(context, _hoard(context))
             except HoardError as error:
-                told = f" Hoard was not told: {error}"
+                told = f" Report pending ({error}). Refresh sends it."
         what = "the plan" if record.get("job") else f"v{record['version']}"
         return (f"Restored {len(restored)} object{'s' if len(restored) != 1 else ''} from before {what}"
                 + (f"; left alone (changed or gone since): {', '.join(left[:5])}" if left else "") + "." + told)

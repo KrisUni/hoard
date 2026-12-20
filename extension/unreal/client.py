@@ -8,6 +8,7 @@ pairing.txt beside this package (written into the zip when it is downloaded afte
 import base64
 import json
 import os
+from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -67,7 +68,7 @@ class Hoard:
             if error.code == 401:
                 raise HoardError(message or "Pair again: Hoard, Connections, Unreal.") from None
             raise HoardError(message or f"Hoard refused the request ({error.code}).") from None
-        except (URLError, OSError, ValueError):
+        except (URLError, OSError, ValueError, HTTPException):
             raise HoardError(f"Hoard is not reachable on port {self.port}. Start Hoard, or use a new pairing code "
                              "from Connections if its port changed.") from None
 

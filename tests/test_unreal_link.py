@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import threading
@@ -16,6 +17,7 @@ from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import zipfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -24,6 +26,15 @@ from config import Config  # noqa: E402
 import server  # noqa: E402
 import fake_unreal  # noqa: E402
 import uasset_fixture  # noqa: E402
+
+
+def blank_png(width, height):
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    pixels = zlib.compress(bytes((width + 1) * height))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
 
 
 def _module(name, path):
@@ -264,14 +275,13 @@ class CaptureTest(UnrealFixture):
                   "actors": [{"name": "SM_3", "label": "Bridge_1", "assets": ["/Game/Props/SM_Bridge.SM_Bridge"]}],
                   "dependencies": {"/Game/Props/SM_Bridge": ["/Game/Props/M_Stone", "/Script/Engine"]}}
         done = self.call(f"/api/unreal/captures/{job['id']}/result",
-                         {"data": base64.b64encode(fake_unreal.PNG).decode(), "report": report}, token=token)
+                         {"data": base64.b64encode(blank_png(1280, 720)).decode(), "report": report}, token=token)
         self.assertEqual(done["status"], "ready")
         self.assertTrue(done["results"][0]["url"].endswith(".png"))
         findings = done["source"]["report"]["findings"]
-        self.assertEqual(done["source"]["report"]["size"], [1, 1])
+        self.assertEqual(done["source"]["report"]["size"], [1280, 720])
         self.assertEqual(done["source"]["report"]["requestedSize"], [1280, 720])
-        self.assertIn("1×1 px", findings[-1]["text"])
-        self.assertEqual([f["status"] for f in findings], ["ok", "ok", "ok", "info", "check"])
+        self.assertEqual([f["status"] for f in findings], ["ok", "ok", "ok", "info"])
         self.assertIn("/Game/Props/SM_Bridge is placed 1 time in Harbor.", [f["text"] for f in findings])
         self.assertIn("2 direct dependencies", findings[2]["text"])
         self.assertEqual(done["source"]["report"]["level"], "/Game/Maps/Harbor")
@@ -432,6 +442,7 @@ class EditorScriptTest(UnrealFixture):
         editor.run_captures()
         report = self.call("/api/jobs/" + job["id"])["source"]["report"]
         self.assertTrue(any("changed on the board" in f["text"] for f in report["findings"]))
+        self.assertIn("1×1 px", report["findings"][-1]["text"])
         self.assertEqual((report["size"], report["requestedSize"]), ([1, 1], [1920, 1080]))
 
     def test_run_captures_and_get_board_cameras(self):

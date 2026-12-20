@@ -31,11 +31,11 @@ Object.assign(frames.concept,{pick:'bridge',approvals:[approval],approvalId:'ok'
 Object.assign(frames.whitebox,{pick:'wb',approvalId:'w1',cards:[{id:'wb',kind:'draft',x:0,y:0,w:275,h:155,caption:'Blockout',revisionId:'wb-1',revisions:[rev('wb-1')]}],
   approvals:[{id:'w1',cardId:'wb',revisionId:'wb-1',snapshot:{caption:'Blockout',revision:rev('wb-1')},checks:{},rationale:'',dependencies:[{boardId:'board',stage:'concept',cardId:'bridge',revisionId:'bridge-1'}]}]});
 let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
-let jobs=[], locked=new Set(), asked=[], jobsDown=false, rejectSave=0, delaySave=0;
+let jobs=[], locked=new Set(), asked=[], jobsDown=false, rejectSave=0, saveGate=null;
 globalThis.fetch=async(path,opt={})=>{
   let data;
   if(path==='/api/workspace/boards'){
-    if(opt.method==='POST'&&rejectSave){if(delaySave)await wait(delaySave);const status=rejectSave;rejectSave=0;return {ok:false,status,json:async()=>({error:'Saved elsewhere'})};}
+    if(opt.method==='POST'&&rejectSave){if(saveGate){saveGate.started();await saveGate.response;}const status=rejectSave;rejectSave=0;return {ok:false,status,json:async()=>({error:'Saved elsewhere'})};}
     if(opt.method==='POST'){const body=JSON.parse(opt.body);assert.equal(body.revision,state.revision);state={revision:state.revision+1,data:body.data};}
     data=state;
   } else if(path==='/api/catalogue') data={items:[]};
@@ -188,17 +188,21 @@ for (const status of [423,500]) {
   await tap('bridge-a');
   q('.sb-work.is-active .sb-footer [data-sb-action="replace-main"]').click();
   await wait(250);
-  rejectSave=status; delaySave=850;
+  rejectSave=status;
+  const started=Promise.withResolvers(), response=Promise.withResolvers();
+  saveGate={started:started.resolve,response:response.promise};
   await submit();
   const pan=()=>dispatch(q('.sb-viewport'),'wheel',{deltaX:0,deltaY:46,deltaMode:0});
-  pan(); await wait(1000);
+  await started.promise;
+  pan(); await wait(500);
+  response.resolve(); await wait(150);
   assert.equal(rejectSave,0);
   pan(); await wait(750);
   assert.equal(concept().merges,undefined);
   assert.equal(concept().pick,'bridge');
   assert.equal(card('bridge-a').branch,'branch-1');
 }
-delaySave=0;
+saveGate=null;
 
 // 21-A: two cards of one lane claiming the same Main card ask which one replaces it.
 await tap('bridge-a');
