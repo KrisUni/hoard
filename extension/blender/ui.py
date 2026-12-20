@@ -320,7 +320,7 @@ class HOARD_OT_show_proposal(_HoardOperator):
 
 class HOARD_OT_clear_proposal(_HoardOperator):
     bl_idname = "hoard.clear_proposal"
-    bl_label = "Clear proposal"
+    bl_label = "Clear"
     bl_description = "Remove the wireframe copies and the review's notes from the scene"
     bl_options = {"REGISTER", "UNDO"}
 

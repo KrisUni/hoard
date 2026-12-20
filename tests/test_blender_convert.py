@@ -70,7 +70,7 @@ class ConvertTest(unittest.TestCase):
         self.assertIn("skipped (animated)", convert.plan_lines(rows)[3])
         self.assertTrue(convert.plan_apply(entries, found, include_moved=True)[1]["apply"])
         record = convert.applied_record({"revision": "v2", "version": 2, "title": "Review"}, {"board": "b", "stage": "s", "card": "c"},
-                                        rows, by="Kris", at="2026-12-20T10:00:00+00:00", file="/p/x.blend")
+                                        rows, by="Sam", at="2026-12-20T10:00:00+00:00", file="/p/x.blend")
         self.assertEqual([o["object"] for o in record["objects"]], ["A"])
         self.assertEqual([s["object"] for s in record["skipped"]], ["Moved", "Gone", "Anim"])  # "already there" is not a skip
         self.assertEqual(convert.normalize_applied(json.loads(json.dumps(record)))["objects"], record["objects"])

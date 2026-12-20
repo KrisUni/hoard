@@ -132,7 +132,7 @@
     return job;
   }
 
-  // The demo Blender (Canvas 1.22): pairing the extension in Connections makes a stand-in Blender send the
+  // The demo Blender (Canvas 1.22, 1.23): pairing the extension in Connections makes a stand-in Blender send the
   // wide-deck model for Whitebox's Main Bridge and one camera a few seconds later, as the real extension would.
   function connectionsSummary() {
     const agent = (id, name) => ({ id, name, kind: 'agent', detected: false, connected: false, live: false, automatic: false, managed: false, model: '',
@@ -151,13 +151,21 @@
       || owner?.frames?.whitebox?.cards?.find((c) => c.kind !== 'note');
     if (!card) return;
     const id = hex();
+    // 1.23: the stand-in Blender applied the card's latest saved 3D review before sending, and the draft says so.
+    const revisions = card.revisions || [];
+    const reviewIndex = revisions.map((r) => !!r.spatial3d?.transforms?.length).lastIndexOf(true);
+    const review = revisions[reviewIndex];
+    const change = review?.spatial3d.transforms[0];
+    const applied = change ? { format: 'hoard-applied-v1', board: owner.id, stage: 'whitebox', card: card.id, revision: review.id, version: reviewIndex + 1,
+      title: review.title || '', by: 'Stand-in Blender', at: now(),
+      objects: [{ object: change.object, before: change.original, after: change.proposed }], skipped: [] } : null;
     state.jobs.unshift({ id, kind: 'extension', board: owner.id, stage: 'whitebox', revision: card.revisionId, status: 'ready', created: now(), updated: now(),
       request: 'Sent from Blender (Bridge.blend): Bridge.glb and 1 camera.', maxVariants: 1, inputs: [], dependencies: [], settings: {},
       results: [{ url: FIXTURES.agentDraft, sha256: FIXTURES.agentDraft.slice(8, 72), name: 'Bridge.glb', earlier: false, created: now() }],
       cameras: [{ name: 'Blender view', projection: 'perspective', position: [0, -14, 3], rotation: [0.766044, 0.642788, 0, 0], euler: [80, 0, 0],
         target: [0, -0.21, 0.54], lens: 35, sensor: 36, fov: 32.269, aspect: 1.777778, units: 'metres', axes: 'z-up' }],
       route: { card: card.id, cardName: card.caption || 'Card', revision: card.revisionId },
-      source: { file: '/home/you/projects/east/Bridge.blend', objects: ['Deck', 'Pillar_4.5'], scope: 'selection', blender: '5.2.6 LTS' },
+      source: { file: '/home/you/projects/east/Bridge.blend', objects: ['Deck', 'Pillar_4.5'], scope: 'selection', blender: '5.2.6 LTS', ...(applied && { applied }) },
       message: 'Sent from Blender. Add it on the board to review it as a draft.', activity: [{ at: now(), status: 'ready', message: 'Sent from Blender.' }],
       cost: { amount: 0, currency: 'USD', scope: 'Hoard' }, bridgeKey: null });
     persist();

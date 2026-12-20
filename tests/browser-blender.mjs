@@ -73,6 +73,8 @@ try {
   assert.deepEqual([place.cardName, place.shownApproved], ['Bridge', true]);
   const sent = await api('/api/blender/send', { requestId: 'a'.repeat(32), board: 'bl', stage: 'whitebox', card: 'bridge', name: 'Bridge',
     data: Buffer.from(glb([['Deck', [-3, -1, 0], [3, 1, 0.5]]])).toString('base64'), file: '/home/you/east/Bridge.blend', objects: ['Deck'], scope: 'selection', blender: '5.2.6',
+    applied: { format: 'hoard-applied-v1', board: 'bl', stage: 'whitebox', card: 'bridge', revision: 'b-1', version: 1, by: 'Sam',
+      objects: [{ object: 'Deck', before: { location: [0, 0, 0], rotation: [1, 0, 0, 0], scale: [1, 1, 1] }, after: { location: [1, 0, 0], rotation: [1, 0, 0, 0], scale: [1, 1, 1] } }] },
     cameras: [{ ...boards.boards[0].cameras[0], position: [2, -10, 0] }] }, asBlender);
   assert.equal(sent.status, 200, JSON.stringify(sent.body));
   assert.match(await blenderCard.locator('.connections-status').textContent(), /Extension (live|paired)/);
@@ -89,7 +91,7 @@ try {
   assert.equal((await stored()).frames.whitebox.cards[0].revisions.length, 1);
   await page.click(head);
   await page.waitForSelector('.sb-blender-send');
-  assert.match(await page.textContent('.sb-blender-send'), /Bridge\.glb and 1 camera.*For Bridge · from Bridge\.blend/s);
+  assert.match(await page.textContent('.sb-blender-send'), /Bridge\.glb \(applied proposal v1 in Blender by Sam\) and 1 camera.*For Bridge · from Bridge\.blend/s);
   if (shots) await page.screenshot({ path: join(shots, 'blender-sends.png') });
   await page.click('[data-sb-action="blender-add"]');
   await page.click('[data-sb-action="blender-cameras"]');
@@ -112,7 +114,8 @@ try {
   await page.click('.sb-work.is-active .sb-footer [data-sb-action="card"]');
   await page.waitForSelector('[data-sb-timeline]');
   const rows = await page.$$eval('[data-sb-timeline-row]', (list) => list.map((row) => row.textContent.replace(/\s+/g, ' ').trim()));
-  assert.match(rows[0], /v2 · Bridge.*You.*Sent from Blender · Bridge\.blend/);
+  assert.match(rows[0], /v2 · Bridge.*You.*Sent from Blender · Bridge\.blend.*Applied proposal v1 in Blender by Sam/);
+  assert.deepEqual(card.revisions[1].blender.applied.objects, ['Deck'], 'the board keeps the summary; the job keeps the transforms');
   if (shots) await page.screenshot({ path: join(shots, 'blender-timeline.png') });
 
   // Unpair: the code stops working.

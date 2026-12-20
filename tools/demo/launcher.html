@@ -30,7 +30,7 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:var(--panel);border:1px so
 
 <main class="band"><div class="wrap">
   <h1>Hoard, live in your browser</h1>
-  <p class="lead">This is the real Hoard interface from branch <code>claude/hoard-1.22</code> (Canvas 1.22). A stand-in server inside the page answers its requests, keeps your edits in this browser, and plays a demo agent that sends a draft back a few seconds after you queue a job.</p>
+  <p class="lead">This is the real Hoard interface from branch <code>claude/hoard-1.23</code> (Canvas 1.23). A stand-in server inside the page answers its requests, keeps your edits in this browser, and plays a demo agent that sends a draft back a few seconds after you queue a job.</p>
   <a class="open" href="app.html?tab=board">Open Hoard</a>
   <p class="note">Works best on a laptop or desktop with a trackpad. <b>Reset</b>, bottom right inside the app, puts the board back to the start.</p>
 
@@ -57,7 +57,7 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:var(--panel);border:1px so
         <li><b>Try to leave without saving</b><span>Click <b>Details</b> or press <kbd>Esc</kbd>: Hoard asks first. <b>Save revision</b> adds a new draft; the approval stays on v1.</span></li>
         <li><b>Walkable slope</b><span>Open 3D Focus on <b>Ramp test</b> and set Shading to Walkable slope. The 30° ramp squeezed to half width is really 49° and shows red.</span></li>
         <li><b>Send from Blender (stand-in)</b><span>Open <b>Connections</b> in the top bar and choose <b>Pair extension</b> under Blender. The code is what you would paste in Blender. A few seconds later a stand-in Blender sends a model and a camera: Whitebox shows <b>From Blender · 1</b> at the top right.</span></li>
-        <li><b>Add what Blender sent</b><span>Click <b>From Blender</b>. <b>Add draft</b> puts the model on Main's Bridge as a new revision, credited “Sent from Blender” in Details; the approval stays where it was. <b>Add cameras</b> adds “Blender view” to the board's cameras in 3D Focus. <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Z</kbd> brings either back to the list.</span></li>
+        <li><b>Add what Blender sent</b><span>Click <b>From Blender</b>. The stand-in applied Bridge's saved 3D review in Blender before sending, so the draft reads “applied proposal v3”. <b>Add draft</b> puts the model on Main's Bridge as a new revision, credited “Sent from Blender” and “Applied proposal v3 in Blender” in Details, while v3 itself now says “Applied in Blender → v4”; the approval stays where it was. <b>Add cameras</b> adds “Blender view” to the board's cameras in 3D Focus. <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Z</kbd> brings either back to the list.</span></li>
         <li><b>Make your own alternative</b><span>Select a card and press <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>D</kbd>. Press <kbd>N</kbd> for a note, and tick “Applies to every direction” to share it with all lanes.</span></li>
       </ol>
     </section>

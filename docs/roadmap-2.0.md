@@ -12,7 +12,7 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 | 1.20 | Revision timeline and comparison | In progress |
 | 1.21 | Selective merging and dependency validation | Done |
 | 1.22 | Blender extension and export | Usable, pending real Blender UI verification |
-| 1.23 | Bidirectional Blender editing | Planned |
+| 1.23 | Bidirectional Blender editing | Usable, pending real Blender UI verification |
 | 1.24 | Unreal read-only integration | Planned |
 | 1.25 | Unreal camera capture and QA | Planned |
 | 1.26 | Staged application and recovery | Planned |
@@ -120,7 +120,7 @@ Done so far
 
 Still to do for 1.18
 
-- Applying a proposal back to the Blender source: 1.23. Since 1.22 the extension shows a proposal in Blender as wireframe copies without changing the objects.
+- Applying a proposal back to the Blender source: done in 1.23 (Apply proposal and Restore in the extension).
 - Annotations that follow an object when it is moved. They stay in world space today.
 
 ## 1.19 object and phase branching
@@ -224,3 +224,27 @@ Still to do for 1.22
 - Large scenes: sends over 16 MiB are refused; chunked upload if real projects need it.
 - Camera roll after editing in Hoard (1.17 item) and render aspect: Blender cameras take the scene's render aspect when sent, and a board camera's aspect is kept as `hoard_aspect` on import without changing the scene.
 
+## 1.23 Bidirectional Blender editing
+
+Decided with the user (20 December 2026): apply on the live objects with Ctrl+Z plus a restore record kept in the `.blend`, not on a copy of the file; objects moved since the review are listed and left alone unless the person ticks a box; the next Send as draft reports the apply (the person still presses Send); review notes are shown in Blender; an optional background refresh. Only object transforms, only in Blender, only on the open file and only on a button press. Built on `spatial3d` reviews, extension jobs and the job's `source`. No SQLite schema change and no registry schema step.
+
+Done so far
+
+- `convert.py` (pure): `describe_change` (the board's wording), `plan_apply` (per object: will apply, moved since the review, not in this file, skipped as animated, driven, constrained or linked, already there), `plan_lines`, `applied_record` and `normalize_applied` (format `hoard-applied-v1`: board, stage, card, review revision and version, by, at, each object's transform before and after, skipped objects), `plan_restore` (an object changed again since the apply is left alone) and `review_annotations` (pins, masks, drawings, measurements).
+- `scene.py`: `found_objects` and `_blocked`, `set_world` (world transform, so parented objects keep their parent), the restore records on the scene property `hoard_applied` (newest first, up to 10, saved with the file), and `show_annotations` (pins and masks as sphere empties, drawings and measurements as poly curves, unselectable and unrendered, in "Hoard proposal" and left out of exports).
+- `ui.py`: **Apply proposal** (a confirmation dialog listing every object and its status, with "Also apply objects moved since the review"), **Restore before vN**, **Show review** (copies plus notes; it replaces Show proposal), "Your name" in the preferences, the "Will note: applied proposal vN" line above Send as draft, and **Keep up to date** (a `bpy.app.timers` tick every 30 s starts a background thread; the next tick takes its answer; draw code never touches the network).
+- Report back: Send as draft carries the newest unsent apply record once. `blender_link.send` validates it (only with a GLB) and keeps it in the job's `source.applied`. `/api/blender/proposals` also lists reviews with notes but no transforms and returns their `annotations`.
+- Board: `web/blender.js` (`appliedSummary`, `appliedText`): an added draft records `revision.blender.applied` (review revision and version, card, who, object names). The timeline says "Applied proposal v3 in Blender by Sam" on the draft and, derived from later drafts and with nothing stored on it, "Applied in Blender → v4" on the reviewed revision. The From Blender list names it. Nothing is approved.
+- Demo: the stand-in Blender's draft reports that it applied Bridge's latest review.
+- Tests: `tests/test_blender_convert.py` (plan, record, restore, annotations), `tests/test_blender_link.py` (annotations, send with an applied record, refusals, a review with only notes), `tests/test_blender_extension.py` in real Blender 5.2.6 (Show review with notes and the export leaving them out, Apply refused for a moved object and then applied with the box ticked, animated and constrained objects named, the applied send once, save and reopen, Restore, the live timer and thread), `tests/test-blender.mjs` (summary and timeline lines) and `tests/browser-blender.mjs` (an applied send in the From Blender list and the timeline).
+
+Verified only headless
+
+- The confirmation dialog (`invoke_props_dialog`), the panel, Ctrl+Z in the application and the live timer firing inside a running Blender are unverified: in the `bpy` module operators run without a window, and the test calls the timer function directly. Blender 4.2 to 5.1 and a `HOARD_BLENDER` executable are unverified too.
+
+Still to do for 1.23
+
+- Verify in the Blender application on 4.2 LTS and the current release, including the dialog title and confirm text (Blender 4.1+ arguments).
+- Objects are matched by Blender name; an object renamed since the review is reported as not in this file.
+
+Left for 1.26: plans in several steps, Unreal, other kinds of change (materials, mesh edits, adding or removing objects), trial runs on copies and an application history in Hoard across tools.

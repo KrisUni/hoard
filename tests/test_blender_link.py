@@ -210,7 +210,7 @@ class BlenderLinkTest(HoardFixture):
         before = self.call("/api/workspace/boards")
         moved = {"location": [4.5, 0, -1], "rotation": [1, 0, 0, 0], "scale": [1, 1, 1]}
         applied = {"format": "hoard-applied-v1", "board": "east", "stage": "whitebox", "card": "bridge", "revision": "v2",
-                   "version": 2, "title": "Bridge review", "by": "Kris", "at": "2026-12-20T10:00:00+00:00",
+                   "version": 2, "title": "Bridge review", "by": "Sam", "at": "2026-12-20T10:00:00+00:00",
                    "objects": [{"object": "Pillar_4.5", "before": moved,
                                 "after": {**moved, "location": [2.5, 0, -1], "scale": [1, 1, 2]}}],
                    "skipped": [{"object": "Rail", "reason": "not in this file"}]}
@@ -219,7 +219,7 @@ class BlenderLinkTest(HoardFixture):
         job = self.call("/api/blender/send", body, token=token)
         stored = job["source"]["applied"]
         self.assertEqual((stored["revision"], stored["version"], stored["by"], stored["objects"][0]["after"]["scale"]),
-                         ("v2", 2, "Kris", [1.0, 1.0, 2.0]))
+                         ("v2", 2, "Sam", [1.0, 1.0, 2.0]))
         self.assertEqual(self.call("/api/workspace/boards"), before)  # never edits the board, never approves
         bad = {**body, "requestId": "8" * 32}
         self.call("/api/blender/send", {**bad, "applied": {**applied, "format": "other"}}, expected=400, token=token)

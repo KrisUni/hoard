@@ -40,3 +40,30 @@ assert.equal(board.cameras[0].name, 'Front', 'the input list is not changed');
 const unknownId = mergeCameras([], [{ id: 'gone', name: 'Old' }], 'j9', () => 'fresh');
 assert.equal(unknownId.list[0].id, 'fresh', 'a camera deleted on the board comes back as a new camera');
 console.log('blender ok');
+
+// 1.23: a draft that reports a proposal applied in Blender keeps a short summary; the job keeps every transform.
+{
+  const { appliedSummary, appliedText } = await import('../web/blender.js');
+  const { changesOf } = await import('../web/timeline.js');
+  const t = { location: [0, 0, 0], rotation: [1, 0, 0, 0], scale: [1, 1, 1] };
+  const applied = { format: 'hoard-applied-v1', revision: 'v1', version: 1, card: 'bridge', stage: 'whitebox', by: 'Sam',
+    objects: [{ object: 'Pillar', before: t, after: t }], skipped: [{ object: 'Rail', reason: 'not in this file' }] };
+  const sent = job('j8', { source: { ...job('j8').source, applied } });
+  const revision = blenderRevision(sent);
+  assert.deepEqual(revision.blender.applied, { revision: 'v1', version: 1, card: 'bridge', stage: 'whitebox', title: '', by: 'Sam', at: '',
+    objects: ['Pillar'], skipped: ['Rail'] });
+  assert.equal(blenderRevision(job('j1')).blender.applied, undefined, 'an ordinary send has no applied record');
+  assert.equal(appliedSummary({ version: 2 }), null);
+  assert.equal(appliedText(revision.blender.applied), 'Applied proposal v1 in Blender by Sam');
+  assert.equal(sendSummary(pendingSends([sent], board)[0]), 'Pillar.glb (applied proposal v1 in Blender by Sam)');
+  // Timeline: the new draft says what it applied; the reviewed revision says where it was applied. Nothing approves.
+  const frame = { cards: [{ id: 'bridge', caption: 'Bridge', revisionId: 'v2', revisions: [{ id: 'v1', spatial3d: { transforms: [{}] } }, { id: 'v2', parentId: 'v1', ...revision }] },
+    { id: 'stone', caption: 'Stone', revisions: [{ id: 's1', blender: { applied: { ...revision.blender.applied, by: '' } } }] }] };
+  const [bridge, stone] = frame.cards;
+  assert.ok(changesOf(frame, bridge, bridge.revisions[1]).includes('Applied proposal v1 in Blender by Sam'));
+  assert.ok(changesOf(frame, stone, stone.revisions[0]).includes('Applied Bridge proposal v1 in Blender'));
+  const reviewed = changesOf(frame, bridge, bridge.revisions[0]);
+  assert.ok(reviewed.includes('Applied in Blender → v2'), reviewed.join(' | '));
+  assert.ok(reviewed.includes('Applied in Blender → Stone v1'), reviewed.join(' | '));
+  console.log('blender 1.23 ok');
+}
