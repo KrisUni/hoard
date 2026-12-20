@@ -315,6 +315,12 @@ class CaptureTest(UnrealFixture):
         job = self.request()["jobs"][0]
         self.call(f"/api/unreal/captures/{job['id']}/result", {"data": base64.b64encode(b"GIF89a....").decode()}, token=token, expected=400)
         self.call("/api/unreal/captures/" + "f" * 32 + "/claim", {}, token=token, expected=404)
+        # From 3D Focus: filed under In game, checked against the Build card's linked asset.
+        self.link()
+        job = self.request(stage="game", card=None, source={"stage": "build", "card": "bridge"})["jobs"][0]
+        self.assertEqual((job["stage"], job["route"]["for"], job["capture"]["paths"]),
+                         ("game", {"stage": "build", "card": "bridge"}, ["/Game/Props/SM_Bridge"]))
+        self.request(stage="game", card=None, source={"stage": "build", "card": "gone"}, expected=400)
         # A locked asset takes no new drafts.
         self.call(f"/api/assets/{self.asset}/lock", {"locked": True})
         self.request(expected=423)

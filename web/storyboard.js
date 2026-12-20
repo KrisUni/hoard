@@ -17,6 +17,7 @@ import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollap
 import { replacePlan, resolvePlan, planKey, applyReplace, laneName, mergeImpact, mergeBlockers, removalBlockers, holdsSomething, impactWords, NEW, SKIP } from './merge.js';
 import { mountCollections } from './collections.js';
 import { pendingSends, blenderRevision, mergeCameras, sendSummary } from './blender.js';
+import { captureEntries, captureRevision, findingSummary, capturesByCamera, CAPTURE_SIZES } from './unreal.js';
 
 const ENDPOINT = '/api/workspace/boards';
 const ITEM_MIME = 'application/x-hoard-item';
@@ -28,6 +29,7 @@ const ICONS = {
   branch: '<path d="M6 17V7m0 9c0-6 12 0 12-9"/><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="6" cy="19" r="2"/>',
   chevron: '<path d="m9 6 6 6-6 6"/>', down: '<path d="m6 9 6 6 6-6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   library: '<path d="M4 5h4v14H4zM10 5h4v14h-4zM16 6l3-1 4 13-3 1z"/>',
   note: '<path d="M5 3h14a2 2 0 0 1 2 2v10l-6 6H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 21v-6h6M7 8h10M7 12h5"/>',
   undo: '<path d="M9 10 4 5l5-5M4 5h10a7 7 0 0 1 0 14H9" transform="translate(0 2)"/>',
@@ -678,7 +680,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const title = accepted ? `<button type="button" class="sb-btn sb-quiet sb-fold-title" data-sb-action="fold" data-sb-value="${stage}" aria-expanded="${!folded}" title="${folded ? 'Expand' : 'Collapse'} ${esc(details.label)}">${icon(folded ? 'chevron' : 'down', 14)}${esc(details.label)}</button>` : `<span class="sb-phase-label">${esc(details.label)}</span>`;
     const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
     return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" data-sheet-height="${layout.bottom - layout.top}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
-      <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${blenderButton(stage)}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
+      <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${blenderButton(stage)}${captureButton(stage)}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
       ${folded ? '' : `<div class="sb-phase-content">${lanes(source)}${shapesMarkup({...source, cards: shownCards(source)}, stage, {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined})}${shownCards(source).map(card => cardMarkup(card, stage)).join('')}</div>`}</section>`;
   }
 
@@ -695,9 +697,11 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     try {
       const response = await fetch('/api/jobs', { cache: 'no-store' });
       if (!response.ok) return;
-      blenderJobs = ((await response.json()).jobs || []).filter((job) => job.kind === 'extension');
+      const all = (await response.json()).jobs || [];
+      blenderJobs = all.filter((job) => job.kind === 'extension');
+      captureJobs = all.filter((job) => job.kind === 'capture');
     } catch { return; }
-    const key = JSON.stringify(blenderJobs.map((job) => [job.id, job.dismissed]));
+    const key = JSON.stringify([...blenderJobs, ...captureJobs].map((job) => [job.id, job.dismissed, job.status]));
     if (key !== blenderKey) {
       blenderKey = key;
       if (!dialog.open && !gesture) render();
@@ -744,6 +748,89 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       owner.cameras = result.list;
     }, 'Cameras from Blender added');
     announce(`${result.added} camera${result.added === 1 ? '' : 's'} added, ${result.updated} updated`);
+  }
+  // Canvas 1.25: captures requested from Unreal wait here: for Unreal, then as images until someone adds them.
+  let captureJobs = [];
+  const captures = (stage) => captureEntries(captureJobs, board()).filter((entry) => !stage || entry.stage === stage);
+  function captureButton(stage) {
+    const list = captures(stage);
+    const ready = list.filter((entry) => entry.state === 'ready').length;
+    const request = stage === 'game' ? button('capture-request', 'Capture in Unreal', 'camera', { compact: true, value: stage, title: 'Ask Unreal for a capture of a board camera' }) : '';
+    return `${list.length ? button('captures', `Unreal · ${ready ? `${ready} ready` : `${list.length} waiting`}`, 'camera', { compact: true, value: stage, title: 'Captures requested from Unreal. Nothing is added until you choose Add.' }) : ''}${request}`;
+  }
+  function openCaptures(stage) {
+    const list = captures(stage);
+    if (!list.length) { closeDialog(); announce('No Unreal captures are waiting'); return; }
+    const owner = board();
+    const rows = list.map(({ job, state }) => {
+      const card = owner.frames[job.stage]?.cards.find((entry) => entry.id === job.route?.card);
+      const where = card?.caption || job.route?.cardName || 'a new card';
+      const camera = job.capture?.camera?.name || 'Camera';
+      const report = job.source?.report;
+      const detail = state === 'ready' ? `${findingSummary(report)} · ${report?.level ? report.level.split('/').pop() : 'level unknown'}`
+        : state === 'failed' ? (job.message || 'Unreal could not capture this view.')
+        : job.status === 'working' ? 'Capturing in Unreal…' : 'Waiting for Unreal: in the editor choose Hoard, Run captures.';
+      const findings = state === 'ready' ? `<ul class="sb-capture-findings">${(report?.findings || []).filter((f) => f.status !== 'ok').map((f) => `<li data-status="${esc(f.status)}">${esc(f.text)}</li>`).join('')}</ul>` : '';
+      const image = state === 'ready' ? `<img class="sb-capture-image" src="${esc(job.results[0].url)}" alt="${esc(camera)} captured in Unreal">` : '';
+      const actions = state === 'ready'
+        ? `${button('capture-add', 'Add draft', 'plus', { compact: true, value: job.id, css: 'sb-primary' })}${button('capture-dismiss', 'Dismiss', 'close', { compact: true, value: job.id, css: 'sb-quiet' })}`
+        : state === 'failed' ? button('capture-dismiss', 'Dismiss', 'close', { compact: true, value: job.id, css: 'sb-quiet' })
+        : button('capture-cancel', 'Cancel', 'close', { compact: true, value: job.id, css: 'sb-quiet' });
+      return `<li class="sb-blender-send sb-capture" data-job="${esc(job.id)}">${image}<div><strong>${esc(camera)} for ${esc(where)}</strong><p>${esc(detail)}</p>${findings}${state === 'ready' && !card && job.route?.card ? '<p>Its card is no longer on this phase. You choose where the draft goes.</p>' : ''}</div><div class="sb-actions">${actions}</div></li>`;
+    }).join('');
+    modal({ title: 'Unreal captures', description: 'Each capture is added as a new draft revision. Read the findings and tick the phase checks yourself; nothing is approved.',
+      body: `<ul class="sb-blender-sends">${rows}</ul>`, id: 'captures', css: 'sb-blender' });
+  }
+  async function addCapture(jobId) {
+    const entry = captures().find((item) => item.job.id === jobId && item.state === 'ready');
+    if (!entry) return;
+    const { job } = entry;
+    const owner = board();
+    const phase = owner.frames[job.stage];
+    if (!phase) throw new Error('This phase is no longer on the board. The capture stays in the list.');
+    const card = phase.cards.find((item) => item.id === job.route?.card && item.kind !== 'note');
+    const input = captureRevision(job);
+    if (card) createCandidates([{ ...input, earlier: !!job.route?.revision && activeRevision(card)?.id !== job.route.revision }], { toBoard: owner, toStage: job.stage, revisionCardId: card.id });
+    else {
+      closeDialog();
+      createCandidates([input], { toBoard: owner, toStage: job.stage, lane: await resultLane(phase, job.route || {}) });
+    }
+    announce(`Unreal capture added to ${card?.caption || 'the board'}`);
+  }
+  async function captureJobAction(jobId, op) {
+    const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Hoard could not update this capture.');
+    const job = await response.json();
+    captureJobs = captureJobs.map((entry) => entry.id === jobId ? job : entry);
+  }
+  async function requestCapture({ stage, card = '', cameras, resolution, source = null }) {
+    const response = await fetch('/api/unreal-data/capture', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ board: board().id, stage, ...(card && { card }), ...(source && { source }), cameras, resolution }) });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'Hoard could not request the capture.');
+    captureJobs = [...captureJobs, ...result.jobs];
+    render();
+    return result;
+  }
+  function openCaptureRequest(stage) {
+    const owner = board();
+    const cameras = (owner.cameras || []).filter((camera) => camera?.id);
+    if (!cameras.length) { announce('Save a board camera in 3D Focus first: Camera, Save view as camera.'); return; }
+    const cards = (owner.frames[stage]?.cards || []).filter((card) => card.kind !== 'note');
+    const picked = cards.find((card) => selection.has(card.id));
+    modal({ title: 'Capture in Unreal', description: 'Unreal renders each chosen board camera when you choose Hoard, Run captures in the editor. The images come back here as drafts.',
+      body: `<fieldset class="sb-capture-cameras"><legend>Board cameras</legend>${cameras.map((camera, index) => `<label class="sb-check"><input type="checkbox" name="camera" value="${esc(camera.id)}"${index === 0 ? ' checked' : ''}> ${esc(camera.name || 'Camera')}</label>`).join('')}</fieldset>
+        <label>Size<select name="resolution">${CAPTURE_SIZES.map(([w, h]) => `<option value="${w}x${h}"${w === 1920 && h === 1080 ? ' selected' : ''}>${w} × ${h}</option>`).join('')}</select><span class="sb-fieldhint">The width; the height follows each camera's aspect.</span></label>
+        <label>Card<select name="card"><option value="">A new card</option>${cards.map((card) => `<option value="${esc(card.id)}"${card === picked ? ' selected' : ''}>${esc(card.caption || 'Untitled')}</option>`).join('')}</select></label>`,
+      footer: submitButton('Request capture'), id: 'capture-request',
+      async onSubmit(form) {
+        const ids = form.getAll('camera');
+        if (!ids.length) throw new Error('Choose at least one board camera.');
+        const [w, h] = String(form.get('resolution')).split('x').map(Number);
+        const result = await requestCapture({ stage, card: String(form.get('card') || ''), cameras: ids, resolution: [w, h] });
+        closeDialog();
+        announce(result.paired ? result.message : `${result.message} Pair the Unreal editor script in Connections first.`);
+      } });
   }
   async function dismissBlenderSend(jobId) {
     const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/dismiss`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
@@ -1193,7 +1280,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       ...(input.url && { url: input.url }), ...(input.preview && { preview: input.preview }),
       ...(input.previews && { previews: input.previews }), ...(input.sha256 && { sha256: input.sha256 }),
       ...(input.asset && { asset: input.asset }), ...(input.notes && { notes: input.notes }),
-      ...(input.jobId && { jobId: input.jobId }), ...(input.blender && { blender: input.blender }), ...(input.earlier && { earlier: true }),
+      ...(input.jobId && { jobId: input.jobId }), ...(input.blender && { blender: input.blender }), ...(input.unreal && { unreal: input.unreal }), ...(input.earlier && { earlier: true }),
       ...(Number.isFinite(input.time) && { time: input.time }),
       ...(input.sourceRevision && { sourceRevision: input.sourceRevision }),
       ...(input.dependencies && { dependencies: input.dependencies }) };
@@ -2189,7 +2276,20 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       module.openFocus3d(readOnlyFocus(readOnly, {
         root, url, title: card.caption, compareWith: compareId,
         subtitle: `${STAGES[stage]?.label || stage}${lane} · ${revisionLabel(owner, stage, card, revision)}${readOnly ? ' · read only' : ''}`,
-        cameras: duplicate(owner.cameras || []), others, phases, unrealCameras,
+        cameras: duplicate(owner.cameras || []), others, phases, unrealCameras, captures: capturesByCamera(owner),
+        // A capture is an image: it goes to the In game phase (to the card already holding captures from this camera,
+        // or a new one), not onto this 3D card. Hoard still checks this card's asset in the level.
+        async onCapture({ camera }) {
+          if (board() !== owner) throw new Error('This board is no longer open.');
+          // In game when that phase is open on the board; otherwise a new card beside this one.
+          const target = owner.frames.game && !locked('game', owner) ? 'game' : stage;
+          const existing = target === 'game' ? owner.frames.game.cards.find((entry) => entry.kind !== 'note' && activeRevision(entry)?.unreal?.camera === camera.id) : null;
+          const live = owner.frames[stage]?.cards.includes(card);
+          const result = await requestCapture({ stage: target, card: existing?.id || '', cameras: [camera.id],
+            resolution: [1920, 1080], source: live ? { stage, card: card.id } : null });
+          const where = `${existing?.caption || 'a new card'} in ${STAGES[target].label}`;
+          return result.paired ? `${result.message} It comes back to ${where} as a draft.` : `${result.message} Pair the Unreal editor script in Connections first.`;
+        },
         onCameras(list) {
           if (!data.boards.includes(owner)) throw new Error('This board is no longer open. Cameras were not saved.');
           edit(() => { owner.cameras = duplicate(list); });
@@ -2634,6 +2734,15 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     else if (action === 'download-review') downloadJSON(handoff(), `hoard-${board().title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-review.json`);
     else if (action === 'agent') openAgentForStage();
     else if (action === 'blender-sends') openBlenderSends(value);
+    else if (action === 'captures') openCaptures(value);
+    else if (action === 'capture-request') openCaptureRequest(value);
+    else if (action === 'capture-add' || action === 'capture-dismiss' || action === 'capture-cancel') {
+      const stage = captures().find((entry) => entry.job.id === value)?.stage;
+      if (action === 'capture-add') await addCapture(value);
+      else await captureJobAction(value, action === 'capture-dismiss' ? 'dismiss' : 'cancel');
+      render();
+      if (dialogID === 'captures' || !dialog.open) captures(stage).length ? openCaptures(stage) : closeDialog();
+    }
     else if (action === 'blender-add' || action === 'blender-cameras' || action === 'blender-dismiss') {
       const stage = blenderSends().find((send) => send.job.id === value)?.stage;
       if (action === 'blender-add') await addBlenderDraft(value);

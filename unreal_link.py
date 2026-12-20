@@ -328,6 +328,21 @@ class UnrealLink:
                      "lane": card.get("branch") or "", "laneName": boards.lane_name(board_id, stage, card_id) or ""}
             if boards.lane(board_id, stage, card_id) is None:
                 route.pop("lane")
+        # The capture can be for another card's asset: 3D Focus on a Build card files it under In game but checks the
+        # Build card's asset in the level.
+        source = body.get("source")
+        if isinstance(source, dict) and source.get("card"):
+            source_stage, source_card = _text(source.get("stage"), "Phase", 80), _text(source.get("card"), "Card", 240)
+            if not boards.card(board_id, source_stage, source_card):
+                raise ValueError("The card this capture is for is no longer on the board.")
+            try:
+                detail = self.state.registry.placement(board_id, source_stage, source_card)
+            except FileNotFoundError:
+                detail = None
+            if detail:
+                asset = detail["id"]
+                paths = sorted(p for p, assets in self.linked_paths().items() if asset in assets)
+            route["for"] = {"stage": source_stage, "card": source_card}
         jobs = [self.state.jobs.create_capture(board=board_id, stage=stage, route=route, camera=camera,
                                                resolution=resolution, paths=paths, asset=asset) for camera in chosen]
         return {"jobs": jobs, "paired": bool(self.state.connections.extension("unreal")),
