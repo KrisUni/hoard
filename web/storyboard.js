@@ -2268,7 +2268,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       compareId = found?.id || '';
     }
     const lane = laneText(owner.frames[stage], card);
-    // Canvas 1.24: cameras the Unreal editor script sent; 3D Focus offers them, and only Add puts one on the board.
+    // Canvas 1.25: cameras the Unreal editor script sent; 3D Focus offers them, and only Add puts one on the board.
     const unrealCameras = await fetch('/api/unreal-data/cameras', { cache: 'no-store' })
       .then((response) => response.ok ? response.json() : { levels: [] }).then((result) => result.levels || []).catch(() => []);
     let unconfirmed = null;  // a saved review revision the server has not accepted yet
@@ -2624,7 +2624,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Canvas 1.24',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Canvas 1.25',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>3D cards</dt><dd>Double-click a card marked 3D to explore it in place. Drag to orbit, middle-drag or right-drag to pan, scroll to zoom, F frames the model and Escape returns to the board.</dd>

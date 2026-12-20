@@ -1,4 +1,4 @@
-// Unreal, read-only (Canvas 1.24). Pure helpers for what the Hoard editor script sent: cameras that can join a
+// Unreal (Canvas 1.24, captures since 1.25). Pure helpers for what the Hoard editor script sent: cameras that can join a
 // board in 3D Focus, and where an asset is used. Nothing here writes to Unreal.
 
 const close = (a, b, tolerance) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
