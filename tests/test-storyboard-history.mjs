@@ -23,8 +23,13 @@ const empty=()=>({question:'?',cards:[],pick:null,evidence:{},approvals:[],appro
 const frames=Object.fromEntries(['concept','whitebox','build','surface','game','review'].map(k=>[k,empty()]));
 Object.assign(frames.concept,{pick:'gate',approvalId:'a-ok',approvals:[
   snap('a-x1',gx,{url:'/drafts/x1.png',preview:'/drafts/x1.png'}),snap('a-x2',gx,{url:'/drafts/x2.png',preview:'/drafts/x2.png'}),
-  snap('a-ok',g2,{url:'/drafts/retained-g2.png',preview:'/drafts/retained-g2.png',sha256:'h2'})],
+  snap('a-ok',g2,{url:'/drafts/retained-g2.png',preview:'/drafts/retained-g2.png',sha256:'h2'}),
+  {id:'a-n1',cardId:'linked',revisionId:'n1',dependencies:[],checks:{},rationale:'',snapshot:{caption:'Linked model',revision:{id:'n1',title:'n1',kind:'Library asset',asset:{uid:'u2',id:'tower.glb',name:'tower.glb',digest:'e1'},url:'/drafts/kept-n1.glb'}}}],
   cards:[{id:'gate',kind:'draft',x:0,y:0,w:275,h:155,caption:'Gate',revisionId:'g3',revisions:[g1,g2,g3]},
+    {id:'linked',kind:'draft',x:800,y:0,w:275,h:155,caption:'Linked model',revisionId:'n2',revisions:[
+      {id:'n0',title:'n0',kind:'Library asset',asset:{uid:'u2',id:'tower.glb',name:'tower.glb',digest:'e0'}},
+      {id:'n1',title:'n1',kind:'Library asset',parent:'n0',asset:{uid:'u2',id:'tower.glb',name:'tower.glb',digest:'e1'}},
+      {id:'n2',title:'n2',kind:'Library asset',parent:'n1',asset:{uid:'u2',id:'tower.glb',name:'tower.glb',digest:'e2'}}]},
     {id:'model',kind:'draft',x:400,y:0,w:275,h:155,caption:'Model',revisionId:'m3',revisions:['m1','m2','m3'].map((id,i)=>({id,title:id,kind:'Blockout draft',url:`/drafts/${id}.glb`,...(i&&{parent:'m'+i})}))}]});
 let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
 globalThis.fetch=async(path,opt={})=>{
@@ -32,7 +37,8 @@ globalThis.fetch=async(path,opt={})=>{
   if(path==='/api/workspace/boards'){
     if(opt.method==='POST'){const body=JSON.parse(opt.body);state={revision:state.revision+1,data:body.data};}
     data=state;
-  } else if(path==='/api/catalogue') data={items:[{uid:'u1',id:'gate',name:'gate.png',tab:'textures',thumb:true,digest:'d3'}]};
+  } else if(path==='/api/catalogue') data={items:[{uid:'u1',id:'gate',name:'gate.png',tab:'textures',thumb:true,digest:'d3'},{uid:'u2',id:'tower.glb',name:'tower.glb',digest:'e2'}]};
+  else if(path.startsWith('/api/previews')) data={sources:{'catalogue:u2':'dg'},previews:{dg:{status:'ready',glb:'/drafts/now.glb'}}};
   else if(path==='/api/workspace/library') data={data:{}};
   else if(path.startsWith('/api/')) return {ok:false,status:404,json:async()=>({error:'none'})};
   else throw Error('Unexpected '+path);
@@ -101,6 +107,18 @@ assert.equal(focusOptions.url,'/drafts/m2.glb');
 const own=focusOptions.phases.find(p=>p.self);
 assert.equal(own.url,'/drafts/m2.glb','the sheet renders the revision open in Focus');
 assert.match(own.note,/v2/);
-assert.equal(concept().cards[1].revisionId,'m3','v3 stays current');
+assert.equal(concept().cards.find(c=>c.id==='model').revisionId,'m3','v3 stays current');
+// 20-A in 3D Focus: comparing v1 of a linked model with v2 uses the model kept with v1's approval, not today's model;
+// v0, whose source changed without a retained copy, is not offered as today's model.
+focusOptions=null;
+await tap('linked');
+q('.sb-work.is-active .sb-footer [data-sb-action="card"]').click();
+await wait();
+for(const key of ['linked:n2','linked:n1']){const box=q(`[data-sb-timeline-pick][value="${key}"]`);box.checked=true;dispatch(box,'change');}
+q('[data-sb-action="timeline-compare"]').click();
+await wait(100);
+assert.equal(focusOptions.url,'/drafts/now.glb','the current revision is today\'s model');
+assert.equal(focusOptions.others.find(o=>o.id==='concept:linked:n1')?.url,'/drafts/kept-n1.glb','v1 uses its retained model');
+assert.equal(focusOptions.others.some(o=>o.id==='concept:linked:n0'),false,'v0 has only a fingerprint and is not shown as today\'s model');
 console.log('PASS history media: retained copies in timeline, Compare and Restore; unverified restore refused; exact snapshots');
 process.exit(0);

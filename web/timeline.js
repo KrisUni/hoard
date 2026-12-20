@@ -111,8 +111,8 @@ function lineTo(card, revisionId) {
 // Selective merges (1.21) a card took part in, newest first: { created, role: 'in' | 'out', other, laneName }.
 export function mergesOf(frame, cardId) {
   return [...(frame?.merges || [])].reverse().flatMap((merge) => (merge.cards || []).flatMap((entry) =>
-    entry.in === cardId ? [{ created: merge.created, role: 'in', revision: entry.inRevision, other: entry.out, otherRevision: entry.outRevision, laneName: merge.laneName }]
-      : entry.out === cardId ? [{ created: merge.created, role: 'out', revision: entry.outRevision, other: entry.in, otherRevision: entry.inRevision, laneName: merge.laneName }] : []));
+    entry.in === cardId ? [{ created: merge.created, role: 'in', revision: entry.inRevision, other: entry.out, otherRevision: entry.outRevision, laneName: merge.laneName, targetName: merge.targetName || 'Main' }]
+      : entry.out === cardId ? [{ created: merge.created, role: 'out', revision: entry.outRevision, other: entry.in, otherRevision: entry.inRevision, laneName: merge.laneName, targetName: merge.targetName || 'Main' }] : []));
 }
 
 // The timeline of a card on its phase: { rows, related }. Rows are newest first: this card, then revisions kept only
@@ -194,8 +194,8 @@ export function timelineMarkup(timeline, { esc, preview = () => '', button, date
   }).join('');
   const lanes = related.length ? `<p class="sb-tl-related">Also in ${related.map((item) => `${esc(item.lane || item.caption)} · v${item.version}${item.approval === 'approved' ? ' approved' : ''} ${button('timeline-lane', 'Compare', '', { css: 'sb-quiet', value: `${thisCard.id}:${item.cardId}:${item.revisionId}` })}${inMain && !item.inMain ? button('replace-main', 'Use in Main', '', { css: 'sb-quiet', value: item.cardId }) : ''}`).join(' ')}</p>` : '';
   const merged = merges.length ? `<ul class="sb-tl-merges">${merges.map((m) => `<li>${m.role === 'in'
-    ? `${m.version ? `v${m.version} brought` : 'Brought'} into Main${m.laneName ? ` from ${esc(m.laneName)}` : ''}${m.other ? `, replacing ${esc(m.otherCaption)}` : ''}`
-    : `${m.version ? `v${m.version} moved` : 'Moved'} aside${m.laneName ? ` to ${esc(m.laneName)}` : ''} when ${esc(m.otherCaption)} came into Main`}${m.created ? ` · ${esc(dateLabel(m.created))}` : ''}</li>`).join('')}</ul>` : '';
+    ? `${m.version ? `v${m.version} brought` : 'Brought'} into ${esc(m.targetName)}${m.laneName ? ` from ${esc(m.laneName)}` : ''}${m.other ? `, replacing ${esc(m.otherCaption)}` : ''}`
+    : `${m.version ? `v${m.version} moved` : 'Moved'} aside${m.laneName ? ` to ${esc(m.laneName)}` : ''} when ${esc(m.otherCaption)} came into ${esc(m.targetName)}`}${m.created ? ` · ${esc(dateLabel(m.created))}` : ''}</li>`).join('')}</ul>` : '';
   // Two numbering scopes meet here once an object has several directions (20-E).
   const scope = related.length ? '<p class="sb-tl-scope" data-sb-tl-scope>v1, v2… count this card’s revisions. Asset revisions (V1, V2…) count every direction of the object.</p>' : '';
   return `<section class="sb-timeline" data-sb-timeline><div class="sb-tl-head"><h3>Revision timeline</h3>${button('timeline-compare', 'Compare selected', 'compare', { disabled: true })}</div>${scope}${lanes}${merged}${items}</section>`;

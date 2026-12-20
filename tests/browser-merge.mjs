@@ -152,8 +152,34 @@ try {
   await page.click(`[data-sb-action="lane-discard"][data-sb-value="${demoted}"]`);
   await page.waitForTimeout(400);
   assert.equal((await concept()).branches.length, 1, 'the lane holding the approval stays');
+
+  // Merge between two alternatives: branch Main's pillar into a new lane, then bring that card into the other lane.
+  await page.keyboard.press('Escape');
+  await page.click(`[data-sb-card="${pillarA.id}"] .sb-card-name`);
+  await page.keyboard.press('Control+d');
+  await page.waitForSelector('dialog[open] [name=name]');
+  await page.fill('dialog [name=name]', 'Tall');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(900);
+  phase = await concept();
+  const tall = phase.branches.find((b) => b.name === 'Tall');
+  const tallPillar = phase.cards.find((c) => c.branch === tall.id && c.kind !== 'note');
+  await page.click('[data-sb-action="fit"]');
+  await page.waitForTimeout(300);
+  await page.click(`[data-sb-card="${tallPillar.id}"] .sb-card-name`);
+  await page.click('[data-sb-section="concept"] .sb-footer [data-sb-action="replace-main"]');
+  await page.waitForSelector('dialog[open] [data-sb-replace-lane]');
+  await page.selectOption('dialog[open] [data-sb-replace-lane]', demoted);
+  await page.waitForFunction(() => /Replace in A · /.test(document.querySelector('dialog[open] h2')?.textContent || ''));
+  if (shots) await page.screenshot({ path: join(shots, 'merge-lane-picker.png') });
+  await page.click('dialog[open] button[type=submit]');
+  await page.waitForTimeout(900);
+  phase = await concept();
+  assert.equal(phase.cards.find((c) => c.id === tallPillar.id).branch, demoted, 'the Tall pillar is now in the other lane');
+  assert.equal(phase.cards.find((c) => c.id === 'pillar').branch, tall.id, 'and that lane\'s pillar moved to Tall');
+  assert.equal(phase.cards.find((c) => c.id === pillarA.id).branch, undefined, 'Main is untouched');
   assert.deepEqual(errors, []);
-  console.log('PASS browser merge: branch, replace one object, registry lanes, timeline, reload, undo, lock blocker, removal confirmation, make main, protected discard');
+  console.log('PASS browser merge: branch, replace one object, registry lanes, timeline, reload, undo, lock blocker, removal confirmation, make main, protected discard, merge between alternatives');
 } finally {
   await browser?.close();
   server.kill();

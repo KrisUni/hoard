@@ -58,9 +58,9 @@ await wait();
 q('[data-map-board="board"]').click();
 await wait();
 
-// Main cards offer no Replace in Main; an alternative card does.
+// A Main card offers Replace in alternative; an alternative card offers Replace in Main.
 await tap('bridge');
-assert.equal(root.querySelector('.sb-work.is-active .sb-footer [data-sb-action="replace-main"]'),null);
+assert.equal(root.querySelector('.sb-work.is-active .sb-footer [data-sb-action="replace-main"]')?.textContent.trim(),'Replace in alternative');
 await tap('bridge-a');
 q('.sb-work.is-active .sb-footer [data-sb-action="replace-main"]').click();
 await wait(250);
@@ -244,5 +244,20 @@ assert.match(String(outcome?.message||outcome),/stays in the job/);
 await wait(250);
 assert.equal(concept().cards.length,cardsBefore,'nothing added');
 assert.equal(JSON.stringify(concept().approvals),approvalsBefore,'no approval changed');
+
+// 1.21: Replace in alternative from Main shows a lane picker only when there is a choice, and merges into that lane.
+// 1.21: from Main into an alternative. Gate's original is gone and the lane has no gate, so the dialog asks.
+await tap('gate-a');
+q('.sb-work.is-active .sb-footer [data-sb-action="replace-main"]').click();
+await wait(250);
+assert.match(q('dialog h2').textContent,/Replace in A · Previous main/);
+assert.equal(root.querySelector('dialog [data-sb-replace-lane]'),null,'no lane picker with only one other lane');
+assert.ok(q('dialog [data-sb-replace-target]'),'missing ancestry asks what it replaces');
+assert.match(q('[data-sb-replace]').textContent,/no longer on this phase/);
+// Its inputs changed since it was made, so it is blocked, naming the target lane.
+assert.match(q('[data-sb-blockers]').textContent,/before bringing it into A · Previous main/);
+assert.equal(root.querySelector('dialog button[type=submit]'),null);
+q('dialog').close();
+assert.equal(card('gate-a').branch,undefined,'nothing moved');
 
 console.log('PASS storyboard merge: Replace in Main, impact, preferred opt-out, undo, blockers, removal confirmation, lane discard protection');
