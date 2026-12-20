@@ -48,7 +48,7 @@ export function openConnections() {
       </section>
       <section aria-labelledby="connections-engines" hidden>
         <h3 id="connections-engines">Engine tools</h3>
-        <p class="connections-description">The Hoard extension for Blender shows the board status of the open file and sends drafts and cameras here. They wait on the board until you add them. Blender also renders previews and runs the local recipe. Unreal supports executable detection.</p>
+        <p class="connections-description">The Hoard extension for Blender shows the board status of the open file and sends drafts and cameras here. They wait on the board until you add them. Blender also renders previews and runs the local recipe. The Hoard editor script for Unreal is read-only: it shows the board status of selected actors and sends the open level’s actors and cameras here; Hoard also reads which levels use each asset from the project files.</p>
         <div class="connections-list" data-kind="engine"></div>
       </section>
     </div>`;
@@ -119,11 +119,15 @@ export function openConnections() {
     card.buttons.get('config').hidden = !agent || !client.connected;
     card.buttons.get('disconnect').hidden = !agent || !client.connected;
     card.form.hidden = !agent || !client.connected;
-    const blender = client.id === 'blender';
-    card.buttons.get('pair').hidden = !blender || !!client.extension;
-    card.buttons.get('code').hidden = !blender || !client.extension;
-    card.buttons.get('unpair').hidden = !blender || !client.extension;
-    card.element.querySelector('.connections-download').hidden = !blender;
+    const pairs = client.kind === 'engine';
+    card.buttons.get('pair').hidden = !pairs || !!client.extension;
+    card.buttons.get('pair').textContent = client.id === 'unreal' ? 'Pair editor script' : 'Pair extension';
+    card.buttons.get('code').hidden = !pairs || !client.extension;
+    card.buttons.get('unpair').hidden = !pairs || !client.extension;
+    const download = card.element.querySelector('.connections-download');
+    download.hidden = !pairs;
+    download.href = client.id === 'unreal' ? '/api/unreal/extension.zip' : '/api/blender/extension.zip';
+    download.textContent = client.id === 'unreal' ? (client.extension ? 'Download editor script (with code)' : 'Download editor script') : 'Download extension';
     if (!previous || card.model.value === (previous.model || '')) card.model.value = client.model || '';
     if (!client.connected && !client.extension) clearConfig(card);
     return card;
@@ -165,7 +169,9 @@ export function openConnections() {
   function showConfig(card, text, code = false) {
     const format = card.client.id === 'codex' ? 'TOML' : 'JSON';
     card.config.querySelector('span').textContent = code
-      ? 'Paste this code in Blender: Edit, Preferences, Add-ons, Hoard. Keep it private. Unpair to revoke it.'
+      ? (card.client.id === 'unreal'
+        ? 'Download the editor script again to carry this code, or save it as ~/.hoard/unreal-pairing.txt. Keep it private. Unpair to revoke it.'
+        : 'Paste this code in Blender: Edit, Preferences, Add-ons, Hoard. Keep it private. Unpair to revoke it.')
       : `Copy this ${format} into your ${card.client.name} MCP settings. Keep the connection configuration private.`;
     card.config.querySelector('[data-action="copy"]').textContent = code ? 'Copy code' : 'Copy configuration';
     const textarea = card.config.querySelector('textarea');
@@ -207,8 +213,12 @@ export function openConnections() {
       disconnect: client.managed
         ? `Revoke the ${client.name} pairing and remove the “${server}” entry from your user configuration? This also revokes its active job grants.`
         : `Revoke the ${client.name} pairing and revoke its active job grants? Remove any manually installed MCP entry in the client’s settings.`,
-      pair: 'Create a pairing code for the Hoard extension in Blender? It lets Blender on this computer send drafts and cameras to this workspace.',
-      unpair: 'Unpair the Blender extension? Its code stops working. Drafts it already sent stay.',
+      pair: client.id === 'unreal'
+        ? 'Create a pairing code for the Hoard editor script in Unreal? It lets the editor on this computer read board status and send levels and cameras to this workspace. It never changes your project.'
+        : 'Create a pairing code for the Hoard extension in Blender? It lets Blender on this computer send drafts and cameras to this workspace.',
+      unpair: client.id === 'unreal'
+        ? 'Unpair the Unreal editor script? Its code stops working. Levels and cameras it already sent stay.'
+        : 'Unpair the Blender extension? Its code stops working. Drafts it already sent stay.',
       save: model ? `Set the Hoard default model for ${client.name} to “${model}”?`
         : `Reset the Hoard model for ${client.name} to the client default?`,
     }[action];

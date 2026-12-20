@@ -104,7 +104,7 @@ def _rotator(forward, up):
         yaw = math.degrees(math.atan2(fy, fx))
         _, right0, up0 = _axes(pitch, yaw, 0.0)
         roll = math.degrees(math.atan2(_dot(up, right0), _dot(up, up0)))
-    angles = [_round(pitch, 4), _round(yaw, 4), _round(roll, 4)]
+    angles = [_round(pitch, 3), _round(yaw, 3), _round(roll, 3)]
     return [180.0 if a == -180.0 else a for a in angles]       # one spelling for the half turn
 
 

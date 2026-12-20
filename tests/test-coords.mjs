@@ -82,4 +82,21 @@ const back = c.transformFromZup(pillar);
 near(back.position, [4.5, -1, 0]);
 near(back.quaternion, [0, 0, -0.10452848672866821, 0.994521975517273], 1e-6);
 for (const euler of [[0, 12, 0], [30, -20, 75], [90, 0, 90]]) near(c.eulerXYZ(c.quaternionFromEuler(euler)), euler, 1e-3, `euler ${euler}`);
+
+// Canvas 1.24: board cameras in Unreal (cm, left-handed, rotator [pitch, yaw, roll]). Worked out from the axes:
+// Blender's (90°, 0, 0) camera looks along +Y, which is Unreal's -Y.
+const wxyz = (euler) => { const [x, y, z, w] = c.quaternionFromEuler(euler); return [w, x, y, z]; };
+for (const [euler, rotator] of [[[90, 0, 0], [0, -90, 0]], [[90, 0, -90], [0, 0, 0]], [[90, 0, 90], [0, 180, 0]],
+  [[60, 0, 0], [-30, -90, 0]], [[75, 0, 30], [-15, -120, 0]], [[0, 0, 0], [-90, -90, 0]], [[90, 20, 0], [0, -90, 20]]]) {
+  near(c.unrealRotator(wxyz(euler)), rotator, 1e-3, `unreal ${euler}`);
+}
+const shot = c.unrealCamera({ position: [3, -12, 1.7], rotation: wxyz([80, 0, 0]), lens: 35, aspect: 16 / 9 });
+assert.deepEqual(shot.location, [300, 1200, 170]);
+assert.deepEqual([shot.focalLength, shot.sensorWidth, shot.sensorHeight], [35, 36, 20.25]);
+near([shot.fieldOfView], [54.432], 1e-3);
+assert.deepEqual(c.unrealFilmback(9 / 16), [20.25, 36]);
+const plan = c.unrealCamera({ position: [0, 0, 20], rotation: [1, 0, 0, 0], projection: 'orthographic', orthoScale: 16, aspect: 16 / 9 });
+assert.equal(plan.orthoWidth, 1600);
+assert.match(c.unrealCameraText('Top', plan), /Projection Orthographic {2}Ortho Width=1600/);
+assert.match(c.unrealCameraText('Shot', shot), /^Shot \(Hoard board camera\)\nLocation {2}X=300 Y=1200 Z=170 {2}\(cm\)\nRotation {2}Roll=0 Pitch=-10 Yaw=-90/);
 console.log('coords ok');

@@ -2181,12 +2181,15 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       compareId = found?.id || '';
     }
     const lane = laneText(owner.frames[stage], card);
+    // Canvas 1.24: cameras the Unreal editor script sent; 3D Focus offers them, and only Add puts one on the board.
+    const unrealCameras = await fetch('/api/unreal-data/cameras', { cache: 'no-store' })
+      .then((response) => response.ok ? response.json() : { levels: [] }).then((result) => result.levels || []).catch(() => []);
     let unconfirmed = null;  // a saved review revision the server has not accepted yet
     try {
       module.openFocus3d(readOnlyFocus(readOnly, {
         root, url, title: card.caption, compareWith: compareId,
         subtitle: `${STAGES[stage]?.label || stage}${lane} · ${revisionLabel(owner, stage, card, revision)}${readOnly ? ' · read only' : ''}`,
-        cameras: duplicate(owner.cameras || []), others, phases,
+        cameras: duplicate(owner.cameras || []), others, phases, unrealCameras,
         onCameras(list) {
           if (!data.boards.includes(owner)) throw new Error('This board is no longer open. Cameras were not saved.');
           edit(() => { owner.cameras = duplicate(list); });

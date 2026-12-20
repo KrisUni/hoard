@@ -184,7 +184,7 @@ export function unrealRotator(rotation) {
     const axes = unrealAxes(pitch, yaw, 0);
     roll = deg(Math.atan2(dot(up, axes.right), dot(up, axes.up)));
   }
-  return [pitch, yaw, roll].map((value) => round(value, 4)).map((value) => value === -180 ? 180 : value);
+  return [pitch, yaw, roll].map((value) => round(value, 3)).map((value) => value === -180 ? 180 : value);
 }
 export function unrealFilmback(aspect) {
   return aspect >= 1 ? [SENSOR_WIDTH, round(SENSOR_WIDTH / aspect, 4)] : [round(SENSOR_WIDTH * aspect, 4), SENSOR_WIDTH];
