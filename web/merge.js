@@ -6,7 +6,7 @@
 // Where the target is not unique, or ancestry is missing, the person chooses; a card is never silently treated as new.
 // mergeImpact() lists what depends on a set of cards; merging, card removal and lane discard share it.
 
-import { MAIN, branchById, laneOf, mainCards, lanePlacement, pruneBranches, objectOf } from './alternatives.js';
+import { MAIN, branchById, laneOf, laneCards, lanePlacement, pruneBranches, objectOf, mainName } from './alternatives.js';
 import { versionOf } from './timeline.js';
 
 const activeApproval = (frame) => (frame?.approvals || []).find((a) => a.id === frame.approvalId) || null;
@@ -17,32 +17,37 @@ const byId = (frame, id) => (frame.cards || []).find((card) => card.id === id) |
 export const NEW = '@new';
 export const SKIP = '@skip';
 
-// Main cards that are the same object as `card`.
-export function sameObjectInMain(frame, card) {
+// Cards in lane `target` (Main by default) that are the same object as `card`.
+export function sameObjectIn(frame, card, target = MAIN) {
   const object = objectOf(frame, card);
-  return drafts(mainCards(frame)).filter((item) => objectOf(frame, item) === object);
+  return drafts(laneCards(frame, target)).filter((item) => objectOf(frame, item) === object);
 }
+export const sameObjectInMain = (frame, card) => sameObjectIn(frame, card, MAIN);
+// A lane's name for dialogs and the merge record.
+export const laneName = (frame, lane) => lane === MAIN ? mainName(frame) : (() => { const b = branchById(frame, lane); return b ? `${b.letter} · ${b.name}` : ''; })();
 
 // What each chosen alternative card would do. Status per pair:
 //   replace  exactly one Main card is the same object, and no other chosen card claims it
 //   new      the card was made in the alternative (no ancestry) and Main has no card for its object
 //   choose   ancestry is missing or ambiguous, or several chosen cards claim one Main card: the person decides
 // Throws with a reason when the selection cannot merge at all.
-export function replacePlan(frame, ids) {
+// `target` is the lane the cards go into: Main, or any other lane of the phase (1.21).
+export function replacePlan(frame, ids, target = MAIN) {
   const chosen = drafts((frame?.cards || []).filter((card) => ids.includes(card.id)));
-  if (!chosen.length) throw new Error('Select a draft in an alternative.');
+  if (!chosen.length) throw new Error('Select a draft to bring in.');
   const lanes = new Set(chosen.map((card) => laneOf(frame, card)));
-  if (lanes.has(MAIN)) throw new Error('These cards are already in the main direction.');
-  if (lanes.size > 1) throw new Error('Choose cards from one alternative at a time.');
+  if (lanes.size > 1) throw new Error('Choose cards from one lane at a time.');
   const lane = [...lanes][0];
-  const main = drafts(mainCards(frame));
+  if (target !== MAIN && !branchById(frame, target)) throw new Error('That lane is no longer on this phase.');
+  if (lane === target) throw new Error(`These cards are already in ${laneName(frame, target)}.`);
+  const main = drafts(laneCards(frame, target));
   const pairs = chosen.map((incoming) => {
-    const matches = sameObjectInMain(frame, incoming);
+    const matches = sameObjectIn(frame, incoming, target);
     const tracked = !!(incoming.alternativeOf || incoming.object);
     if (matches.length === 1) return { incoming, outgoing: matches[0], status: 'replace', candidates: matches, reason: '' };
     if (!matches.length && !tracked) return { incoming, outgoing: null, status: 'new', candidates: main, reason: '' };
     return { incoming, outgoing: null, status: 'choose', candidates: matches.length ? matches : main,
-      reason: matches.length ? `Main has ${matches.length} cards for this object` : 'The card it came from is no longer on this phase' };
+      reason: matches.length ? `${laneName(frame, target)} has ${matches.length} cards for this object` : 'The card it came from is no longer on this phase' };
   });
   // Two chosen cards for one Main card: neither is assumed.
   const claims = new Map();
@@ -52,7 +57,7 @@ export function replacePlan(frame, ids) {
       Object.assign(pair, { status: 'choose', candidates: [pair.outgoing], reason: `Another chosen card also replaces ${caption(pair.outgoing)}`, outgoing: null });
     }
   }
-  return { lane, branch: branchById(frame, lane), pairs };
+  return { lane, target, branch: branchById(frame, lane), pairs };
 }
 
 // Apply the person's choices (incoming id → Main card id, NEW or SKIP) to a plan. Every replaced Main card must be
@@ -65,9 +70,9 @@ export function resolvePlan(frame, plan, choices = {}) {
     if (!choice) throw new Error(`Choose what ${caption(pair.incoming)} replaces.`);
     if (choice === SKIP) continue;
     if (choice === NEW) { out.push({ incoming: pair.incoming, outgoing: null }); continue; }
-    const target = drafts(mainCards(frame)).find((card) => card.id === choice);
-    if (!target) throw new Error(`${caption(pair.incoming)}: the chosen Main card is no longer there.`);
-    out.push({ incoming: pair.incoming, outgoing: target });
+    const chosenCard = drafts(laneCards(frame, plan.target || MAIN)).find((card) => card.id === choice);
+    if (!chosenCard) throw new Error(`${caption(pair.incoming)}: the chosen card is no longer there.`);
+    out.push({ incoming: pair.incoming, outgoing: chosenCard });
   }
   const seen = new Map();
   for (const { incoming, outgoing } of out) {
@@ -138,20 +143,22 @@ function reconcileLayout(frame, swapped, movedNotes) {
 // Apply resolved pairs in place. `prefer` moves the pick to an incoming card when the card it replaces holds the pick;
 // approvals are never touched. Records the merge on the phase (frame.merges) with exact revision ids for the timeline.
 export function applyReplace(frame, plan, pairs, { prefer = false, stamp = new Date().toISOString(), id = `merge-${Date.now().toString(36)}` } = {}) {
-  const { lane, branch } = plan;
-  const record = { id, created: stamp, lane, laneName: branch ? `${branch.letter} · ${branch.name}` : '', cards: [] };
+  const { lane } = plan;
+  const target = plan.target || MAIN;
+  const into = target === MAIN ? null : target, back = lane === MAIN ? null : lane;
+  const record = { id, created: stamp, lane, laneName: laneName(frame, lane), ...(target !== MAIN && { target, targetName: laneName(frame, target) }), cards: [] };
   let pickMoved = false;
   const swapped = new Map(), movedNotes = new Set();
   for (const { incoming, outgoing } of pairs) {
     if (outgoing) {
       const at = { x: Number(incoming.x) || 0, y: Number(incoming.y) || 0 };
-      move(frame, incoming, Number(outgoing.x) || 0, Number(outgoing.y) || 0, null).forEach((n) => movedNotes.add(n));
-      move(frame, outgoing, at.x, at.y, lane).forEach((n) => movedNotes.add(n));
+      move(frame, incoming, Number(outgoing.x) || 0, Number(outgoing.y) || 0, into).forEach((n) => movedNotes.add(n));
+      move(frame, outgoing, at.x, at.y, back).forEach((n) => movedNotes.add(n));
       swapped.set(incoming.id, outgoing.id).set(outgoing.id, incoming.id);
       if (prefer && frame.pick === outgoing.id) { frame.pick = incoming.id; pickMoved = true; }
     } else {
-      const spot = lanePlacement(frame, MAIN) || { x: Number(incoming.x) || 0, y: Number(incoming.y) || 0 };
-      move(frame, incoming, spot.x, spot.y, null).forEach((n) => movedNotes.add(n));
+      const spot = lanePlacement(frame, target) || { x: Number(incoming.x) || 0, y: Number(incoming.y) || 0 };
+      move(frame, incoming, spot.x, spot.y, into).forEach((n) => movedNotes.add(n));
     }
     record.cards.push({ in: incoming.id, inRevision: incoming.revisionId || '', out: outgoing?.id || null, outRevision: outgoing?.revisionId || '' });
   }
@@ -196,7 +203,7 @@ export const holdsSomething = (entry) => !!(entry.pick || entry.approved || entr
   entry.children.length || entry.descendants?.length || entry.jobs || entry.locked);
 
 // Reasons that block a merge. Approvals do not block: they stay with their card (decided for 1.21).
-export function mergeBlockers(pairs, impact) {
+export function mergeBlockers(pairs, impact, into = 'Main') {
   const by = new Map(impact.map((entry) => [entry.card.id, entry]));
   const out = [];
   if (impact.some((entry) => entry.jobsUnknown)) out.push('Hoard could not check running agent jobs. Try again.');
@@ -208,7 +215,7 @@ export function mergeBlockers(pairs, impact) {
       if (entry.jobs) out.push(`An agent job is still working on ${entry.caption}. Wait for it or cancel it.`);
     }
     const entry = by.get(incoming.id);
-    if (entry?.inputsChanged) out.push(`The inputs of ${entry.caption} changed since it was made. Review it before bringing it into Main.`);
+    if (entry?.inputsChanged) out.push(`The inputs of ${entry.caption} changed since it was made. Review it before bringing it into ${into}.`);
   }
   return [...new Set(out)];
 }

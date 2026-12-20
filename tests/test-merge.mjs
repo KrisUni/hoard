@@ -218,4 +218,27 @@ const replaceAll = (frame, ids, opts = {}, choices = {}) => { const plan = repla
   assert.deepEqual(removalBlockers([gate]), []);
 }
 
+// 1.21: merge into a lane other than Main, and from Main into an alternative.
+{
+  const frame = phase();
+  const a = createAlternative(frame, ['gate'], { name: 'A', stamp: 't0', makeId });
+  const b = createAlternative(frame, ['gate'], { name: 'B', stamp: 't0', makeId });
+  const gateA = a.copies[0], gateB = b.copies[0];
+  assert.throws(() => replacePlan(frame, [gateA.id], a.branch.id), /already in A · A/);
+  const plan = replacePlan(frame, [gateB.id], a.branch.id);
+  assert.deepEqual([plan.lane, plan.target, plan.pairs[0].outgoing.id], [b.branch.id, a.branch.id, gateA.id]);
+  const { record } = applyReplace(frame, plan, resolvePlan(frame, plan), { id: 'm-ab' });
+  assert.deepEqual([laneOf(frame, gateB), laneOf(frame, gateA)], [a.branch.id, b.branch.id], 'the cards swap between A and B');
+  assert.equal(laneOf(frame, frame.cards.find((c) => c.id === 'gate')), MAIN, 'Main is untouched');
+  assert.deepEqual([record.target, record.targetName, record.laneName], [a.branch.id, 'A · A', 'B · B']);
+  const html = timelineMarkup(cardTimeline(frame, gateB), { esc: String, button: () => '', thisCard: gateB });
+  assert.match(html, /brought into A · A from B · B, replacing gate v1/);
+  // From Main into an alternative: the Main card goes in, the alternative's card comes to Main.
+  const back = replacePlan(frame, ['gate'], b.branch.id);
+  assert.equal(back.pairs[0].outgoing.id, gateA.id);
+  applyReplace(frame, back, resolvePlan(frame, back));
+  assert.deepEqual([laneOf(frame, frame.cards.find((c) => c.id === 'gate')), laneOf(frame, gateA)], [b.branch.id, MAIN]);
+  assert.throws(() => replacePlan(frame, [gateB.id], 'branch-gone'), /no longer on this phase/);
+}
+
 console.log('merge ok');

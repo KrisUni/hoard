@@ -10,7 +10,7 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 | 1.18 | Spatial annotations and transform drafts | In progress, first major milestone |
 | 1.19 | Object and phase branching | In progress · stabilization released as 1.19.1 |
 | 1.20 | Revision timeline and comparison | In progress |
-| 1.21 | Selective merging and dependency validation | In progress |
+| 1.21 | Selective merging and dependency validation | Done |
 | 1.22 | Blender extension and export | Planned |
 | 1.23 | Bidirectional Blender editing | Planned |
 | 1.24 | Unreal read-only integration | Planned |
@@ -194,7 +194,9 @@ Audit fixes (19 December 2026, after the 1.21 and 1.19/1.20 gap audits)
 - **20-E** Asset revisions read **Asset V2**, card versions v2, and the timeline explains the two scopes when an object has several directions.
 - Tests: `tests/test-merge.mjs`, `tests/test-storyboard-merge.mjs`, `tests/test-storyboard-history.mjs`, the registry and server cases, and the updated browser suites. No registry schema step.
 
-Still to do for 1.21
+Finished
 
-- Merging into an alternative other than Main (Main is the only target today).
-- Carry to Build (1.19.2), decided but deliberately left out of 1.21.
+- **Merge into any lane.** `replacePlan(frame, ids, target)` takes the destination lane. The dialog has a **Bring into** picker when there is a choice, the toolbar offers **Replace in alternative** from Main, and the merge record stores `target` and `targetName`. The cards it replaces move to the source lane, as with Main.
+- **3D Focus uses older files too (20-A).** For an older UID-linked revision, Focus and its Compare list load the model retained with its approval, never the generated preview of today's source. A fingerprint-only revision is not offered.
+
+Carry to Build (1.19.2) stays a 1.19 item: decided, deliberately not part of 1.21.
