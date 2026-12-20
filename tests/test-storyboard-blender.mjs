@@ -58,6 +58,18 @@ head().click(); await wait(50);
 const list=q('dialog').textContent;
 assert.match(list,/Stone\.glb/); assert.match(list,/For Stone bridge · A · Stone · from Bridge\.blend/); assert.match(list,/1 camera/);
 assert.match(list,/nothing is approved/);
+// A poll may update all three inboxes without replacing an open form.
+jobs.push(send('j3'), send('failed', {kind:'capture', status:'failed'}), send('plan', {kind:'apply', status:'queued', plan:{steps:[{stage:'whitebox'}]}}));
+window.dispatchEvent(new window.Event('focus')); await wait(100);
+assert.equal(q('dialog').textContent,list);
+dispatch(q('dialog'),'cancel'); await wait(100);
+assert.equal(head().textContent.trim(),'From Blender · 3');
+assert.match(q('[data-sb-action="captures"]').textContent,/1 failed/);
+assert.match(q('[data-sb-action="apply"]').textContent,/1 waiting/);
+assert.match(q('[data-sb-action="overview-blender"]').textContent,/Blender · 3/);
+jobs.splice(-3);
+window.dispatchEvent(new window.Event('focus')); await wait(100);
+head().click(); await wait(50);
 const approvals=JSON.stringify(wb().approvals);
 
 // Add draft: a new revision of the routed card, in its lane, credited to Blender; approvals unchanged.

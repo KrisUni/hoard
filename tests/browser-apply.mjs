@@ -64,7 +64,7 @@ try {
   const head = '[data-sb-section="build"] [data-sb-action="apply"]';
   const press = (selector) => page.evaluate((query) => document.querySelector(query).click(), selector);
   await page.waitForSelector(head);
-  assert.equal((await page.textContent(head)).trim(), 'Apply');
+  assert.equal((await page.textContent(head)).trim(), 'Stage changes');
 
   // Stage both reviews for Unreal.
   await press(head);
@@ -78,7 +78,7 @@ try {
   await page.waitForSelector('.sb-plan[data-state="waiting"]');
   assert.match(await page.textContent('.sb-plan'), /Unreal · Bridge v1 → Tower v1.*Waiting for Unreal: Hoard, Apply plans in the editor/s);
   await page.keyboard.press('Escape');
-  assert.equal((await page.textContent(head)).trim(), 'Apply · 1 waiting');
+  assert.equal((await page.textContent(head)).trim(), 'Stage changes · 1 waiting');
 
   // "Unreal": the dry run, then apply both steps.
   const [plan] = (await api('/api/unreal/plans', undefined, asUnreal)).body.plans;
@@ -93,7 +93,7 @@ try {
   const done = (await api(`/api/unreal/plans/${plan.id}/result`, { actors, level: '/Game/Maps/Harbor.Harbor', engine: '5.4.4', by: 'Sam' }, asUnreal)).body;
   assert.equal(done.status, 'ready');
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await page.waitForFunction((query) => document.querySelector(query)?.textContent.trim() === 'Apply', head);
+  await page.waitForFunction((query) => document.querySelector(query)?.textContent.trim() === 'Stage changes', head);
   await press(head);
   await page.waitForSelector('.sb-plan[data-state="applied"]');
   assert.match(await page.textContent('.sb-plan'), /Applied in Unreal · Harbor by Sam · 2 objects · restore available/);

@@ -31,8 +31,11 @@ assert.equal(board[0].position[2], 1.7);  // the input list is not changed
 // Where an asset is used: levels from the project files and actors from level sends, one line per level.
 const lines = usageLines({ levels: [{ level: '/Game/Maps/Open', packages: 2 }, { level: '/Game/Maps/Harbor', packages: 1 }],
   actors: [{ level: '/Game/Maps/Harbor', label: 'Bridge_1', location: [1, 2, 0.5], at: '2026-12-20T10:00:00Z' }] });
-assert.deepEqual(lines.map((l) => [l.name, l.text]), [['Harbor', '1 actor: Bridge_1 at 1.00, 2.00, 0.50 m'], ['Open', 'Placed (from the project files)']]);
+assert.deepEqual(lines.map((l) => [l.name, l.text]), [['Harbor', 'Referenced in saved level · Observed in editor · 1 actor: Bridge_1 at 1.00, 2.00, 0.50 m'], ['Open', 'Referenced in saved level']]);
 assert.equal(lines[0].sent, '2026-12-20T10:00:00Z');
+const empty = usageLines({ levels: [{level:'Harbor'}], actors:[], editorSends: {Harbor:'t1'} })[0];
+assert.equal(empty.sent, 't1');
+assert.match(empty.text, /Referenced in saved level.*No matching actor reported/);
 assert.deepEqual(usageLines(null), []);
 assert.equal(levelName('/Game/Maps/Harbor'), 'Harbor');
 

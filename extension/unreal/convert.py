@@ -324,7 +324,8 @@ def _same_view(a, b):
     near = lambda x, y, t: _finite(x, len(y or [])) and _finite(y, len(x or [])) and all(abs(p - q) <= t for p, q in zip(x, y))
     return (near(a.get("position"), b.get("position"), 1e-4) and near(a.get("rotation"), b.get("rotation"), 1e-5)
             and abs((a.get("lens") or 0) - (b.get("lens") or 0)) < .01 and abs((a.get("aspect") or 0) - (b.get("aspect") or 0)) < 1e-4
-            and (a.get("projection") or "perspective") == (b.get("projection") or "perspective"))
+            and (a.get("projection") or "perspective") == (b.get("projection") or "perspective")
+            and (a.get("projection") != "orthographic" or near([a.get("orthoScale")], [b.get("orthoScale")], 1e-4)))
 
 
 def capture_findings(*, level, requested, used, board_now, paths, actors, dependencies):
@@ -339,7 +340,7 @@ def capture_findings(*, level, requested, used, board_now, paths, actors, depend
     elif drift[0] > .5 or drift[1] > .05:
         findings.append({"status": "check", "text": f"The capture camera was {drift[0]:g} cm and {drift[1]:g}° away from {name}."})
     else:
-        findings.append({"status": "ok", "text": f"Captured from {name} as saved on the board."})
+        findings.append({"status": "ok", "text": f"Camera pose matched the request for {name}."})
     if board_now is None:
         findings.append({"status": "check", "text": f"{name} was removed from the board after this capture was requested."})
     elif not _same_view(board_now, requested):

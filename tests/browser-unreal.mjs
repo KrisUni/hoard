@@ -132,7 +132,7 @@ try {
   const press = (selector) => page.evaluate((query) => document.querySelector(query).click(), selector);  // the phase is off screen
   await press(gameHead);
   await page.waitForSelector('.sb-capture');
-  assert.match(await page.textContent('.sb-capture'), /Shot 010 for a new card.*No problems found · Harbor/s);
+  assert.match(await page.textContent('.sb-capture'), /Shot 010 for a new card.*1 to check · Harbor/s);
   if (shots) await page.screenshot({ path: join(shots, 'unreal-captures.png') });
   await page.click('[data-sb-action="capture-add"]');
   await page.waitForSelector(gameHead, { state: 'detached' });

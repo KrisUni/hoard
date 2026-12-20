@@ -113,6 +113,9 @@
 .sb-lock > svg { color: var(--sb-mint); }
 
 .sb-viewport.is-distant { --sb-hinge: 15px; }
+.sb-phase-heading .sb-overview-work { display: none; }
+.sb-viewport.is-distant .sb-overview-work,
+.sb-work.is-folded .sb-overview-work { display: inline-flex; min-height: 22px; color: var(--sb-mint); }
 .sb-viewport.is-miniature .sb-divider .sb-footer { display:none; }
 .sb-viewport.is-miniature .sb-phase-chrome { top:calc((var(--sb-mini-scale) - 1) * 15px * var(--sb-chrome-scale)); }
 .sb-viewport.is-miniature { --sb-hinge:calc(15px * var(--sb-mini-scale)); }

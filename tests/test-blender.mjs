@@ -39,6 +39,11 @@ assert.equal(merged.list[1].id, 'new-1'); assert.equal(merged.list[1].fromBlende
 assert.equal(board.cameras[0].name, 'Front', 'the input list is not changed');
 const unknownId = mergeCameras([], [{ id: 'gone', name: 'Old' }], 'j9', () => 'fresh');
 assert.equal(unknownId.list[0].id, 'fresh', 'a camera deleted on the board comes back as a new camera');
+const incoming = ['first', 'second'].map((id, i) => job(id, { results: [], cameras: [{id:'cam-1', lens:35 + i * 20}] }));
+const first = mergeCameras(board.cameras, incoming[0].cameras, 'first').list;
+const second = mergeCameras(first, incoming[1].cameras, 'second').list;
+assert.deepEqual(pendingSends(incoming, {...board, cameras:second}), []);
+assert.deepEqual(pendingSends(incoming, {...board, cameras:first}).map(s => s.job.id), ['second']);
 console.log('blender ok');
 
 // 1.23: a draft that reports a proposal applied in Blender keeps a short summary; the job keeps every transform.

@@ -50,11 +50,12 @@ export function usageLines(view) {
   return [...levels.values()].sort((a, b) => a.level.localeCompare(b.level)).map((entry) => {
     const actors = entry.actors.map((actor) => actor.label || actor.name);
     const where = entry.actors[0]?.location ? ` at ${entry.actors[0].location.map((value) => value.toFixed(2)).join(', ')} m` : '';
+    const sent = entry.actors[0]?.at || view.editorSends?.[entry.level] || '';
+    const evidence = entry.scanned ? ['Referenced in saved level'] : [];
+    if (actors.length) evidence.push(`Observed in editor · ${actors.length} actor${actors.length === 1 ? '' : 's'}: ${actors.slice(0, 6).join(', ')}${actors.length > 6 ? '…' : ''}${actors.length === 1 ? where : ''}`);
+    else if (sent) evidence.push('No matching actor reported in the latest send');
     return { level: entry.level, name: levelName(entry.level),
-      text: actors.length
-        ? `${actors.length} actor${actors.length === 1 ? '' : 's'}: ${actors.slice(0, 6).join(', ')}${actors.length > 6 ? '…' : ''}${actors.length === 1 ? where : ''}`
-        : 'Placed (from the project files)',
-      sent: entry.actors[0]?.at || '' };
+      text: evidence.join(' · '), sent };
   });
 }
 

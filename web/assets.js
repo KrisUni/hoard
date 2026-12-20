@@ -139,9 +139,9 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
     const paths = view.paths.length ? `<p class="hc-muted">${view.paths.map(esc).join(' · ')}</p>`
       : `<p class="hc-muted">Not linked to an Unreal asset. Use Add link, type Unreal, to link its /Game path.</p>`;
     return `<section class="ha-unreal"><h3>In Unreal</h3>${paths}
-      ${view.paths.length ? list(lines, view.projects ? 'Not placed in any level of the project.' : 'No level sent from Unreal yet.', (line) =>
+      ${view.paths.length ? list(lines, view.projects ? 'No matching references or actors reported.' : 'No level sent from Unreal yet.', (line) =>
         `<li><span title="${esc(line.text)}"><b>${esc(line.name)}</b> ${esc(line.text)}</span><small title="${esc(line.level)}">${esc(line.sent ? `Sent ${when(line.sent)}` : 'Project files')}</small></li>`) : ''}
-      <p class="hc-muted">Read-only. ${view.projects ? `Levels come from the project files${view.scanned ? ` (read ${esc(when(view.scanned))})` : ''} and from Send level in Unreal.`
+      <p class="hc-muted">Editor sends cover loaded actors only. ${view.projects ? `Levels come from the project files${view.scanned ? ` (read ${esc(when(view.scanned))})` : ''} and from Send level in Unreal.`
         : 'Levels come from Send level in Unreal. Open the Unreal project folder with Hoard to also read its levels without the editor.'}</p>
       ${view.projects ? '<button type="button" class="ha-add" data-ha-act="unreal-rescan">Read the project again</button>' : ''}</section>`;
   }
