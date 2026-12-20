@@ -99,11 +99,14 @@ await tap(copy.id);
 q('.sb-work.is-active .sb-framehead [data-sb-action="agent"]').click();
 await wait();
 assert.match(brief.context,/Direction: alternative A · Ancient stone of this phase \(main direction: Main\)/);
-assert.match(brief.context,/Notes for A · Ancient stone:\n- Note: Widen the deck/);
+// Notes are shared unless marked private, so A's copy of the unmarked moss note is in A's brief too.
+assert.match(brief.context,/Notes for A · Ancient stone:\n- Note: Mossy base\n- Note: Widen the deck/);
 assert.match(brief.context,/Notes for every direction:\n- Scale: Human scale everywhere/);
-assert.doesNotMatch(brief.context,/Keep the deck narrow/,'Main notes stay out of A');
+// The lane rule holds for the lane notes; the full-board summary after them lists every lane's shared notes.
+const laneContext=(context)=>context.split('\n\nFull board context:')[0];
+assert.doesNotMatch(laneContext(brief.context),/Keep the deck narrow/,'Main notes stay out of A');
 assert.deepEqual({...brief.route,notes:undefined,globalNotes:undefined},{lane:branch.id,laneName:'A · Ancient stone',card:copy.id,cardName:'Pillar',revision:copy.revisionId,notes:undefined,globalNotes:undefined});
-assert.deepEqual(brief.route.notes,[widen.id]);
+assert.deepEqual(brief.route.notes,[concept().cards.find(c=>c.text==='Mossy base'&&c.branch===branch.id).id,widen.id]);
 assert.deepEqual(brief.route.globalNotes,['scale']);
 const forA=brief;
 // Main's job sees Main and global notes only.
@@ -111,7 +114,7 @@ await tap('bridge');
 q('.sb-work.is-active .sb-framehead [data-sb-action="agent"]').click();
 await wait();
 assert.match(brief.context,/Notes for Main:\n- Deck: Keep the deck narrow/);
-assert.doesNotMatch(brief.context,/Widen the deck/);
+assert.doesNotMatch(laneContext(brief.context),/Widen the deck/);
 assert.equal(brief.route.lane,'@main');
 // A's result returns to lane A even when the drawer was opened from Main; pick and approval stay.
 const result=(name)=>({name,url:`/drafts/${name}.png`,sha256:name,jobId:'job-a',route:forA.route,revision:forA.route.revision});

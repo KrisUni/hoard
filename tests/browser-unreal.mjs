@@ -107,7 +107,7 @@ try {
 
   // 1.25: Capture in Unreal from 3D Focus queues a request for the In game phase, checked against Bridge's asset.
   await page.click('[data-f3-action="captureUnreal"]');
-  await page.waitForFunction(() => /waiting for Unreal.*a new card in In game/s.test(document.querySelector('.hoard-focus3d')?.textContent || ''));
+  await page.waitForFunction(() => /waiting for Unreal.*a new card in In-engine QA/s.test(document.querySelector('.hoard-focus3d')?.textContent || ''));
   const waiting = (await api('/api/unreal/captures', undefined, asUnreal)).body.captures;
   assert.equal(waiting.length, 1);
   assert.deepEqual([waiting[0].camera, waiting[0].stage, waiting[0].paths, waiting[0].unreal.location], ['Shot 010', 'game', ['/Game/Props/SM_Bridge'], [0, 1000, 170]]);
@@ -166,7 +166,7 @@ try {
   await page.click('[data-f3-tool="camera"]');
   await page.click(`[data-f3-camera="${camera.id}"]`);
   await page.click('[data-f3-action="sheet"]');
-  await page.waitForFunction(() => /In game.*Shot 010 in Unreal/s.test(document.querySelector('.f3-sheet-grid')?.textContent || ''));
+  await page.waitForFunction(() => /In-engine QA.*Shot 010 in Unreal/s.test(document.querySelector('.f3-sheet-grid')?.textContent || ''));
   assert.equal(await page.$('.f3-phase-unreal'), null, 'the capture is already the In game tile, so no second tile');
   if (shots) await page.screenshot({ path: join(shots, 'unreal-phase-sheet.png') });
   await page.click('[data-f3-action="closeSheet"]');
