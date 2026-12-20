@@ -476,13 +476,7 @@ class HOARD_OT_apply_plan(_HoardOperator):
                                                     "apply objects moved since the review\"." if counts["moved"] else "."))
         hoard = _hoard(context)
         hoard.plan_step(plan["id"], "claim")
-        done, stopped = len(planned), None
-        for index, step in enumerate(planned):
-            try:
-                scene.set_world(step["rows"], "proposed")
-            except Exception as error:
-                done, stopped = index, {"step": index, "message": f"Blender could not change an object: {error}"}
-                break
+        done, stopped = scene.apply_steps(planned)
         at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
         record = convert.plan_record(planned, tool="blender", by=_prefs(context).name, at=at, file=scene.blend_file(),
                                      engine=bpy.app.version_string, done=done, stopped=stopped)

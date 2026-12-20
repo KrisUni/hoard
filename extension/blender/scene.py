@@ -306,6 +306,39 @@ def set_world(rows, key):
     return list(targets)
 
 
+def apply_steps(planned):
+    """Keep earlier world-space targets fixed when a later step moves an ancestor.
+
+    Corrections belong to the same rollback batch as the ancestor. They do not
+    add another review to the record or replace the original restore pose.
+    """
+    reviewed = {r["object"]: r for step in planned for r in step["rows"]}
+    scheduled = {r["object"] for step in planned for r in step["rows"] if r["apply"]}
+    skipped = [row for name, row in reviewed.items() if name not in scheduled]
+    applied = {}
+    for index, step in enumerate(planned):
+        targets = {r["object"]: r for r in step["rows"] if r["apply"]}
+        if not targets:
+            continue
+        batch = dict(targets)
+        for name, earlier in applied.items():
+            if name in targets:
+                continue
+            obj = bpy.context.scene.objects.get(name)
+            parent = obj.parent if obj else None
+            while parent:
+                if parent.name in targets:
+                    batch[name] = earlier
+                    break
+                parent = parent.parent
+        try:
+            set_world([*batch.values(), *skipped], "proposed")
+        except Exception as error:
+            return index, {"step": index, "message": f"Blender could not change an object: {error}"}
+        applied.update(targets)
+    return len(planned), None
+
+
 def applied_records(scene):
     try:
         records = json.loads(scene.get(APPLIED) or "[]")
