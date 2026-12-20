@@ -24,12 +24,15 @@ UE4_LOCALIZATION_ID = 516
 UE4_ADDED_PACKAGE_OWNER = 518
 UE4_NON_OUTER_PACKAGE_IMPORT = 520
 UE4_ASSETREGISTRY_DEPENDENCYFLAGS = 521
+UE4_NAME_HASHES_SERIALIZED = 504
 UE5_ADD_SOFTOBJECTPATH_LIST = 1008
 UE5_METADATA_SERIALIZATION_OFFSET = 1014
 UE5_VERSE_CELLS = 1015
 UE5_PACKAGE_SAVED_HASH = 1016
 UE5_IMPORT_TYPE_HIERARCHIES = 1018
 
+MAX_NAMES = 1 << 20
+MAX_NAME_BYTES = 64 << 20
 HEAD_BYTES = 1 << 20    # the summary, asset-registry block and thumbnail all sit in the header; read more only if needed
 
 
@@ -100,11 +103,11 @@ def _summary(r):
                 r.fstr()
     if ue5 < UE5_PACKAGE_SAVED_HASH:
         r.i32()                              # TotalHeaderSize
-    r.fstr()                                 # PackageName
+    package = r.fstr()                       # PackageName
     flags = r.u32()
     if flags & PKG_FILTER_EDITOR_ONLY:
         return None
-    r.skip(8)                                # names
+    name_count, name_offset = r.i32(), r.i32()
     if ue5 >= UE5_ADD_SOFTOBJECTPATH_LIST:
         r.skip(8)
     if ue4 >= UE4_LOCALIZATION_ID:
@@ -149,7 +152,8 @@ def _summary(r):
     if legacy > -7:
         r.skip(4)
     registry = r.i32()
-    return {"ue4": ue4, "ue5": ue5, "thumb_table": thumb_table, "registry": registry}
+    return {"ue4": ue4, "ue5": ue5, "thumb_table": thumb_table, "registry": registry, "package": package,
+            "names": (name_count, name_offset)}
 
 
 def _registry(r, s, offset):
@@ -218,3 +222,46 @@ def read_thumb(path, thumb):
     with open(path, "rb") as f:
         f.seek(off)
         return f.read(size)
+
+
+def read_references(path):
+    """The /Game/... packages an editor-saved package names (Canvas 1.24): its name table holds the package path of
+    every import, so a level or a World Partition actor package lists the assets placed in it. Never loads the editor.
+
+        refs = read_references(path)   # {"package": "/Game/Maps/Harbor", "refs": {"/Game/Props/SM_Bridge", ...}} or None
+    """
+    with open(path, "rb") as f:
+        data = f.read(HEAD_BYTES)
+        try:
+            s = _summary(_R(data))
+        except (struct.error, ValueError):
+            return None
+        if not s:
+            return None
+        count, offset = s["names"]
+        if count < 0 or count > MAX_NAMES or offset <= 0:
+            return None
+        refs = set()
+        r = _R(data)
+        r.p = offset
+        hashes = s["ue4"] >= UE4_NAME_HASHES_SERIALIZED
+        for _ in range(count):
+            # Each entry is at most a 4-byte length, a 1024-character UTF-16 name and two hashes; read more when short.
+            if r.p + 2060 > len(r.b) and len(r.b) < MAX_NAME_BYTES:
+                f.seek(len(r.b))
+                more = f.read(max(HEAD_BYTES, len(r.b)))
+                if more:
+                    r.b += more
+            try:
+                name = r.fstr()
+                if hashes:
+                    r.skip(4)
+            except (struct.error, ValueError):
+                return None
+            if r.p > len(r.b):
+                return None
+            if name.startswith("/Game/") and "." not in name and ":" not in name:
+                refs.add(name)
+    package = s["package"] if s["package"].startswith("/") else ""
+    refs.discard(package)
+    return {"package": package, "refs": refs}

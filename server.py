@@ -23,6 +23,7 @@ from previews import Previews, blender_path
 from jobs import Jobs
 from connections import Connections
 from blender_link import BlenderLink, extension_zip
+from unreal_link import UnrealLink, extension_zip as unreal_zip
 from snapshots import snapshot
 import anims  # noqa: E402
 import discover  # noqa: E402
@@ -331,6 +332,22 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path == "/api/unreal/extension.zip":
+            record = self.state.connections.extension("unreal")
+            data = unreal_zip(self.state.connections.extension_code(record) if record else None)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", 'attachment; filename="hoard_unreal_editor_script.zip"')
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path.startswith("/api/unreal/"):
+            return self.send_json(self.state.unreal.handle("GET", path, parse_qs(url.query), None,
+                                                           self.headers.get("X-Hoard-Token")))
+        if path.startswith("/api/unreal-data/"):
+            return self.send_json(self.state.unreal.view(path, parse_qs(url.query)))
         if path.startswith("/api/blender/"):
             return self.send_json(self.state.blender.handle("GET", path, parse_qs(url.query), None,
                                                             self.headers.get("X-Hoard-Token")))
@@ -456,6 +473,9 @@ class Handler(SimpleHTTPRequestHandler):
             body = json.loads(raw) if raw else {}
         except ValueError:
             return self.send_error(400)
+        if url.path.startswith("/api/unreal/"):
+            return self.send_json(self.state.unreal.handle("POST", url.path, parse_qs(url.query), body,
+                                                           self.headers.get("X-Hoard-Token")))
         if url.path.startswith("/api/blender/"):
             return self.send_json(self.state.blender.handle("POST", url.path, parse_qs(url.query), body,
                                                             self.headers.get("X-Hoard-Token")))
@@ -466,6 +486,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(self.state.connections.handle(parts[3], parts[4], body))
         if url.path.startswith("/api/workspace/"):
             key = url.path[15:]
+            if key not in ("library", "boards"):
+                return self.send_json({"error": "This workspace document is written by Hoard only."}, 403)
             data = body["data"]
             if key == "library":
                 if not isinstance(data.get("aliases", {}), dict) or not isinstance(data.get("archived", []), list):
@@ -541,6 +563,7 @@ def build_server(cfg, port=8765, workspace=None, watch=True):
     state.connections = Connections(root, httpd.server_port, state.jobs)
     state.jobs.connections = state.connections
     state.blender = BlenderLink(state)
+    state.unreal = UnrealLink(state)
     if watch:
         state.watch()
         state.previews.start()

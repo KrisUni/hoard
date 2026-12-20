@@ -154,3 +154,68 @@ export function metres(value) {
 
 // Width × depth × height of a glTF-space box, in Hoard's Z-up order.
 export const dimensions = (min, max) => [max[0] - min[0], max[2] - min[2], max[1] - min[1]];
+
+// Unreal (Canvas 1.24): left-handed, Z up, centimetres, an actor looks along +X with +Y right. A point maps as
+// (x, y, z) m -> (100x, -100y, 100z) cm. Rotators are [pitch, yaw, roll] degrees (FRotationMatrix). Mirrors
+// extension/unreal/convert.py, which tests both against the same known values.
+const rotateVector = ([w, x, y, z], [vx, vy, vz]) => {
+  const tx = 2 * (y * vz - z * vy), ty = 2 * (z * vx - x * vz), tz = 2 * (x * vy - y * vx);
+  return [vx + w * tx + (y * tz - z * ty), vy + w * ty + (z * tx - x * tz), vz + w * tz + (x * ty - y * tx)];
+};
+const mirrorY = ([x, y, z]) => [x, -y, z];
+function unrealAxes(pitch, yaw, roll) {
+  const [p, y, r] = [pitch, yaw, roll].map(rad);
+  const [sp, cp, sy, cy, sr, cr] = [Math.sin(p), Math.cos(p), Math.sin(y), Math.cos(y), Math.sin(r), Math.cos(r)];
+  return { forward: [cp * cy, cp * sy, sp], right: [sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp],
+    up: [-(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp] };
+}
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export function unrealRotator(rotation) {
+  const forward = mirrorY(rotateVector(rotation, [0, 0, -1]));
+  const up = mirrorY(rotateVector(rotation, [0, 1, 0]));
+  const flat = Math.hypot(forward[0], forward[1]);
+  const pitch = deg(Math.atan2(forward[2], flat));
+  let yaw, roll = 0;
+  if (flat < 1e-9) {
+    const sp = forward[2] > 0 ? 1 : -1;
+    yaw = deg(Math.atan2(-sp * up[1], -sp * up[0]));
+  } else {
+    yaw = deg(Math.atan2(forward[1], forward[0]));
+    const axes = unrealAxes(pitch, yaw, 0);
+    roll = deg(Math.atan2(dot(up, axes.right), dot(up, axes.up)));
+  }
+  return [pitch, yaw, roll].map((value) => round(value, 4)).map((value) => value === -180 ? 180 : value);
+}
+export function unrealFilmback(aspect) {
+  return aspect >= 1 ? [SENSOR_WIDTH, round(SENSOR_WIDTH / aspect, 4)] : [round(SENSOR_WIDTH * aspect, 4), SENSOR_WIDTH];
+}
+// What to type into an Unreal CineCameraActor (or CameraActor) for a board camera.
+export function unrealCamera(record) {
+  const finite = (list, length) => Array.isArray(list) && list.length === length && list.every(Number.isFinite);
+  const position = finite(record?.position, 3) ? record.position : [0, 0, 10];
+  const rotation = finite(record?.rotation, 4) ? record.rotation : [1, 0, 0, 0];
+  const aspect = Number(record?.aspect) > .1 && Number(record.aspect) < 10 ? Number(record.aspect) : 16 / 9;
+  const lens = Number(record?.lens) >= 1 && Number(record.lens) <= 2000 ? Number(record.lens) : 50;
+  const [sensorWidth, sensorHeight] = unrealFilmback(aspect);
+  const result = {
+    location: [position[0] * 100, -position[1] * 100, position[2] * 100].map((value) => round(value, 3)),
+    rotation: unrealRotator(rotation), focalLength: round(lens, 3), sensorWidth, sensorHeight,
+    fieldOfView: round(deg(2 * Math.atan(sensorWidth / 2 / lens)), 3), aspectRatio: round(aspect, 6),
+    projection: record?.projection === 'orthographic' ? 'orthographic' : 'perspective',
+  };
+  if (result.projection === 'orthographic') {
+    const scale = Number(record.orthoScale) > 0 ? Number(record.orthoScale) : 10;
+    result.orthoWidth = round((aspect >= 1 ? scale : scale * aspect) * 100, 3);
+  }
+  return result;
+}
+const g = (value) => String(+value.toPrecision(6));
+export function unrealCameraText(name, values) {
+  const [x, y, z] = values.location, [p, yaw, r] = values.rotation;
+  const lines = [`${name} (Hoard board camera)`, `Location  X=${g(x)} Y=${g(y)} Z=${g(z)}  (cm)`,
+    `Rotation  Roll=${g(r)} Pitch=${g(p)} Yaw=${g(yaw)}  (degrees)`];
+  if (values.projection === 'orthographic') lines.push(`Projection Orthographic  Ortho Width=${g(values.orthoWidth)}  Aspect Ratio=${g(values.aspectRatio)}`);
+  else lines.push(`CineCamera  Current Focal Length=${g(values.focalLength)} mm  Sensor Width=${g(values.sensorWidth)} mm  Sensor Height=${g(values.sensorHeight)} mm`,
+    `CameraActor  Field of View=${g(values.fieldOfView)}  Aspect Ratio=${g(values.aspectRatio)}`);
+  return lines.join('\n');
+}
