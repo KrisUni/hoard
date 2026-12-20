@@ -5,6 +5,7 @@
 // earlier revisions or approvals.
 
 import { branchOf, laneLabel, laneOf, MAIN, objectOf } from './alternatives.js';
+import { appliedText } from './blender.js';
 
 const activeApproval = (frame) => (frame?.approvals || []).find((approval) => approval.id === frame.approvalId) || null;
 const revisionsOf = (card) => (Array.isArray(card?.revisions) ? card.revisions : []).filter((r) => r && r.id);
@@ -71,10 +72,26 @@ export function changesOf(frame, card, revision, { summarize = () => '' } = {}) 
   }
   const parent = parentOf(card, revision);
   if (revision.spatial3d) out.push(`3D review${summarize(revision.spatial3d) ? ` · ${summarize(revision.spatial3d)}` : ''}`);
-  else if (parent?.spatial3d) out.push('3D review cleared');
+  else if (parent?.spatial3d && !revision.blender) out.push('3D review cleared'); // a Blender export is a new file, not a cleared review
   if (parent && fileOf(parent) !== fileOf(revision)) out.push('New file');
   if (!parent && !origin && !revision.restoredRevision && revisionsOf(card)[0] === revision) out.push('First version');
   if (revision.blender) out.push(`Sent from Blender${revision.blender.file ? ` · ${revision.blender.file.split(/[\\/]/).pop()}` : ''}`);
+  const applied = revision.blender?.applied;
+  if (applied?.revision) {
+    const source = applied.card && applied.card !== card.id ? findCard(frame, applied.card) : null;
+    out.push(appliedText(applied, { cardName: source ? caption(source) : '' }));
+  }
+  // A saved review applied in Blender later (1.23): derived from the drafts that report it, nothing stored here.
+  if (revision.spatial3d) {
+    for (const other of frame?.cards || []) {
+      for (const later of revisionsOf(other)) {
+        const note = later.blender?.applied;
+        if (note?.revision === revision.id && (note.card || other.id) === card.id) {
+          out.push(`Applied in Blender → ${other.id === card.id ? '' : `${caption(other)} `}v${versionOf(other, later.id)}`);
+        }
+      }
+    }
+  }
   if (revision.earlier) out.push('Earlier brief');
   return out;
 }

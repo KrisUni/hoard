@@ -75,6 +75,79 @@ assert bpy.ops.hoard.clear_proposal() == {"FINISHED"}
 result["afterClear"] = sorted(o.name for o in bpy.data.objects)
 result["meshes"] = len(bpy.data.meshes)
 
+# 1.23 Show review: the pins, masks, drawings and measurements join the wireframe copies, and stay out of exports.
+assert bpy.ops.hoard.show_proposal() == {"FINISHED"}
+notes = {o.name: o for o in bpy.data.objects if o.get("hoard_annotation") is not None}
+pin = next(o for o in notes.values() if o["hoard_annotation"] == "pin")
+result["review"] = {"message": ui.CACHE["message"], "kinds": sorted(o["hoard_annotation"] for o in notes.values()),
+                    "pin": [pin.name, [round(v, 4) for v in pin.location], pin.hide_select, pin.hide_render],
+                    "measure": next(n for n, o in notes.items() if o["hoard_annotation"] == "measurement"),
+                    "collection": sorted({o.users_collection[0].name for o in notes.values()})}
+_glb, exported = ui.scene.export_glb("scene")
+result["review"]["exported"] = exported
+
+# 1.23 Apply: the pillar moved since the review, so it is left alone unless you tick the box.
+result["planLines"] = ui.convert.plan_lines(ui._apply_plan(bpy.context, False)[2])
+try:
+    bpy.ops.hoard.apply_proposal()
+    result["applyRefused"] = False
+except RuntimeError:
+    result["applyRefused"] = ui.CACHE["message"]
+before = [round(v, 4) for v in pillar.matrix_world.translation]
+assert bpy.ops.hoard.apply_proposal(include_moved=True) == {"FINISHED"}
+result["apply"] = {"message": ui.CACHE["message"], "before": before,
+                   "after": [round(v, 4) for v in pillar.matrix_world.translation],
+                   "scale": [round(v, 4) for v in pillar.matrix_world.to_scale()],
+                   "records": len(ui.scene.applied_records(scene))}
+# Objects that cannot simply take a new transform are named, not changed.
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 5, 0))
+animated = bpy.context.active_object
+animated.name = "Animated"
+animated.keyframe_insert("location", frame=1)
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 8, 0))
+constrained = bpy.context.active_object
+constrained.name = "Constrained"
+constrained.constraints.new("COPY_LOCATION").target = pillar
+found = ui.scene.found_objects(["Animated", "Constrained", "Pillar_4.5", "Nope"])
+result["blocked"] = {name: value["blocked"] for name, value in found.items()}
+bpy.data.objects.remove(animated)
+bpy.data.objects.remove(constrained)
+
+# 1.23 Report back: the next draft notes the apply, once.
+bpy.ops.object.select_all(action="DESELECT")
+pillar.select_set(True)
+assert bpy.ops.hoard.send() == {"FINISHED"}
+result["appliedSend"] = ui.CACHE["message"]
+assert bpy.ops.hoard.send() == {"FINISHED"}
+result["secondSend"] = ui.CACHE["message"]
+
+# The restore record is saved with the file: reopen it, then Restore.
+bpy.ops.wm.save_as_mainfile(filepath=blend)
+bpy.ops.wm.open_mainfile(filepath=blend)
+pillar = bpy.data.objects["Pillar_4.5"]
+result["reopened"] = [round(v, 4) for v in pillar.matrix_world.translation]
+assert bpy.ops.hoard.restore() == {"FINISHED"}
+result["restore"] = {"message": ui.CACHE["message"], "at": [round(v, 4) for v in pillar.matrix_world.translation],
+                     "scale": [round(v, 4) for v in pillar.matrix_world.to_scale()],
+                     "records": len(ui.scene.applied_records(bpy.context.scene))}
+try:
+    bpy.ops.hoard.restore()
+    result["restoreAgain"] = False
+except RuntimeError:
+    result["restoreAgain"] = ui.CACHE["message"]
+
+# 1.23 Keep up to date: a timer starts a background request and takes its answer later, never waiting.
+state = bpy.context.window_manager.hoard
+ui.CACHE["status"] = None
+state.live = True
+result["timer"] = bpy.app.timers.is_registered(ui._live_tick)
+interval = ui._live_tick()
+ui._LIVE["thread"].join(10)
+interval_after = ui._live_tick()
+result["live"] = {"first": interval, "after": interval_after, "places": len(ui._places())}
+state.live = False
+result["timerStopped"] = not bpy.app.timers.is_registered(ui._live_tick)
+
 # A wrong code is reported in Blender, not raised.
 bpy.context.preferences.addons[module].preferences.code = code.rsplit(":", 1)[0] + ":" + "z" * 43
 try:  # an operator that reports an error raises when called from a script

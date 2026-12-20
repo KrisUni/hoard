@@ -711,7 +711,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       const card = owner.frames[job.stage]?.cards.find((entry) => entry.id === job.route?.card);
       const where = `${card?.caption || job.route?.cardName || 'Card'}${job.route?.laneName ? ` · ${job.route.laneName}` : ''}`;
       const file = (job.source?.file || '').split(/[\\/]/).pop() || 'an unsaved file';
-      return `<li class="sb-blender-send" data-job="${esc(job.id)}"><div><strong>${esc(sendSummary({ draft, cameras }))}</strong><p>For ${esc(where)} · from ${esc(file)} · ${esc(new Date(job.created).toLocaleString())}</p>${card ? '' : '<p>Its card is no longer on this phase. You choose where the draft goes.</p>'}</div><div class="sb-actions">${draft ? button('blender-add', 'Add draft', 'plus', { compact: true, value: job.id, css: 'sb-primary' }) : ''}${cameras.length ? button('blender-cameras', 'Add cameras', 'plus', { compact: true, value: job.id }) : ''}${button('blender-dismiss', 'Dismiss', 'close', { compact: true, value: job.id, css: 'sb-quiet' })}</div></li>`;
+      return `<li class="sb-blender-send" data-job="${esc(job.id)}"><div><strong>${esc(sendSummary({ job, draft, cameras }))}</strong><p>For ${esc(where)} · from ${esc(file)} · ${esc(new Date(job.created).toLocaleString())}</p>${card ? '' : '<p>Its card is no longer on this phase. You choose where the draft goes.</p>'}</div><div class="sb-actions">${draft ? button('blender-add', 'Add draft', 'plus', { compact: true, value: job.id, css: 'sb-primary' }) : ''}${cameras.length ? button('blender-cameras', 'Add cameras', 'plus', { compact: true, value: job.id }) : ''}${button('blender-dismiss', 'Dismiss', 'close', { compact: true, value: job.id, css: 'sb-quiet' })}</div></li>`;
     }).join('');
     modal({ title: 'From Blender', description: 'Each draft is added as a new revision of its card. Approvals stay as they are and nothing is approved.',
       body: `<ul class="sb-blender-sends">${rows}</ul>`, id: 'blender-sends', css: 'sb-blender' });
@@ -2521,7 +2521,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Canvas 1.22',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Canvas 1.23',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>3D cards</dt><dd>Double-click a card marked 3D to explore it in place. Drag to orbit, middle-drag or right-drag to pan, scroll to zoom, F frames the model and Escape returns to the board.</dd>

@@ -1,9 +1,9 @@
-"""The Blender extension's view of Hoard (Canvas 1.22).
+"""The Blender extension's view of Hoard (Canvas 1.22, applied proposals since 1.23).
 
 Every request carries the token from the pairing code (X-Hoard-Token). The extension can read where the open
 .blend stands, link a card to a Blender file or object, read board cameras and saved 3D reviews, and send a GLB
-or cameras. What it sends becomes a draft job routed to its card and lane; the board adds it only when a person
-chooses Add, as with agent drafts. Nothing here approves, edits a board or opens a source file.
+or cameras. A GLB can carry the record of a proposal applied in Blender (1.23). What it sends becomes a draft job
+routed to its card and lane; the board adds it only when a person chooses Add, as with agent drafts. Nothing here approves, edits a board or opens a source file.
 """
 
 import base64
@@ -68,6 +68,15 @@ def extension_zip():
     return buffer.getvalue()
 
 
+def _review_of(revision):
+    """The proposed transforms and annotations of a revision's saved 3D review, or None when it has neither."""
+    spatial = revision.get("spatial3d") if isinstance(revision, dict) else None
+    if not isinstance(spatial, dict):
+        return None
+    entries, notes = convert.proposal_entries(spatial), convert.review_annotations(spatial)
+    return (entries, notes) if entries or convert.annotation_count(notes) else None
+
+
 class BlenderLink:
     def __init__(self, state):
         self.state = state
@@ -94,8 +103,7 @@ class BlenderLink:
             "shownRevision": shown, "shownTitle": revision.get("title") or "",
             "shownApproved": bool(approved and approval.get("revisionId") == shown),
             "approvedHere": bool(approved),
-            "proposals": sum(1 for r in revisions if isinstance(r.get("spatial3d"), dict)
-                             and r["spatial3d"].get("transforms")),
+            "proposals": sum(1 for r in revisions if _review_of(r)),
         }
 
     def _asset(self, asset_id, boards=None, how=None, objects=()):
@@ -168,10 +176,10 @@ class BlenderLink:
             raise FileNotFoundError(card_id)
         result = []
         for index, revision in enumerate(card.get("revisions") or []):
-            entries = convert.proposal_entries(revision.get("spatial3d")) if isinstance(revision, dict) else []
-            if entries:
+            review = _review_of(revision)
+            if review:
                 result.append({"revision": revision.get("id"), "version": index + 1, "title": revision.get("title") or "",
-                               "created": revision.get("created") or "", "transforms": entries})
+                               "created": revision.get("created") or "", "transforms": review[0], "annotations": review[1]})
         return {"board": board, "stage": stage, "card": card_id, "cardName": card.get("caption") or "Card",
                 "proposals": result[::-1]}
 
@@ -237,6 +245,10 @@ class BlenderLink:
                   "objects": [_text(o, "Object name", 120) for o in objects],
                   "scope": "selection" if body.get("scope") == "selection" else "scene",
                   "blender": _text(body.get("blender"), "Blender version", 40, optional=True)}
+        if body.get("applied") is not None:
+            if not result:
+                raise ValueError("Send the applied proposal with the exported GLB.")
+            source["applied"] = convert.normalize_applied(body["applied"])
         branch = boards.lane(board_id, stage, card_id)
         route = {"card": card_id, "cardName": (card.get("caption") or "Card")[:240],
                  "revision": _current_revision(card) or "",
