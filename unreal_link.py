@@ -1,6 +1,6 @@
-"""Unreal, read-only (Canvas 1.24).
+"""Unreal (Canvas 1.24 read-only; captures since 1.25; staged plans since 1.26, see apply_link.py).
 
-Two ways in, neither of which writes to an Unreal project:
+Reading, in two ways (the only writes are the capture actors and cameras of 1.25 and the plans of 1.26, all on a menu press):
 
 * Without the editor: the name tables of the project's levels (.umap) and World Partition actor packages
   (Content/__ExternalActors__) list the /Game packages placed in each level (uasset.read_references).

@@ -202,6 +202,51 @@
     job.activity.push({ at: now(), status: 'ready', message: 'Captured in the stand-in Unreal.' });
     persist();
   }
+  // 1.26: a staged plan waits for its tool; when that tool's stand-in is paired it "presses" Apply a few seconds later:
+  // every reviewed object is applied from where the review found it, as Apply plan would after its dry run.
+  function demoStagePlan(body) {
+    const owner = state.boards.data.boards.find((b) => b.id === body.board);
+    if (!owner?.frames?.[body.stage]) return { error: 'That phase is no longer on the board.' };
+    if (!['blender', 'unreal'].includes(body.tool)) return { error: 'Choose Blender or Unreal.' };
+    if (!Array.isArray(body.steps) || !body.steps.length || body.steps.length > 10) return { error: 'Choose 1 to 10 reviews.' };
+    const steps = [];
+    for (const item of body.steps) {
+      const frame = owner.frames[item.stage];
+      const card = frame?.cards.find((c) => c.id === item.card);
+      const index = (card?.revisions || []).findIndex((r) => r.id === item.revision);
+      const entries = (card?.revisions[index]?.spatial3d?.transforms || []).filter((t) => t.original && t.proposed)
+        .map((t) => ({ object: t.object || 'Object', original: t.original, proposed: t.proposed }));
+      if (!entries.length) return { error: 'A chosen revision has no saved review with proposed changes.' };
+      const approval = (frame.approvals || []).find((a) => a.id === frame.approvalId);
+      steps.push({ stage: item.stage, card: card.id, cardName: card.caption || 'Card', revision: item.revision, version: index + 1,
+        title: card.revisions[index].title || '', approved: approval?.cardId === card.id && approval.revisionId === item.revision, entries });
+    }
+    const where = body.tool === 'blender' ? 'Blender' : 'Unreal';
+    const job = { id: hex(), kind: 'apply', board: owner.id, stage: body.stage, revision: '', status: 'queued', created: now(), updated: now(),
+      request: `Apply in ${where}.`, maxVariants: 1, inputs: [], dependencies: [], settings: {}, results: [], route: {},
+      plan: { tool: body.tool, by: '', steps },
+      message: `Waiting for ${where}.`, activity: [{ at: now(), status: 'queued', message: 'Plan staged.' }],
+      cost: { amount: 0, currency: 'USD', scope: 'Hoard' }, bridgeKey: null };
+    state.jobs.unshift(job);
+    const paired = body.tool === 'blender' ? !!state.blenderCode : !!state.unrealCode;
+    if (paired) setTimeout(() => demoRunPlan(job.id), 4000);
+    persist();
+    return { job, paired, message: `Plan staged for ${where}: ${steps.length} step${steps.length === 1 ? '' : 's'}. `
+      + (body.tool === 'blender' ? 'In Blender, press Apply plan in the Hoard panel.' : 'In Unreal, choose Hoard, Apply plans.') };
+  }
+  function demoRunPlan(id) {
+    const job = state.jobs.find((item) => item.id === id);
+    if (!job || job.status !== 'queued') return;
+    const unreal = job.plan.tool === 'unreal';
+    const steps = job.plan.steps.map((step) => ({ stage: step.stage, card: step.card, cardName: step.cardName, revision: step.revision,
+      version: step.version, title: step.title, objects: step.entries.map((e) => ({ object: e.object, before: e.original, after: e.proposed })), skipped: [] }));
+    const count = new Set(steps.flatMap((step) => step.objects.map((o) => o.object))).size;
+    Object.assign(job, { status: 'ready', updated: now(), message: `Applied ${count} change${count === 1 ? '' : 's'}. Restore is available in the tool.`,
+      applied: { format: 'hoard-plan-v1', tool: job.plan.tool, by: unreal ? 'Stand-in Unreal' : 'Stand-in Blender', at: now(),
+        file: unreal ? '/Game/EastApproach/Maps/EastApproach' : '/projects/east-approach/Bridge.blend', engine: unreal ? '5.4.4' : '5.2.6', steps, stopped: null } });
+    job.activity.push({ at: now(), status: 'ready', message: `Applied in the stand-in ${unreal ? 'Unreal' : 'Blender'}.` });
+    persist();
+  }
   function unrealAsset(id) {
     const linked = bridgeAsset()?.id === id;
     const actors = linked ? (state.unrealLevels || []).flatMap((level) => level.actors.map((actor) => ({ level: level.level, at: level.at, ...actor }))) : [];
@@ -256,7 +301,8 @@
       if (!job) return json({ error: 'Not found' }, 404);
       const action = jobMatch[2];
       if (method === 'GET' && !action) return json(job);
-      if (action === 'dismiss' && (job.kind === 'extension' || job.kind === 'capture')) job.dismissed = true;
+      if (action === 'dismiss' && ['extension', 'capture', 'apply'].includes(job.kind)) job.dismissed = true;
+      else if (action === 'cancel' && job.kind === 'apply' && job.status !== 'queued') return json({ error: 'Only a plan that is still waiting can be cancelled.' }, 400);
       else if (action === 'cancel') { job.status = 'cancelled'; job.activity.push({ at: now(), status: 'cancelled', message: null }); }
       else if (action === 'finish') { job.status = 'ready'; job.activity.push({ at: now(), status: 'ready', message: null }); }
       else if (action === 'retry') { persist(); return json(makeJob(job, job)); }
@@ -313,6 +359,7 @@
       return json({ client: connectionsSummary().clients[4], code: state.unrealCode,
         message: action === 'pair' ? 'Pairing code created. In the demo, a stand-in Unreal sends its open level in a few seconds.' : 'Pairing code for this workspace. Keep it private.' });
     }
+    if (path === '/api/apply-data/plan' && method === 'POST') { const result = demoStagePlan(await jsonBody(init, request)); return json(result, result.error ? 400 : 200); }
     if (path === '/api/unreal-data/capture' && method === 'POST') return json(demoCaptureRequest(await jsonBody(init, request)));
     if (path === '/api/unreal-data/cameras') return json({ levels: state.unrealLevels || [] });
     if (path === '/api/unreal-data/paths') return json({ paths: state.unrealLevels ? ['/Game/EastApproach/SM_Railing', '/Game/EastApproach/SM_Rock'] : [] });
