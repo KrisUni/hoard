@@ -223,3 +223,177 @@ def flatten_places(matches):
                 seen.add(key)
                 places.append({**place, "asset": asset.get("id"), "assetName": asset.get("name")})
     return places
+
+
+# Canvas 1.23: applying a proposal, the restore record and the review's annotations ----------------------
+
+APPLIED_FORMAT = "hoard-applied-v1"
+MAX_APPLIED = 10  # apply records kept in the .blend, newest first
+_AXES = "XYZ"
+
+
+def _signed(value):
+    text = f"{abs(value):.3f}".rstrip("0").rstrip(".")
+    return f"{'−' if value < 0 else '+'}{text} m"
+
+
+def describe_change(original, proposed):
+    """"moved −2 m along X; rotated +15° about Z; scaled ×2 along Z", as describeChange in web/spatial3d.js."""
+    parts = []
+    moves = [(a, p - o) for a, o, p in zip(_AXES, original["location"], proposed["location"]) if abs(p - o) > 5e-4]
+    if moves:
+        parts.append("moved " + ", ".join(f"{_signed(d)} along {a}" for a, d in moves))
+    turns = []
+    for axis, o, p in zip(_AXES, euler_xyz(original["rotation"]), euler_xyz(proposed["rotation"])):
+        delta = ((p - o + 540) % 360) - 180
+        if abs(delta) > .05:
+            turns.append(f"{'−' if delta < 0 else '+'}{abs(delta):.1f}".rstrip("0").rstrip(".") + f"° about {axis}")
+    if turns:
+        parts.append("rotated " + ", ".join(turns))
+    scales = [(a, p / o if o else 1) for a, o, p in zip(_AXES, original["scale"], proposed["scale"])]
+    scales = [(a, r) for a, r in scales if abs(r - 1) > 5e-4]
+    if scales:
+        ratio = lambda r: f"{r:.3f}".rstrip("0").rstrip(".")  # noqa: E731
+        if len(scales) == 3 and all(abs(r - scales[0][1]) < 5e-4 for _, r in scales):
+            parts.append(f"scaled ×{ratio(scales[0][1])}")
+        else:
+            parts.append("scaled " + ", ".join(f"×{ratio(r)} along {a}" for a, r in scales))
+    return "; ".join(parts) or "unchanged"
+
+
+STATUS_TEXT = {"apply": "will apply", "moved": "moved since the review", "missing": "not in this file",
+               "blocked": "skipped", "unchanged": "already there"}
+
+
+def plan_apply(entries, found, include_moved=False):
+    """What applying a proposal would do, one row per reviewed object, without touching anything.
+
+    found maps an object name to {"world": transform} for objects in the file, plus "blocked": reason for objects
+    that cannot take a new transform (animated, constrained, linked). Rows with apply=True are the ones to change."""
+    rows = []
+    for entry in entries:
+        name = entry["object"]
+        row = {"object": name, "change": describe_change(entry["original"], entry["proposed"]),
+               "proposed": entry["proposed"], "apply": False}
+        current = found.get(name)
+        if current is None:
+            row["status"] = "missing"
+        elif current.get("blocked"):
+            row.update(status="blocked", reason=current["blocked"])
+        elif not transform_differs(current["world"], entry["proposed"]):
+            row["status"] = "unchanged"
+        elif transform_differs(entry["original"], current["world"]):
+            row.update(status="moved", apply=bool(include_moved))
+        else:
+            row.update(status="apply", apply=True)
+        if current is not None:
+            row["before"] = current["world"]
+        rows.append(row)
+    return rows
+
+
+def plan_lines(rows):
+    """One readable line per object for the confirmation dialog."""
+    lines = []
+    for row in rows:
+        status = STATUS_TEXT[row["status"]] + (f" ({row['reason']})" if row.get("reason") else "")
+        if row["status"] == "moved":
+            status += ", will apply" if row["apply"] else ", left as it is"
+        lines.append(f"{row['object']}: {row['change']} · {status}")
+    return lines
+
+
+def _clean_transform(value):
+    return {"location": [_round(v) for v in value["location"]], "rotation": [_round(v, 6) for v in value["rotation"]],
+            "scale": [_round(v) for v in value["scale"]]}
+
+
+def applied_record(proposal, place, rows, *, by="", at="", file=""):
+    """The restore record kept in the .blend and sent with the next draft: which proposal, what changed from what."""
+    return {
+        "format": APPLIED_FORMAT, "board": place.get("board") or "", "stage": place.get("stage") or "",
+        "card": place.get("card") or "", "revision": _text(proposal.get("revision"), 80),
+        "version": proposal.get("version") if type(proposal.get("version")) is int else 0,
+        "title": _text(proposal.get("title"), 200), "by": _text(by, MAX_NAME), "at": _text(at, 40),
+        "file": _text(file, 1024),
+        "objects": [{"object": r["object"], "before": _clean_transform(r["before"]), "after": _clean_transform(r["proposed"])}
+                    for r in rows if r["apply"]],
+        "skipped": [{"object": r["object"], "reason": STATUS_TEXT[r["status"]]} for r in rows
+                    if not r["apply"] and r["status"] != "unchanged"],
+    }
+
+
+def normalize_applied(value):
+    """Validate an apply record sent by the extension. Raises ValueError; returns a clean copy."""
+    if not isinstance(value, dict) or value.get("format") != APPLIED_FORMAT:
+        raise ValueError("The applied proposal record is not in Hoard's format.")
+    objects = value.get("objects")
+    skipped = value.get("skipped") or []
+    if not isinstance(objects, list) or not objects or len(objects) > 200 or not isinstance(skipped, list) or len(skipped) > 200:
+        raise ValueError("An applied proposal lists 1 to 200 changed objects.")
+    clean = []
+    for item in objects:
+        before = _transform(item.get("before")) if isinstance(item, dict) else None
+        after = _transform(item.get("after")) if isinstance(item, dict) else None
+        if not before or not after:
+            raise ValueError("Each applied object needs its transform before and after.")
+        clean.append({"object": _text(item.get("object"), 120) or "Object",
+                      "before": _clean_transform(before), "after": _clean_transform(after)})
+    version = value.get("version")
+    return {"format": APPLIED_FORMAT, **{k: _text(value.get(k), 240) for k in ("board", "stage", "card", "revision")},
+            "version": version if type(version) is int and 0 <= version < 100000 else 0,
+            "title": _text(value.get("title"), 200), "by": _text(value.get("by"), MAX_NAME), "at": _text(value.get("at"), 40),
+            "objects": clean,
+            "skipped": [{"object": _text(s.get("object"), 120), "reason": _text(s.get("reason"), 80)}
+                        for s in skipped if isinstance(s, dict)]}
+
+
+def plan_restore(record, found):
+    """Rows for putting applied objects back. An object changed again since the apply, or gone, is left alone."""
+    rows = []
+    for item in record.get("objects") or []:
+        current = found.get(item["object"])
+        if current is None:
+            rows.append({"object": item["object"], "status": "missing", "apply": False})
+        elif current.get("blocked"):
+            rows.append({"object": item["object"], "status": "blocked", "reason": current["blocked"], "apply": False})
+        elif transform_differs(item["after"], current["world"]):
+            rows.append({"object": item["object"], "status": "changed", "apply": False})
+        else:
+            rows.append({"object": item["object"], "status": "restore", "apply": True, "before": item["before"]})
+    return rows
+
+
+def _point(value):
+    return [float(v) for v in value] if _finite(value, 3) else None
+
+
+def review_annotations(spatial):
+    """Pins, masks, drawings and measurements of a saved 3D review, checked, in Z-up metres, for display."""
+    spatial = spatial if isinstance(spatial, dict) else {}
+    pins, masks, strokes, measurements = [], [], [], []
+    for index, pin in enumerate((spatial.get("pins") or [])[:100]):
+        point = _point(pin.get("point")) if isinstance(pin, dict) else None
+        if point:
+            pins.append({"label": f"Pin {index + 1}", "text": _text(pin.get("text"), 400), "point": point})
+    for index, mask in enumerate((spatial.get("masks") or [])[:50]):
+        center = _point(mask.get("center")) if isinstance(mask, dict) else None
+        radius = mask.get("radius") if isinstance(mask, dict) else None
+        if center and type(radius) in (int, float) and 0 < radius <= 1e4:
+            intent = mask.get("intent") if mask.get("intent") in ("modify", "preserve", "remove") else "modify"
+            masks.append({"label": f"Mask {index + 1} ({intent})", "intent": intent, "center": center, "radius": float(radius)})
+    for index, stroke in enumerate((spatial.get("strokes") or [])[:200]):
+        points = [p for p in (_point(p) for p in (stroke.get("points") or [])[:500]) if p] if isinstance(stroke, dict) else []
+        if len(points) > 1:
+            strokes.append({"label": f"Drawing {index + 1}", "points": points})
+    for index, item in enumerate((spatial.get("measurements") or [])[:100]):
+        a, b = (_point(item.get(k)) if isinstance(item, dict) else None for k in ("a", "b"))
+        if a and b:
+            length = math.dist(a, b)
+            measurements.append({"label": f"Measure {index + 1} · {length:.3f}".rstrip("0").rstrip(".") + " m",
+                                 "points": [a, b], "length": length})
+    return {"pins": pins, "masks": masks, "strokes": strokes, "measurements": measurements}
+
+
+def annotation_count(annotations):
+    return sum(len(annotations.get(k) or []) for k in ("pins", "masks", "strokes", "measurements"))

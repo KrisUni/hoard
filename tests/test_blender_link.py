@@ -28,7 +28,11 @@ def glb(payload=b'{"asset":{"version":"2.0"}}  '):
 
 
 def boards(blend_url="/drafts/" + "a" * 64 + ".blend", locked_caption="Bridge"):
-    review = {"version": 1, "axes": "z-up", "units": "metres", "pins": [], "strokes": [], "masks": [], "measurements": [],
+    review = {"version": 1, "axes": "z-up", "units": "metres",
+              "pins": [{"id": "p1", "point": [4.5, 0, -0.5], "text": "Too tall here"}],
+              "strokes": [{"id": "s1", "points": [[0, 0, 0], [1, 0, 0], [1, 1, 0]]}],
+              "masks": [{"id": "m1", "intent": "preserve", "center": [0, 0, 0], "radius": 1.5}],
+              "measurements": [{"id": "d1", "a": [0, 0, 0], "b": [3, 4, 0]}],
               "transforms": [{"node": 2, "object": "Pillar_4.5",
                               "original": {"location": [4.5, 0, -1], "rotation": [1, 0, 0, 0], "scale": [1, 1, 1]},
                               "proposed": {"location": [2.5, 0, -1], "rotation": [1, 0, 0, 0], "scale": [1, 1, 2]}}]}
@@ -195,6 +199,45 @@ class BlenderLinkTest(HoardFixture):
         self.assertEqual((proposal["revision"], proposal["version"], proposal["transforms"][0]["object"]),
                          ("v2", 2, "Pillar_4.5"))
         self.call("/api/blender/proposals?board=east&stage=whitebox&card=gone", expected=404, token=token)
+        # 1.23: the review's notes come along for Show review in Blender.
+        notes = proposal["annotations"]
+        self.assertEqual((notes["pins"][0]["text"], notes["masks"][0]["intent"], notes["measurements"][0]["length"],
+                          len(notes["strokes"][0]["points"])), ("Too tall here", "preserve", 5.0, 3))
+
+    def test_send_with_an_applied_proposal(self):
+        """1.23: a draft can carry the record of a proposal applied in Blender. It is stored with the job, nothing more."""
+        _, token = self.pair()
+        before = self.call("/api/workspace/boards")
+        moved = {"location": [4.5, 0, -1], "rotation": [1, 0, 0, 0], "scale": [1, 1, 1]}
+        applied = {"format": "hoard-applied-v1", "board": "east", "stage": "whitebox", "card": "bridge", "revision": "v2",
+                   "version": 2, "title": "Bridge review", "by": "Kris", "at": "2026-12-20T10:00:00+00:00",
+                   "objects": [{"object": "Pillar_4.5", "before": moved,
+                                "after": {**moved, "location": [2.5, 0, -1], "scale": [1, 1, 2]}}],
+                   "skipped": [{"object": "Rail", "reason": "not in this file"}]}
+        body = {"requestId": "7" * 32, "board": "east", "stage": "whitebox", "card": "bridge", "name": "Bridge",
+                "data": base64.b64encode(glb()).decode(), "file": "/p/Bridge.blend", "applied": applied}
+        job = self.call("/api/blender/send", body, token=token)
+        stored = job["source"]["applied"]
+        self.assertEqual((stored["revision"], stored["version"], stored["by"], stored["objects"][0]["after"]["scale"]),
+                         ("v2", 2, "Kris", [1.0, 1.0, 2.0]))
+        self.assertEqual(self.call("/api/workspace/boards"), before)  # never edits the board, never approves
+        bad = {**body, "requestId": "8" * 32}
+        self.call("/api/blender/send", {**bad, "applied": {**applied, "format": "other"}}, expected=400, token=token)
+        self.call("/api/blender/send", {**bad, "applied": {**applied, "objects": []}}, expected=400, token=token)
+        self.call("/api/blender/send", {**bad, "applied": {**applied, "objects": [{"object": "X", "before": moved}]}},
+                  expected=400, token=token)
+        self.call("/api/blender/send", {**bad, "data": None, "cameras": [], "applied": applied}, expected=400, token=token)
+
+    def test_a_review_with_only_notes_is_listed(self):
+        _, token = self.pair()
+        stored = self.state.workspace.load("boards")
+        data = stored["data"]
+        data["boards"][0]["frames"]["whitebox"]["cards"][0]["revisions"][1]["spatial3d"]["transforms"] = []
+        self.state.workspace.save("boards", stored["revision"], data)
+        proposals = self.call("/api/blender/proposals?board=east&stage=whitebox&card=bridge", token=token)["proposals"]
+        self.assertEqual(len(proposals), 1)
+        self.assertEqual(proposals[0]["transforms"], [])
+        self.assertEqual(len(proposals[0]["annotations"]["pins"]), 1)
 
     def test_extension_zip_is_installable(self):
         data = self.call("/api/blender/extension.zip", raw=True)

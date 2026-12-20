@@ -46,7 +46,7 @@ class BlenderExtensionTest(HoardFixture):
         self.assertIn("1 saved 3D review", seen["lines"][2])
         # The draft job: routed to the card, never added to the board by itself.
         jobs = [j for j in self.call("/api/jobs")["jobs"] if j["kind"] == "extension"]
-        cameras_job, glb_job = jobs  # newest first
+        cameras_job, glb_job = jobs[-2:]  # oldest last; 1.23 sends come first
         self.assertEqual((glb_job["route"]["card"], glb_job["results"][0]["name"], glb_job["source"]["objects"]),
                          ("bridge", "Pillar_4.5.glb", ["Pillar_4.5"]))
         draft = self.call(glb_job["results"][0]["url"], raw=True)
@@ -70,7 +70,42 @@ class BlenderExtensionTest(HoardFixture):
         self.assertEqual(seen["afterClear"], ["Front", "Pillar_4.5"])
         self.assertEqual(seen["meshes"], 1)
         self.assertIn("Pair", seen["wrongCode"])
+        self.check_123(seen)
         print(f"Checked in Blender {seen['blender']}", file=sys.stderr)
+
+
+    def check_123(self, seen):
+        """Canvas 1.23: Show review with notes, Apply with drift, the applied send, Restore after reopening, live status."""
+        review = seen["review"]
+        self.assertEqual(review["kinds"], ["drawing", "mask", "measurement", "pin"])
+        self.assertEqual(review["pin"], ["Pin 1: Too tall here", [4.5, 0, -0.5], True, True])
+        self.assertEqual(review["measure"], "Measure 1 · 5 m")
+        self.assertEqual(review["collection"], ["Hoard proposal"])
+        self.assertEqual(review["exported"], ["Front", "Pillar_4.5"])  # no copies, no notes
+        self.assertIn("4 notes", review["message"])
+        self.assertEqual(seen["planLines"], ["Pillar_4.5: moved −2 m along X; scaled ×2 along Z · moved since the review, left as it is"])
+        self.assertIn("moved since the review: Pillar_4.5", seen["applyRefused"])
+        apply = seen["apply"]
+        self.assertEqual((apply["before"], apply["after"], apply["scale"], apply["records"]),
+                         ([4.5, 0, -0.5], [2.5, 0, -1], [1, 1, 2], 1))
+        self.assertIn("Applied v2 to 1 object", apply["message"])
+        self.assertEqual(seen["blocked"], {"Animated": "animated", "Constrained": "has constraints", "Pillar_4.5": ""})
+        self.assertIn("noting applied proposal v2", seen["appliedSend"])
+        self.assertNotIn("applied", seen["secondSend"])
+        jobs = [j for j in self.call("/api/jobs")["jobs"] if j["kind"] == "extension"]
+        second, first = jobs[:2]
+        applied = first["source"]["applied"]
+        self.assertEqual((applied["revision"], applied["version"], applied["card"], [o["object"] for o in applied["objects"]]),
+                         ("v2", 2, "bridge", ["Pillar_4.5"]))
+        self.assertEqual(applied["objects"][0]["before"]["location"], [4.5, 0, -0.5])
+        self.assertNotIn("applied", second["source"])
+        self.assertEqual(seen["reopened"], [2.5, 0, -1])
+        restore = seen["restore"]
+        self.assertEqual((restore["at"], restore["scale"], restore["records"]), ([4.5, 0, -0.5], [1, 1, 1], 0))
+        self.assertIn("Restored 1 object from before v2", restore["message"])
+        self.assertIn("No applied proposal", seen["restoreAgain"])
+        self.assertTrue(seen["timer"] and seen["timerStopped"])
+        self.assertEqual(seen["live"], {"first": 1.0, "after": 30.0, "places": 2})
 
 
 if __name__ == "__main__":

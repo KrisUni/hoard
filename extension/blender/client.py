@@ -66,13 +66,16 @@ class Hoard:
     def proposals(self, board, stage, card):
         return self._call("/api/blender/proposals", query={"board": board, "stage": stage, "card": card})
 
-    def send(self, place, *, glb=None, name="", cameras=(), file="", objects=(), scope="scene", blender="", note=""):
+    def send(self, place, *, glb=None, name="", cameras=(), file="", objects=(), scope="scene", blender="", note="",
+             applied=None):
         """Send a GLB and/or cameras for one placement (board, stage, card). Returns the draft job."""
         body = {"requestId": secrets.token_hex(16), "board": place["board"], "stage": place["stage"],
                 "card": place["card"], "cameras": list(cameras), "file": file, "objects": list(objects),
                 "scope": scope, "blender": blender, "note": note}
         if glb is not None:
             body.update(data=base64.b64encode(glb).decode("ascii"), name=name or "Blender export")
+        if applied:
+            body["applied"] = applied
         try:
             return self._call("/api/blender/send", body)
         except HoardError as first:

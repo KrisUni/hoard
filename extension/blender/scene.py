@@ -1,10 +1,13 @@
 """The thin bpy layer: everything that reads or writes Blender data lives here, and only runs on a button press.
 
 Nothing here saves the .blend. Cameras and proposals go into their own collections ("Hoard cameras",
-"Hoard proposal") so they are easy to see and remove, and Ctrl+Z undoes them.
+"Hoard proposal") so they are easy to see and remove, and Ctrl+Z undoes them. Applying a proposal (1.23) changes
+only the listed objects' transforms and keeps a restore record on the scene ("hoard_applied"), which is saved
+with the file when you save it.
 """
 
 import hashlib
+import json
 import os
 import tempfile
 
@@ -15,6 +18,7 @@ from . import convert
 
 CAMERAS = "Hoard cameras"
 PROPOSAL = "Hoard proposal"
+APPLIED = "hoard_applied"  # scene property: JSON list of apply records, newest first
 MAX_DIGEST_BYTES = 1024 ** 3
 
 
@@ -171,7 +175,7 @@ def show_proposal(entries, scene, label=""):
 
 
 def clear_proposal():
-    """Remove the proposal copies (their shared mesh data stays with the originals)."""
+    """Remove the proposal copies (their shared mesh data stays with the originals) and the review annotations."""
     collection = bpy.data.collections.get(PROPOSAL)
     if collection is None:
         return 0
@@ -180,6 +184,112 @@ def clear_proposal():
         if obj.get("hoard_proposal_of") is not None:
             bpy.data.objects.remove(obj)
             count += 1
+        elif obj.get("hoard_annotation") is not None:
+            data = obj.data
+            bpy.data.objects.remove(obj)
+            if data is not None and data.users == 0:
+                bpy.data.curves.remove(data)
+            count += 1
     if not collection.objects:
         bpy.data.collections.remove(collection)
     return count
+
+
+# Canvas 1.23: annotations, applying a proposal and restoring ---------------------------------------------
+
+def _annotation(obj, collection, kind, text=""):
+    obj["hoard_annotation"] = kind
+    if text:
+        obj["hoard_note"] = text
+    obj.hide_render = True
+    obj.hide_select = True  # reference only: replaced on the next Show review, removed by Clear
+    obj.show_in_front = True
+    obj.show_name = kind in ("pin", "mask", "measurement")
+    collection.objects.link(obj)
+    return obj
+
+
+def _empty(name, location, display, size):
+    obj = bpy.data.objects.new(name, None)
+    obj.empty_display_type = display
+    obj.empty_display_size = size
+    obj.location = location
+    return obj
+
+
+def _line(name, points):
+    curve = bpy.data.curves.new(name, "CURVE")
+    curve.dimensions = "3D"
+    spline = curve.splines.new("POLY")
+    spline.points.add(len(points) - 1)
+    for point, value in zip(spline.points, points):
+        point.co = (*value, 1.0)
+    return bpy.data.objects.new(name, curve)
+
+
+def show_annotations(annotations, scene):
+    """The review's pins, masks, drawings and measurements as empties and lines in "Hoard proposal"."""
+    collection = _collection(PROPOSAL, scene)
+    for pin in annotations.get("pins") or []:
+        name = f"{pin['label']}: {pin['text']}" if pin["text"] else pin["label"]
+        _annotation(_empty(name[:60], pin["point"], "SPHERE", .08), collection, "pin", pin["text"])
+    for mask in annotations.get("masks") or []:
+        _annotation(_empty(mask["label"], mask["center"], "SPHERE", mask["radius"]), collection, "mask", mask["intent"])
+    for stroke in annotations.get("strokes") or []:
+        _annotation(_line(stroke["label"], stroke["points"]), collection, "drawing")
+    for item in annotations.get("measurements") or []:
+        _annotation(_line(item["label"], item["points"]), collection, "measurement")
+    return convert.annotation_count(annotations)
+
+
+def _blocked(obj):
+    """Why an object cannot simply take a new transform, or ""."""
+    if obj.library is not None or obj.override_library is not None:
+        return "linked from a library"
+    animation = obj.animation_data
+    if animation and animation.action is not None:
+        return "animated"
+    if animation and any(d.data_path.split("[")[0] in ("location", "rotation_euler", "rotation_quaternion",
+                                                          "rotation_axis_angle", "scale") for d in animation.drivers):
+        return "driven"
+    if any(not c.mute for c in obj.constraints):
+        return "has constraints"
+    return ""
+
+
+def found_objects(names):
+    """{name: {"world": transform, "blocked": reason}} for the named objects in this file (Hoard's copies excluded)."""
+    found = {}
+    for name in names:
+        obj = bpy.data.objects.get(name)
+        if obj is None or obj.get("hoard_proposal_of") is not None or obj.get("hoard_annotation") is not None:
+            continue
+        found[name] = {"world": _world(obj), "blocked": _blocked(obj)}
+    return found
+
+
+def set_world(rows, key):
+    """Give each row's object the world transform under key. Parented objects keep their parent."""
+    changed = []
+    for row in rows:
+        if row["apply"]:
+            obj = bpy.data.objects[row["object"]]
+            obj.matrix_world = _matrix(row[key])
+            changed.append(row["object"])
+    bpy.context.view_layer.update()
+    return changed
+
+
+def applied_records(scene):
+    try:
+        records = json.loads(scene.get(APPLIED) or "[]")
+    except ValueError:
+        return []
+    return [r for r in records if isinstance(r, dict) and r.get("format") == convert.APPLIED_FORMAT]
+
+
+def save_applied(scene, records):
+    if records:
+        scene[APPLIED] = json.dumps(records[:convert.MAX_APPLIED])
+    elif APPLIED in scene:
+        del scene[APPLIED]

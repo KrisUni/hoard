@@ -54,6 +54,48 @@ class ConvertTest(unittest.TestCase):
         self.assertTrue(convert.transform_differs(same, {**same, "rotation": convert.normalize_quaternion([1, 0.01, 0, 0])}))
         self.assertTrue(convert.transform_differs(same, {**same, "scale": [1, 1, 1.01]}))
 
+    def test_apply_plan_and_restore(self):
+        """1.23: what Apply would do, per object, and what Restore puts back."""
+        still = {"location": [0, 0, 0], "rotation": [1, 0, 0, 0], "scale": [1, 1, 1]}
+        turned = {"location": [2, 0, 0], "rotation": [0.9659258, 0, 0, 0.2588190], "scale": [1, 1, 2]}
+        entries = [{"object": name, "original": still, "proposed": turned} for name in ("A", "Moved", "Gone", "Anim", "Done")]
+        found = {"A": {"world": still}, "Moved": {"world": {**still, "location": [0, 0, 1]}}, "Anim": {"world": still, "blocked": "animated"},
+                 "Done": {"world": turned}}
+        rows = convert.plan_apply(entries, found)
+        self.assertEqual([(r["status"], r["apply"]) for r in rows],
+                         [("apply", True), ("moved", False), ("missing", False), ("blocked", False), ("unchanged", False)])
+        self.assertEqual(rows[0]["change"], "moved +2 m along X; rotated +30° about Z; scaled ×2 along Z")
+        self.assertEqual(convert.plan_lines(rows)[1], "Moved: moved +2 m along X; rotated +30° about Z; scaled ×2 along Z · "
+                                                      "moved since the review, left as it is")
+        self.assertIn("skipped (animated)", convert.plan_lines(rows)[3])
+        self.assertTrue(convert.plan_apply(entries, found, include_moved=True)[1]["apply"])
+        record = convert.applied_record({"revision": "v2", "version": 2, "title": "Review"}, {"board": "b", "stage": "s", "card": "c"},
+                                        rows, by="Kris", at="2026-12-20T10:00:00+00:00", file="/p/x.blend")
+        self.assertEqual([o["object"] for o in record["objects"]], ["A"])
+        self.assertEqual([s["object"] for s in record["skipped"]], ["Moved", "Gone", "Anim"])  # "already there" is not a skip
+        self.assertEqual(convert.normalize_applied(json.loads(json.dumps(record)))["objects"], record["objects"])
+        for bad in ({**record, "format": "x"}, {**record, "objects": []}, {**record, "objects": [{"object": "A", "before": still}]}):
+            with self.assertRaises(ValueError):
+                convert.normalize_applied(bad)
+        # Restore: A sits where the apply put it and goes back; B was changed again and is left alone.
+        record["objects"].append({"object": "B", "before": still, "after": turned})
+        back = convert.plan_restore(record, {"A": {"world": turned}, "B": {"world": still}})
+        self.assertEqual([(r["object"], r["status"], r["apply"]) for r in back], [("A", "restore", True), ("B", "changed", False)])
+        self.assertEqual(back[0]["before"]["location"], [0, 0, 0])
+
+    def test_review_annotations(self):
+        notes = convert.review_annotations({
+            "pins": [{"point": [1, 2, 3], "text": "Here\x07"}, {"point": [1, 2]}],
+            "masks": [{"center": [0, 0, 0], "radius": 2, "intent": "remove"}, {"center": [0, 0, 0], "radius": -1}],
+            "strokes": [{"points": [[0, 0, 0], [1, 1, 1]]}, {"points": [[0, 0, 0]]}],
+            "measurements": [{"a": [0, 0, 0], "b": [0, 0, 2.5]}]})
+        self.assertEqual((notes["pins"][0]["label"], notes["pins"][0]["text"]), ("Pin 1", "Here"))
+        self.assertEqual((len(notes["pins"]), len(notes["masks"]), len(notes["strokes"])), (1, 1, 1))
+        self.assertEqual(notes["masks"][0]["label"], "Mask 1 (remove)")
+        self.assertEqual(notes["measurements"][0]["label"], "Measure 1 · 2.5 m")
+        self.assertEqual(convert.annotation_count(notes), 4)
+        self.assertEqual(convert.annotation_count(convert.review_annotations(None)), 0)
+
     def test_pairing_code(self):
         self.assertEqual(convert.parse_code(" hoard:8765:" + "a" * 43 + " "), (8765, "a" * 43))
         for bad in ("", "hoard:0:" + "a" * 43, "hoard:8765:short", "http://127.0.0.1:8765"):
