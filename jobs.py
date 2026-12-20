@@ -481,7 +481,7 @@ class Jobs:
     # Apply plan is pressed (working while it applies), then holds what was done (ready, with plan record "applied")
     # or why nothing was (failed). A restore in the tool adds "restored". Agents never see these jobs.
 
-    def create_apply(self, *, board, stage, tool, steps, by=""):
+    def create_apply(self, *, board, stage, tool, steps, by="", target=None):
         now = _stamp()
         job_id = secrets.token_hex(16)
         names = ", ".join(f"{s.get('cardName') or 'Card'} v{s.get('version')}" for s in steps)
@@ -496,6 +496,8 @@ class Jobs:
             "cost": {"amount": 0, "currency": "USD", "scope": "Hoard"},
             "activity": [{"at": now, "status": "queued", "message": "Plan staged."}], "bridgeKey": None,
         }
+        if target:
+            job["plan"]["target"] = target
         with self._connect(write=True) as db:
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)", (job_id, board, "apply", "queued", now, json.dumps(job)))
         return self._public(job)

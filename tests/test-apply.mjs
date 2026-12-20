@@ -22,13 +22,16 @@ const steps = [{ stage: 'build', card: 'bridge', cardName: 'Bridge', revision: '
 const applied = { tool: 'unreal', by: 'Sam', file: '/Game/Maps/Harbor', steps: [
   { card: 'bridge', revision: 'b1', objects: [{ object: 'Bridge' }], skipped: [] },
   { card: 'tower', revision: 't1', objects: [{ object: 'Tower' }, { object: 'Bridge' }], skipped: [{ object: 'Lamp', reason: 'several actors have this label' }] }], stopped: null };
-const job = (extra) => ({ id: 'j', kind: 'apply', board: 'east', created: '2026-12-20T10:00:00Z', status: 'queued', plan: { tool: 'unreal', steps }, ...extra });
+const job = (extra) => ({ id: 'j', kind: 'apply', board: 'east', created: '2026-12-20T10:00:00Z', status: 'queued', plan: { tool: 'unreal', target: {project:'Harbor', level:'/Game/Maps/Harbor'}, steps }, ...extra });
 
 assert.equal(stepsText(job()), 'Bridge v1 → Tower v1');
 assert.equal(planLine(job()), 'Waiting for Unreal: Hoard, Apply plans in the editor');
 assert.equal(planLine(job({ plan: { tool: 'blender', steps } })), 'Waiting for Blender: Apply plan in the Hoard panel');
 assert.equal(planState(job({ status: 'working' })), 'applying');
 const done = job({ status: 'ready', applied });
+const legacy = { tool: 'unreal', steps };
+assert.match(planLine(job({plan:legacy})), /Cancel and stage again/);
+assert.match(planLine({...done,plan:legacy}), /Restore manually/);
 assert.equal(planLine(done), 'Applied in Unreal · Harbor by Sam · 2 objects · restore available');
 assert.deepEqual(skippedLines(done), ['Step 2: Lamp left alone (several actors have this label)']);
 const stopped = job({ status: 'ready', applied: { ...applied, steps: applied.steps.slice(0, 1), stopped: { step: 1, message: 'Tower is locked' } } });

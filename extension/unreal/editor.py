@@ -341,13 +341,34 @@ def get_board_cameras():
 # Staged application (1.26) --------------------------------------------------------------------
 # Hoard plans; the script reads the actors the plan names (by label), shows Hoard's dry run, and on Yes moves them.
 
+def _actor_id(actor):
+    """Labels can be reused. Instance GUIDs distinguish copies of a streaming level."""
+    parts = []
+    for key in ("actor_guid", "actor_instance_guid"):
+        guid = _prop(actor, key)
+        if guid is None:
+            return ""
+        try:
+            value = guid.to_string().replace("-", "").lower()
+        except (AttributeError, RuntimeError):
+            return ""
+        if len(value) != 32 or value == "0" * 32:
+            return ""
+        parts.append(value)
+    return ":".join(parts)
+
+
+def _same_actor(actors, target):
+    return len(actors) == 1 and bool(target.get("actorId")) and _actor_id(actors[0]) == target["actorId"]
+
+
 def _labelled(labels):
     """The actors whose label is in labels, in Unreal's units, and the actors themselves by label."""
     wanted, values, by_label = set(labels), [], {}
     for actor in _actors().get_all_level_actors():
         label = actor.get_actor_label()
         if label in wanted:
-            values.append({"label": label, **_transform(actor)})
+            values.append({"label": label, "actorId": _actor_id(actor), **_transform(actor)})
             by_label.setdefault(label, []).append(actor)
     return values, by_label
 
@@ -382,6 +403,9 @@ def _depth(actor):
 
 def _write_step(title, targets, by_label):
     """Snapshot the entire step before the first setter, including the actor that might fail."""
+    for target in targets:
+        if not _same_actor(by_label.get(target["label"], []), target):
+            return f"{target['label']} changed identity. Review the level again.", []
     writes = [(by_label[t["label"]][0], t) for t in targets]
     writes.sort(key=lambda pair: _depth(pair[0]))
     before = [(actor, _transform(actor)) for actor, _ in writes]
@@ -453,7 +477,7 @@ def _restore_report(body, targets, by_label, reason):
     for target in targets:
         name = target["label"]
         actors = by_label.get(name, [])
-        if len(actors) == 1 and _matches(target, _transform(actors[0])):
+        if _same_actor(actors, target) and _matches(target, _transform(actors[0])):
             body["objects"].append(name)
         else:
             body["left"].append({"object": name, "reason": reason[:120]})
@@ -471,7 +495,7 @@ def _reconnect(hoard):
                     path.unlink()  # No claim, so no edits were started by this attempt.
                     continue
             level, targets = pending["level"], pending["targets"]
-            if level != _level_path():
+            if level != _level_path() or (body.get("project") and body["project"] != unreal.SystemLibrary.get_game_name()):
                 raise client.HoardError(f"Open {level} to reconcile an interrupted {item['op']}.")
             _, by_label = _labelled([t["label"] for t in targets])
             if item["op"] == "restore":
@@ -484,7 +508,7 @@ def _reconnect(hoard):
                 for target in targets:
                     name = target["label"]
                     matches = by_label.get(name, [])
-                    if len(matches) != 1:
+                    if not _same_actor(matches, target):
                         continue
                     actual = _transform(matches[0])
                     if _matches(pending["before"][name], actual):
@@ -502,11 +526,20 @@ def _level_path():
     return world.get_path_name() if world else ""
 
 
+def _destination():
+    return {"level": convert.package_path(_level_path()), "project": unreal.SystemLibrary.get_game_name()}
+
+
 def apply_plan(hoard, plan):
     """One plan: dry run, confirmation, then each step in its own transaction. Returns a line for the summary."""
+    target = plan.get("target")
+    if not target:
+        return f"{plan['boardTitle']}: no destination recorded. Cancel this plan and stage it again."
+    if target != _destination():
+        return f"{plan['boardTitle']}: waiting for {target['project']} · {target['level']}."
     actors, by_label = _labelled(plan["objects"])
     level = _level_path()
-    preview = hoard.plan_step(plan["id"], "preview", {"actors": actors})
+    preview = hoard.plan_step(plan["id"], "preview", {**target, "actors": actors})
     include = False
     title = f"Apply the plan from {plan['boardTitle'] or 'Hoard'} ({len(plan['steps'])} step{'s' if len(plan['steps']) != 1 else ''}) to {level or 'this level'}?"
     note = "Each step has its own undo entry. Nothing is saved."
@@ -515,21 +548,21 @@ def apply_plan(hoard, plan):
     if preview["counts"]["moved"]:
         include = _ask([f"{preview['counts']['moved']} actor(s) moved since the review.", "Apply the plan to them too?"])
         if include:
-            preview = hoard.plan_step(plan["id"], "preview", {"actors": actors, "includeMoved": True})
+            preview = hoard.plan_step(plan["id"], "preview", {**target, "actors": actors, "includeMoved": True})
             if not _confirm(title, preview["lines"], note):
                 return f"{plan['boardTitle']}: not applied."
     if not preview["counts"]["apply"]:
         return f"{plan['boardTitle']}: nothing to apply; the plan stays in Hoard."
-    if level != _level_path() or _labelled(plan["objects"]) != (actors, by_label):
+    if target != _destination() or level != _level_path() or _labelled(plan["objects"]) != (actors, by_label):
         return "Level or actors changed. Review the plan again."
-    report = {"actors": actors, "includeMoved": include, "level": level, "receipt": uuid.uuid4().hex,
+    report = {**target, "actors": actors, "includeMoved": include, "receipt": uuid.uuid4().hex,
               "engine": unreal.SystemLibrary.get_engine_version(), "by": os.environ.get("HOARD_NAME", "")[:80]}
     for index, step in enumerate(preview["steps"]):
         before = {t["label"]: _transform(by_label[t["label"]][0]) for t in step["actors"]}
         _checkpoint(hoard, plan["id"], "result", report,
                     {"level": level, "targets": step["actors"], "step": index, "before": before})
         if index == 0:
-            hoard.plan_step(plan["id"], "claim", {"receipt": report["receipt"]})
+            hoard.plan_step(plan["id"], "claim", {**target, "receipt": report["receipt"]})
         error, residual = _write_step(f"Hoard: {step['label']}", step["actors"], by_label)
         if error:
             report["stopped"] = {"step": index, "message": f"Unreal could not move an actor: {error}"[:400]}
@@ -566,22 +599,28 @@ def restore_last_apply():
         hoard, _ = _hoard()
         _reconnect(hoard)
         level = _level_path()
-        applied = [p for p in hoard.applied().get("plans") or [] if p["applied"].get("file") == convert.package_path(level)]
+        target = _destination()
+        records = hoard.applied().get("plans") or []
+        here = [p for p in records if p["applied"].get("file") == target["level"]]
+        applied = [p for p in here if p["applied"].get("project") == target["project"]]
+        if not applied and any(not p["applied"].get("project") for p in here):
+            _dialog(["Older apply records lack verified actor identities. Inspect the level and restore manually."])
+            return
         if not applied:
             _dialog([f"No applied plan to restore in {level or 'this level'}."])
             return
         plan = applied[0]
         actors, by_label = _labelled(plan["objects"])
-        preview = hoard.plan_step(plan["id"], "restore-preview", {"actors": actors})
+        preview = hoard.plan_step(plan["id"], "restore-preview", {**target, "actors": actors})
         targets = preview["actors"]
         title = f"Put {len(targets)} actor(s) back in {level}? Plan {plan['id'][:8]}, applied {plan['applied']['at']}"
         lines = [f"· {a['label']}" for a in targets]
         lines += [f"Left alone: {item['object']} ({item['reason']})" for item in preview["left"]]
         if not _confirm(title, lines, "Confirm restore report. Nothing is saved."):
             return
-        if level != _level_path() or _labelled(plan["objects"]) != (actors, by_label):
+        if target != _destination() or level != _level_path() or _labelled(plan["objects"]) != (actors, by_label):
             raise client.HoardError("Level or actors changed. Review the restore again.")
-        report = {"objects": [], "left": preview["left"], "by": os.environ.get("HOARD_NAME", "")[:80],
+        report = {**target, "objects": [], "left": preview["left"], "by": os.environ.get("HOARD_NAME", "")[:80],
                   "receipt": uuid.uuid4().hex}
         _checkpoint(hoard, plan["id"], "restore", report, {"level": level, "targets": targets})
         error, _ = _write_step("Hoard: restore last apply", targets, by_label) if targets else ("", [])

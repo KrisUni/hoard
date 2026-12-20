@@ -10,6 +10,7 @@ names; Hoard plans with the same functions and answers with each actor's target 
 script only moves actors. Nothing here edits a board, approves anything or touches a project file.
 """
 
+import re
 import time
 
 from registry import STAGES, _active_approval
@@ -85,7 +86,13 @@ class ApplyPlans:
                           "approved": bool(approval and approval.get("cardId") == card_id
                                            and approval.get("revisionId") == revision_id),
                           "entries": entries})
-        job = self.state.jobs.create_apply(board=board_id, stage=stage, tool=tool, steps=steps,
+        target = None
+        if tool == "unreal":
+            target = self._destination(body)
+            known = self.state.unreal.snapshot()["data"].get("levels") or {}
+            if (known.get(target["level"]) or {}).get("project") != target["project"]:
+                raise ValueError("Send this level from Unreal again, then choose its project and level.")
+        job = self.state.jobs.create_apply(board=board_id, stage=stage, tool=tool, steps=steps, target=target,
                                            by=_text(body.get("by"), "Name", 80, optional=True))
         where = "Blender" if tool == "blender" else "Unreal"
         return {"job": job, "paired": bool(self.state.connections.extension(tool)),
@@ -102,7 +109,7 @@ class ApplyPlans:
             board = boards.boards.get(job["board"]) or {}
             plans.append({"id": job["id"], "status": job["status"], "board": job["board"],
                           "boardTitle": board.get("title") or "", "created": job["created"],
-                          "claimReceipt": job.get("claimReceipt"),
+                          "claimReceipt": job.get("claimReceipt"), "target": job["plan"].get("target"),
                           "by": job["plan"].get("by") or "", "steps": job["plan"]["steps"],
                           "objects": sorted({e["object"] for s in job["plan"]["steps"] for e in s["entries"]})})
         return {"plans": plans}
@@ -146,7 +153,22 @@ class ApplyPlans:
 
     # Unreal: Hoard plans, the editor moves actors ------------------------------------------------
 
-    def _found(self, body):
+    @staticmethod
+    def _destination(body):
+        level = _text(body.get("level"), "Level", 400, optional=True)
+        project = _text(body.get("project"), "Project", 200, optional=True)
+        if not project or not level or _unreal().package_path(level) != level:
+            raise ValueError("Choose a project and saved /Game level sent from Unreal.")
+        return {"project": project, "level": level}
+
+    def _check_destination(self, job, body):
+        target = job["plan"].get("target")
+        if not target:
+            raise ValueError("This older plan has no target level. Stage a new plan for the intended level.")
+        if self._destination(body) != target:
+            raise ValueError(f"Open {target['project']} · {target['level']} to use this plan.")
+
+    def _found(self, body, *, require_identity=True):
         """Actors by label in Hoard's convention. Several actors with one label cannot be told apart: left alone."""
         actors = body.get("actors")
         if not isinstance(actors, list) or len(actors) > 2000:
@@ -163,23 +185,31 @@ class ApplyPlans:
             location, rotation, scale = actor.get("location"), actor.get("rotation"), actor.get("scale")
             if not (unreal._finite(location, 3) and unreal._finite(rotation, 3) and unreal._finite(scale, 3)):
                 raise ValueError("Each actor needs its location, rotation and scale.")
+            identity = _text(actor.get("actorId"), "Actor identity", 80, optional=True)
+            reason = _text(actor.get("blocked"), "Reason", 120, optional=True)
+            if require_identity and (not re.fullmatch(r"[a-f0-9]{32}:[a-f0-9]{32}", identity)
+                                     or "0" * 32 in identity.split(":")):
+                reason = "actor identity unavailable"
             found[label] = {"world": unreal.actor_to_hoard(location, rotation, scale),
-                            "blocked": _text(actor.get("blocked"), "Reason", 120, optional=True)}
+                            "actorId": identity, "blocked": reason}
         return found
 
-    def _targets(self, rows, key):
+    def _targets(self, rows, key, found):
         unreal = _unreal()
-        return [{"label": r["object"], **unreal.actor_from_hoard(r[key])} for r in rows if r["apply"]]
+        return [{"label": r["object"], "actorId": found[r["object"]]["actorId"], **unreal.actor_from_hoard(r[key])}
+                for r in rows if r["apply"]]
 
     def unreal_preview(self, job_id, body):
         convert = _convert()
         job = self.state.jobs.apply_job(job_id, "unreal")
         if job["status"] != "queued":
             raise ValueError("This plan was cancelled or already applied in Hoard.")
-        planned = convert.plan_steps(job["plan"]["steps"], self._found(body), bool(body.get("includeMoved")))
+        self._check_destination(job, body)
+        found = self._found(body)
+        planned = convert.plan_steps(job["plan"]["steps"], found, bool(body.get("includeMoved")))
         return {"id": job_id, "counts": convert.plan_counts(planned),
                 "lines": convert.plan_step_lines(planned, "not in this level"),
-                "steps": [{"label": convert.step_label(s, i), "actors": self._targets(s["rows"], "proposed")}
+                "steps": [{"label": convert.step_label(s, i), "actors": self._targets(s["rows"], "proposed", found)}
                           for i, s in enumerate(planned)]}
 
     def unreal_result(self, job_id, body):
@@ -188,7 +218,13 @@ class ApplyPlans:
         convert = _convert()
         job = self.state.jobs.apply_job(job_id, "unreal")
         steps = job["plan"]["steps"]
-        planned = convert.plan_steps(steps, self._found(body), bool(body.get("includeMoved")))
+        # Accept a pending report from an older editor, but never authorize new
+        # writes or automatic restores of an unbound plan.
+        bound = bool(job["plan"].get("target"))
+        if bound:
+            self._check_destination(job, body)
+        found = self._found(body, require_identity=bound)
+        planned = convert.plan_steps(steps, found, bool(body.get("includeMoved")))
         stopped = body.get("stopped")
         if stopped is not None and (not isinstance(stopped, dict) or type(stopped.get("step")) is not int
                                     or not 0 <= stopped["step"] < len(steps)):
@@ -210,6 +246,11 @@ class ApplyPlans:
                 raise ValueError("Unexpected actor in the interrupted step.")
             partial = {**step, "rows": [{**rows[name], "proposed": item["world"]} for name, item in residual.items()]}
             record["steps"].extend(convert.plan_record([partial], tool="unreal")["steps"])
+        if bound:
+            record["project"] = job["plan"]["target"]["project"]
+            for step in record["steps"]:
+                for item in step["objects"]:
+                    item["actorId"] = found[item["object"]]["actorId"]
         return self.state.jobs.apply_step(job_id, "unreal", "result", record=record,
                                           receipt=_text(body.get("receipt"), "Report ID", 80, optional=True))
 
@@ -218,9 +259,16 @@ class ApplyPlans:
         job = self.state.jobs.apply_job(job_id, "unreal")
         if job["status"] != "ready" or not job.get("applied") or job.get("restored"):
             raise ValueError("This plan is not applied, or was restored already.")
-        rows = convert.plan_restore({"objects": self._remaining(job)}, self._found(body))
+        self._check_destination(job, body)
+        remaining = self._remaining(job)
+        found = self._found(body)
+        for item in remaining:
+            actor = found.get(item["object"])
+            if actor and not actor["blocked"] and item.get("actorId") != actor["actorId"]:
+                actor["blocked"] = "different actor now has this label"
+        rows = convert.plan_restore({"objects": remaining}, found)
         reasons = {"missing": "not in this level", "changed": "changed since the apply"}
-        return {"id": job_id, "actors": self._targets(rows, "before"),
+        return {"id": job_id, "actors": self._targets(rows, "before", found),
                 "left": [{"object": r["object"], "reason": r.get("reason") or reasons.get(r["status"], r["status"])}
                          for r in rows if not r["apply"]]}
 
@@ -229,6 +277,7 @@ class ApplyPlans:
         if op == "preview":
             return self.unreal_preview(job_id, body)
         if op == "claim":
+            self._check_destination(jobs.apply_job(job_id, "unreal"), body)
             return jobs.apply_step(job_id, "unreal", "claim",
                                    receipt=_text(body.get("receipt"), "Report ID", 80, optional=True))
         if op == "result":
@@ -238,6 +287,9 @@ class ApplyPlans:
         if op == "restore-preview":
             return self.unreal_restore_preview(job_id, body)
         if op == "restore":
+            job = jobs.apply_job(job_id, "unreal")
+            if job["plan"].get("target"):
+                self._check_destination(job, body)
             return jobs.apply_step(job_id, "unreal", "restore", restored=self._restored(body),
                                    receipt=_text(body.get("receipt"), "Report ID", 80, optional=True))
         raise FileNotFoundError(op)

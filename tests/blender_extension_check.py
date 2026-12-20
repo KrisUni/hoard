@@ -232,6 +232,18 @@ for order in ((child, parent), (parent, child)):
     ui.scene.set_world(ui.convert.plan_restore(record, found()), "before")
     assert all(not ui.convert.transform_differs(e["original"], found()[e["object"]]["world"]) for e in entries)
 
+    # Same review split across steps. A later ancestor must not shift the
+    # lantern, and the record must describe the actual, restorable world poses.
+    planned = ui.convert.plan_steps([{"entries": [e]} for e in entries], found())
+    assert ui.scene.apply_steps(planned) == (2, None)
+    changes = ui.convert.plan_objects(ui.convert.plan_record(planned, tool="blender"))
+    assert len(changes) == 2 and abs(child.matrix_world.translation.x - 5) < 1e-5
+    assert all(not ui.convert.transform_differs(o["after"], found()[o["object"]]["world"]) for o in changes)
+    restore = ui.convert.plan_restore({"objects": changes}, found())
+    assert all(r["apply"] for r in restore)
+    ui.scene.set_world(restore, "before")
+    assert all(not ui.convert.transform_differs(o["before"], found()[o["object"]]["world"]) for o in changes)
+
 # Do not move a skipped child indirectly through a parent.
 child.location.x += 1
 bpy.context.view_layer.update()
@@ -241,6 +253,10 @@ try:
     raise AssertionError("Skipped child moved")
 except ValueError as error:
     assert "skipped object" in str(error)
+assert not ui.convert.transform_differs(unchanged, ui.scene._world(child))
+planned = ui.convert.plan_steps([{"entries": [e]} for e in entries], found())
+done, stopped = ui.scene.apply_steps(planned)
+assert done == 0 and "skipped object" in stopped["message"]
 assert not ui.convert.transform_differs(unchanged, ui.scene._world(child))
 other = bpy.data.scenes.new("Another scene")
 foreign = bpy.data.objects.new("Other scene only", None)

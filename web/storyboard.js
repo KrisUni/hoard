@@ -876,20 +876,24 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       const skipped = skippedLines(job);
       const actions = state === 'waiting' ? button('apply-cancel', 'Cancel', 'close', { compact: true, value: job.id, css: 'sb-quiet' })
         : state === 'applying' ? '' : button('apply-dismiss', 'Dismiss', 'close', { compact: true, value: job.id, css: 'sb-quiet' });
-      return `<li class="sb-blender-send sb-plan" data-job="${esc(job.id)}" data-state="${esc(state)}"><div><strong>${esc(TOOLS[job.plan.tool])} · ${esc(stepsText(job))}</strong><p>${esc(planLine(job))}</p><p>Staged ${esc(new Date(job.created).toLocaleString())}</p>${skipped.length ? `<ul class="sb-capture-findings">${skipped.map((line) => `<li data-status="check">${esc(line)}</li>`).join('')}</ul>` : ''}</div><div class="sb-actions">${actions}</div></li>`;
+      return `<li class="sb-blender-send sb-plan" data-job="${esc(job.id)}" data-state="${esc(state)}"><div><strong>${esc(TOOLS[job.plan.tool])} · ${esc(stepsText(job))}</strong><p>${esc(planLine(job))}</p>${job.plan.target ? `<p>${esc(job.plan.target.project)} · ${esc(job.plan.target.level)}</p>` : ''}<p>Staged ${esc(new Date(job.created).toLocaleString())}</p>${skipped.length ? `<ul class="sb-capture-findings">${skipped.map((line) => `<li data-status="check">${esc(line)}</li>`).join('')}</ul>` : ''}</div><div class="sb-actions">${actions}</div></li>`;
     }).join('');
     const steps = reviewSteps(owner, stageKeys(owner));
     const choices = steps.map((step) => `<label class="sb-check"><input type="checkbox" name="step" value="${esc(`${step.stage}|${step.card}|${step.revision}`)}"${step.stage === stage && step.current ? ' checked' : ''}> ${esc(STAGES[step.stage]?.label || step.stage)} · ${esc(step.cardName)} v${step.version} · ${step.count} change${step.count === 1 ? '' : 's'}${step.approved ? ' · approved' : ''}</label>`).join('');
+    const destinations = new Map();
     modal({ title: 'Apply in Blender or Unreal', id: 'apply', css: 'sb-blender',
       description: 'A plan applies saved 3D reviews in order, only when someone presses Apply in the tool after a dry run. Blender runs the plan as one undoable operation. Unreal creates an undo entry per step. Restore covers the plan. Hoard never saves the file or level, and nothing is approved.',
       body: `${history ? `<ul class="sb-blender-sends">${history}</ul>` : ''}${steps.length ? `<fieldset class="sb-capture-cameras"><legend>Stage a plan: reviews, applied in this order</legend>${choices}</fieldset>
-        <label>Apply in<select name="tool">${Object.entries(TOOLS).map(([id, label]) => `<option value="${id}"${id === applyTool ? ' selected' : ''}>${label}</option>`).join('')}</select><span class="sb-fieldhint">Objects are matched by name in Blender and by actor label in Unreal.</span></label>` : '<p>No saved 3D review on this board proposes changes. Save one in 3D Focus first.</p>'}`,
+        <label>Apply in<select name="tool">${Object.entries(TOOLS).map(([id, label]) => `<option value="${id}"${id === applyTool ? ' selected' : ''}>${label}</option>`).join('')}</select><span class="sb-fieldhint">Objects are matched by name in Blender and by actor label in Unreal.</span></label>
+        <div data-plan-destination></div>` : '<p>No saved 3D review on this board proposes changes. Save one in 3D Focus first.</p>'}`,
       footer: steps.length ? submitButton('Stage plan') : '',
       async onSubmit(form) {
         applyTool = String(form.get('tool'));
         const chosen = checkSteps(form.getAll('step').map((value) => { const [stage, card, revision] = String(value).split('|'); return { stage, card, revision }; }));
+        const destination = applyTool === 'unreal' ? destinations.get(form.get('level')) : {};
+        if (!destination) throw new Error('Choose a project and level sent from Unreal.');
         const response = await fetch('/api/apply-data/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ board: owner.id, stage, tool: String(form.get('tool')), steps: chosen }) });
+          body: JSON.stringify({ board: owner.id, stage, tool: applyTool, steps: chosen, ...destination }) });
         const result = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(result.error || 'Hoard could not stage the plan.');
         applyJobs = [result.job, ...applyJobs];
@@ -897,6 +901,35 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         openApply(stage);
         announce(result.paired ? result.message : `${result.message} Pair ${TOOLS[result.job.plan.tool]} in Connections first.`);
       } });
+    const tool = dialog.querySelector('select[name="tool"]');
+    if (!tool) return;
+    const field = dialog.querySelector('[data-plan-destination]');
+    const showDestination = async () => {
+      field.replaceChildren();
+      if (tool.value !== 'unreal') return;
+      field.innerHTML = '<label>Target project and level<select name="level" required><option value="">Loading levels…</option></select></label>';
+      const select = field.querySelector('select');
+      try {
+        const response = await fetch('/api/unreal-data/cameras', { cache: 'no-store' });
+        if (!response.ok) throw new Error();
+        const { levels } = await response.json();
+        if (!select.isConnected) return;
+        destinations.clear();
+        for (const { project, level } of levels) {
+          if (project && level) destinations.set(level, { project, level });
+        }
+        select.innerHTML = '<option value="">Choose a level…</option>' + [...destinations.values()]
+          .map(({ project, level }) => `<option value="${esc(level)}">${esc(project)} · ${esc(level)}</option>`).join('');
+        if (!destinations.size) {
+          select.options[0].textContent = 'No levels received';
+          field.insertAdjacentHTML('beforeend', '<p>In Unreal, choose Hoard › Send level to Hoard, then reopen Stage changes.</p>');
+        }
+      } catch {
+        select.innerHTML = '<option value="">Could not load levels. Reopen Stage changes to retry.</option>';
+      }
+    };
+    tool.addEventListener('change', showDestination);
+    void showDestination();
   }
   async function applyJobAction(jobId, op) {
     const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });

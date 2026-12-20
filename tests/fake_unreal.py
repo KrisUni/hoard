@@ -2,6 +2,7 @@
 names and shapes as Unreal 5's Python API. It checks the script's logic and wiring; it says nothing about the
 real API, which only the editor can confirm."""
 import types
+import uuid
 
 
 class _Props:
@@ -120,9 +121,13 @@ class Actor:
         self.name, self.label, self.cls, self.components = name, label, cls, list(components)
         self.location, self.rotation, self.scale = location, rotation, scale
         self.tags, self.folder, self.modified = [], "", 0
+        self.actor_guid = uuid.uuid4().hex
+        self.actor_instance_guid = uuid.uuid4().hex
         self.fail_move = False      # Canvas 1.26: an actor the engine refuses to move
 
     def get_editor_property(self, name):
+        if name in ("actor_guid", "actor_instance_guid"):
+            return types.SimpleNamespace(to_string=lambda: getattr(self, name))
         if name == "tags":
             return list(self.tags)
         if name == "capture_component2d":
