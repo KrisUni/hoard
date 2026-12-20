@@ -8,6 +8,9 @@ Hoard menu (Level Editor main menu):
                         as a draft image with a report; the capture actor is removed again
   Get board cameras     CineCameraActors for the board cameras in a "Hoard cameras" folder (Ctrl+Z undoes; the
                         level is changed in memory only until you save it)
+  Apply plans           plans staged in Hoard (1.26): a dry run, then on Yes the actors named by the reviewed objects
+                        move step by step, one undo entry per step; Hoard keeps the record
+  Restore last apply    puts the actors of the newest applied plan in this level back; actors changed since are left
   Check connection      where the pairing code came from and whether Hoard answers
 """
 
@@ -331,11 +334,136 @@ def get_board_cameras():
              "Ctrl+Z undoes this. Hoard does not save the level; save it yourself to keep them."])
 
 
+# Staged application (1.26) --------------------------------------------------------------------
+# Hoard plans; the script reads the actors the plan names (by label), shows Hoard's dry run, and on Yes moves them.
+
+def _labelled(labels):
+    """The actors whose label is in labels, in Unreal's units, and the actors themselves by label."""
+    wanted, values, by_label = set(labels), [], {}
+    for actor in _actors().get_all_level_actors():
+        label = actor.get_actor_label()
+        if label in wanted:
+            values.append({"label": label, **_transform(actor)})
+            by_label.setdefault(label, []).append(actor)
+    return values, by_label
+
+
+def _transform(actor):
+    return {"location": _vector(actor.get_actor_location()), "rotation": _rotator(actor.get_actor_rotation()),
+            "scale": _vector(actor.get_actor_scale3d())}
+
+
+def _move(actor, target):
+    actor.modify()
+    actor.set_actor_location_and_rotation(unreal.Vector(*target["location"]), _make_rotator(target["rotation"]), False, False)
+    actor.set_actor_scale3d(unreal.Vector(*target["scale"]))
+
+
+def _ask(lines):
+    return unreal.EditorDialog.show_message(TITLE, "\n".join(lines), unreal.AppMsgType.YES_NO) == unreal.AppReturnType.YES
+
+
+def _level_path():
+    world = _world()
+    return world.get_path_name() if world else ""
+
+
+def apply_plan(hoard, plan):
+    """One plan: dry run, confirmation, then each step in its own transaction. Returns a line for the summary."""
+    actors, by_label = _labelled(plan["objects"])
+    level = _level_path()
+    preview = hoard.plan_step(plan["id"], "preview", {"actors": actors})
+    include = False
+    title = f"Apply the plan from {plan['boardTitle'] or 'Hoard'} ({len(plan['steps'])} step{'s' if len(plan['steps']) != 1 else ''}) to {level or 'this level'}?"
+    if not _ask([title, ""] + preview["lines"][:40] + ["", "Each step can be undone with Ctrl+Z. Nothing is saved."]):
+        return f"{plan['boardTitle']}: not applied."
+    if preview["counts"]["moved"]:
+        include = _ask([f"{preview['counts']['moved']} actor(s) moved since the review.", "Apply the plan to them too?"])
+        if include:
+            preview = hoard.plan_step(plan["id"], "preview", {"actors": actors, "includeMoved": True})
+    if not preview["counts"]["apply"]:
+        return f"{plan['boardTitle']}: nothing to apply; the plan stays in Hoard."
+    hoard.plan_step(plan["id"], "claim")
+    stopped = None
+    for index, step in enumerate(preview["steps"]):
+        done = []
+        try:
+            with unreal.ScopedEditorTransaction(f"Hoard: {step['label']}"):
+                for target in step["actors"]:
+                    actor = by_label[target["label"]][0]
+                    before = _transform(actor)
+                    _move(actor, target)
+                    done.append((actor, before))
+        except Exception as error:      # put this step's actors back, keep the earlier steps, tell Hoard
+            for actor, before in reversed(done):
+                try:
+                    _move(actor, before)
+                except Exception:
+                    pass
+            stopped = {"step": index, "message": f"Unreal could not move an actor: {error}"}
+            break
+    job = hoard.plan_step(plan["id"], "result", {"actors": actors, "includeMoved": include, "level": level,
+                                                 "engine": unreal.SystemLibrary.get_engine_version(),
+                                                 "by": os.environ.get("HOARD_NAME", ""), "stopped": stopped})
+    return f"{plan['boardTitle']}: {job.get('message') or job['status']}"
+
+
+def apply_plans():
+    try:
+        hoard, _ = _hoard()
+        plans = [p for p in hoard.plans().get("plans") or [] if p["status"] == "queued"]
+    except client.HoardError as error:
+        _dialog([str(error)])
+        return
+    if not plans:
+        _dialog(["No plans are waiting. Stage one in Hoard: on a phase, Apply, Stage a plan, for Unreal."])
+        return
+    lines = []
+    for plan in plans:
+        try:
+            lines.append(apply_plan(hoard, plan))
+        except client.HoardError as error:
+            lines.append(f"{plan['boardTitle']}: {error}")
+    _dialog(lines + ["", "Hoard does not save the level; save it yourself to keep the changes. "
+                     "Hoard, Restore last apply puts the actors back."])
+
+
+def restore_last_apply():
+    try:
+        hoard, _ = _hoard()
+        level = _level_path()
+        applied = [p for p in hoard.applied().get("plans") or [] if p["applied"].get("file") == convert.package_path(level)]
+        if not applied:
+            _dialog([f"No applied plan to restore in {level or 'this level'}."])
+            return
+        plan = applied[0]
+        actors, by_label = _labelled(plan["objects"])
+        preview = hoard.plan_step(plan["id"], "restore-preview", {"actors": actors})
+        lines = [f"Put {len(preview['actors'])} actor(s) back as they were before the plan of {plan['created'][:16].replace('T', ' ')}?"]
+        lines += [f"· {a['label']}" for a in preview["actors"][:30]]
+        lines += [f"Left alone: {item['object']} ({item['reason']})" for item in preview["left"][:20]]
+        if not preview["actors"] or not _ask(lines + ["", "Ctrl+Z undoes this. Nothing is saved."]):
+            if not preview["actors"]:
+                _dialog(lines)
+            return
+        with unreal.ScopedEditorTransaction("Hoard: restore last apply"):
+            for target in preview["actors"]:
+                _move(by_label[target["label"]][0], target)
+        hoard.plan_step(plan["id"], "restore", {"objects": [a["label"] for a in preview["actors"]], "left": preview["left"],
+                                                "by": os.environ.get("HOARD_NAME", "")})
+    except client.HoardError as error:
+        _dialog([str(error)])
+        return
+    _dialog([f"Restored {len(preview['actors'])} actor(s). Save the level yourself to keep it."])
+
+
 ENTRIES = (
     ("HoardStatus", "Status of selection", "Which Hoard card each selected actor's asset belongs to", "status"),
     ("HoardSendLevel", "Send level to Hoard", "Send this level's actors and cameras to Hoard. Changes nothing here.", "send_level"),
     ("HoardRunCaptures", "Run captures", "Capture the views requested in Hoard and send them back as drafts", "run_captures"),
     ("HoardGetCameras", "Get board cameras", "Add or update CineCameraActors for Hoard's board cameras (Ctrl+Z undoes)", "get_board_cameras"),
+    ("HoardApplyPlans", "Apply plans", "Apply the plans staged in Hoard after a dry run (Ctrl+Z undoes each step)", "apply_plans"),
+    ("HoardRestore", "Restore last apply", "Put the actors of the last applied plan in this level back", "restore_last_apply"),
     ("HoardCheck", "Check connection", "Where the pairing code came from and whether Hoard answers", "check"),
 )
 
@@ -347,7 +475,7 @@ def register_menu():
     if not main:
         unreal.log_warning("Hoard: the Level Editor menu is not available.")
         return None
-    menu = main.add_sub_menu("Hoard", "", "Hoard", "Hoard", "Hoard (read-only)")
+    menu = main.add_sub_menu("Hoard", "", "Hoard", "Hoard", "Hoard")
     for name, label, tip, function in ENTRIES:
         entry = unreal.ToolMenuEntry(name=name, type=unreal.MultiBlockType.MENU_ENTRY)
         entry.set_label(label)

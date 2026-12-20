@@ -476,6 +476,89 @@ class Jobs:
                 raise FileNotFoundError(op)
             return self._public(job)
 
+    # Staged application (Canvas 1.26) ---------------------------------------------------------------
+    # A person stages a plan of saved 3D reviews for Blender or Unreal. The job waits (queued) until the tool's
+    # Apply plan is pressed (working while it applies), then holds what was done (ready, with plan record "applied")
+    # or why nothing was (failed). A restore in the tool adds "restored". Agents never see these jobs.
+
+    def create_apply(self, *, board, stage, tool, steps, by=""):
+        now = _stamp()
+        job_id = secrets.token_hex(16)
+        names = ", ".join(f"{s.get('cardName') or 'Card'} v{s.get('version')}" for s in steps)
+        where = "Blender" if tool == "blender" else "Unreal"
+        job = {
+            "id": job_id, "board": board, "stage": stage, "revision": "", "context": "",
+            "request": f"Apply in {where}: {names}."[:4000], "maxVariants": 1, "kind": "apply", "settings": {},
+            "dependencies": [], "route": {}, "status": "queued", "created": now, "updated": now, "inputs": [],
+            "inputOrigin": job_id, "parent": None, "results": [], "plan": {"tool": tool, "by": by, "steps": steps},
+            "message": (f"Waiting for {where}: " + ("in the Hoard panel, press Apply plan." if tool == "blender"
+                                                     else "in the editor, choose Hoard, Apply plans.")),
+            "cost": {"amount": 0, "currency": "USD", "scope": "Hoard"},
+            "activity": [{"at": now, "status": "queued", "message": "Plan staged."}], "bridgeKey": None,
+        }
+        with self._connect(write=True) as db:
+            db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)", (job_id, board, "apply", "queued", now, json.dumps(job)))
+        return self._public(job)
+
+    def applies(self, tool, statuses=("queued", "working")):
+        """Plans for one tool in the given states, oldest first."""
+        marks = ",".join("?" * len(statuses))
+        with self._connect() as db:
+            rows = db.execute(f"SELECT data FROM jobs WHERE kind = 'apply' AND status IN ({marks}) ORDER BY rowid",
+                              tuple(statuses)).fetchall()
+        return [job for job in (self._public(json.loads(raw)) for (raw,) in rows) if job["plan"]["tool"] == tool]
+
+    def apply_job(self, job_id, tool):
+        if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
+            raise FileNotFoundError(job_id)
+        with self._connect() as db:
+            try:
+                job = self._get(db, job_id)
+            except ValueError:
+                raise FileNotFoundError(job_id) from None
+        if job["kind"] != "apply" or job["plan"]["tool"] != tool:
+            raise FileNotFoundError(job_id)
+        return self._public(job)
+
+    def apply_step(self, job_id, tool, op, *, record=None, restored=None, message=""):
+        """claim (working), result (ready with the record, or failed when nothing was applied), fail, or restore."""
+        self.apply_job(job_id, tool)
+        with self._connect(write=True) as db:
+            job = self._get(db, job_id)
+            if op == "restore":
+                if job["status"] != "ready" or not job.get("applied"):
+                    raise ValueError("Only an applied plan can be restored.")
+                if job.get("restored"):
+                    raise ValueError("This plan was already restored.")
+                job["restored"] = restored
+                job["activity"].append({"at": _stamp(), "status": "ready", "message": "Restored in the tool."})
+                self._save(db, job)
+                return self._public(job)
+            if op == "claim":
+                if job["status"] != "queued":
+                    raise ValueError("This plan was cancelled or already applied in Hoard.")
+                self._state(db, job, "working", "Applying.")
+                return self._public(job)
+            if job["status"] not in ("queued", "working"):
+                raise ValueError("This plan was cancelled or already finished in Hoard.")
+            if op == "fail":
+                self._state(db, job, "failed", (message or "The plan could not be applied.")[:400])
+            elif op == "result":
+                job["applied"] = record
+                changed = sum(len(step["objects"]) for step in record["steps"])
+                stopped = record.get("stopped")
+                if not changed and stopped:
+                    self._state(db, job, "failed", f"Nothing applied: step {stopped['step'] + 1} failed. {stopped['message']}"[:400])
+                elif stopped:
+                    self._state(db, job, "ready", f"Applied steps 1 to {stopped['step']}, stopped at step "
+                                                  f"{stopped['step'] + 1}. {stopped['message']}"[:400])
+                else:
+                    self._state(db, job, "ready", f"Applied {changed} change{'s' if changed != 1 else ''}. "
+                                                  "Restore is available in the tool.")
+            else:
+                raise FileNotFoundError(op)
+            return self._public(job)
+
     def _read(self, job, body):
         index, offset = body.get("index"), body.get("offset", 0)
         if type(index) is not int or not 0 <= index < len(job["inputs"]):
@@ -691,6 +774,8 @@ class Jobs:
                 job = self._get(db, job_id)
             if job["kind"] == "capture":
                 raise ValueError("Request a new capture instead of retrying.")
+            if job["kind"] == "apply":
+                raise ValueError("Stage the plan again instead of retrying.")
             if job["status"] not in {"cancelled", "failed"}:
                 raise ValueError("Only a cancelled or failed job can be retried.")
             return self._create(body, parent=job)
@@ -700,7 +785,9 @@ class Jobs:
                 return self._bridge(db, job, body)
             if op == "input":
                 return self._read(job, body)
-            if op == "dismiss" and job["kind"] in ("extension", "capture"):
+            if op == "cancel" and job["kind"] == "apply" and job["status"] == "working":
+                raise ValueError("The tool is applying this plan. Wait for it to finish, then restore it there if needed.")
+            if op == "dismiss" and job["kind"] in ("extension", "capture", "apply"):
                 # Hides a Blender send from the board's list. Its files stay in the workspace.
                 job["dismissed"] = True
                 self._save(db, job)

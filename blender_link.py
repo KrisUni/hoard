@@ -277,9 +277,14 @@ class BlenderLink:
                 return self.proposals(query)
             if name == "cameras":
                 return self.cameras(query)
+            if name == "plans":
+                return self.state.apply.pending("blender")
         elif method == "POST":
             if not isinstance(body, dict):
                 raise ValueError("Send a JSON object.")
+            parts = name.split("/")
+            if len(parts) == 3 and parts[0] == "plans":
+                return self.state.apply.blender_step(parts[1], parts[2], body)
             if name == "link":
                 return self.link(body)
             if name == "send":

@@ -163,6 +163,21 @@ def object_rotation(rotator):
     return _quaternion([x_axis, y_axis, z_axis])
 
 
+# Actor transforms (Canvas 1.26) ---------------------------------------------------------------
+
+def actor_to_hoard(location, rotator, scale):
+    """An actor's world transform (cm, rotator [pitch, yaw, roll], scale) as Hoard's {location, rotation, scale}."""
+    return {"location": location_from_unreal(location), "rotation": [_round(v, 6) for v in object_rotation(rotator)],
+            "scale": [_round(v, 6) for v in scale]}
+
+
+def actor_from_hoard(transform):
+    """Hoard's world transform as an actor's location (cm), rotator and scale. The mirror keeps scale as it is."""
+    return {"location": location_to_unreal(transform["location"]),
+            "rotation": [_round(v, 4) for v in object_rotator(transform["rotation"])],
+            "scale": [_round(v, 6) for v in transform["scale"]]}
+
+
 # Lenses ----------------------------------------------------------------------------------------
 
 def filmback(aspect):
