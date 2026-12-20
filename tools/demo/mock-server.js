@@ -132,6 +132,37 @@
     return job;
   }
 
+  // The demo Blender (Canvas 1.22): pairing the extension in Connections makes a stand-in Blender send the
+  // wide-deck model for Whitebox's Main Bridge and one camera a few seconds later, as the real extension would.
+  function connectionsSummary() {
+    const agent = (id, name) => ({ id, name, kind: 'agent', detected: false, connected: false, live: false, automatic: false, managed: false, model: '',
+      detail: 'Pairing an agent needs Hoard running on your computer.', serverName: '' });
+    const paired = !!state.blenderCode;
+    return { workspace: 'Demo workspace (in this browser)', clients: [agent('codex', 'Codex'), agent('claude', 'Claude Code'), agent('antigravity', 'Antigravity'),
+      { id: 'blender', name: 'Blender', kind: 'engine', detected: false, connected: false, live: false, automatic: false, managed: false, model: '', serverName: '',
+        extension: paired, extensionLive: paired,
+        detail: paired ? 'Extension live: a stand-in Blender is connected in this demo.' : 'Pair the Hoard extension for Blender to send drafts and cameras.' },
+      { id: 'unreal', name: 'Unreal Engine', kind: 'engine', detected: false, connected: false, live: false, automatic: false, managed: false, model: '', serverName: '',
+        detail: 'Set UE_ROOT or add UnrealEditor to PATH.' }] };
+  }
+  function demoBlenderSend() {
+    const owner = state.boards.data.boards.find((b) => b.title === 'East Approach') || state.boards.data.boards[0];
+    const card = owner?.frames?.whitebox?.cards?.find((c) => c.kind !== 'note' && !c.branch && /bridge/i.test(c.caption || ''))
+      || owner?.frames?.whitebox?.cards?.find((c) => c.kind !== 'note');
+    if (!card) return;
+    const id = hex();
+    state.jobs.unshift({ id, kind: 'extension', board: owner.id, stage: 'whitebox', revision: card.revisionId, status: 'ready', created: now(), updated: now(),
+      request: 'Sent from Blender (Bridge.blend): Bridge.glb and 1 camera.', maxVariants: 1, inputs: [], dependencies: [], settings: {},
+      results: [{ url: FIXTURES.agentDraft, sha256: FIXTURES.agentDraft.slice(8, 72), name: 'Bridge.glb', earlier: false, created: now() }],
+      cameras: [{ name: 'Blender view', projection: 'perspective', position: [0, -14, 3], rotation: [0.766044, 0.642788, 0, 0], euler: [80, 0, 0],
+        target: [0, -0.21, 0.54], lens: 35, sensor: 36, fov: 32.269, aspect: 1.777778, units: 'metres', axes: 'z-up' }],
+      route: { card: card.id, cardName: card.caption || 'Card', revision: card.revisionId },
+      source: { file: '/home/you/projects/east/Bridge.blend', objects: ['Deck', 'Pillar_4.5'], scope: 'selection', blender: '5.2.6 LTS' },
+      message: 'Sent from Blender. Add it on the board to review it as a draft.', activity: [{ at: now(), status: 'ready', message: 'Sent from Blender.' }],
+      cost: { amount: 0, currency: 'USD', scope: 'Hoard' }, bridgeKey: null });
+    persist();
+  }
+
   async function api(method, url, init, request) {
     const path = url.pathname;
     if (path === '/api/workspace/boards' || path === '/api/workspace/library') {
@@ -155,7 +186,8 @@
       if (!job) return json({ error: 'Not found' }, 404);
       const action = jobMatch[2];
       if (method === 'GET' && !action) return json(job);
-      if (action === 'cancel') { job.status = 'cancelled'; job.activity.push({ at: now(), status: 'cancelled', message: null }); }
+      if (action === 'dismiss' && job.kind === 'extension') job.dismissed = true;
+      else if (action === 'cancel') { job.status = 'cancelled'; job.activity.push({ at: now(), status: 'cancelled', message: null }); }
       else if (action === 'finish') { job.status = 'ready'; job.activity.push({ at: now(), status: 'ready', message: null }); }
       else if (action === 'retry') { persist(); return json(makeJob(job, job)); }
       else if (action === 'result') {
@@ -184,12 +216,35 @@
       return json(detail);
     }
     if (path === '/api/clipdata' || path === '/api/snapshot' || path === '/api/reveal' || path === '/api/relink' || path === '/api/rescan') return notHere();
+    if (path === '/api/connections' && method === 'GET') return json(connectionsSummary());
+    const blender = path.match(/^\/api\/connections\/blender\/(pair|code|unpair)$/);
+    if (blender) {
+      const action = blender[1];
+      if (action === 'pair') {
+        if (state.blenderCode) return json({ error: 'The extension is already paired. Unpair first to issue a new code.' }, 400);
+        state.blenderCode = `hoard:8765:demo${hex(20)}`;
+        setTimeout(demoBlenderSend, 3000);
+      } else if (!state.blenderCode) return json({ error: 'Pair the Blender extension first.' }, 400);
+      if (action === 'unpair') { state.blenderCode = null; persist(); return json({ client: connectionsSummary().clients[3], message: 'Blender extension unpaired. Its code no longer works.' }); }
+      persist();
+      return json({ client: connectionsSummary().clients[3], code: state.blenderCode,
+        message: action === 'pair' ? 'Pairing code created. In the demo, a stand-in Blender sends a draft and a camera in a few seconds.' : 'Pairing code for this workspace. Keep it private.' });
+    }
+    if (path === '/api/blender/extension.zip') return notHere('Downloading the extension');
     if (path.startsWith('/api/connections/')) return notHere('Pairing an agent');
     if (path.startsWith('/api/previews/')) return notHere('Generating previews (needs Blender)');
     const recorded = FIXTURES.get[path + url.search] || FIXTURES.get[path];
     if (method === 'GET' && recorded) return json(recorded.body, recorded.status);
     return method === 'GET' ? json({}) : notHere();
   }
+
+  // The extension zip is served by a real Hoard only.
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest?.('a[href*="/api/blender/extension.zip"]');
+    if (!link) return;
+    event.preventDefault();
+    window.alert('Downloading the Blender extension needs Hoard running on your computer: Connections, Blender, Download extension.');
+  }, true);
 
   window.fetch = async function (input, init) {
     const request = input instanceof Request ? input : null;

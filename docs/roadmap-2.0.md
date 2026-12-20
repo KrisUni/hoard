@@ -11,7 +11,7 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 | 1.19 | Object and phase branching | In progress · stabilization released as 1.19.1 |
 | 1.20 | Revision timeline and comparison | In progress |
 | 1.21 | Selective merging and dependency validation | Done |
-| 1.22 | Blender extension and export | Planned |
+| 1.22 | Blender extension and export | Usable, pending real Blender UI verification |
 | 1.23 | Bidirectional Blender editing | Planned |
 | 1.24 | Unreal read-only integration | Planned |
 | 1.25 | Unreal camera capture and QA | Planned |
@@ -100,7 +100,7 @@ Done so far
 
 Still to do for 1.17
 
-- Export and import cameras for Blender (arrives with the 1.22 extension) and Unreal (1.24). The stored values already follow their conventions.
+- Export and import cameras for Unreal (1.24). Blender: done in 1.22 (Get board cameras, Send selected cameras).
 - Camera roll. Orbit controls keep the horizon level, so a camera imported with roll loses it when moved.
 
 Measurements persist with the 1.18 review.
@@ -120,7 +120,7 @@ Done so far
 
 Still to do for 1.18
 
-- Applying a proposal back to the Blender source. This arrives with the 1.22 extension; the stored transforms already follow Blender's convention.
+- Applying a proposal back to the Blender source: 1.23. Since 1.22 the extension shows a proposal in Blender as wireframe copies without changing the objects.
 - Annotations that follow an object when it is moved. They stay in world space today.
 
 ## 1.19 object and phase branching
@@ -200,3 +200,27 @@ Finished
 - **3D Focus uses older files too (20-A).** For an older UID-linked revision, Focus and its Compare list load the model retained with its approval, never the generated preview of today's source. A fingerprint-only revision is not offered.
 
 Carry to Build (1.19.2) stays a 1.19 item: decided, deliberately not part of 1.21.
+
+## 1.22 Blender extension and export
+
+Decided with the user (20 December 2026): pair like agents with a one-time code; what Blender sends reuses the job pipeline as a draft routed to its card and lane; proposals are shown in Blender as separate wireframe copies and applying them stays in 1.23; a `.blend` is matched automatically when it is a card's source and can be linked by hand otherwise. Built on board cameras, `spatial3d` reviews, registry representations and jobs. No SQLite schema change and no registry schema step.
+
+Done so far
+
+- `extension/blender`: a Blender 4.2+ extension (`blender_manifest.toml`, network permission for 127.0.0.1 only). `convert.py` (pure: camera and proposal conversions, pairing code, panel text), `client.py` (pure: urllib to 127.0.0.1 with the pairing token), `scene.py` (the only bpy code: GLB export, cameras, proposal copies) and `ui.py` (preferences, operators, the Hoard sidebar panel). Nothing runs at import; every network call is a button press.
+- Pairing: **Connections → Blender → Pair extension** gives `hoard:<port>:<token>`; Show code, Unpair and Download extension (`/api/blender/extension.zip`, built from the folder). Stored in `connections/blender-extension.json`, outside backups. `/api/blender/*` requires the token (`X-Hoard-Token`, HTTP 401 otherwise) on top of the local-only Host and Origin checks.
+- `blender_link.py`: `status` (matches the open file as a card's source, through a `blender_source` or `blender_object` link, or by SHA-256 of an uploaded `.blend`), `assets`, `link` (the registry's representation API), `cameras`, `proposals` and `send`. `send` validates the GLB header (16 MiB), recomputes camera Euler angles and field of view, refuses a locked asset (HTTP 423) and creates a ready job of kind `extension` with the card's route (`Jobs.create_extension`, idempotent by request id). It never edits a board.
+- Board: **From Blender · N** in the phase header lists pending sends (`web/blender.js`). **Add draft** adds a revision to the routed card with `blender` (job, file, objects) and no `jobId`, so the timeline credits the person and says "Sent from Blender"; a missing card asks for the lane. **Add cameras** merges by id and keeps reference images (`fromBlender`). **Dismiss** marks the job. Undo makes a send pending again. Approvals never change. Agent drawers do not list extension jobs.
+- Demo: pairing Blender in Connections makes a stand-in Blender send a draft and a camera.
+- Tests: `tests/test_blender_link.py` (server, using the extension's own client), `tests/test_blender_convert.py` (against `web/coords.js` through Node), `tests/test_blender_extension.py` (installs the zip in real Blender 5.2.6 through the `bpy` module and presses every button: link, send, cameras both ways, proposal with drift, clear, wrong code), `tests/test-blender.mjs`, `tests/test-storyboard-blender.mjs` and `tests/browser-blender.mjs` (Chromium: pair in Connections, send with the code, add on the board, timeline, unpair).
+
+Verified only headless
+
+- Checked in Blender 5.2.6 LTS as a Python module, not in the Blender application: the panel's drawing, the preferences page, Install from Disk in the UI and Blender 4.2 to 5.1 are unverified. The extension's GLB export uses the same settings as previews.
+
+Still to do for 1.22
+
+- Verify in the Blender application on 4.2 LTS and the current release.
+- Large scenes: sends over 16 MiB are refused; chunked upload if real projects need it.
+- Camera roll after editing in Hoard (1.17 item) and render aspect: Blender cameras take the scene's render aspect when sent, and a board camera's aspect is kept as `hoard_aspect` on import without changing the scene.
+

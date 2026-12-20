@@ -22,6 +22,7 @@ from registry import AssetLocked, Registry, STAGES, STATUSES, TYPES, added_merge
 from previews import Previews, blender_path
 from jobs import Jobs
 from connections import Connections
+from blender_link import BlenderLink, extension_zip
 from snapshots import snapshot
 import anims  # noqa: E402
 import discover  # noqa: E402
@@ -301,6 +302,8 @@ class Handler(SimpleHTTPRequestHandler):
             fn()
         except AssetLocked as e:
             self.send_json({"error": str(e)}, 423)
+        except PermissionError as e:
+            self.send_json({"error": str(e) or "Not paired"}, 401)
         except Conflict as e:
             self.send_json({"error":str(e), "current":e.current}, 409)
         except (BrokenPipeError, ConnectionResetError):
@@ -318,6 +321,19 @@ class Handler(SimpleHTTPRequestHandler):
         cfg, lib = self.cfg, self.lib
         if path == "/api/connections":
             return self.send_json(self.state.connections.summary())
+        if path == "/api/blender/extension.zip":
+            self.send_response(200)
+            data = extension_zip()
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Disposition", 'attachment; filename="hoard_blender_extension.zip"')
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path.startswith("/api/blender/"):
+            return self.send_json(self.state.blender.handle("GET", path, parse_qs(url.query), None,
+                                                            self.headers.get("X-Hoard-Token")))
         if path == "/api/lib":
             return self.send_json(self.state.library_view())
         if path == "/api/catalogue":
@@ -440,6 +456,9 @@ class Handler(SimpleHTTPRequestHandler):
             body = json.loads(raw) if raw else {}
         except ValueError:
             return self.send_error(400)
+        if url.path.startswith("/api/blender/"):
+            return self.send_json(self.state.blender.handle("POST", url.path, parse_qs(url.query), body,
+                                                            self.headers.get("X-Hoard-Token")))
         if url.path.startswith("/api/connections/"):
             parts = url.path.split("/")
             if len(parts) != 5 or self.headers.get_content_type() != "application/json":
@@ -521,6 +540,7 @@ def build_server(cfg, port=8765, workspace=None, watch=True):
     httpd = ThreadingHTTPServer(("127.0.0.1", port), ProjectHandler)
     state.connections = Connections(root, httpd.server_port, state.jobs)
     state.jobs.connections = state.connections
+    state.blender = BlenderLink(state)
     if watch:
         state.watch()
         state.previews.start()
@@ -548,7 +568,7 @@ def main():
         url = f"http://127.0.0.1:{server.server_port}/?tab=board&build={UI_PREFIX.split('/')[2]}"
         if args.demo:
             url += "&demo=1"
-        print(f"Hoard Canvas 1.21 · {cfg.name} · {HERE}", flush=True)
+        print(f"Hoard Canvas 1.22 · {cfg.name} · {HERE}", flush=True)
         print(url, flush=True)
         if args.open:
             def launch():

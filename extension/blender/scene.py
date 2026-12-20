@@ -1,0 +1,185 @@
+"""The thin bpy layer: everything that reads or writes Blender data lives here, and only runs on a button press.
+
+Nothing here saves the .blend. Cameras and proposals go into their own collections ("Hoard cameras",
+"Hoard proposal") so they are easy to see and remove, and Ctrl+Z undoes them.
+"""
+
+import hashlib
+import os
+import tempfile
+
+import bpy
+from mathutils import Matrix, Quaternion, Vector
+
+from . import convert
+
+CAMERAS = "Hoard cameras"
+PROPOSAL = "Hoard proposal"
+MAX_DIGEST_BYTES = 1024 ** 3
+
+
+def blend_file():
+    return bpy.data.filepath or ""
+
+
+def file_digest(path):
+    """SHA-256 of the saved .blend on disk, so Hoard can recognise a copy it already holds. Skips huge files."""
+    if not path or not os.path.isfile(path) or os.path.getsize(path) > MAX_DIGEST_BYTES:
+        return ""
+    digest = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _collection(name, scene):
+    collection = bpy.data.collections.get(name)
+    if collection is None:
+        collection = bpy.data.collections.new(name)
+    if collection.name not in scene.collection.children:
+        scene.collection.children.link(collection)
+    return collection
+
+
+def _proposal_objects():
+    collection = bpy.data.collections.get(PROPOSAL)
+    return list(collection.objects) if collection else []
+
+
+def export_glb(scope="selection"):
+    """Export the selection or the visible scene as GLB bytes, with the settings Hoard's previews use (Y-up GLB,
+    modifiers applied). Hoard's proposal copies are left out. Returns (bytes, object names)."""
+    names = [o.name for o in (bpy.context.selected_objects if scope == "selection" else bpy.context.scene.objects)
+             if o.name not in {p.name for p in _proposal_objects()}]
+    if not names:
+        raise ValueError("Select the objects to send." if scope == "selection" else "The scene is empty.")
+    hidden = [o for o in _proposal_objects() if not o.hide_get()]
+    for obj in hidden:
+        obj.hide_set(True)  # keep proposal copies out of a scene export
+    handle, path = tempfile.mkstemp(suffix=".glb")
+    os.close(handle)
+    try:
+        bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=scope == "selection",
+                                  use_visible=scope != "selection", export_apply=True, export_yup=True,
+                                  export_cameras=False, export_lights=False)
+        with open(path, "rb") as stream:
+            return stream.read(), sorted(names)
+    finally:
+        os.unlink(path)
+        for obj in hidden:
+            obj.hide_set(False)
+
+
+def scene_aspect(scene):
+    render = scene.render
+    width = render.resolution_x * render.pixel_aspect_x
+    height = render.resolution_y * render.pixel_aspect_y
+    return width / height if height else 16 / 9
+
+
+def import_cameras(records, scene):
+    """Add or update board cameras as Blender cameras in "Hoard cameras". A camera that came from Hoard before
+    (same id) is updated in place. Returns (added, updated)."""
+    collection = _collection(CAMERAS, scene)
+    existing = {o.get("hoard_camera_id"): o for o in bpy.data.objects
+                if o.type == "CAMERA" and o.get("hoard_camera_id")}
+    added = updated = 0
+    for record in records:
+        values = convert.blender_camera(record)
+        obj = existing.get(values["id"]) if values["id"] else None
+        if obj is None:
+            data = bpy.data.cameras.new(values["name"])
+            obj = bpy.data.objects.new(values["name"], data)
+            collection.objects.link(obj)
+            added += 1
+        else:
+            updated += 1
+        cam = obj.data
+        cam.type = values["type"]
+        cam.lens = values["lens"]
+        cam.sensor_width = values["sensor_width"]
+        cam.sensor_fit = values["sensor_fit"]
+        cam.ortho_scale = values["ortho_scale"]
+        obj.parent = None
+        obj.rotation_mode = "QUATERNION"
+        obj.location = values["location"]
+        obj.rotation_quaternion = values["rotation"]
+        obj.scale = (1, 1, 1)
+        if values["id"]:
+            obj["hoard_camera_id"] = values["id"]
+        obj["hoard_aspect"] = values["aspect"]
+        obj["hoard_target_distance"] = values["target_distance"]
+        if values["created"]:
+            obj["hoard_created"] = values["created"]
+    return added, updated
+
+
+def camera_records(objects, scene):
+    """Board camera records for Blender cameras, from their world transform. The aspect is the scene's render
+    aspect, which is what Blender frames. A camera that came from Hoard keeps its id, so the board updates it."""
+    records = []
+    for obj in objects:
+        if obj.type != "CAMERA":
+            continue
+        location, rotation, _scale = obj.matrix_world.decompose()
+        cam = obj.data
+        records.append(convert.camera_record(
+            name=obj.name, location=list(location), rotation=list(rotation), lens=cam.lens,
+            aspect=scene_aspect(scene), projection="orthographic" if cam.type == "ORTHO" else "perspective",
+            ortho=cam.ortho_scale, target_distance=obj.get("hoard_target_distance"),
+            camera_id=obj.get("hoard_camera_id"), created=obj.get("hoard_created")))
+    return records
+
+
+def _matrix(transform):
+    return Matrix.LocRotScale(Vector(transform["location"]), Quaternion(transform["rotation"]), Vector(transform["scale"]))
+
+
+def _world(obj):
+    location, rotation, scale = obj.matrix_world.decompose()
+    return {"location": list(location), "rotation": list(rotation), "scale": list(scale)}
+
+
+def show_proposal(entries, scene, label=""):
+    """Wireframe copies of the reviewed objects at their proposed world transforms, in "Hoard proposal".
+    The originals are not touched. Returns what was shown, what is missing and what moved since the review."""
+    clear_proposal()
+    collection = _collection(PROPOSAL, scene)
+    collection["hoard_proposal"] = label
+    shown, missing, moved = [], [], []
+    for entry in entries:
+        source = bpy.data.objects.get(entry["object"])
+        if source is None:
+            missing.append(entry["object"])
+            continue
+        if convert.transform_differs(entry["original"], _world(source)):
+            moved.append(source.name)
+        copy = source.copy()  # shares mesh data: nothing is duplicated or changed
+        copy.name = f"{source.name} (proposed)"
+        copy.parent = None
+        copy.matrix_world = _matrix(entry["proposed"])
+        copy.display_type = "WIRE"
+        copy.show_in_front = True
+        copy.hide_render = True
+        copy["hoard_proposal_of"] = source.name
+        for slot in list(copy.users_collection):
+            slot.objects.unlink(copy)
+        collection.objects.link(copy)
+        shown.append(source.name)
+    return {"shown": shown, "missing": missing, "moved": moved}
+
+
+def clear_proposal():
+    """Remove the proposal copies (their shared mesh data stays with the originals)."""
+    collection = bpy.data.collections.get(PROPOSAL)
+    if collection is None:
+        return 0
+    count = 0
+    for obj in list(collection.objects):
+        if obj.get("hoard_proposal_of") is not None:
+            bpy.data.objects.remove(obj)
+            count += 1
+    if not collection.objects:
+        bpy.data.collections.remove(collection)
+    return count

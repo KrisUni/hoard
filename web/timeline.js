@@ -74,6 +74,7 @@ export function changesOf(frame, card, revision, { summarize = () => '' } = {}) 
   else if (parent?.spatial3d) out.push('3D review cleared');
   if (parent && fileOf(parent) !== fileOf(revision)) out.push('New file');
   if (!parent && !origin && !revision.restoredRevision && revisionsOf(card)[0] === revision) out.push('First version');
+  if (revision.blender) out.push(`Sent from Blender${revision.blender.file ? ` · ${revision.blender.file.split(/[\\/]/).pop()}` : ''}`);
   if (revision.earlier) out.push('Earlier brief');
   return out;
 }
@@ -161,7 +162,7 @@ export function cardTimeline(frame, card, { summarize = () => '', stale = () => 
 // agent job or branch origin of the original. The caller adds it with undo; approvals are never touched.
 export function restoredDraft(card, revision, { id, stamp, from = null }) {
   const copy = structuredClone(revision);
-  for (const key of ['jobId', 'earlier', 'branchedFrom', 'copiedFrom', 'restoredRevision', 'restoredFrom', 'snapshot', 'lineage']) delete copy[key];
+  for (const key of ['jobId', 'blender', 'earlier', 'branchedFrom', 'copiedFrom', 'restoredRevision', 'restoredFrom', 'snapshot', 'lineage']) delete copy[key];
   if (from?.cardId) copy.restoredFrom = { cardId: from.cardId, revisionId: revision.id, ...(from.approvalId && { approvalId: from.approvalId }) };
   const v = versionOf(card, revision.id);
   return { ...copy, id, created: stamp, parent: card.revisionId || revisionsOf(card).at(-1)?.id, restoredRevision: revision.id,

@@ -380,6 +380,44 @@ class Jobs:
         self._wake.set()
         return self._public(job)
 
+    def create_extension(self, *, request_id, board, stage, route, result, cameras, source, note=""):
+        """What the Blender extension sends (Canvas 1.22): a ready draft job routed to its card and lane.
+        It never touches the board; a person adds the draft or cameras there. The request ID makes a retry idempotent."""
+        if not isinstance(request_id, str) or not JOB_ID.fullmatch(request_id):
+            raise ValueError("A 32-character request ID is required.")
+        digest = _digest(result["data"]) if result else None
+        fingerprint = _digest(json.dumps([board, stage, route, digest, cameras, source], sort_keys=True).encode())
+        with self._connect(write=True) as db:
+            row = db.execute("SELECT data FROM jobs WHERE id = ?", (request_id,)).fetchone()
+            if row:
+                previous = json.loads(row[0])
+                if previous.get("_fingerprint") != fingerprint:
+                    raise ValueError("This request ID already belongs to a different send.")
+                return self._public(previous)
+            uploaded = []
+            if result:
+                uploaded.append({**self.workspace.upload(result["name"], result["data"]), "earlier": False,
+                                 "created": _stamp()})
+            what = " and ".join(filter(None, [
+                result and f"{result['name']}",
+                cameras and (f"{len(cameras)} camera" + ("s" if len(cameras) != 1 else ""))]))
+            file = Path(source.get("file") or "").name or "an unsaved file"
+            now = _stamp()
+            job = {
+                "id": request_id, "board": board, "stage": stage, "revision": route.get("revision", ""),
+                "context": "", "request": (f"Sent from Blender ({file}): {what}." + (f" {note}" if note else ""))[:4000],
+                "maxVariants": 1, "kind": "extension", "settings": {}, "dependencies": [], "route": route,
+                "status": "ready", "created": now, "updated": now, "inputs": [], "inputOrigin": request_id,
+                "parent": None, "results": uploaded, "cameras": cameras, "source": source,
+                "message": "Sent from Blender. Add it on the board to review it as a draft.",
+                "cost": {"amount": 0, "currency": "USD", "scope": "Hoard"},
+                "activity": [{"at": now, "status": "ready", "message": "Sent from Blender."}],
+                "bridgeKey": None, "_fingerprint": fingerprint, "_worker": None, "_launchPid": None,
+            }
+            db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
+                       (job["id"], board, job["kind"], job["status"], now, json.dumps(job)))
+        return self._public(job)
+
     def _read(self, job, body):
         index, offset = body.get("index"), body.get("offset", 0)
         if type(index) is not int or not 0 <= index < len(job["inputs"]):
@@ -602,7 +640,11 @@ class Jobs:
                 return self._bridge(db, job, body)
             if op == "input":
                 return self._read(job, body)
-            if op == "cancel" and job["status"] not in TERMINAL:
+            if op == "dismiss" and job["kind"] == "extension":
+                # Hides a Blender send from the board's list. Its files stay in the workspace.
+                job["dismissed"] = True
+                self._save(db, job)
+            elif op == "cancel" and job["status"] not in TERMINAL:
                 self._state(db, job, "cancelled", "Cancelled. Existing and late drafts are still available for review.")
             elif job.get("launch") and op in {"result", "finish"}:
                 raise ValueError("This direct run accepts only its own results.")

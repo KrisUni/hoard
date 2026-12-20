@@ -249,3 +249,12 @@
 .sb-tl-merges { margin: 4px 0 0; padding: 0; list-style: none; color: var(--sb-dim); font-size: 11px; }
 .sb-tl-merges li::before { content: '⇄ '; color: var(--sb-mint, inherit); }
 div.sb-warning p { margin: 4px 0; }
+
+/* Canvas 1.22: drafts and cameras sent from Blender */
+.sb-blender-sends { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.sb-blender-send { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 10px 12px; border: 1px solid var(--sb-line, rgba(255,255,255,.12)); border-radius: 8px; }
+.sb-blender-send p { margin: 2px 0 0; font-size: 12px; opacity: .72; }
+.sb-blender-send .sb-actions { flex-shrink: 0; }
+@media (max-width: 560px) { .sb-blender-send { flex-direction: column; align-items: stretch; } }
+.sb-dialog.sb-blender { width: min(calc(100vw - 28px), 700px); }
+.sb-blender-send > div:first-child { flex: 1; min-width: 0; }

@@ -10,7 +10,7 @@ From the extracted hoard-canvas-1.20 directory run
 python3 -I start_vertical.py
 ```
 
-This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.21** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
+This launches the demo on a free port and opens its address in your browser. If a tab does not open, use the URL printed in the terminal. Check for **Canvas 1.22** on the map or in the browser tab title. Close old Hoard tabs and stop old servers with Ctrl+C before working on the same board. The previous address on port 8765 may still serve an older copy.
 
 A separately extracted demo has its own workspace. To reopen a previous demo, use the Workspace path printed by that earlier server, after stopping it.
 
@@ -134,7 +134,7 @@ Revision numbers (V1, V2 and so on) belong to the asset and never change. An ass
 
 **Duplicate branch** now records which storyboard each copy came from. Cards in the copy keep the identity of the cards they were copied from, so one asset can be followed across alternatives. Boards duplicated before 1.15 keep separate identities. Hoard never merges assets because they share a name, file or digest.
 
-The registry lives in the workspace database beside the boards. It follows each board save and never edits the board, its approvals or any source file. The local API exposes it at `/api/assets` for the coming Blender and Unreal extensions. You can attach a Blender object or Unreal path to an asset with `POST /api/assets/<id>/representations`.
+The registry lives in the workspace database beside the boards. It follows each board save and never edits the board, its approvals or any source file. The local API exposes it at `/api/assets` for the Blender extension (1.22) and the coming Unreal integration. You can attach a Blender object or Unreal path to an asset with `POST /api/assets/<id>/representations`.
 
 ### Browse assets
 
@@ -204,13 +204,33 @@ Drawings, notes, masks and measurements stay where you put them on the model. Ct
 
 Cameras saved in 3D Focus belong to the board, so the same view works for every model and phase on it. Choose a camera and set a concept image as its **Reference image** to line the model up with the painting. The camera frame takes the image's proportions. **Update to view** saves the matched camera. **Phases from this camera** shows each phase of the board from that viewpoint: concept art, then the approved or chosen model of each later phase. Each tile names the revision and says whether it shows a saved proposal, this card as edited, or source geometry. An approved revision no longer on its card is shown from the copy kept with the approval, or marked unavailable.
 
-Cameras use Blender's convention: Z up, metres, a 36 mm sensor fitted to the wider side. Each camera stores its position, rotation as a quaternion (w, x, y, z) and as XYZ Euler degrees, lens in millimetres, field of view, aspect, projection, orthographic scale and the orbit target. Recreated in Blender with those values, a camera frames the model as Hoard does. Undo on the board restores a deleted camera.
+Cameras use Blender's convention: Z up, metres, a 36 mm sensor fitted to the wider side. Each camera stores its position, rotation as a quaternion (w, x, y, z) and as XYZ Euler degrees, lens in millimetres, field of view, aspect, projection, orthographic scale and the orbit target. Recreated in Blender with those values, a camera frames the model as Hoard does. Undo on the board restores a deleted camera. The Blender extension brings board cameras into Blender and sends Blender cameras back (see below).
+
+### Blender extension
+
+The Hoard extension for Blender (4.2 or later) shows where the open `.blend` stands on your boards and sends drafts and cameras to Hoard. Blender works the same without it, and without Hoard running. The extension never saves your file, never changes an object in place and never approves anything.
+
+**Install and pair.** Open **Connections**, find **Blender** and choose **Download extension**. In Blender, open Edit, Preferences, Get Extensions, then the menu at the top right, **Install from Disk**, and choose the zip. Back in Hoard choose **Pair extension** and copy the code. Paste it in Blender under Preferences, Add-ons, Hoard, **Pairing code**. The code names Hoard's port and a token. It only works from this computer. **Unpair** in Hoard revokes it. Pairing is kept out of workspace backups. If Hoard starts on another port, pair again (Show code gives the new one).
+
+**The Hoard panel** is in the 3D Viewport sidebar (N), tab Hoard. **Refresh** asks Hoard which cards this file belongs to: as a card's source (a Blender kit file), through a link, or as an identical copy of a `.blend` on a card. For each card it shows the board, phase, card and lane, the version shown on the board and whether it is approved, and how many saved 3D reviews propose changes. A file that is not on any card offers **Link to card**, which records the file and the active object on the chosen asset (the same link as **Add link** in Library, Hoard assets).
+
+| Button | What it does |
+| --- | --- |
+| Send as draft | Exports the selection or the visible scene as GLB (modifiers applied, Y-up like Hoard's previews) and sends it for the chosen card. |
+| Get board cameras | Adds the board's cameras to a **Hoard cameras** collection, or updates the ones added before. Lens, sensor fit Auto, orthographic scale, position and rotation match Hoard. |
+| Send selected cameras | Sends the selected cameras from their world transform, with the scene's render aspect. A camera that came from Hoard keeps its name on the board. |
+| Show proposal | Shows a saved 3D review's proposed moves, rotations and scales as wireframe copies in a **Hoard proposal** collection. The copies share the original mesh. It says which objects are not in this file and which moved since the review. |
+| Clear proposal | Removes the copies. |
+
+Get board cameras, Show proposal and Clear proposal can be undone with Ctrl+Z. Applying a proposal to your objects arrives with 1.23.
+
+**On the board**, whatever Blender sent waits behind **From Blender** at the top right of its phase. **Add draft** adds the GLB as a new revision of its card, in the card's lane, marked "Sent from Blender" in Details and credited to you. If the card moved on since the send, the draft is added without being shown; if the card is gone, Hoard asks which lane gets it. **Add cameras** adds the cameras to the board, updating one with the same id in place and keeping its reference image. **Dismiss** hides a send. Undo on the board puts an added draft or camera back in the list. Approvals never change. A locked asset refuses sends.
 
 ### Upgrade an existing Canvas workspace
 
 **Before the first launch, stop Hoard and its workers and back up the workspace.** For a trial, restore the backup to a new directory and use `--workspace` to open that copy. The first launch upgrades the registry to schema 5. Steps 4 and 5 retain removed card identities and asset locks. Earlier registry builds reject the newer schema. To roll back, restore the pre-upgrade backup into a fresh directory and open that with the older build.
 
-Cards from Canvas 1.14 receive identities and revision numbers in their saved order. Existing boards, drawings and approval history stay intact. Existing 3D drafts receive previews in the background. Canvas 1.18 stores 3D reviews on revisions (`spatial3d`). Canvas 1.19 stores alternatives on phases (`branches`, `mainName`) and cards (`branch`, `alternativeOf`). Canvas 1.20 adds no storage and no registry schema step: a restored draft records `restoredRevision`, and a note copied with an alternative that was pinned to an earlier revision of its source records `pin.from` and stays out of agent context, as it was on the source. In 3D Focus, Measure moved from M to T, Section from S to X and the A/B switch from X to B, so G, R and S match Blender.
+Cards from Canvas 1.14 receive identities and revision numbers in their saved order. Existing boards, drawings and approval history stay intact. Existing 3D drafts receive previews in the background. Canvas 1.18 stores 3D reviews on revisions (`spatial3d`). Canvas 1.19 stores alternatives on phases (`branches`, `mainName`) and cards (`branch`, `alternativeOf`). Canvas 1.20 adds no storage and no registry schema step: a restored draft records `restoredRevision`, and a note copied with an alternative that was pinned to an earlier revision of its source records `pin.from` and stays out of agent context, as it was on the source. In 3D Focus, Measure moved from M to T, Section from S to X and the A/B switch from X to B, so G, R and S match Blender. Canvas 1.22 adds no storage and no registry schema step: what Blender sends is a draft job of kind `extension` in the existing jobs database, a draft added from it records `revision.blender` (job, file, objects), a camera added from it records `fromBlender`, and the extension's pairing is `connections/blender-extension.json`.
 
 ## Browsing the workspace
 
@@ -281,4 +301,12 @@ node tests/browser-alternatives.mjs
 ```bash
 node tests/browser-timeline.mjs
 node tests/browser-merge.mjs
+node tests/browser-blender.mjs
+```
+
+`tests/test_blender_extension.py` installs the extension zip in real Blender and presses every panel button against a test server. Point it at Blender's Python, for example the `bpy` module from PyPI in a virtual environment (`pip install bpy` needs the Python version that `bpy` release supports), or at a Blender executable. It is skipped otherwise.
+
+```bash
+HOARD_BPY_PYTHON=/path/to/venv/bin/python python3 -m unittest tests.test_blender_extension
+HOARD_BLENDER=/path/to/blender python3 -m unittest tests.test_blender_extension
 ```

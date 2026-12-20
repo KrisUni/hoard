@@ -114,3 +114,6 @@
 @media (max-width: 420px) {
   .hoard-connections .connections-header, .hoard-connections .connections-scroll { padding-left: 14px; padding-right: 14px; }
 }
+.hoard-connections .connections-download { display: inline-flex; align-items: center; padding: 6px 10px; border: 1px solid var(--line, #343e3e); border-radius: 6px; color: inherit; font-size: 13px; text-decoration: none; }
+.hoard-connections .connections-download[hidden] { display: none; }
+.hoard-connections .connections-download:hover { border-color: var(--dim); }

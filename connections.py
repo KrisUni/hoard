@@ -87,6 +87,29 @@ class Connections:
         record.update(client=client, endpoint=self.endpoint)
         write_private(self._path(client), json.dumps(record).encode())
 
+    # The Blender extension (1.22) pairs with a one-time code: the local port plus a revocable token.
+    # Stored beside agent pairings, so it is also excluded from workspace backups.
+    def _extension_path(self):
+        return self.directory / "blender-extension.json"
+
+    def extension(self):
+        path = self._extension_path()
+        if not path.is_file() or path.is_symlink():
+            return None
+        record = json.loads(path.read_text(encoding="utf-8"))
+        return record if re.fullmatch(r"[a-zA-Z0-9_-]{32,100}", record.get("token", "")) else None
+
+    def extension_code(self, record):
+        return f"hoard:{self.endpoint.rsplit(':', 1)[1]}:{record['token']}"
+
+    def check_extension(self, token):
+        """True when the token belongs to the paired Blender extension. Marks the extension live."""
+        record = self.extension()
+        if not record or not isinstance(token, str) or not token.isascii() or not hmac.compare_digest(token, record["token"]):
+            return False
+        self.seen["blender-extension"] = time.monotonic()
+        return True
+
     def _args(self, path):
         return [sys.executable, "-I", str(self.script), "--connection", str(path)]
 
@@ -127,7 +150,12 @@ class Connections:
         if client == "unreal":
             detail = "Editor located. Capture requires the Unreal review script." if exe else "Set UE_ROOT or add UnrealEditor to PATH."
         elif client == "blender":
-            detail = "Local whitebox recipe available." if exe else "Add blender to PATH and restart Hoard."
+            paired = self.extension()
+            extension_live = bool(paired and time.monotonic() - self.seen.get("blender-extension", -1000) < 120)
+            detail = ("Extension live: Blender contacted Hoard in the last two minutes. " if extension_live else
+                      "Extension paired. Paste the code in Blender’s Hoard preferences. " if paired else
+                      "Pair the Hoard extension for Blender to send drafts and cameras. ")
+            detail += "Local whitebox recipe available." if exe else "Previews need blender on PATH."
         elif live:
             detail = "MCP traffic in the last two minutes."
         elif record:
@@ -136,7 +164,11 @@ class Connections:
             detail = f"{command} found. Pair once for this workspace."
         else:
             detail = f"No {command} CLI on PATH. Use manual setup for a compatible app."
-        return {"id":client, "name":name, "kind":"agent" if agent else "engine",
+        extra = {}
+        if client == "blender":
+            extra = {"extension": bool(self.extension()), "extensionLive":
+                     bool(self.extension() and time.monotonic() - self.seen.get("blender-extension", -1000) < 120)}
+        return {**extra, "id":client, "name":name, "kind":"agent" if agent else "engine",
                 "detected":detected, "connected":bool(record), "live":live,
                 "automatic":agent and bool(exe), "managed":bool(record and record.get("managed")),
                 "model":record.get("model", "") if record else "", "detail":detail,
@@ -207,6 +239,25 @@ class Connections:
             path.unlink(missing_ok=True)
         return ("CLI version and " if exe else "") + "MCP loopback test passed. Client sign-in and model access are separate."
 
+    def _extension_action(self, action):
+        with self.lock:
+            record = self.extension()
+            if action == "pair":
+                if record:
+                    raise ValueError("The extension is already paired. Unpair first to issue a new code.")
+                record = {"token": secrets.token_urlsafe(32), "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+                write_private(self._extension_path(), json.dumps(record).encode())
+                message = "Pairing code created. Paste it in Blender: Preferences, Add-ons, Hoard."
+            elif not record:
+                raise ValueError("Pair the Blender extension first.")
+            elif action == "code":
+                message = "Pairing code for this workspace. Keep it private."
+            else:
+                self._extension_path().unlink()
+                self.seen.pop("blender-extension", None)
+                return {"client": self.describe("blender"), "message": "Blender extension unpaired. Its code no longer works."}
+        return {"client": self.describe("blender"), "message": message, "code": self.extension_code(record)}
+
     def handle(self, client, action, body):
         if client not in CLIENTS or not isinstance(body, dict):
             raise ValueError("Unknown client or invalid request.")
@@ -214,6 +265,8 @@ class Connections:
             return self._bridge(client, body)
         if action == "test":
             return {"message":self._test(client), "client":self.describe(client)}
+        if client == "blender" and action in ("pair", "code", "unpair"):
+            return self._extension_action(action)
         extra = {}
         with self.lock:
             record = self._load(client)
