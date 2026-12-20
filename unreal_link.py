@@ -3,7 +3,7 @@
 Reading, in two ways (the only writes are the capture actors and cameras of 1.25 and the plans of 1.26, all on a menu press):
 
 * Without the editor: the name tables of the project's levels (.umap) and World Partition actor packages
-  (Content/__ExternalActors__) list the /Game packages placed in each level (uasset.read_references).
+  (Content/__ExternalActors__) list the /Game packages referenced by each level (uasset.read_references).
 * With the editor: the Hoard editor script (extension/unreal) sends the open level on a menu press: the actors that
   use /Game assets with their transforms, and the level's cameras. Hoard keeps the latest send per level in the
   workspace document "unreal". Cameras reach a board only when a person adds them in 3D Focus.
@@ -20,6 +20,7 @@ import io
 import json
 import os
 from pathlib import Path
+import struct
 import threading
 import time
 import zipfile
@@ -272,6 +273,7 @@ class UnrealLink:
                     actors.append({"level": entry["level"], "at": entry.get("at"), **actor})
         return {"asset": asset_id, "paths": paths, "projects": len(self._project_sources()),
                 "levels": [{"level": level, "packages": count} for level, count in levels],
+                "editorSends": {level: sends[level].get("at") for level, _ in levels if level in sends},
                 "actors": actors[:500], "scanned": self.scanned_at}
 
     def suggestions(self):
@@ -405,11 +407,19 @@ class UnrealLink:
         board_now = next((c for c in board.get("cameras") or [] if isinstance(c, dict) and c.get("id") == requested.get("id")), None)
         findings = convert.capture_findings(level=level, requested=requested, used=used, board_now=board_now,
                                             paths=paths, actors=actors, dependencies=dependencies)
+        if len(image) < 33 or image[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
+            raise ValueError("Send a PNG with a complete image header.")
+        width, height = struct.unpack_from(">II", image, 16)
+        if not width or not height:
+            raise ValueError("Invalid PNG dimensions.")
+        expected = convert.capture_size(requested.get("aspect"), capture.get("resolution") or [1920, 1080])
+        if [width, height] != expected:
+            findings.append({"status": "check", "text": f"Received {width}×{height} px. Requested {expected[0]}×{expected[1]} px."})
         report = {"level": level, "project": _text(raw.get("project"), "Project", 200, optional=True),
                   "engine": _text(raw.get("engine"), "Engine version", 80, optional=True),
                   "by": _text(raw.get("by"), "Name", 80, optional=True), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                   "camera": {"id": requested.get("id"), "name": requested.get("name")}, "pose": used,
-                  "size": convert.capture_size(requested.get("aspect"), capture.get("resolution") or [1920, 1080]),
+                  "size": [width, height], "requestedSize": expected,
                   "actors": actors[:50], "dependencies": dependencies, "findings": findings}
         name = f"{(requested.get('name') or 'capture')[:60]} - {level.rsplit('/', 1)[-1] or 'Unreal'}.png"
         name = "".join(ch if ch.isalnum() or ch in " ._()-" else "_" for ch in name)

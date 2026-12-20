@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import threading
@@ -16,6 +17,7 @@ from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import zipfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -24,6 +26,15 @@ from config import Config  # noqa: E402
 import server  # noqa: E402
 import fake_unreal  # noqa: E402
 import uasset_fixture  # noqa: E402
+
+
+def blank_png(width, height):
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    pixels = zlib.compress(bytes((width + 1) * height))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
 
 
 def _module(name, path):
@@ -159,6 +170,14 @@ class UnrealLinkTest(UnrealFixture):
         self.assertEqual([level["level"] for level in view["levels"]], ["/Game/Maps/Open"])
         self.call("/api/unreal-data/asset/nope", expected=404)
 
+    def test_empty_send_does_not_confirm_a_reference(self):
+        _, token = self.pair()
+        self.link()
+        self.call("/api/unreal/level", {"level": "/Game/Maps/Harbor.Harbor", "actors": [], "cameras": []}, token=token)
+        view = self.call(f"/api/unreal-data/asset/{self.asset}")
+        self.assertTrue(view["editorSends"]["/Game/Maps/Harbor"])
+        self.assertEqual(view["actors"], [])
+
     def test_level_send_status_and_cameras(self):
         _, token = self.pair()
         self.link()
@@ -256,10 +275,12 @@ class CaptureTest(UnrealFixture):
                   "actors": [{"name": "SM_3", "label": "Bridge_1", "assets": ["/Game/Props/SM_Bridge.SM_Bridge"]}],
                   "dependencies": {"/Game/Props/SM_Bridge": ["/Game/Props/M_Stone", "/Script/Engine"]}}
         done = self.call(f"/api/unreal/captures/{job['id']}/result",
-                         {"data": base64.b64encode(fake_unreal.PNG).decode(), "report": report}, token=token)
+                         {"data": base64.b64encode(blank_png(1280, 720)).decode(), "report": report}, token=token)
         self.assertEqual(done["status"], "ready")
         self.assertTrue(done["results"][0]["url"].endswith(".png"))
         findings = done["source"]["report"]["findings"]
+        self.assertEqual(done["source"]["report"]["size"], [1280, 720])
+        self.assertEqual(done["source"]["report"]["requestedSize"], [1280, 720])
         self.assertEqual([f["status"] for f in findings], ["ok", "ok", "ok", "info"])
         self.assertIn("/Game/Props/SM_Bridge is placed 1 time in Harbor.", [f["text"] for f in findings])
         self.assertIn("2 direct dependencies", findings[2]["text"])
@@ -409,6 +430,21 @@ class EditorScriptTest(UnrealFixture):
         self.assertIn("Pair the editor script again", fake.dialogs[-1][1])
         self.assertEqual(tree_digest(self.project), self.before)
 
+    def test_ortho_scale_changed_while_waiting(self):
+        self.pair()
+        _, editor = self.load(actors=[])
+        for scale in (8, 16):
+            doc = self.call("/api/workspace/boards")
+            doc["data"]["boards"][0]["cameras"][0].update(projection="orthographic", orthoScale=scale)
+            self.call("/api/workspace/boards", {"revision": doc["revision"], "data": doc["data"]})
+            if scale == 8:
+                job = self.call("/api/unreal-data/capture", {"board": "east", "stage": "game", "cameras": ["cam-1"]})["jobs"][0]
+        editor.run_captures()
+        report = self.call("/api/jobs/" + job["id"])["source"]["report"]
+        self.assertTrue(any("changed on the board" in f["text"] for f in report["findings"]))
+        self.assertIn("1×1 px", report["findings"][-1]["text"])
+        self.assertEqual((report["size"], report["requestedSize"]), ([1, 1], [1920, 1080]))
+
     def test_run_captures_and_get_board_cameras(self):
         self.link()
         self.pair()
@@ -431,7 +467,7 @@ class EditorScriptTest(UnrealFixture):
         self.assertIn("Shot 010: sent", fake.dialogs[-1][1])
         done = self.call(f"/api/jobs/{job['id']}")
         self.assertEqual(done["status"], "ready")
-        self.assertEqual([f["status"] for f in done["source"]["report"]["findings"]], ["ok", "ok", "ok", "info"])
+        self.assertEqual([f["status"] for f in done["source"]["report"]["findings"]], ["ok", "ok", "ok", "info", "check"])
         capture = fake.spawned[0]
         self.assertTrue(capture.transient)
         self.assertEqual(fake.destroyed, [capture], "the capture actor is removed again")

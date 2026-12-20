@@ -334,6 +334,23 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     } catch { /* The server can still persist the board when browser storage is full. */ }
   }
 
+  async function postBoards(snapshot) {
+    const response = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: serverRevision, data: snapshot }) });
+    if (response.status === 409) {
+      const conflict = new Error('This workspace changed in another tab.');
+      conflict.conflict = true;
+      throw conflict;
+    }
+    if (response.status === 423) {
+      const { error } = await response.json();
+      throw Object.assign(new Error(error), { locked: true });
+    }
+    if (!response.ok) throw new Error('Hoard could not save the board.');
+    const result = await response.json();
+    if (!Number.isInteger(result.revision)) throw new Error('Missing board revision.');
+    return result.revision;
+  }
+
   async function flushSave() {
     if (saving) { updateSave(); return; }
     if (!data || JSON.stringify(data) === JSON.stringify(committed)) { settleWaiters(editSerial); updateSave(); return; }
@@ -342,20 +359,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const snapshot = duplicate(data);
     const serial = editSerial;
     try {
-      const response = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: serverRevision, data: snapshot }) });
-      if (response.status === 409) {
-        const conflict = new Error('This workspace changed in another tab.');
-        conflict.conflict = true;
-        throw conflict;
-      }
-      if (response.status === 423) {
-        const { error } = await response.json();
-        announce(error);
-        throw new Error(error);
-      }
-      if (!response.ok) throw new Error('Hoard could not save the board.');
-      const result = await response.json();
-      serverRevision = result.revision;
+      serverRevision = await postBoards(snapshot);
       committed = snapshot;
       saveError = null;
       clearTimeout(previewTimer);
@@ -679,7 +683,12 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const ref = inheritedReference(stage);
     const reference = ref ? `<button type="button" class="sb-lock" data-sb-action="inherited" title="Open inherited reference: ${esc(ref.title)}">${preview(ref.revision, { label: ref.title })}<span class="sb-lock-label">${esc(ref.title)}</span>${icon('lock', 12)}</button>` : '';
     const title = accepted ? `<button type="button" class="sb-btn sb-quiet sb-fold-title" data-sb-action="fold" data-sb-value="${stage}" aria-expanded="${!folded}" title="${folded ? 'Expand' : 'Collapse'} ${esc(details.label)}">${icon(folded ? 'chevron' : 'down', 14)}${esc(details.label)}</button>` : `<span class="sb-phase-label">${esc(details.label)}</span>`;
-    const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
+    const inbox = [
+      ['blender', 'Blender', blenderSends(stage).length],
+      ['captures', 'Unreal', captures(stage).length],
+      ['plans', 'Plans', plans(stage).filter(job => ['waiting', 'applying', 'failed', 'stopped', 'partial'].includes(planState(job))).length],
+    ].map(([kind, label, count]) => count ? button(`overview-${kind}`, `${label} · ${count}`, '', { compact: true, value: stage, css: 'sb-overview-work' }) : '').join('');
+    const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${inbox}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
     return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" data-sheet-height="${layout.bottom - layout.top}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
       <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${blenderButton(stage)}${captureButton(stage)}${applyButton(stage)}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
       ${folded ? '' : `<div class="sb-phase-content">${lanes(source)}${shapesMarkup({...source, cards: shownCards(source)}, stage, {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined})}${shownCards(source).map(card => cardMarkup(card, stage)).join('')}</div>`}</section>`;
@@ -687,7 +696,12 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   // Canvas 1.22: drafts and cameras the Blender extension sent to this board wait here until someone adds them.
   let blenderJobs = [];
-  let blenderKey = '';
+  let blenderKey = '', refreshNumber = 0, refreshDeferred = false;
+  function refreshHeaders() {
+    if (!refreshDeferred || dialog.open || gesture) return;
+    refreshDeferred = false;
+    render();
+  }
   const blenderSends = (stage) => pendingSends(blenderJobs, board()).filter((send) => !stage || send.stage === stage);
   function blenderButton(stage) {
     const count = blenderSends(stage).length;
@@ -695,18 +709,21 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   }
   async function refreshBlenderSends() {
     if (demo || !data || document.visibilityState === 'hidden') return;
+    const request = ++refreshNumber;
     try {
       const response = await fetch('/api/jobs', { cache: 'no-store' });
       if (!response.ok) return;
       const all = (await response.json()).jobs || [];
+      if (request !== refreshNumber) return;
       blenderJobs = all.filter((job) => job.kind === 'extension');
       captureJobs = all.filter((job) => job.kind === 'capture');
       applyJobs = all.filter((job) => job.kind === 'apply');
     } catch { return; }
-    const key = JSON.stringify([...blenderJobs, ...captureJobs, ...applyJobs].map((job) => [job.id, job.dismissed, job.status, !!job.restored]));
+    const key = JSON.stringify([...blenderJobs, ...captureJobs, ...applyJobs].map((job) => [job.id, job.dismissed, job.status, job.partialRestore, !!job.restored]));
     if (key !== blenderKey) {
       blenderKey = key;
-      if (!dialog.open && !gesture) render();
+      refreshDeferred = true;
+      refreshHeaders();
     }
   }
   function openBlenderSends(stage) {
@@ -747,6 +764,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     let result;
     edit(() => {
       result = mergeCameras(owner.cameras, send.cameras, jobId, uid);
+      owner.acceptedCameraSends = [...new Set([...(owner.acceptedCameraSends || []),
+        ...owner.cameras?.map(camera => camera.fromBlender).filter(Boolean) || [], jobId])];
       owner.cameras = result.list;
     }, 'Cameras from Blender added');
     announce(`${result.added} camera${result.added === 1 ? '' : 's'} added, ${result.updated} updated`);
@@ -756,9 +775,12 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   const captures = (stage) => captureEntries(captureJobs, board()).filter((entry) => !stage || entry.stage === stage);
   function captureButton(stage) {
     const list = captures(stage);
-    const ready = list.filter((entry) => entry.state === 'ready').length;
+    const counts = ['ready', 'failed', 'waiting'].map(state => {
+      const count = list.filter(entry => entry.state === state).length;
+      return count ? `${count} ${state}` : '';
+    }).filter(Boolean).join(' · ');
     const request = stage === 'game' ? button('capture-request', 'Capture in Unreal', 'camera', { compact: true, value: stage, title: 'Ask Unreal for a capture of a board camera' }) : '';
-    return `${list.length ? button('captures', `Unreal · ${ready ? `${ready} ready` : `${list.length} waiting`}`, 'camera', { compact: true, value: stage, title: 'Captures requested from Unreal. Nothing is added until you choose Add.' }) : ''}${request}`;
+    return `${list.length ? button('captures', `Unreal · ${counts}`, 'camera', { compact: true, value: stage, title: 'Captures requested from Unreal. Nothing is added until you choose Add.' }) : ''}${request}`;
   }
   function openCaptures(stage) {
     const list = captures(stage);
@@ -843,7 +865,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const list = plans(stage);
     if (!list.length && !reviewSteps(board(), [stage]).length) return '';
     const waiting = list.filter((job) => ['waiting', 'applying'].includes(planState(job))).length;
-    return button('apply', waiting ? `Apply · ${waiting} waiting` : 'Apply', 'check', { compact: true, value: stage, css: waiting ? '' : 'sb-quiet',
+    return button('apply', waiting ? `Stage changes · ${waiting} waiting` : 'Stage changes', 'check', { compact: true, value: stage, css: waiting ? '' : 'sb-quiet',
       title: 'Stage saved 3D reviews to apply in Blender or Unreal, and see what was applied' });
   }
   function openApply(stage) {
@@ -854,12 +876,12 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       const skipped = skippedLines(job);
       const actions = state === 'waiting' ? button('apply-cancel', 'Cancel', 'close', { compact: true, value: job.id, css: 'sb-quiet' })
         : state === 'applying' ? '' : button('apply-dismiss', 'Dismiss', 'close', { compact: true, value: job.id, css: 'sb-quiet' });
-      return `<li class="sb-blender-send sb-plan" data-job="${esc(job.id)}" data-state="${esc(state)}"><div><strong>${esc(TOOLS[job.plan.tool])} · ${esc(stepsText(job))}</strong><p>${esc(planLine(job))}</p><p>Staged ${esc(new Date(job.created).toLocaleString())}</p>${skipped.length ? `<ul class="sb-capture-findings">${skipped.slice(0, 12).map((line) => `<li data-status="check">${esc(line)}</li>`).join('')}</ul>` : ''}</div><div class="sb-actions">${actions}</div></li>`;
+      return `<li class="sb-blender-send sb-plan" data-job="${esc(job.id)}" data-state="${esc(state)}"><div><strong>${esc(TOOLS[job.plan.tool])} · ${esc(stepsText(job))}</strong><p>${esc(planLine(job))}</p><p>Staged ${esc(new Date(job.created).toLocaleString())}</p>${skipped.length ? `<ul class="sb-capture-findings">${skipped.map((line) => `<li data-status="check">${esc(line)}</li>`).join('')}</ul>` : ''}</div><div class="sb-actions">${actions}</div></li>`;
     }).join('');
     const steps = reviewSteps(owner, stageKeys(owner));
     const choices = steps.map((step) => `<label class="sb-check"><input type="checkbox" name="step" value="${esc(`${step.stage}|${step.card}|${step.revision}`)}"${step.stage === stage && step.current ? ' checked' : ''}> ${esc(STAGES[step.stage]?.label || step.stage)} · ${esc(step.cardName)} v${step.version} · ${step.count} change${step.count === 1 ? '' : 's'}${step.approved ? ' · approved' : ''}</label>`).join('');
     modal({ title: 'Apply in Blender or Unreal', id: 'apply', css: 'sb-blender',
-      description: 'A plan applies saved 3D reviews in order, only when someone presses Apply in the tool after a dry run. Each step can be restored there. Hoard never saves the file or level, and nothing is approved.',
+      description: 'A plan applies saved 3D reviews in order, only when someone presses Apply in the tool after a dry run. Blender runs the plan as one undoable operation. Unreal creates an undo entry per step. Restore covers the plan. Hoard never saves the file or level, and nothing is approved.',
       body: `${history ? `<ul class="sb-blender-sends">${history}</ul>` : ''}${steps.length ? `<fieldset class="sb-capture-cameras"><legend>Stage a plan: reviews, applied in this order</legend>${choices}</fieldset>
         <label>Apply in<select name="tool">${Object.entries(TOOLS).map(([id, label]) => `<option value="${id}"${id === applyTool ? ' selected' : ''}>${label}</option>`).join('')}</select><span class="sb-fieldhint">Objects are matched by name in Blender and by actor label in Unreal.</span></label>` : '<p>No saved 3D review on this board proposes changes. Save one in 3D Focus first.</p>'}`,
       footer: steps.length ? submitButton('Stage plan') : '',
@@ -1457,6 +1479,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     libraryMount?.destroy();
     libraryMount = null;
     dialogID = null;
+    if (refreshDeferred) queueMicrotask(refreshHeaders);
   }
 
   function modal({ title, description = '', body = '', footer = '', css = '', id = '', onSubmit, dock = false }) {
@@ -1612,7 +1635,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const changed = assetChanged(savedRevision) || approvalAssetChanged(pinnedRevision ? pinned : null) ||
       !!(savedRevision.asset && savedRevision.sha256 && verifiedHashes.has(savedRevision.asset.uid) &&
         savedRevision.sha256 !== verifiedHashes.get(savedRevision.asset.uid));
-    const revisionRows = timelineMarkup(cardTimeline(frame(), card, { summarize: spatial3dSummary, stale, applies: (cardId, revisionId) => appliedLines(applyJobs, cardId, revisionId) }),
+    const revisionRows = timelineMarkup(cardTimeline(frame(), card, { summarize: spatial3dSummary, stale, applies: (cardId, revisionId) => appliedLines(applyJobs, board().id, cardId, revisionId) }),
       { esc, button, dateLabel, thisCard: card, preview: (revision, row) => preview(historicalRevision(named(row?.cardId) || card, revision, row?.approvalId)) });
     const source = safeURL(rev.url);
     const asset = rev.asset;
@@ -2544,29 +2567,46 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         if (board() !== target || activeStage() !== stage || stateKey(replacePlan(frame(), ids, plan.target)) !== openedKey) throw new Error('The board changed. Close this and replace again.');
         const late = mergeBlockers(pairs, mergeImpact(impactContext(recheck), pairs.flatMap((pair) => [pair.incoming, pair.outgoing].filter(Boolean))), laneName(frame(), plan.target));
         if (late.length) throw new Error(late.join(' '));
-        closeDialog();
-        const before = duplicate(data);
-        let result;
-        edit(() => {
-          result = applyReplace(frame(), fresh, pairs, { prefer: values.get('prefer') === 'yes', stamp: stamp(), id: uid() });
-          selection = new Set(pairs.map((pair) => pair.incoming.id));
-        }, '');
-        if (!result) return;
-        const after = JSON.stringify(data);
-        announce('Saving the merge…');
+        // A pending merge must never be in autosave, session recovery or undo.
+        // Keep the modal open while the private copy is in flight.
+        form.inert = true;
+        let sending = false;
         try {
           await persisted();
+          if (dialog.querySelector('form') !== form || board() !== target || activeStage() !== stage ||
+              stateKey(replacePlan(frame(), ids, plan.target)) !== openedKey) {
+            throw new Error('The board changed. Review the merge again.');
+          }
+          const snapshot = duplicate(data);
+          const phase = snapshot.boards.find(b => b.id === target.id).frames[stage];
+          const options = { prefer: values.get('prefer') === 'yes', stamp: stamp(), id: uid() };
+          const staged = replacePlan(phase, ids, plan.target);
+          applyReplace(phase, staged, resolvePlan(phase, staged, choices), options);
+          saving = sending = true;
+          updateSave();
+          announce('Saving the merge…');
+          serverRevision = await postBoards(snapshot);
+          committed = snapshot;
+          saveError = null;
+          // Publish only the merge. Keep viewport changes and unrelated edits made while waiting.
+          closeDialog();
+          let result;
+          edit(() => {
+            result = applyReplace(target.frames[stage], fresh, pairs, options);
+            selection = new Set(pairs.map((pair) => pair.incoming.id));
+          });
+          if (!unsaved()) rememberLocal(true);
           announce(`${pairs.length === 1 ? `${pairs[0].incoming.caption} is` : `${pairs.length} cards are`} now in ${laneName(frame(), plan.target) || mainName(frame())}. ${result.pickMoved ? 'Preferred draft moved; approvals are unchanged' : 'Approvals are unchanged'}`, true);
         } catch (error) {
-          // Not saved: take the merge back out so nothing half-applied stays on screen, and retrying starts clean.
-          if (JSON.stringify(data) === after) {
-            data = before;
-            if (undos.length && JSON.stringify(undos.at(-1)) === JSON.stringify(before)) undos.pop();
-            selection = new Set();
-            if (JSON.stringify(data) !== JSON.stringify(committed)) enqueueSave(); else { saveError = null; rememberLocal(true); updateSave(); }
-            render();
+          closeDialog();
+          announce(`${error.message} ${!sending || error.conflict || error.locked ? 'The merge was rejected.' : 'Merge unconfirmed. Reload to check the saved board before trying again.'}`);
+        } finally {
+          form.inert = false;
+          if (sending) {
+            saving = false;
+            if (unsaved()) void flushSave();
+            else { settleWaiters(editSerial); updateSave(); }
           }
-          announce(`${error.message} The merge was taken back; nothing changed. Replace again when ready.`);
         }
       } });
   }
@@ -2783,10 +2823,10 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     else if (action === 'request-changes') reviewStatus('Changes requested');
     else if (action === 'download-review') downloadJSON(handoff(), `hoard-${board().title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-review.json`);
     else if (action === 'agent') openAgentForStage();
-    else if (action === 'blender-sends') openBlenderSends(value);
-    else if (action === 'captures') openCaptures(value);
+    else if (action === 'blender-sends' || action === 'overview-blender') openBlenderSends(value);
+    else if (action === 'captures' || action === 'overview-captures') openCaptures(value);
     else if (action === 'capture-request') openCaptureRequest(value);
-    else if (action === 'apply') openApply(value);
+    else if (action === 'apply' || action === 'overview-plans') openApply(value);
     else if (action === 'apply-cancel' || action === 'apply-dismiss') {
       await applyJobAction(value, action === 'apply-cancel' ? 'cancel' : 'dismiss');
       render();
@@ -2906,6 +2946,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const done = gesture;
     if (!done || done.pointerId !== event.pointerId) return;
     gesture = null;
+    if (refreshDeferred) queueMicrotask(refreshHeaders);
     viewport()?.classList.remove('is-grabbing');
     if (done.wire) {
       const to=done.wire.finish(cancel ? null : event);
@@ -3139,7 +3180,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     for (const media of dialog.querySelectorAll('.sb-compare-tile img, .sb-compare-tile video, .sb-compare-tile .sb-markup-layer')) media.style.transform = `scale(${Number(event.target.value)})`;
   });
   dialog.addEventListener('close', () => { if (!dialog.open) closeDialog(); });
-  dialog.addEventListener('cancel', (event) => { event.preventDefault(); closeDialog(); });
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); if (!dialog.querySelector('form')?.inert) closeDialog(); });
 
   function visible() { return !!data && root.getClientRects().length > 0 && !root.closest('[hidden]'); }
   function typing(target) { return !!target.closest?.('input, textarea, select, [contenteditable=true]'); }

@@ -173,6 +173,30 @@ assert bpy.ops.hoard.restore() == {"FINISHED"}
 result["planRestored"] = {"message": ui.CACHE["message"], "at": [round(v, 4) for v in pillar.matrix_world.translation],
                           "job": hoard_call(f"/api/jobs/{job['id']}").get("restored")}
 
+# Losing the result acknowledgement and the restore request must never replay a scene edit.
+offline = hoard_call("/api/apply-data/plan", {"board": "east", "stage": "whitebox", "tool": "blender",
+                                              "steps": [{"stage": "whitebox", "card": "bridge", "revision": "v2"}]})["job"]
+assert bpy.ops.hoard.refresh() == {"FINISHED"}
+original_step = ui.Hoard.plan_step
+def lose_reply(self, job_id, op, body=None):
+    if op != "restore":
+        result_job = original_step(self, job_id, op, body)
+        if op == "claim":
+            return result_job
+    raise ui.HoardError("offline")
+
+ui.Hoard.plan_step = lose_reply
+try:
+    assert bpy.ops.hoard.apply_plan() == {"FINISHED"}
+    assert bpy.ops.hoard.restore() == {"FINISHED"}
+    assert len(json.loads(bpy.context.scene[ui.REPORTS])) == 2
+finally:
+    ui.Hoard.plan_step = original_step
+assert bpy.ops.hoard.refresh() == {"FINISHED"}
+assert ui.REPORTS not in bpy.context.scene
+assert hoard_call(f"/api/jobs/{offline['id']}")["restored"]["objects"] == ["Pillar_4.5"]
+assert abs(pillar.matrix_world.translation.x - 4.5) < 1e-5
+
 # 1.23 Keep up to date: a timer starts a background request and takes its answer later, never waiting.
 state = bpy.context.window_manager.hoard
 ui.CACHE["status"] = None
@@ -184,6 +208,44 @@ interval_after = ui._live_tick()
 result["live"] = {"first": interval, "after": interval_after, "places": len(ui._places())}
 state.live = False
 result["timerStopped"] = not bpy.app.timers.is_registered(ui._live_tick)
+
+# World targets must survive dependency graph updates, regardless of proposal order.
+parent, child = (bpy.data.objects.new(name, None) for name in ("Arch", "Lantern"))
+for obj in (parent, child):
+    bpy.context.scene.collection.objects.link(obj)
+child.parent = parent
+child.location.x = 1
+parent.rotation_euler.z = .4
+parent.scale = (2, 2, 2)
+bpy.context.view_layer.update()
+for order in ((child, parent), (parent, child)):
+    entries = []
+    for obj in order:
+        original = ui.scene._world(obj)
+        target = dict(original, location=[5 if obj == child else 2, 0, 0])
+        entries.append(dict(object=obj.name, original=original, proposed=target))
+    found = lambda: ui.scene.found_objects([parent.name, child.name])
+    rows = ui.convert.plan_apply(entries, found())
+    ui.scene.set_world(rows, "proposed")
+    assert abs(child.matrix_world.translation.x - 5) < 1e-5
+    record = {"objects": [dict(object=e["object"], before=e["original"], after=e["proposed"]) for e in entries]}
+    ui.scene.set_world(ui.convert.plan_restore(record, found()), "before")
+    assert all(not ui.convert.transform_differs(e["original"], found()[e["object"]]["world"]) for e in entries)
+
+# Do not move a skipped child indirectly through a parent.
+child.location.x += 1
+bpy.context.view_layer.update()
+unchanged = ui.scene._world(child)
+try:
+    ui.scene.set_world(ui.convert.plan_apply(entries, found()), "proposed")
+    raise AssertionError("Skipped child moved")
+except ValueError as error:
+    assert "skipped object" in str(error)
+assert not ui.convert.transform_differs(unchanged, ui.scene._world(child))
+other = bpy.data.scenes.new("Another scene")
+foreign = bpy.data.objects.new("Other scene only", None)
+other.collection.objects.link(foreign)
+assert not ui.scene.found_objects([foreign.name])
 
 # A wrong code is reported in Blender, not raised.
 bpy.context.preferences.addons[module].preferences.code = code.rsplit(":", 1)[0] + ":" + "z" * 43

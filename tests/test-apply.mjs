@@ -48,10 +48,15 @@ assert.deepEqual(planEntries(jobs, board).map((j) => j.id), ['c', 'a']);
 assert.deepEqual(planEntries(jobs, board, 'build').map((j) => j.id), ['a']);
 
 // Timeline: the reviewed revision says where it was applied; queued plans and other revisions do not.
-assert.deepEqual(appliedLines([done, job()], 'bridge', 'b1'), ['Applied in Unreal · Harbor by Sam · 2 objects · restore available']);
-assert.deepEqual(appliedLines([done], 'bridge', 'b3'), []);
+assert.deepEqual(appliedLines([done, job()], 'east', 'bridge', 'b1'), ['Applied in Unreal · Harbor by Sam · 2 objects · restore available']);
+assert.deepEqual(appliedLines([done], 'east', 'bridge', 'b3'), []);
+assert.deepEqual(appliedLines([done], 'west', 'bridge', 'b1'), []);
+const partial = { ...done, partialRestore: { objects: ['Tower'], left: [{ object: 'Bridge', reason: 'changed' }] } };
+assert.equal(planState(partial), 'partial');
+assert.match(planLine(partial), /1 unresolved/);
+assert.match(skippedLines(partial)[0], /Bridge unresolved .*changed/);
 const frame = board.frames.build;
-const timeline = cardTimeline(frame, frame.cards[0], { applies: (card, revision) => appliedLines([done], card, revision) });
+const timeline = cardTimeline(frame, frame.cards[0], { applies: (card, revision) => appliedLines([done], 'east', card, revision) });
 const v1 = timeline.rows.find((row) => row.revisionId === 'b1');
 assert.ok(v1.changes.includes('Applied in Unreal · Harbor by Sam · 2 objects · restore available'), v1.changes);
 assert.ok(!cardTimeline(frame, frame.cards[0]).rows.find((row) => row.revisionId === 'b1').changes.some((c) => c.startsWith('Applied in Unreal')));

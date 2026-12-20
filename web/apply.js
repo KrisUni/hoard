@@ -39,6 +39,7 @@ export function checkSteps(steps) {
 export function planState(job) {
   if (job.status === 'queued') return 'waiting';
   if (job.status === 'working') return 'applying';
+  if (job.status === 'ready' && job.partialRestore) return 'partial';
   if (job.status === 'ready') return job.restored ? 'restored' : job.applied?.stopped ? 'stopped' : 'applied';
   return job.status;
 }
@@ -69,7 +70,10 @@ export function planLine(job) {
     case 'waiting': return `Waiting for ${tool}: ${job.plan.tool === 'blender' ? 'Apply plan in the Hoard panel' : 'Hoard, Apply plans in the editor'}`;
     case 'applying': return `${tool} is applying it`;
     case 'applied': return `Applied in ${tool}${where ? ` · ${where}` : ''}${by} · ${plural(objects, 'object')} · restore available`;
-    case 'stopped': return `Applied steps 1 to ${applied.stopped.step} in ${tool}${where ? ` · ${where}` : ''}${by}, stopped at step ${applied.stopped.step + 1}: ${applied.stopped.message} · restore available`;
+    case 'partial': return `Partially restored in ${tool} · ${job.partialRestore.left.length} unresolved · retry in ${tool}`;
+    case 'stopped':
+      if (applied.steps.length > applied.stopped.step) return `Partial change in ${tool} at step ${applied.stopped.step + 1}: ${applied.stopped.message} · restore available`;
+      return `Applied steps 1 to ${applied.stopped.step} in ${tool}${where ? ` · ${where}` : ''}${by}, stopped at step ${applied.stopped.step + 1}: ${applied.stopped.message} · restore available`;
     case 'restored': return `Applied in ${tool}${where ? ` · ${where}` : ''}${by}, restored${job.restored.by ? ` by ${job.restored.by}` : ''}`;
     case 'cancelled': return 'Cancelled before it was applied';
     default: return job.message || 'Not applied';
@@ -78,13 +82,14 @@ export function planLine(job) {
 
 // What was left alone, per step, for the history list.
 export function skippedLines(job) {
-  return (job.applied?.steps || []).flatMap((step, index) => (step.skipped || []).map((s) => `Step ${index + 1}: ${s.object} left alone (${s.reason})`));
+  const unresolved = (job.partialRestore?.left || []).map(s => `Restore left ${s.object} unresolved (${s.reason})`);
+  return unresolved.concat((job.applied?.steps || []).flatMap((step, index) => (step.skipped || []).map((s) => `Step ${index + 1}: ${s.object} left alone (${s.reason})`)));
 }
 
 // Timeline lines for a reviewed revision: "Applied in Unreal · Harbor · by Sam · restore available" (derived from the
 // jobs; nothing is stored on the revision).
-export function appliedLines(jobs, cardId, revisionId) {
-  return (jobs || []).filter((job) => job?.kind === 'apply' && (job.status === 'ready')
+export function appliedLines(jobs, boardId, cardId, revisionId) {
+  return (jobs || []).filter((job) => job?.kind === 'apply' && job.board === boardId && (job.status === 'ready')
       && (job.applied?.steps || []).some((step) => step.card === cardId && step.revision === revisionId))
     .sort((a, b) => String(a.created).localeCompare(String(b.created)))
     .map(planLine);

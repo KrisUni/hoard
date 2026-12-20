@@ -16,9 +16,13 @@ Hoard menu (Level Editor main menu):
 
 import base64
 import glob
+import hashlib
+import json
+from pathlib import Path
 import os
 import shutil
 import tempfile
+import uuid
 
 import unreal
 
@@ -355,12 +359,142 @@ def _transform(actor):
 
 def _move(actor, target):
     actor.modify()
-    actor.set_actor_location_and_rotation(unreal.Vector(*target["location"]), _make_rotator(target["rotation"]), False, False)
-    actor.set_actor_scale3d(unreal.Vector(*target["scale"]))
+    if actor.set_actor_location_and_rotation(unreal.Vector(*target["location"]),
+                                             _make_rotator(target["rotation"]), False, False) is False:
+        raise RuntimeError(f"{actor.get_actor_label()} refused the move.")
+    if actor.set_actor_scale3d(unreal.Vector(*target["scale"])) is False:
+        raise RuntimeError(f"{actor.get_actor_label()} refused the scale.")
+
+
+def _matches(expected, actual):
+    drift = convert.pose_drift(expected, actual)
+    return (drift is not None and drift[0] <= .1 and drift[1] <= .05
+            and all(abs(x - y) <= .001 for x, y in zip(expected["scale"], actual["scale"])))
+
+
+def _depth(actor):
+    depth = 0
+    while actor:
+        actor = getattr(actor, "get_attach_parent_actor", lambda: None)()
+        depth += 1
+    return depth
+
+
+def _write_step(title, targets, by_label):
+    """Snapshot the entire step before the first setter, including the actor that might fail."""
+    writes = [(by_label[t["label"]][0], t) for t in targets]
+    writes.sort(key=lambda pair: _depth(pair[0]))
+    before = [(actor, _transform(actor)) for actor, _ in writes]
+    with unreal.ScopedEditorTransaction(title):
+        try:
+            for actor, target in writes:
+                _move(actor, target)
+            for actor, target in writes:
+                if not _matches(target, _transform(actor)):
+                    raise RuntimeError(f"{target['label']} did not reach its target.")
+        except Exception as error:
+            for actor, previous in before:
+                if not _matches(previous, _transform(actor)):
+                    try:
+                        _move(actor, previous)
+                    except Exception:
+                        # A setter can throw even after changing the actor. Check the actual result below.
+                        continue
+            residual = [{"label": actor.get_actor_label(), **_transform(actor)} for actor, previous in before
+                        if not _matches(previous, _transform(actor))]
+            return str(error), residual
+    return "", []
 
 
 def _ask(lines):
     return unreal.EditorDialog.show_message(TITLE, "\n".join(lines), unreal.AppMsgType.YES_NO) == unreal.AppReturnType.YES
+
+
+def _confirm(title, lines, note):
+    pages = max(1, (len(lines) + 29) // 30)
+    for page in range(pages):
+        heading = title if pages == 1 else f"{title} ({page + 1}/{pages})"
+        footer = note if page == pages - 1 else "Continue reviewing? No cancels."
+        if not _ask([heading, ""] + lines[page * 30:(page + 1) * 30] + ["", footer]):
+            return False
+    return True
+
+
+def _outbox(hoard):
+    # A different pairing must never receive this workspace's actor data.
+    pairing = hashlib.sha256(hoard.token.encode()).hexdigest()
+    return Path.home() / ".hoard" / "unreal-recovery" / pairing
+
+
+def _checkpoint(hoard, job, op, body, pending=None):
+    """Write before changing actors, then replace with the exact report before sending."""
+    folder = _outbox(hoard)
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = folder / (body["receipt"] + ".json")
+    with tempfile.NamedTemporaryFile(mode="w", dir=folder, delete=False) as out:
+        json.dump(dict(job=job, op=op, body=body, pending=pending), out)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, path)
+    return path
+
+
+def _deliver(hoard, job, op, body):
+    path = _checkpoint(hoard, job, op, body)
+    try:
+        result = hoard.plan_step(job, op, body)
+    except client.HoardError as error:
+        raise client.HoardError(f"{error} Report saved locally. Reconnect and choose Apply plans or Restore last apply.") from error
+    path.unlink()
+    return result
+
+
+def _restore_report(body, targets, by_label, reason):
+    for target in targets:
+        name = target["label"]
+        actors = by_label.get(name, [])
+        if len(actors) == 1 and _matches(target, _transform(actors[0])):
+            body["objects"].append(name)
+        else:
+            body["left"].append({"object": name, "reason": reason[:120]})
+
+
+def _reconnect(hoard):
+    """Send reports only. Never replay a setter after an interrupted request."""
+    for path in sorted(_outbox(hoard).glob("*.json"), key=lambda p: p.stat().st_mtime_ns):
+        item = json.loads(path.read_text())
+        pending, body = item["pending"], item["body"]
+        if pending:
+            if item["op"] == "result":
+                claimed = next((p for p in hoard.plans()["plans"] if p["id"] == item["job"]), None)
+                if not claimed or claimed.get("claimReceipt") != body["receipt"]:
+                    path.unlink()  # No claim, so no edits were started by this attempt.
+                    continue
+            level, targets = pending["level"], pending["targets"]
+            if level != _level_path():
+                raise client.HoardError(f"Open {level} to reconcile an interrupted {item['op']}.")
+            _, by_label = _labelled([t["label"] for t in targets])
+            if item["op"] == "restore":
+                _restore_report(body, targets, by_label, "Restore interrupted")
+            else:
+                # A crash can land between the location and scale setters. Ask before
+                # attributing an intermediate pose to Hoard rather than a later user edit.
+                body["stopped"] = {"step": pending["step"], "message": "Editor interrupted. Inspect the level."}
+                body["residual"] = []
+                for target in targets:
+                    name = target["label"]
+                    matches = by_label.get(name, [])
+                    if len(matches) != 1:
+                        continue
+                    actual = _transform(matches[0])
+                    if _matches(pending["before"][name], actual):
+                        continue
+                    if not _matches(target, actual) and not _ask([
+                            f"{name} moved during an interrupted step in {level}.",
+                            "Record this pose for Restore? Choose No if you edited it yourself."]):
+                        continue
+                    body["residual"].append({"label": name, **actual})
+        _deliver(hoard, item["job"], item["op"], body)
 
 
 def _level_path():
@@ -375,55 +509,54 @@ def apply_plan(hoard, plan):
     preview = hoard.plan_step(plan["id"], "preview", {"actors": actors})
     include = False
     title = f"Apply the plan from {plan['boardTitle'] or 'Hoard'} ({len(plan['steps'])} step{'s' if len(plan['steps']) != 1 else ''}) to {level or 'this level'}?"
-    if not _ask([title, ""] + preview["lines"][:40] + ["", "Each step can be undone with Ctrl+Z. Nothing is saved."]):
+    note = "Each step has its own undo entry. Nothing is saved."
+    if not _confirm(title, preview["lines"], note):
         return f"{plan['boardTitle']}: not applied."
     if preview["counts"]["moved"]:
         include = _ask([f"{preview['counts']['moved']} actor(s) moved since the review.", "Apply the plan to them too?"])
         if include:
             preview = hoard.plan_step(plan["id"], "preview", {"actors": actors, "includeMoved": True})
+            if not _confirm(title, preview["lines"], note):
+                return f"{plan['boardTitle']}: not applied."
     if not preview["counts"]["apply"]:
         return f"{plan['boardTitle']}: nothing to apply; the plan stays in Hoard."
-    hoard.plan_step(plan["id"], "claim")
-    stopped = None
+    if level != _level_path() or _labelled(plan["objects"]) != (actors, by_label):
+        return "Level or actors changed. Review the plan again."
+    report = {"actors": actors, "includeMoved": include, "level": level, "receipt": uuid.uuid4().hex,
+              "engine": unreal.SystemLibrary.get_engine_version(), "by": os.environ.get("HOARD_NAME", "")[:80]}
     for index, step in enumerate(preview["steps"]):
-        done = []
-        try:
-            with unreal.ScopedEditorTransaction(f"Hoard: {step['label']}"):
-                for target in step["actors"]:
-                    actor = by_label[target["label"]][0]
-                    before = _transform(actor)
-                    _move(actor, target)
-                    done.append((actor, before))
-        except Exception as error:      # put this step's actors back, keep the earlier steps, tell Hoard
-            for actor, before in reversed(done):
-                try:
-                    _move(actor, before)
-                except Exception:
-                    pass
-            stopped = {"step": index, "message": f"Unreal could not move an actor: {error}"}
+        before = {t["label"]: _transform(by_label[t["label"]][0]) for t in step["actors"]}
+        _checkpoint(hoard, plan["id"], "result", report,
+                    {"level": level, "targets": step["actors"], "step": index, "before": before})
+        if index == 0:
+            hoard.plan_step(plan["id"], "claim", {"receipt": report["receipt"]})
+        error, residual = _write_step(f"Hoard: {step['label']}", step["actors"], by_label)
+        if error:
+            report["stopped"] = {"step": index, "message": f"Unreal could not move an actor: {error}"[:400]}
+            report["residual"] = residual
             break
-    job = hoard.plan_step(plan["id"], "result", {"actors": actors, "includeMoved": include, "level": level,
-                                                 "engine": unreal.SystemLibrary.get_engine_version(),
-                                                 "by": os.environ.get("HOARD_NAME", ""), "stopped": stopped})
+    job = _deliver(hoard, plan["id"], "result", report)
     return f"{plan['boardTitle']}: {job.get('message') or job['status']}"
 
 
 def apply_plans():
     try:
         hoard, _ = _hoard()
+        _reconnect(hoard)
         plans = [p for p in hoard.plans().get("plans") or [] if p["status"] == "queued"]
-    except client.HoardError as error:
+    except (client.HoardError, OSError, ValueError, RuntimeError) as error:
         _dialog([str(error)])
         return
     if not plans:
-        _dialog(["No plans are waiting. Stage one in Hoard: on a phase, Apply, Stage a plan, for Unreal."])
+        _dialog(["No plans are waiting. Choose Stage changes on a Hoard phase, then stage a plan for Unreal."])
         return
     lines = []
     for plan in plans:
         try:
             lines.append(apply_plan(hoard, plan))
-        except client.HoardError as error:
+        except (client.HoardError, OSError, ValueError, RuntimeError) as error:
             lines.append(f"{plan['boardTitle']}: {error}")
+            break
     _dialog(lines + ["", "Hoard does not save the level; save it yourself to keep the changes. "
                      "Hoard, Restore last apply puts the actors back."])
 
@@ -431,6 +564,7 @@ def apply_plans():
 def restore_last_apply():
     try:
         hoard, _ = _hoard()
+        _reconnect(hoard)
         level = _level_path()
         applied = [p for p in hoard.applied().get("plans") or [] if p["applied"].get("file") == convert.package_path(level)]
         if not applied:
@@ -439,22 +573,24 @@ def restore_last_apply():
         plan = applied[0]
         actors, by_label = _labelled(plan["objects"])
         preview = hoard.plan_step(plan["id"], "restore-preview", {"actors": actors})
-        lines = [f"Put {len(preview['actors'])} actor(s) back as they were before the plan of {plan['created'][:16].replace('T', ' ')}?"]
-        lines += [f"· {a['label']}" for a in preview["actors"][:30]]
-        lines += [f"Left alone: {item['object']} ({item['reason']})" for item in preview["left"][:20]]
-        if not preview["actors"] or not _ask(lines + ["", "Ctrl+Z undoes this. Nothing is saved."]):
-            if not preview["actors"]:
-                _dialog(lines)
+        targets = preview["actors"]
+        title = f"Put {len(targets)} actor(s) back in {level}? Plan {plan['id'][:8]}, applied {plan['applied']['at']}"
+        lines = [f"· {a['label']}" for a in targets]
+        lines += [f"Left alone: {item['object']} ({item['reason']})" for item in preview["left"]]
+        if not _confirm(title, lines, "Confirm restore report. Nothing is saved."):
             return
-        with unreal.ScopedEditorTransaction("Hoard: restore last apply"):
-            for target in preview["actors"]:
-                _move(by_label[target["label"]][0], target)
-        hoard.plan_step(plan["id"], "restore", {"objects": [a["label"] for a in preview["actors"]], "left": preview["left"],
-                                                "by": os.environ.get("HOARD_NAME", "")})
-    except client.HoardError as error:
+        if level != _level_path() or _labelled(plan["objects"]) != (actors, by_label):
+            raise client.HoardError("Level or actors changed. Review the restore again.")
+        report = {"objects": [], "left": preview["left"], "by": os.environ.get("HOARD_NAME", "")[:80],
+                  "receipt": uuid.uuid4().hex}
+        _checkpoint(hoard, plan["id"], "restore", report, {"level": level, "targets": targets})
+        error, _ = _write_step("Hoard: restore last apply", targets, by_label) if targets else ("", [])
+        _restore_report(report, targets, by_label, error or "Could not verify restore")
+        _deliver(hoard, plan["id"], "restore", report)
+    except (client.HoardError, OSError, ValueError, RuntimeError) as error:
         _dialog([str(error)])
         return
-    _dialog([f"Restored {len(preview['actors'])} actor(s). Save the level yourself to keep it."])
+    _dialog([f"Restored {len(report['objects'])} actor(s). {len(report['left'])} unresolved. Save the level yourself to keep it.", error])
 
 
 ENTRIES = (

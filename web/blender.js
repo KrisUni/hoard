@@ -1,14 +1,18 @@
 // What the Blender extension sent to a board (Canvas 1.22). Pure functions; the storyboard adds the results.
 // A send is a ready draft job of kind "extension" with a GLB result, cameras or both, routed to a card and lane.
 // It stays pending until its draft is on the board (a revision whose blender.job is the job id) and its cameras
-// are on the board (cameras whose fromBlender is the job id), or until it is dismissed. Undo brings it back.
+// have been accepted on the board, or until it is dismissed. Undo brings it back.
 
 const revisions = (board) => Object.values(board?.frames || {}).flatMap((phase) => (phase?.cards || []).flatMap((card) => card.revisions || []));
 
 export function pendingSends(jobs, board) {
   if (!board) return [];
   const drafts = new Set(revisions(board).map((revision) => revision.blender?.job).filter(Boolean));
-  const cameras = new Set((board.cameras || []).map((camera) => camera.fromBlender).filter(Boolean));
+  const cameras = new Set(board.acceptedCameraSends || []);
+  for (const camera of board.cameras || []) {
+    if (camera.fromBlender) cameras.add(camera.fromBlender);
+    for (const id of camera.previousBlenderSends || []) cameras.add(id);
+  }
   return (jobs || []).filter((job) => job?.kind === 'extension' && job.board === board.id && job.status === 'ready' && !job.dismissed)
     .map((job) => ({
       job, stage: job.stage,
@@ -54,7 +58,9 @@ export function mergeCameras(list, cameras, jobId, makeId) {
   for (const camera of cameras || []) {
     const index = camera.id ? next.findIndex((entry) => entry.id === camera.id) : -1;
     if (index >= 0) {
-      next[index] = { ...camera, ...(next[index].reference && { reference: next[index].reference }),
+      const prior = next[index];
+      const history = [...new Set([...(prior.previousBlenderSends || []), prior.fromBlender].filter(Boolean))];
+      next[index] = { ...camera, ...(history.length && { previousBlenderSends: history }), ...(next[index].reference && { reference: next[index].reference }),
         created: next[index].created || camera.created, fromBlender: jobId };
       updated += 1;
     } else {

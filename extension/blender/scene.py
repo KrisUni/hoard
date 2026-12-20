@@ -153,7 +153,7 @@ def show_proposal(entries, scene, label=""):
     collection["hoard_proposal"] = label
     shown, missing, moved = [], [], []
     for entry in entries:
-        source = bpy.data.objects.get(entry["object"])
+        source = bpy.context.scene.objects.get(entry["object"])
         if source is None:
             missing.append(entry["object"])
             continue
@@ -261,7 +261,7 @@ def found_objects(names):
     """{name: {"world": transform, "blocked": reason}} for the named objects in this file (Hoard's copies excluded)."""
     found = {}
     for name in names:
-        obj = bpy.data.objects.get(name)
+        obj = bpy.context.scene.objects.get(name)
         if obj is None or obj.get("hoard_proposal_of") is not None or obj.get("hoard_annotation") is not None:
             continue
         found[name] = {"world": _world(obj), "blocked": _blocked(obj)}
@@ -269,15 +269,41 @@ def found_objects(names):
 
 
 def set_world(rows, key):
-    """Give each row's object the world transform under key. Parented objects keep their parent."""
-    changed = []
+    """Write a step in world space, evaluating ancestors before descendants."""
+    layer = bpy.context.view_layer
+    layer.update()
+    targets = {row["object"]: row[key] for row in rows if row["apply"]}
+    objects = bpy.context.scene.objects
+    levels = {}
     for row in rows:
+        obj = objects.get(row["object"])
+        if not obj:
+            if row["apply"]:
+                raise ValueError(f"{row['object']} is no longer in this scene.")
+            continue
+        parent, depth = obj.parent, 0
+        while parent:
+            if not row["apply"] and parent.name in targets:
+                raise ValueError(f"Moving {parent.name} would also move skipped object {obj.name}.")
+            depth += 1
+            parent = parent.parent
         if row["apply"]:
-            obj = bpy.data.objects[row["object"]]
-            obj.matrix_world = _matrix(row[key])
-            changed.append(row["object"])
-    bpy.context.view_layer.update()
-    return changed
+            levels.setdefault(depth, []).append(obj)
+    before = {name: objects[name].matrix_basis.copy() for name in targets}
+    try:
+        for depth in sorted(levels):
+            for obj in levels[depth]:
+                obj.matrix_world = _matrix(targets[obj.name])
+            layer.update()
+        for name, target in targets.items():
+            if convert.transform_differs(target, _world(objects[name])):
+                raise ValueError(f"{name} could not take the requested world transform.")
+    except Exception:
+        for name, basis in before.items():
+            objects[name].matrix_basis = basis
+        layer.update()
+        raise
+    return list(targets)
 
 
 def applied_records(scene):

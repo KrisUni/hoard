@@ -6,6 +6,7 @@ Only talks to 127.0.0.1 on the port in the pairing code. Every request carries t
 import base64
 import json
 import secrets
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
@@ -44,7 +45,7 @@ class Hoard:
             if error.code == 401:
                 raise HoardError(message or "Pair again: Hoard, Connections, Blender.") from None
             raise HoardError(message or f"Hoard refused the request ({error.code}).") from None
-        except (URLError, OSError, ValueError):
+        except (URLError, OSError, ValueError, HTTPException):
             raise HoardError(f"Hoard is not reachable on port {self.port}. Start Hoard, or paste a new code "
                              "from Connections if its port changed.") from None
 
