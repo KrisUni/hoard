@@ -13,7 +13,7 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 | 1.21 | Selective merging and dependency validation | Done |
 | 1.22 | Blender extension and export | Usable, pending real Blender UI verification |
 | 1.23 | Bidirectional Blender editing | Usable, pending real Blender UI verification |
-| 1.24 | Unreal read-only integration | Planned |
+| 1.24 | Unreal read-only integration | Usable, pending real Unreal Editor verification |
 | 1.25 | Unreal camera capture and QA | Planned |
 | 1.26 | Staged application and recovery | Planned |
 | 2.0 | Integration testing, optimization and polish | Planned |
@@ -100,7 +100,7 @@ Done so far
 
 Still to do for 1.17
 
-- Export and import cameras for Unreal (1.24). Blender: done in 1.22 (Get board cameras, Send selected cameras).
+- Cameras for Unreal: import done in 1.24 (From Unreal in 3D Focus) and export as values to copy (In Unreal); creating camera actors in Unreal moves to 1.25. Blender: done in 1.22 (Get board cameras, Send selected cameras).
 - Camera roll. Orbit controls keep the horizon level, so a camera imported with roll loses it when moved.
 
 Measurements persist with the 1.18 review.
@@ -248,3 +248,32 @@ Still to do for 1.23
 - Objects are matched by Blender name; an object renamed since the review is reported as not in this file.
 
 Left for 1.26: plans in several steps, Unreal, other kinds of change (materials, mesh edits, adding or removing objects), trial runs on copies and an application history in Hoard across tools.
+
+## 1.24 Unreal read-only integration
+
+Decided with the user (20 December 2026): read-only means Hoard reads Unreal and never writes to a project. Two ways in, both small: the project's level headers without the editor, and a paired editor script that sends only when a menu item is chosen (no background polling). Board cameras go to Unreal as values to copy; creating actors in Unreal is 1.25. Linking uses registry `unreal` representations: automatic for cards made from the project's Unreal library, by hand with Add link otherwise. No SQLite schema change and no registry schema step.
+
+Done so far
+
+- `uasset.read_references`: the name table of an editor-saved package lists the `/Game` package of every import. A level (`.umap`) and each World Partition actor package (`Content/__ExternalActors__/<level>/…`, matched to the level's `.umap`) give which assets a level places. Reads in chunks past the first megabyte; anything unreadable is None.
+- `extension/unreal`: `convert.py` (pure: points, camera and object rotators, lens and filmback, the values and text for a board camera, the status lines, the pairing code), `client.py` (pure: urllib to 127.0.0.1 with the token; the code from `HOARD_PAIRING`, `~/.hoard/unreal-pairing.txt` or `pairing.txt` beside the package), `editor.py` (the only code using the `unreal` module: reads the level, its actors' static and skeletal meshes and Blueprint classes, CineCamera and Camera actors, and the selection; adds the Hoard menu with Status of selection, Send level to Hoard and Check connection) and `init_unreal.py` (adds the menu at editor start, never stops the editor from starting).
+- Pairing: Connections → Unreal Engine → Pair editor script, Show code, Unpair, Download editor script (`/api/unreal/extension.zip`, with `pairing.txt` when paired). `connections/unreal-extension.json`, outside backups; a separate token from Blender's.
+- `unreal_link.py`: `/api/unreal/hello`, `/api/unreal/status` (the board status of the selected actors' assets, through the Blender link's placement view) and `/api/unreal/level` (validates and keeps the latest send per level, up to 20, in the workspace document `unreal`; converts actor transforms and cameras to Hoard's convention; camera ids `ue-` + a hash of level and actor so a send again updates in place). UI routes `/api/unreal-data/cameras`, `/api/unreal-data/asset/<id>` (linked paths, scanned levels, actors from sends; `?rescan=1`) and `/api/unreal-data/paths` (unlinked `/Game` paths for Add link). The generic workspace route refuses to write `unreal`.
+- 3D Focus: **From Unreal** in the Camera tool lists sent cameras not on the board or changed since (`web/unreal.js`); a click looks through one, **Add** or **Update** puts it on the board through the board's undo, keeping the board's name and reference image (`fromUnreal`). **In Unreal** under a board camera shows its Unreal values with **Copy for Unreal** (`coords.unrealCamera`, `unrealCameraText`).
+- Library, Hoard assets: **In Unreal** (paths, one line per level with its actors and the first actor's position, **Read the project again**); Add link suggests unlinked `/Game` paths.
+- Demo: pairing Unreal in Connections makes a stand-in Unreal send a level with the bridge actor and “Shot 010”.
+- Tests: `tests/test_unreal_convert.py` (known rotators for cameras along each axis, pitched and rolled, the FBX object mirror, lens and filmback including Unreal's default 23.76 × 13.365 mm filmback, round trips, and the same values and text as `web/coords.js` through Node; name tables in UE 4.27-style, 5.3-style and 5.6-style headers, a table past 1 MiB, truncated files), `tests/test_unreal_link.py` (a real server over a fixture project: pairing kept apart from Blender's, the zip, the offline scan including World Partition, a level send, status, refusals, the 20-level limit, automatic links from library items, board and project files unchanged; and the editor script installed from the zip and run against `tests/fake_unreal.py`: menu, send, status, check, no code, unsaved level), `tests/test-unreal.mjs`, `tests/test-coords.mjs` and `tests/browser-unreal.mjs` (Chromium: pair, send, add the camera in 3D Focus, its values, In Unreal in the asset browser).
+
+Verified only without Unreal
+
+- No Unreal Editor ran: `editor.py` was exercised against a stand-in `unreal` module written from Unreal 5's Python API, so the menu registration (`ToolMenus`, `add_sub_menu`, `set_string_command`), `EditorDialog.show_message`, the property names (`static_mesh`, `skeletal_mesh_asset`/`skeletal_mesh`, `current_focal_length`, `filmback`, `projection_mode`, `ortho_width`), `get_world_rotation` and `init_unreal.py` through `UE_PYTHONPATH` are unverified in the editor. Target: Unreal 5.3 to 5.7; Unreal 4 is not supported by the script.
+- The level headers were read from packages built in the tests to the published `FPackageFileSummary` layout, not from files saved by Unreal. The existing library reader was checked against real packages earlier; the name table and World Partition folder layout are unverified on real projects.
+- The rotator and filmback conversions follow `FRotationMatrix` and the CineCamera filmback; they agree with the FBX convention for objects (pitch −Y, yaw −Z, roll X) but were not checked against a camera in the editor.
+
+Still to do for 1.24
+
+- Verify in the Unreal Editor, 5.3 and the current release: the menu, Status of selection, Send level (World Partition and a classic level), a CineCamera round trip (In Unreal values typed in, sent back unchanged) and the level scan on a real project.
+- Actors are matched by their meshes and Blueprint class; materials, sublevels and level instances are not followed yet. Unsaved changes in the editor reach Hoard only through Send level.
+
+Left for 1.25: creating camera actors in Unreal from board cameras, captures from Unreal cameras and QA. Left for 1.26: any change applied to a live Unreal project.
+

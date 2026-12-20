@@ -143,7 +143,29 @@
         extension: paired, extensionLive: paired,
         detail: paired ? 'Extension live: a stand-in Blender is connected in this demo.' : 'Pair the Hoard extension for Blender to send drafts and cameras.' },
       { id: 'unreal', name: 'Unreal Engine', kind: 'engine', detected: false, connected: false, live: false, automatic: false, managed: false, model: '', serverName: '',
-        detail: 'Set UE_ROOT or add UnrealEditor to PATH.' }] };
+        extension: !!state.unrealCode, extensionLive: !!state.unrealCode,
+        detail: state.unrealCode ? 'Editor script live: a stand-in Unreal is connected in this demo.' : 'Pair the Hoard editor script for Unreal to see where assets are used and bring cameras in.' }] };
+  }
+  // The demo Unreal (Canvas 1.24): pairing the editor script makes a stand-in Unreal send its open level a few
+  // seconds later: the Bridge actor and one CineCamera, as "Send level to Hoard" would. It never receives anything.
+  const UNREAL_BRIDGE = '/Game/EastApproach/SM_Bridge';
+  function bridgeAsset() {
+    return (state.assets || []).find((asset) => /bridge/i.test(asset.name || '')) || null;
+  }
+  function demoUnrealSend() {
+    state.unrealLevels = [{ level: '/Game/EastApproach/Maps/EastApproach', project: 'EastApproach', engine: '5.4.4', by: 'Stand-in Unreal', at: now(),
+      actors: [{ name: 'StaticMeshActor_12', label: 'Bridge_Main', class: 'StaticMeshActor', assets: [UNREAL_BRIDGE],
+        unreal: { location: [0, -200, 0], rotation: [0, -90, 0], scale: [1, 1, 1] }, location: [0, 2, 0], rotation: [0.707107, 0, 0, 0.707107] }],
+      // Sent as location (0, 1400, 300) cm, rotation pitch -12°, yaw -90°, 35 mm on a 36 × 20.25 mm filmback.
+      cameras: [{ id: 'ue-5f1c0a9e2b7d4c31', name: 'Shot 010', projection: 'perspective', position: [0, -14, 3], rotation: [0.777146, 0.62932, 0, 0],
+        euler: [78, 0, 0], target: [0, -4.21852, 0.92088], lens: 35, sensor: 36, fov: 32.269, aspect: 1.777778, units: 'metres', axes: 'z-up',
+        created: now(), fromUnreal: { level: '/Game/EastApproach/Maps/EastApproach', actor: 'CineCameraActor_1' } }] }];
+    persist();
+  }
+  function unrealAsset(id) {
+    const linked = bridgeAsset()?.id === id;
+    const actors = linked ? (state.unrealLevels || []).flatMap((level) => level.actors.map((actor) => ({ level: level.level, at: level.at, ...actor }))) : [];
+    return { asset: id, paths: linked ? [UNREAL_BRIDGE] : [], projects: 0, levels: [], actors, scanned: '' };
   }
   function demoBlenderSend() {
     const owner = state.boards.data.boards.find((b) => b.title === 'East Approach') || state.boards.data.boards[0];
@@ -238,6 +260,24 @@
       return json({ client: connectionsSummary().clients[3], code: state.blenderCode,
         message: action === 'pair' ? 'Pairing code created. In the demo, a stand-in Blender sends a draft and a camera in a few seconds.' : 'Pairing code for this workspace. Keep it private.' });
     }
+    const unreal = path.match(/^\/api\/connections\/unreal\/(pair|code|unpair)$/);
+    if (unreal) {
+      const action = unreal[1];
+      if (action === 'pair') {
+        if (state.unrealCode) return json({ error: 'The Unreal editor script is already paired. Unpair first to issue a new code.' }, 400);
+        state.unrealCode = `hoard:8765:demo${hex(20)}`;
+        setTimeout(demoUnrealSend, 3000);
+      } else if (!state.unrealCode) return json({ error: 'Pair the Unreal editor script first.' }, 400);
+      if (action === 'unpair') { state.unrealCode = null; persist(); return json({ client: connectionsSummary().clients[4], message: 'Unreal editor script unpaired. Its code no longer works.' }); }
+      persist();
+      return json({ client: connectionsSummary().clients[4], code: state.unrealCode,
+        message: action === 'pair' ? 'Pairing code created. In the demo, a stand-in Unreal sends its open level in a few seconds.' : 'Pairing code for this workspace. Keep it private.' });
+    }
+    if (path === '/api/unreal-data/cameras') return json({ levels: state.unrealLevels || [] });
+    if (path === '/api/unreal-data/paths') return json({ paths: state.unrealLevels ? ['/Game/EastApproach/SM_Railing', '/Game/EastApproach/SM_Rock'] : [] });
+    const unrealMatch = path.match(/^\/api\/unreal-data\/asset\/([^/]+)$/);
+    if (unrealMatch) return json(unrealAsset(decodeURIComponent(unrealMatch[1])));
+    if (path.startsWith('/api/unreal/')) return notHere('The Unreal editor script');
     if (path === '/api/blender/extension.zip') return notHere('Downloading the extension');
     if (path.startsWith('/api/connections/')) return notHere('Pairing an agent');
     if (path.startsWith('/api/previews/')) return notHere('Generating previews (needs Blender)');
@@ -248,10 +288,12 @@
 
   // The extension zip is served by a real Hoard only.
   document.addEventListener('click', (event) => {
-    const link = event.target.closest?.('a[href*="/api/blender/extension.zip"]');
+    const link = event.target.closest?.('a[href*="/api/blender/extension.zip"], a[href*="/api/unreal/extension.zip"]');
     if (!link) return;
     event.preventDefault();
-    window.alert('Downloading the Blender extension needs Hoard running on your computer: Connections, Blender, Download extension.');
+    window.alert(link.href.includes('unreal')
+      ? 'Downloading the Unreal editor script needs Hoard running on your computer: Connections, Unreal Engine, Download editor script.'
+      : 'Downloading the Blender extension needs Hoard running on your computer: Connections, Blender, Download extension.');
   }, true);
 
   window.fetch = async function (input, init) {
