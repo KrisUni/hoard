@@ -1,5 +1,6 @@
 // Hoard assets: browse the permanent assets behind storyboard cards (see registry.py).
 // Library mounts this as one view beside its collections of source files.
+import { usageLines } from './unreal.js';
 
 const STATE_LABELS = { approved: 'Approved', changes_pending: 'Draft changes', needs_review: 'Needs review',
   draft: 'Draft', unplaced: 'Not on a board' };
@@ -31,6 +32,7 @@ function pathKey(role, ref = {}) {
 export function createAssetView({ request, esc, render, openOnBoard, notify }) {
   let editing = null;
   let assets = null, types = [], stages = {}, selected = null, detail = null, dialog = null;
+  let unreal = null, unrealPaths = [];  // Canvas 1.24: where the selected asset is used in Unreal (read-only)
   let filters = { type: '', phase: '', status: '' }, sort = 'updated', loading = 0;
   const byId = (id) => assets?.find((asset) => asset.id === id);
 
@@ -48,8 +50,9 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
   async function loadDetail(id, draw = true) {
     const ticket = ++loading;
     try {
-      const result = await request(`/api/assets/${encodeURIComponent(id)}`);
-      if (ticket === loading && selected === id) detail = result;
+      const [result, usage] = await Promise.all([request(`/api/assets/${encodeURIComponent(id)}`),
+        request(`/api/unreal-data/asset/${encodeURIComponent(id)}`).catch(() => null)]);
+      if (ticket === loading && selected === id) { detail = result; unreal = usage; }
     } catch (error) { if (ticket === loading) notify(error.message); }
     if (draw) render();
   }
@@ -117,6 +120,7 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
           ${full.locked ? '' : '<button type="button" class="ha-add" data-ha-act="add-dependency">+ Add dependency</button>'}
           <h3>Used by</h3>${list(full.dependents, 'Nothing recorded.', (d) => relation(d))}
           ${full.impact?.length ? `<p class="hc-muted">Direct and indirect dependents · ${full.impact.length}</p>` : ''}</section>
+        ${unrealHTML()}
         <section><h3>Revisions</h3>${list([...full.revisionHistory].reverse().slice(0, 8), 'No revisions.', (r) =>
           `<li><span><b>${version(r.number)}</b> ${esc(r.title || r.kind || 'Revision')}</span><small>${esc([r.author === 'agent' ? 'Agent' : 'Person', r.boardTitle, when(r.created)].filter(Boolean).join(' · '))}</small></li>`)}</section>
       </div>`;
@@ -126,6 +130,20 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
       <div class="hc-actions">${full?.placements?.length ? '<button type="button" class="hc-primary" data-ha-act="open" data-ha-index="0">Open on board</button>' : ''}
       ${(full || asset).locked ? '<button type="button" data-ha-act="unlock">Unlock asset</button>' :
         '<button type="button" data-ha-act="rename">Rename asset</button><button type="button" data-ha-act="type">Change type</button><button type="button" data-ha-act="lock">Lock asset</button>'}</div></div>`;
+  }
+
+  function unrealHTML() {
+    const view = unreal?.asset === selected ? unreal : null;
+    if (!view || (!view.projects && !view.paths.length && !view.actors.length)) return '';
+    const lines = usageLines(view);
+    const paths = view.paths.length ? `<p class="hc-muted">${view.paths.map(esc).join(' · ')}</p>`
+      : `<p class="hc-muted">Not linked to an Unreal asset. Use Add link, type Unreal, to link its /Game path.</p>`;
+    return `<section class="ha-unreal"><h3>In Unreal</h3>${paths}
+      ${view.paths.length ? list(lines, view.projects ? 'Not placed in any level of the project.' : 'No level sent from Unreal yet.', (line) =>
+        `<li><span title="${esc(line.text)}"><b>${esc(line.name)}</b> ${esc(line.text)}</span><small title="${esc(line.level)}">${esc(line.sent ? `Sent ${when(line.sent)}` : 'Project files')}</small></li>`) : ''}
+      <p class="hc-muted">Read-only. ${view.projects ? `Levels come from the project files${view.scanned ? ` (read ${esc(when(view.scanned))})` : ''} and from Send level in Unreal.`
+        : 'Levels come from Send level in Unreal. Open the Unreal project folder with Hoard to also read its levels without the editor.'}</p>
+      ${view.projects ? '<button type="button" class="ha-add" data-ha-act="unreal-rescan">Read the project again</button>' : ''}</section>`;
   }
 
   function relation(d, i, editable = false) {
@@ -159,7 +177,8 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
     const object = role === 'blender_object';
     return `<label>Link type<select name="role" data-ha-role>${Object.entries(ROLE_LABELS).map(([id, label]) =>
       `<option value="${id}" ${role === id ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
-      <label>File or Unreal path<input name="path" required maxlength="1024" placeholder="EastBridge.blend or /Game/Archtree/SM_Bridge" value="${esc(ref[pathKey(role, ref)] || '')}"></label>
+      <label>File or Unreal path<input name="path" required maxlength="1024" list="ha-unreal-paths" placeholder="EastBridge.blend or /Game/Archtree/SM_Bridge" value="${esc(ref[pathKey(role, ref)] || '')}"></label>
+      <datalist id="ha-unreal-paths">${unrealPaths.slice(0, 500).map((path) => `<option value="${esc(path)}"></option>`).join('')}</datalist>
       <label data-ha-object ${object ? '' : 'hidden'}>Blender object<input name="object" maxlength="1024" ${object ? 'required' : ''} value="${esc(ref.object || '')}"></label>
       <label>Label (optional)<input name="label" maxlength="200" value="${esc(editing?.label || '')}"></label>
       <small class="hc-muted">Hoard records this reference without opening or changing the source file.</small>`;
@@ -228,11 +247,24 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
         editing = act === 'add-link' ? null : detail.representationList[Number(action.dataset.haIndex)];
         if (detail.locked || (act !== 'add-link' && editing?.origin !== 'manual')) return true;
         dialog = act;
+        // Suggest /Game paths seen in the project's levels or in levels sent from Unreal that are not linked yet.
+        if (act !== 'remove-link') request('/api/unreal-data/paths').then((result) => {
+          unrealPaths = result.paths || [];
+          const datalist = document.getElementById('ha-unreal-paths');
+          if (datalist) datalist.innerHTML = unrealPaths.slice(0, 500).map((path) => `<option value="${esc(path)}"></option>`).join('');
+        }).catch(() => {});
       }
       else if (act === 'add-dependency' || act === 'remove-dependency') {
         editing = act === 'add-dependency' ? null : detail.dependencies[Number(action.dataset.haIndex)];
         if (detail.locked || (act === 'remove-dependency' && editing?.origin !== 'manual')) return true;
         dialog = act;
+      }
+      else if (act === 'unreal-rescan') {
+        const id = selected;
+        request(`/api/unreal-data/asset/${encodeURIComponent(id)}?rescan=1`).then((result) => {
+          if (selected === id) { unreal = result; render(); notify('Project levels read again. Nothing was changed.'); }
+        }).catch((error) => notify(error.message));
+        return true;
       }
       else if (act === 'open') {
         const placement = detail?.placements?.[Number(action.dataset.haIndex) || 0];

@@ -20,7 +20,7 @@ class Conflict(RuntimeError):
         self.current = current
 
 
-DOCUMENTS = {"library", "boards"}
+DOCUMENTS = {"library", "boards", "unreal"}  # "unreal": the latest level sends (1.24), written only by the server
 DRAFT_EXTENSIONS = {
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "tga", "exr", "tif", "tiff",
     "mp4", "webm", "glb", "fbx", "obj", "blend", "zip",

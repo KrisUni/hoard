@@ -12,6 +12,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { sharedEngine, addLights, modelStats } from './live3d.js';
 import * as C from './coords.js';
 import { INTENTS, LIMITS, normalizeSpatial3d, describeChange } from './spatial3d.js';
+import { unrealCameraChoices, mergeUnrealCamera, levelName } from './unreal.js';
 
 const ICONS = {
   back: 'M15 18l-6-6 6-6',
@@ -196,7 +197,7 @@ function figure(color) {
 }
 
 export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras = [], others = [], phases = [], initialTool = 'select', spatial = null,
-  compareWith = '', onCameras, onDetails, onSave, onAsk, onClose } = {}) {
+  compareWith = '', unrealCameras = [], onCameras, onDetails, onSave, onAsk, onClose } = {}) {
   const existing = root.querySelector('.hoard-focus3d[open]');
   if (existing) return existing.focus3d;
   const engine = sharedEngine();  // throws a friendly error without WebGL
@@ -311,6 +312,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
             <button type="button" class="hf-button f3-primary" data-f3-action="saveCamera">${icon('plus', 16)}Save view as camera</button>
             <h4>Board cameras <span class="f3-count" data-f3-out="cameras"></span></h4>
             <div class="f3-cameras" role="group" aria-label="Saved cameras"></div>
+            <div class="f3-from-unreal" hidden>
+              <h4>From Unreal <span class="f3-count" data-f3-out="unrealCount"></span></h4>
+              <p class="f3-meta">Cameras sent from the open level in Unreal. Nothing joins the board until you choose Add.</p>
+              <div class="f3-unreal-cameras"></div>
+            </div>
             <div class="f3-camera-edit" hidden>
               <label class="f3-field">Name<input data-f3-input="cameraName" maxlength="80"></label>
               <div class="f3-row">
@@ -320,6 +326,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
               <label class="f3-field">Reference image<select data-f3-input="reference"><option value="">None</option>${grouped(references)}</select></label>
               <label class="hf-range" data-f3-refopacity hidden>Reference opacity <output data-f3-out="refOpacity"></output><input type="range" min="0" max="100" value="50" data-f3-input="refOpacity"></label>
               <button type="button" class="hf-button" data-f3-action="sheet" ${phases.length ? '' : 'disabled'} title="Show every phase of this board from this camera">${icon('sheet', 16)}Phases from this camera</button>
+              <details class="f3-unreal"><summary>In Unreal</summary>
+                <p class="f3-meta">Set these on a CineCameraActor in Unreal’s Details panel. Hoard does not create cameras in Unreal.</p>
+                <pre class="f3-unreal-values" data-f3-out="unreal"></pre>
+                <button type="button" class="hf-button" data-f3-action="copyUnreal">Copy for Unreal</button>
+              </details>
             </div>
           </div>
           <div class="f3-panel" data-panel="compare" hidden>
@@ -412,6 +423,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   try { const saved = JSON.parse(globalThis.localStorage?.getItem(CAPSULE_KEY) || 'null'); if (saved?.height > 0 && saved?.radius > 0) capsule = saved; } catch {}
   let figureAt = null, placing = false;
   let cameraList = Array.isArray(cameras) ? structuredClone(cameras) : [];
+  const unrealLevels = Array.isArray(unrealCameras) ? structuredClone(unrealCameras) : [];
   let activeCamera = null;
   // A's label names its phase, revision and approval state, as B's does.
   const labelA = subtitle ? `${title} · ${subtitle}` : title;
@@ -699,6 +711,40 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       const meta = `${entry.projection === 'orthographic' ? 'Ortho' : `${Math.round(entry.lens)} mm`} · ${C.aspectLabel(entry.aspect)}${entry.reference ? ' · reference' : ''}${active && cameraMoved ? ' · moved' : ''}`;
       return `<button type="button" class="hf-layer f3-camera" data-f3-camera="${esc(entry.id)}" aria-pressed="${active}"><span>${esc(entry.name)}</span><small>${esc(meta)}</small></button>`;
     }).join('') : '<p class="hf-layer-empty">No cameras on this board yet.</p>';
+    const choices = unrealCameraChoices(unrealLevels, cameraList);
+    query('.f3-from-unreal').hidden = !choices.length;
+    out('unrealCount').textContent = choices.length || '';
+    query('.f3-unreal-cameras').innerHTML = choices.map(({ camera, level, state, boardName }) => {
+      const meta = `${levelName(level)} · ${camera.projection === 'orthographic' ? 'Ortho' : `${Math.round(camera.lens)} mm`} · ${C.aspectLabel(camera.aspect)}${state === 'changed' ? ` · changed in Unreal${boardName && boardName !== camera.name ? ` (${boardName} here)` : ''}` : ''}`;
+      return `<div class="f3-unreal-camera"><button type="button" class="hf-layer" data-f3-unreal-view="${esc(camera.id)}" title="Look through this camera without adding it"><span>${esc(camera.name)}</span><small>${esc(meta)}</small></button><button type="button" class="hf-button" data-f3-unreal-add="${esc(camera.id)}">${state === 'changed' ? 'Update' : 'Add'}</button></div>`;
+    }).join('');
+  }
+  function unrealChoice(id) {
+    return unrealCameraChoices(unrealLevels, cameraList).find((entry) => entry.camera.id === id)?.camera || null;
+  }
+  function addUnrealCamera(id) {
+    const camera = unrealChoice(id);
+    if (!camera) return;
+    const updating = cameraList.some((entry) => entry.id === id);
+    cameraList = mergeUnrealCamera(cameraList, structuredClone(camera));
+    activeCamera = cameraList.find((entry) => entry.id === id);
+    applyCamera(activeCamera);
+    cameraMoved = false;
+    commitCameras(updating ? `${activeCamera.name} updated from Unreal` : `${activeCamera.name} added from Unreal`);
+    syncCameraPanel();
+  }
+  async function copyUnreal() {
+    const text = query('[data-f3-out="unreal"]').textContent;
+    try {
+      await doc.defaultView.navigator.clipboard.writeText(text);
+      say('Unreal camera values copied');
+    } catch {
+      const range = doc.createRange();
+      range.selectNodeContents(query('[data-f3-out="unreal"]'));
+      doc.getSelection()?.removeAllRanges();
+      doc.getSelection()?.addRange(range);
+      say('Copy the selected values with Ctrl+C');
+    }
   }
   function syncCameraPanel() {
     for (const button of all('[data-f3-projection]')) button.setAttribute('aria-pressed', String(button.dataset.f3Projection === view.projection));
@@ -720,6 +766,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       if (doc.activeElement !== input('cameraName')) input('cameraName').value = activeCamera.name;
       const ref = referenceFor(activeCamera);
       for (const entry of input('reference').querySelectorAll('option')) entry.selected = ref ? entry.value === ref.id : !entry.value;
+      const stored = cameraList.find((entry) => entry.id === activeCamera.id) || activeCamera;
+      out('unreal').textContent = C.unrealCameraText(stored.name, C.unrealCamera(stored));
     }
     renderCameraList();
   }
@@ -1882,8 +1930,10 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   dialog.addEventListener('click', (event) => {
     const target = event.target.closest('button');
     if (!target || target.disabled) return;
-    const { f3Tool, f3Action, f3Axis, f3Projection, f3Mode, f3View, f3Camera, f3Object, f3Visibility, f3Measure, f3Remove, f3Changed, f3Pin, f3Color, f3Intent } = target.dataset;
+    const { f3Tool, f3Action, f3Axis, f3Projection, f3Mode, f3View, f3Camera, f3Object, f3Visibility, f3Measure, f3Remove, f3Changed, f3Pin, f3Color, f3Intent, f3UnrealView, f3UnrealAdd } = target.dataset;
     if (f3Tool) setTool(f3Tool);
+    else if (f3UnrealAdd) addUnrealCamera(f3UnrealAdd);
+    else if (f3UnrealView) { const camera = unrealChoice(f3UnrealView); if (camera) { applyCamera(camera); activeCamera = null; syncCameraPanel(); say(`Looking through ${camera.name} from Unreal. Add keeps it on the board.`); } }
     else if (f3Remove) removeItem(f3Remove);
     else if (f3Changed !== undefined) { const object = objectsOf(model)[Number(f3Changed)]; if (object) select(object); }
     else if (f3Pin !== undefined) { setTool('pin'); query(`[data-f3-pin-text="${Number(f3Pin)}"]`)?.focus({ preventScroll: true }); }
@@ -1916,6 +1966,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (name === 'saveCamera') saveCamera();
     else if (name === 'updateCamera') updateCamera();
     else if (name === 'deleteCamera') deleteCamera();
+    else if (name === 'copyUnreal') void copyUnreal();
     else if (name === 'clearMeasures') { remember(); measures.length = 0; pending = hover = null; renderMeasures(); syncDirty(); }
     else if (name === 'undo') undo();
     else if (name === 'redo') redo();
