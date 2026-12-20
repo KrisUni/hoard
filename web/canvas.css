@@ -126,6 +126,7 @@
 .sb-viewport.is-distant .sb-divider .sb-footer > .sb-actions:first-child,
 .sb-viewport.is-distant .sb-progress-reason,
 .sb-viewport.is-distant .sb-dropzone { display: none; }
+.sb-viewport.is-distant:not(.is-miniature) .sb-dropzone.is-step { display: flex; padding: 4px; }
 .sb-viewport.is-distant .sb-phase-heading,
 .sb-viewport.is-distant .sb-fold-title { min-height: 24px; }
 

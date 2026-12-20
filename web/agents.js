@@ -122,6 +122,34 @@ async function uploadSpatialData({name, document}, signal) {
   return uploaded.url;
 }
 
+// Used when no model is set in Connections: the CLI's own default can be one that needs paid credits.
+const STEP_MODEL = 'opus';
+
+// Start the paired CLI on a board step without opening the drawer. Returns the new job.
+export async function runAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId) {
+  const response = await fetch('/api/connections', {cache: 'no-store'});
+  const ready = response.ok ? (await response.json()).clients.filter(({id, kind, connected, automatic}) =>
+    kind === 'agent' && connected && automatic && agentNames.has(id)) : [];
+  const client = ready.find(({id}) => id === 'claude') || ready[0];
+  if (!client) throw new Error('Claude Code is not connected. Open Connections, click Connect MCP, then try again.');
+  const payload = {board, stage, revision, kind: 'manual', dependencies, request, route, context, inputs: [...inputs],
+    maxVariants: 1, agent: client.id, model: client.model || (client.id === 'claude' ? STEP_MODEL : ''), launch: true, requestId};
+  const sourceURL = imageURL(spatial?.url);
+  const names = sourceURL && spatial.markup ? spatialFileNames(spatial.markup) : [];
+  if (names.length) {
+    const original = {url: sourceURL, name: spatial.name || 'Original image', role: 'spatial-original'};
+    payload.inputs = payload.inputs.filter(({url}) => url !== sourceURL);
+    payload.inputs.push(...await uploadSpatial(original, spatial.markup, names));
+    payload.context += `\n\nSpatial brief\nOriginal image: ${original.name}\n${spatialInstructions(spatial.markup)}`;
+  }
+  if (spatialData) {
+    const url = await uploadSpatialData(spatialData);
+    payload.inputs = payload.inputs.map((input) => (spatialData.files || []).includes(input.url) ? {...input, role: 'spatial-attachment'} : input);
+    payload.inputs.push({name: spatialData.name, url, role: 'spatial-data'});
+  }
+  return {...await json('', payload), agentName: agentNames.get(client.id)};
+}
+
 export function openAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route, onResult}) {
   drawer?.close();
   styles();

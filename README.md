@@ -24,9 +24,9 @@ On a fresh demo map, open **East approach** and click **Fit all** to see a singl
 
 The first five decisions are illustrative. After Whitebox, Build breaks the crossing into mesh parts, Surface and motion tests stone and lantern light, In game shows a placeholder for gameplay footage, and Review leaves the handoff in draft. Replace the examples and repeat the checks before using them in production.
 
-1. Open **Root causeway** or **Pilgrim’s lift** to start with just Concept. Move a card, add a note and choose a draft. Click **Open whitebox** and confirm the direction. Whitebox opens below Concept, across a dotted divider. Scroll back up to see the concepts at any time. Approval spends no credits and runs no tools.
-2. Open **Ask agent**. Choose **Blender whitebox**, set dimensions and queue drafts. The fixed crossing recipe uses the dimensions. It retains the text as a brief and does not infer a 3D model from art. You can also import your own draft.
-3. Add a result to the board. Compare alternatives, choose one and complete the checks before moving on. Use **New storyboard** on the map to start another board. Material, animation and VFX workflows support human review and external creation.
+1. Open **Root causeway** or **Pilgrim’s lift** to start with just Concept. Move a card, add a note and choose a draft. Connect Claude Code once in **Connections**, then click **Open whitebox**. That approves the concept, and Claude makes the whitebox from it, your shared notes and arrows. Whitebox opens below Concept, across a dotted divider. Opening an empty step this way uses your Claude usage. Untick **Generate … now** in an approval to only approve.
+2. The draft appears on the board by itself. Edit it in 3D Focus, or use **Revise** to change it and keep your edits, **Redo** for another take beside it, or **Use my own file**. **Cancel** stops a run. See [Steps Claude makes](#steps-claude-makes). The fixed **Blender whitebox** template is under **Stage settings › Custom agent request**.
+3. Compare takes, choose one, complete the checks and click **Approve & generate** for the next step. Use **New storyboard** on the map to start another board. Material, animation and VFX workflows support human review and external creation.
 4. Use **Library** to rename, tag, group, reorder, archive or restore. One asset can belong to several collections. Changing a card caption affects that placement only.
 
 ![Two real Blender drafts with matching overview and profile views](docs/whiteboxes.jpg)
@@ -321,6 +321,15 @@ The server copies recognized legacy metadata once. Pending actions go into quara
 2. Click **Connect MCP** for a client. After confirmation, Hoard asks its CLI to register a named user-level MCP server for this workspace. With **Manual setup**, merge the supplied entry into your existing MCP settings. Keep the workspace private.
 3. Keep Hoard running. **Test** checks the local bridge and the CLI version if available. Restart your client and ask it to “Call the Hoard check_connection tool.” **Live** means the client contacted Hoard in the past two minutes. A local test cannot verify sign-in, credit or model access.
 4. Save an optional default model. Each client can see its own assigned, active MCP jobs. **Disconnect** revokes the pairing and cancels outstanding jobs for that client. Remove manual entries in the client. Pairings survive port changes in the same workspace and are excluded from workspace backups. Pair again after restoring.
+
+### Steps Claude makes
+
+Whitebox, Detail mesh, Base color, Textures & materials, Build and Surface start on their own when you open them empty. Claude writes a list of named parts (`.parts.json`: boxes, cylinders, cones, spheres, wedges and meshes with position, size, rotation, color, roughness and metallic) and Hoard builds the GLB from it, so Blender is not needed. The list stays inside the GLB. The next step and **Revise** read it back, with your 3D Focus moves already applied.
+
+- A run uses the model saved for the client in **Connections**, or Opus for Claude Code. A reload keeps waiting for it. Undo does not start or forget one.
+- Claude never approves anything. If you change a draft while it is being revised, your version stays in front.
+- Materials are one color, roughness and metallic per part. There are no image textures. A model edited outside Hoard has no parts list, so Claude sees only its preview.
+- Animation, VFX, In-engine QA and Review steps are not made automatically. Use **Ask agent** or add your own work there.
 
 ### Request a draft
 
