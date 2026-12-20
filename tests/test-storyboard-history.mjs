@@ -1,0 +1,106 @@
+// 20-A / 20-B: the timeline, Compare and Restore use each revision's own file and the exact approval snapshot.
+import assert from 'node:assert/strict';
+import {installFocusFixture} from './focus-fixture.mjs';
+const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
+import {mountStoryboard} from '../web/storyboard.js';
+const {window,document}=parseHTML('<html><body><main id="root"></main></body></html>');
+globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
+window.matchMedia=()=>({matches:true});
+globalThis.CSS={escape:s=>s}; globalThis.requestAnimationFrame=f=>setTimeout(f,1); globalThis.cancelAnimationFrame=clearTimeout;
+const proto=window.HTMLElement.prototype;
+Object.defineProperties(proto,{clientWidth:{get(){return 1280}},clientHeight:{get(){return 650}}});
+proto.getClientRects=()=>[{}]; proto.setPointerCapture=()=>{}; proto.getBoundingClientRect=()=>({left:0,top:0,width:1280,height:650});
+proto.showModal=proto.show=function(){this.open=true}; proto.close=function(){this.open=false};
+globalThis.FormData=class{constructor(el){this.fields=[...el.querySelectorAll('[name]')]}getAll(k){return this.fields.filter(e=>e.getAttribute('name')===k).map(e=>e.value||'')}get(k){return this.getAll(k)[0]}has(k){return !!this.getAll(k).length}};
+const dispatch=(el,type,props={})=>el.dispatchEvent(Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),props));
+installFocusFixture(window,document,dispatch);
+
+const asset=(digest)=>({uid:'u1',id:'gate',name:'gate.png',thumb:true,digest});
+const rev=(id,digest,extra={})=>({id,title:id,kind:'Library asset',created:'2026-12-01T10:00:00Z',asset:asset(digest),...extra});
+const snap=(id,revision,extra={})=>({id,cardId:'gate',revisionId:revision.id,dependencies:[],checks:{},rationale:'',created:'2026-12-02T10:00:00Z',snapshot:{caption:'Gate',revision:{...revision,...extra}}});
+const g1=rev('g1','d1'),g2=rev('g2','d2',{parent:'g1'}),g3=rev('g3','d3',{parent:'g2'}),gx=rev('gx','dx');
+const empty=()=>({question:'?',cards:[],pick:null,evidence:{},approvals:[],approvalId:null});
+const frames=Object.fromEntries(['concept','whitebox','build','surface','game','review'].map(k=>[k,empty()]));
+Object.assign(frames.concept,{pick:'gate',approvalId:'a-ok',approvals:[
+  snap('a-x1',gx,{url:'/drafts/x1.png',preview:'/drafts/x1.png'}),snap('a-x2',gx,{url:'/drafts/x2.png',preview:'/drafts/x2.png'}),
+  snap('a-ok',g2,{url:'/drafts/retained-g2.png',preview:'/drafts/retained-g2.png',sha256:'h2'})],
+  cards:[{id:'gate',kind:'draft',x:0,y:0,w:275,h:155,caption:'Gate',revisionId:'g3',revisions:[g1,g2,g3]},
+    {id:'model',kind:'draft',x:400,y:0,w:275,h:155,caption:'Model',revisionId:'m3',revisions:['m1','m2','m3'].map((id,i)=>({id,title:id,kind:'Blockout draft',url:`/drafts/${id}.glb`,...(i&&{parent:'m'+i})}))}]});
+let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
+globalThis.fetch=async(path,opt={})=>{
+  let data;
+  if(path==='/api/workspace/boards'){
+    if(opt.method==='POST'){const body=JSON.parse(opt.body);state={revision:state.revision+1,data:body.data};}
+    data=state;
+  } else if(path==='/api/catalogue') data={items:[{uid:'u1',id:'gate',name:'gate.png',tab:'textures',thumb:true,digest:'d3'}]};
+  else if(path==='/api/workspace/library') data={data:{}};
+  else if(path.startsWith('/api/')) return {ok:false,status:404,json:async()=>({error:'none'})};
+  else throw Error('Unexpected '+path);
+  return {ok:true,json:async()=>structuredClone(data)};
+};
+const root=document.querySelector('#root');
+const wait=(ms=10)=>new Promise(r=>setTimeout(r,ms));
+const q=s=>{const e=root.querySelector(s);assert.ok(e,'missing '+s);return e};
+const concept=()=>state.data.boards[0].frames.concept;
+const gate=()=>concept().cards[0];
+const tap=async id=>{const el=q(`[data-sb-card="${id}"]`),area=el.closest('.sb-viewport');for(const t of ['pointerdown','pointerup'])dispatch(t==='pointerdown'?el:area,t,{pointerId:3,button:0,clientX:50,clientY:50,detail:1});await wait(400);};
+const details=async()=>{await tap('gate');q('.sb-work.is-active .sb-footer [data-sb-action="card"]').click();await wait();};
+const img=(row)=>row.querySelector('img')?.getAttribute('src')||'';
+let focusOptions=null;
+await mountStoryboard(root,{loadFocus3d:async()=>({openFocus3d:o=>{focusOptions=o;return {};}})});
+await wait(50);
+q('[data-map-board="board"]').click();
+await wait();
+const approvals=JSON.stringify(concept().approvals);
+
+await details();
+const row=(key)=>q(`[data-sb-timeline-row="${key}"]`);
+assert.equal(img(row('gate:g3')),'/thumb/gate?s=1024','the current revision shows the live source');
+assert.equal(img(row('gate:g2')),'/drafts/retained-g2.png','an older revision shows the bytes retained with its approval');
+assert.equal(img(row('gate:g1')),'','a changed source never stands in for an older revision');
+// 20-B: two snapshots of one missing revision stay distinct, and only the active approval reads as approved.
+assert.ok(row('gate:gx:a-x1') && row('gate:gx:a-x2'));
+assert.equal(img(row('gate:gx:a-x1')),'/drafts/x1.png');
+assert.match(row('gate:gx:a-x1').textContent,/Approved earlier/);
+
+// Compare v2 with v3: each side has its own file, and v2 keeps its review warning.
+for(const key of ['gate:g3','gate:g2']){const box=q(`[data-sb-timeline-pick][value="${key}"]`);box.checked=true;dispatch(box,'change');}
+q('[data-sb-action="timeline-compare"]').click();
+await wait();
+const tiles=[...root.querySelectorAll('.sb-compare-tile')];
+assert.deepEqual(tiles.map(t=>t.querySelector('img')?.getAttribute('src')),['/thumb/gate?s=1024','/drafts/retained-g2.png']);
+assert.match(tiles[1].textContent,/v2 approved · needs review · retained copy/);
+q('dialog').close();
+
+// Restore v1: only its fingerprint is kept, so nothing is restored.
+await details();
+q('[data-sb-action="restore-revision"][data-sb-value="gate:gate:g1"]').click();
+await wait(250);
+assert.equal(gate().revisions.length,3,'no unverified restore');
+assert.match(root.textContent,/Only the fingerprint of this version is kept/);
+// Restore v2: the retained copy, not the live file.
+await details();
+q('[data-sb-action="restore-revision"][data-sb-value="gate:gate:g2"]').click();
+await wait(250);
+assert.equal(gate().revisions.at(-1).url,'/drafts/retained-g2.png');
+assert.equal(gate().revisions.at(-1).restoredRevision,'g2');
+// 20-B: restoring the older snapshot row takes exactly that snapshot.
+await details();
+q('[data-sb-action="restore-revision"][data-sb-value="gate:gate:gx:a-x1"]').click();
+await wait(250);
+assert.equal(gate().revisions.at(-1).url,'/drafts/x1.png');
+assert.equal(JSON.stringify(concept().approvals),approvals,'approvals never change');
+// 20-C: comparing v1 with v2 while v3 is active opens v2, and the phase sheet shows v2 under v2's label.
+await tap('model');
+q('.sb-work.is-active .sb-footer [data-sb-action="card"]').click();
+await wait();
+for(const key of ['model:m1','model:m2']){const box=q(`[data-sb-timeline-pick][value="${key}"]`);box.checked=true;dispatch(box,'change');}
+q('[data-sb-action="timeline-compare"]').click();
+await wait(100);
+assert.equal(focusOptions.url,'/drafts/m2.glb');
+const own=focusOptions.phases.find(p=>p.self);
+assert.equal(own.url,'/drafts/m2.glb','the sheet renders the revision open in Focus');
+assert.match(own.note,/v2/);
+assert.equal(concept().cards[1].revisionId,'m3','v3 stays current');
+console.log('PASS history media: retained copies in timeline, Compare and Restore; unverified restore refused; exact snapshots');
+process.exit(0);

@@ -88,6 +88,17 @@ const fromSnapshot = restoredDraft(card, { ...h.approvals[0].snapshot.revision }
 assert.equal(fromSnapshot.notes, 'Restored from Removed');
 assert.deepEqual(changesOf(h, card, fromSnapshot), ['Restored from an approval snapshot', 'New file']);
 
+// 20-D: a restore from another card names that card and version, not an approval snapshot.
+{
+  const other = { id: 'main-card', kind: 'draft', caption: 'Main bridge', revisionId: 'm1', revisions: [{ id: 'm1', url: '/drafts/m1.png' }] };
+  h.cards.push(other);
+  const cross = restoredDraft(card, other.revisions[0], { id: 'r3', stamp, from: { cardId: 'main-card' } });
+  assert.deepEqual(cross.restoredFrom, { cardId: 'main-card', revisionId: 'm1' });
+  assert.ok(changesOf(h, card, cross).includes('Restored from Main bridge v1'));
+  const kept = restoredDraft(card, other.revisions[0], { id: 'r4', stamp, from: { cardId: 'main-card', approvalId: 'a1' } });
+  assert.ok(changesOf(h, card, kept).includes('Restored from an approval snapshot'));
+}
+
 // Markup: a pick box per row, Show and Restore on earlier revisions, Compare starts disabled.
 const esc = (v) => String(v).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const button = (action, label, glyph, { value = '', disabled = false } = {}) => `<button data-sb-action="${action}" data-sb-value="${esc(value)}"${disabled ? ' disabled' : ''}>${label}</button>`;

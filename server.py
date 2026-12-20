@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE))    # python3 -I leaves the script's folder off the
 sys.dont_write_bytecode = True   # no __pycache__ next to the scripts
 from localdata import prepare
 from workspace import Workspace, Conflict
-from registry import AssetLocked, Registry, STAGES, STATUSES, TYPES
+from registry import AssetLocked, Registry, STAGES, STATUSES, TYPES, added_merges
 from previews import Previews, blender_path
 from jobs import Jobs
 from connections import Connections
@@ -205,6 +205,15 @@ class State:
             fallback = "/thumb/" + quote(item["id"]) + "?s=512" if item and item.get("thumb") else None
             asset["thumbnail"] = generated.get(asset["id"]) or asset["thumbnail"] or fallback
         return assets
+
+    def check_merges(self, data):
+        """A selective merge saved while an agent job still works on one of its cards is refused (HTTP 423).
+        The canvas checks this before confirming; this catches a job queued after that check."""
+        previous = self.workspace.load("boards")["data"]
+        for board, _stage, cards in added_merges(previous, data):
+            busy = cards & self.jobs.active_sources(board)
+            if busy:
+                raise AssetLocked("An agent job started on a card in this merge. Wait for it or cancel it, then replace again.")
 
     def asset_detail(self, detail):
         previews = self.previews.for_revisions(detail["id"])
@@ -444,6 +453,8 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Invalid catalogue document")
                 if not all(isinstance(v,str) for v in [*data.get("aliases",{}).values(), *data.get("archived",[])]):
                     raise ValueError("Invalid alias or archive id")
+            if key == "boards":
+                self.state.check_merges(data)
             saved = self.state.workspace.save(key, body["revision"], data, reconcile=True)
             if key == "boards":
                 self.state.previews.wake()

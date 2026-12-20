@@ -176,6 +176,24 @@ Done so far
 - **1.19.6** Removing a card that holds the pick or approval, that a later phase is approved on or that a child storyboard references asks first. Discarding a lane is also refused when a later phase or a child storyboard depends on one of its cards.
 - **1.19.7** `tests/browser-merge.mjs` runs the lifecycle in Chromium: branch, replace one object, registry placements, undo and redo, reload, timeline, lock blocker, removal confirmation, Make main and protected discard. Unit cases in `tests/test-merge.mjs` and the dialogs in `tests/test-storyboard-merge.mjs`.
 
+Audit fixes (19 December 2026, after the 1.21 and 1.19/1.20 gap audits)
+
+- **21-A** Stable object identity: alternatives store `object` and each copied revision a `lineage` of branch points. `replacePlan` marks a pair `replace`, `new` (made in the lane, no ancestry) or `choose` (missing or ambiguous ancestry, or two cards claiming one target); `resolvePlan` requires a unique target. The registry also resolves identity through `object`.
+- **21-B** `planKey` covers board, phase, lanes, cards, shown revisions, pick and approval; jobs and locks are read again at confirmation; unreadable job status blocks with **Check again**. `server.py` refuses a board save that adds a merge while a queued or working job is routed to one of its cards (HTTP 423, `Jobs.active_sources`, `registry.added_merges`).
+- **21-C / 19-A** Results follow `route.card` to its current lane; a missing source asks and keeps the draft in the job. Lane ids come from `frame.laneSeq` and are never reused, also after Make main.
+- **21-D** The preview names the shown, approved and pinned versions for both sides, and earlier approvals. Merge lines in the timeline use the stored revision ids.
+- **21-E** Make main lists drafts whose inputs changed and needs an explicit review tick; it never approves.
+- **21-F** The merge is announced after the save; a refused save (409, 423, offline) takes it back out.
+- **21-G** Frames and arrows are reconciled after a swap so each stays inside its lane.
+- **19-B** The pick and the active approval cannot be removed. Removal confirms for earlier approvals, downstream pins, child boards and branched alternatives. The registry keeps dependency links through `hoard_removed_cards` and an active approval whose card is gone. Nested ancestry uses `lineage`.
+- **19-C** Unpinned global notes are not copied into alternatives.
+- **20-A** Timeline, Compare and Restore resolve a UID-linked revision to the bytes retained with its approval; without them, after the source changed, the revision is unverified and cannot be restored.
+- **20-B** Snapshot rows are keyed by approval id; Compare and Restore use that exact snapshot; only the active approval reads as approved.
+- **20-C** The phase sheet in 3D Focus uses the revision open in Focus.
+- **20-D** Person-made revisions (3D review, markup) drop the agent credit; restores record `restoredFrom`.
+- **20-E** Asset revisions read **Asset V2**, card versions v2, and the timeline explains the two scopes when an object has several directions.
+- Tests: `tests/test-merge.mjs`, `tests/test-storyboard-merge.mjs`, `tests/test-storyboard-history.mjs`, the registry and server cases, and the updated browser suites. No registry schema step.
+
 Still to do for 1.21
 
 - Merging into an alternative other than Main (Main is the only target today).

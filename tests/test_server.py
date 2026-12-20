@@ -186,6 +186,32 @@ class ServerIntegrationTest(unittest.TestCase):
         self.assertEqual(restored["originalName"], "Stone")
         self.assertEqual(self.snapshot(), self.original)
 
+    def test_merge_refused_while_a_job_works_on_one_of_its_cards(self):
+        """21-B: a job queued after the canvas checked is still caught when the merge is saved."""
+        def frame(cards, merges=()):
+            return {"cards": cards, "approvals": [], "approvalId": None, "merges": list(merges),
+                    "branches": [{"id": "branch-1", "letter": "A", "name": "Stone"}]}
+        main = {"id": "bridge", "kind": "draft", "caption": "Bridge", "revisionId": "v1", "revisions": [{"id": "v1"}]}
+        alt = {"id": "stone", "kind": "draft", "caption": "Stone", "revisionId": "s1", "revisions": [{"id": "s1"}],
+               "branch": "branch-1", "alternativeOf": "bridge"}
+        def boards(merges=()):
+            return {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "concept",
+                                "frames": {"concept": frame([dict(main), dict(alt)], merges)}}]}
+        self.json("/api/workspace/boards", {"revision": 0, "data": boards()})
+        jobs = self.httpd.RequestHandlerClass.state.jobs
+        job = {"id": "job-late", "board": "east", "status": "queued", "route": {"lane": "branch-1", "card": "stone"}}
+        with jobs._connect(write=True) as db:
+            db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)", ("job-late", "east", "manual", "queued", "now", json.dumps(job)))
+        merge = {"id": "m1", "cards": [{"in": "stone", "inRevision": "s1", "out": "bridge", "outRevision": "v1"}]}
+        refused = self.json("/api/workspace/boards", {"revision": 1, "data": boards([merge])}, expected=423)
+        self.assertIn("agent job", refused["error"])
+        self.assertEqual(self.json("/api/workspace/boards")["data"]["boards"][0]["frames"]["concept"]["merges"], [])
+        # Other edits still save while the job runs, and the merge saves once the job is finished.
+        self.json("/api/workspace/boards", {"revision": 1, "data": boards()})
+        with jobs._connect(write=True) as db:
+            db.execute("UPDATE jobs SET status = 'ready' WHERE id = 'job-late'")
+        self.json("/api/workspace/boards", {"revision": 2, "data": boards([merge])})
+
     def test_asset_registry_routes(self):
         cards = [{"id": "bridge", "kind": "draft", "caption": "Bridge", "revisionId": "v1",
                   "revisions": [{"id": "v1", "title": "Bridge", "url": "/drafts/x.glb"}]}]

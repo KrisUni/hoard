@@ -173,7 +173,7 @@
 .sb-history-copy .sb-tl-badge.is-approved { border-color: var(--sb-mint); color: var(--sb-mint); }
 .sb-history-copy .sb-tl-badge.is-stale { border-color: var(--sb-amber); color: var(--sb-amber); }
 .sb-history-copy .sb-tl-change { color: var(--sb-mint); }
-.sb-tl-branch, .sb-tl-related { margin: 4px 0 0; color: var(--sb-dim); font-size: 11px; }
+.sb-tl-branch, .sb-tl-related, .sb-tl-scope { margin: 4px 0 0; color: var(--sb-dim); font-size: 11px; }
 .sb-compare-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .sb-compare-tile { min-width: 0; display: grid; gap: 7px; }
 .sb-compare-tile .sb-preview { aspect-ratio: 1.55; }

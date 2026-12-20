@@ -108,6 +108,44 @@ class RegistryTests(unittest.TestCase):
         kept = self.registry.get(asset["id"])
         self.assertEqual((kept["status"], kept["placements"], len(kept["revisionHistory"])), ("unplaced", [], 1))
 
+    def dependency_count(self):
+        with self.workspace._connect() as db:
+            return db.execute("SELECT COUNT(*) FROM hoard_dependencies").fetchone()[0]
+
+    def test_removing_pinned_and_approved_cards_keeps_dependency_links(self):
+        """19-B: links from later approvals and from an approval whose card was removed survive the removal."""
+        concept = [card("art", revision("c1"))]
+        whitebox = [card("bridge", revision("b1")), card("alt", revision("a1"))]
+        build = [card("kit", revision("k1"))]
+        east = board("east", {"concept": concept, "whitebox": whitebox, "build": build})
+        frames = east["frames"]
+        approve(frames["concept"], "art", "c1")
+        approve(frames["whitebox"], "bridge", "b1", [{"boardId": "east", "stage": "concept", "cardId": "art", "revisionId": "c1"}])
+        approve(frames["build"], "kit", "k1", [{"boardId": "east", "stage": "whitebox", "cardId": "bridge", "revisionId": "b1"}])
+        data = {"boards": [east]}
+        self.save(data)
+        before = self.dependency_count()
+        self.assertEqual(before, 2)
+        frames["whitebox"]["cards"] = [c for c in frames["whitebox"]["cards"] if c["id"] != "bridge"]
+        self.save(data)
+        self.assertEqual(self.dependency_count(), before)
+        kit = self.asset_for("east", "build", "kit")
+        self.assertEqual([d["role"] for d in kit["dependencies"]], ["approval_input"])
+
+    def test_alternative_keeps_identity_through_object_after_its_original_was_removed(self):
+        """21-A: an alternative saved after its original's removal still joins the original's asset."""
+        bridge = card("bridge", revision("v1"))
+        east = board("east", {"whitebox": [bridge, card("a", revision("a1"), alternativeOf="bridge", object="bridge", branch="lane")]})
+        data = {"boards": [east]}
+        self.save(data)
+        original = self.asset_for("east", "whitebox", "bridge")["id"]
+        east["frames"]["whitebox"]["cards"].remove(bridge)
+        self.save(data)
+        # A new alternative of the removed original (object only; its alternativeOf points at the survivor's id).
+        east["frames"]["whitebox"]["cards"].append(card("b", revision("b1"), alternativeOf="gone", object="bridge", branch="lane2"))
+        self.save(data)
+        self.assertEqual(self.asset_for("east", "whitebox", "b")["id"], original)
+
     def test_saved_delete_undo_restores_the_original_even_with_a_surviving_alternative(self):
         bridge = card("bridge", revision("v1"))
         alt = card("wide", revision("v2", parent="v1"), alternativeOf="bridge", branch="lane")

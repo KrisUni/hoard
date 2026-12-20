@@ -64,7 +64,7 @@ assert.deepEqual([...root.querySelectorAll('.hc-grid [data-ha-asset]')].map(e=>e
 // Details: placements, representations, dependencies, revisions and the 3D preview.
 await click('[data-ha-asset=bb]');
 const text=q('.ha-detail').textContent;
-for (const expected of ['East approach · Whitebox · V2','Active branch: A · Ancient stone','Whitebox · B · Rope · V3','EastBridge.blend · Bridge_Main','Fallen bell tower','V2 Second','384 triangles','6.00 × 2.00 × 3.15 m'])
+for (const expected of ['East approach · Whitebox · Asset V2','Active branch: A · Ancient stone','Whitebox · B · Rope · Asset V3','EastBridge.blend · Bridge_Main','Fallen bell tower','V2 Second','384 triangles','6.00 × 2.00 × 3.15 m'])
   assert.ok(text.includes(expected),'missing '+expected+' in '+text);
 assert.equal(root.querySelectorAll('.ha-views img').length,3);
 await click('[data-ha-act=open]');
