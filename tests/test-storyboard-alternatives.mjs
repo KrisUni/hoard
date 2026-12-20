@@ -26,6 +26,9 @@ Object.assign(frames.concept,{question:'Which crossing?',pick:'bridge',approvals
   {id:'narrow',kind:'note',x:0,y:260,w:220,h:120,caption:'Deck',text:'Keep the deck narrow',private:false},
   {id:'scale',kind:'note',x:0,y:420,w:220,h:120,caption:'Scale',text:'Human scale everywhere',private:false,global:true},
 ]});
+// An arrow from Main's note, and a shared note in another phase, for the full-board summary.
+frames.concept.links=[{id:'link-1',from:'narrow',to:'bridge'}];
+frames.whitebox.cards=[{id:'wb-note',kind:'note',x:0,y:0,w:220,h:120,caption:'Route',text:'Keep the ramp gentle',private:false}];
 let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
 globalThis.fetch=async(path,opt={})=>{
   let data;
@@ -50,7 +53,7 @@ await mountStoryboard(root,{openAgent:x=>{brief=x;}});
 await wait();
 q('[data-map-board="board"]').click();
 await wait();
-assert.equal(root.querySelectorAll('[data-sb-card]').length,5);
+assert.equal(root.querySelectorAll('[data-sb-card]').length,6);  // five in Concept, one note in Whitebox
 assert.equal(root.querySelector('.sb-lanes'),null,'no lanes before the first alternative');
 assert.ok(q('.sb-work.is-active [data-sb-action="alternative"]').textContent.includes('Alternative layout'));
 
@@ -102,9 +105,10 @@ assert.match(brief.context,/Direction: alternative A · Ancient stone of this ph
 // Notes are shared unless marked private, so A's copy of the unmarked moss note is in A's brief too.
 assert.match(brief.context,/Notes for A · Ancient stone:\n- Note: Mossy base\n- Note: Widen the deck/);
 assert.match(brief.context,/Notes for every direction:\n- Scale: Human scale everywhere/);
-// The lane rule holds for the lane notes; the full-board summary after them lists every lane's shared notes.
-const laneContext=(context)=>context.split('\n\nFull board context:')[0];
-assert.doesNotMatch(laneContext(brief.context),/Keep the deck narrow/,'Main notes stay out of A');
+assert.match(brief.context,/Full board context:\nStage: Concept \(current\)/);
+assert.doesNotMatch(brief.context,/Keep the deck narrow/,'Main notes stay out of A, full-board summary included');
+assert.match(brief.context,/Arrows: Note \(not shared with this job\) -> Card "Bridge"/,'an arrow names a hidden note without its text');
+assert.match(brief.context,/Stage: Whitebox\n  Notes: Route: Keep the ramp gentle/,'other phases contribute their main direction');
 assert.deepEqual({...brief.route,notes:undefined,globalNotes:undefined},{lane:branch.id,laneName:'A · Ancient stone',card:copy.id,cardName:'Pillar',revision:copy.revisionId,notes:undefined,globalNotes:undefined});
 assert.deepEqual(brief.route.notes,[concept().cards.find(c=>c.text==='Mossy base'&&c.branch===branch.id).id,widen.id]);
 assert.deepEqual(brief.route.globalNotes,['scale']);
@@ -114,7 +118,8 @@ await tap('bridge');
 q('.sb-work.is-active .sb-framehead [data-sb-action="agent"]').click();
 await wait();
 assert.match(brief.context,/Notes for Main:\n- Deck: Keep the deck narrow/);
-assert.doesNotMatch(laneContext(brief.context),/Widen the deck/);
+assert.doesNotMatch(brief.context,/Widen the deck/);
+assert.match(brief.context,/Arrows: Note "Deck: Keep the deck narrow" -> Card "Bridge"/);
 assert.equal(brief.route.lane,'@main');
 // A's result returns to lane A even when the drawer was opened from Main; pick and approval stay.
 const result=(name)=>({name,url:`/drafts/${name}.png`,sha256:name,jobId:'job-a',route:forA.route,revision:forA.route.revision});

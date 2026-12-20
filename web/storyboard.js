@@ -2096,6 +2096,15 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const spatialData = review ? { name: dataName, document: spatial3dData(review, { title: selected.caption, file: modelFile, view: reviewView,
       revision: revision.id, card: selected.id, stage }), files: [modelFile, reviewView].filter(Boolean) } : undefined;
     const brief = review ? spatial3dBrief(review, { title: selected.caption, file: modelFile, view: reviewView, dataFile: dataName }) : '';
+    // The lane rule holds for the whole board: in this phase the job sees its lane's shared notes and global ones;
+    // other phases' alternatives are unrelated to this job, so it sees their main direction's shared notes and global ones.
+    const visibleNotes = new Map(stageKeys(target).map((s) => {
+      const f = target.frames[s];
+      if (s === stage) return [s, new Set(shared.map((note) => note.id))];
+      const notes = (f?.cards || []).filter((c) => c.kind === 'note' && c.private !== true && laneNotes(f, MAIN,
+        c.pin ? activeRevision((f.cards || []).find((item) => item.id === c.pin.cardId))?.id : undefined).includes(c));
+      return [s, new Set(notes.map((note) => note.id))];
+    }));
     const objectLabel = (stageKey, id) => {
       const f = target.frames[stageKey];
       if (!f) return id;
@@ -2105,7 +2114,8 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       }
       const c = (f.cards || []).find((item) => item.id === id);
       if (!c) return id;
-      return c.kind === 'note' ? `Note "${c.caption}: ${c.text}"` : `Card "${c.caption}"`;
+      if (c.kind !== 'note') return `Card "${c.caption}"`;
+      return visibleNotes.get(stageKey)?.has(c.id) ? `Note "${c.caption}: ${c.text}"` : 'Note (not shared with this job)';
     };
     const boardSummary = stageKeys(target).map((s) => {
       const f = target.frames[s];
@@ -2117,7 +2127,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         const tag = accepted?.cardId === c.id ? ' [approved]' : f.pick === c.id ? ' [pick]' : '';
         return `${c.caption}${tag}${rev?.notes ? ` (${rev.notes})` : ''}`;
       });
-      const notes = (f.cards || []).filter((c) => c.kind === 'note' && c.private !== true).map((n) => `${n.caption}: ${n.text}`);
+      const notes = (f.cards || []).filter((c) => c.kind === 'note' && visibleNotes.get(s)?.has(c.id)).map((n) => `${n.caption}: ${n.text}`);
       const frames = (f.groups || []).map((g) => `Frame "${g.title}": ${(g.cardIds || []).map((id) => objectLabel(s, id)).join(', ')}`);
       const links = (f.links || []).map((l) => `${objectLabel(s, l.from)} -> ${objectLabel(s, l.to)}`);
       if (!drafts.length && !notes.length && !frames.length && !links.length) return '';
