@@ -15,7 +15,7 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 | 1.23 | Bidirectional Blender editing | Usable, pending real Blender UI verification |
 | 1.24 | Unreal read-only integration | Usable, pending real Unreal Editor verification |
 | 1.25 | Unreal camera capture and QA | Usable, pending real Unreal Editor verification |
-| 1.26 | Staged application and recovery | Planned |
+| 1.26 | Staged application and recovery | Usable, pending real Blender UI and Unreal Editor verification |
 | 2.0 | Integration testing, optimization and polish | Planned |
 
 ## Design principles
@@ -304,3 +304,29 @@ Still to do for 1.25
 
 Left for 1.26: staged application to a live Unreal project and recovery.
 
+## 1.26 Staged application and recovery
+
+Decided with the user (20 December 2026): a plan of one to ten saved 3D reviews is staged in Hoard for Blender or Unreal and applied only when someone presses Apply in the tool, after a dry run there; the trial is that dry run plus a live apply with undo and a restore record, not a copy of the file or level; only object transforms; Unreal matches reviewed objects to actors by label; Unreal's restore record is kept in Hoard (on the job), Blender's in the `.blend` as in 1.23; any saved review with proposed transforms can be a step, approved or not, and the plan says which are approved; Blender's 1.23 Apply proposal stays for quick one-review applies. The history lives on the existing jobs (kind `apply`). No SQLite schema change and no registry schema step.
+
+Done so far
+
+- Plans: `apply_link.py` (`POST /api/apply-data/plan` from the board; `GET /api/blender/plans`, `POST /api/blender/plans/<id>/{claim,result,fail,restore}`; `GET /api/unreal/plans`, `GET /api/unreal/applied`, `POST /api/unreal/plans/<id>/{preview,claim,result,fail,restore-preview,restore}`), `Jobs.create_apply`, `applies` and `apply_step`. A plan keeps a copy of each review's transforms, so editing a review later changes nothing staged. Queued until the tool claims it, working while it applies (cancel refused then), ready with the record, failed when nothing was applied. Retry is refused (stage again); cancel and dismiss work. Never assigned to an agent.
+- Pure planning in `extension/blender/convert.py`, used by the Blender extension and by Hoard for Unreal: `plan_steps` (each step sees the objects as the earlier steps left them), `plan_step_lines`, `plan_counts`, `plan_record` and `normalize_plan_record` (format `hoard-plan-v1`), `plan_objects` (before the first step, after the last) and `plan_summary`. `extension/unreal/convert.py`: `actor_to_hoard` and `actor_from_hoard` (the FBX mirror, centimetres, rotators).
+- Unreal (`editor.py`): **Apply plans** sends the labelled actors' transforms, shows Hoard's dry run, asks again for actors moved since the review, then moves the actors one `ScopedEditorTransaction` per step; an engine error puts that step back and reports where it stopped. Hoard writes the record from the same transforms it planned with. **Restore last apply** puts the newest applied plan of the open level back in one transaction and reports it. Several actors with one label are left alone.
+- Blender (`ui.py`): **Plans from Hoard** after Refresh, **Apply plan** (dialog with the dry run and "Also apply objects moved since the review"), a local restore record with the job id, **Restore before plan** (tells Hoard); a record Hoard did not receive is sent on the next Refresh.
+- Board (`web/apply.js`, `storyboard.js`, `timeline.js`): **Apply** in the phase header (with "· N waiting"): the plans with a step in the phase and what happened to them, and Stage a plan (reviews from the whole board, Blender or Unreal). The reviewed revision's timeline reads "Applied in Unreal · Harbor by Sam · 2 objects · restore available", derived from the jobs.
+- Demo: staging a plan with the stand-in Blender or Unreal paired applies it after a few seconds.
+- Tests: `tests/test_apply_link.py` (staging, the snapshot, refusals, cancel, retry, dismiss, the Blender routes and record validation; the editor script against `tests/fake_unreal.py`: menu, No, Yes with two steps and one transaction each, duplicate labels and missing actors, restore, a step failing halfway, actors moved since the review with both answers), `tests/test_blender_extension.py` in Blender 5.2.6 (a plan refused while the object moved, applied, reported, saved, reopened and restored, Hoard told), `tests/test-apply.mjs` and `tests/browser-apply.mjs` (Chromium: stage for Unreal, the tool's dry run, apply and restore through the token routes, the history and the timeline, a Blender plan cancelled and dismissed, an empty plan refused).
+
+Verified only headless and without Unreal
+
+- No Unreal Editor ran: `set_actor_location_and_rotation`, `set_actor_scale3d`, `modify`, `get_actor_label` and `ScopedEditorTransaction` undo per step were exercised against the stand-in module. The object rotator conversion follows the FBX mirror already used for 1.24 actor reads and was checked by round trips, not against an actor in the editor. Target Unreal 5.3 to 5.7.
+- Blender ran as the 5.2.6 `bpy` module: the Apply plan dialog, the panel and Ctrl+Z in the application are unverified, as are Blender 4.2 to 5.1.
+
+Still to do for 1.26
+
+- Verify in the Unreal Editor (5.3 and current): Apply plans on a World Partition and a classic level, one Ctrl+Z per step, Restore last apply, attached actors (world transform) and actors in level instances.
+- Verify in the Blender application (4.2 LTS and current): the Apply plan dialog and Ctrl+Z.
+- Objects are matched by Blender name and Unreal actor label; a renamed object is reported as missing.
+
+Left for 2.0 or later: adding or removing objects, materials and mesh edits, and trial runs on copies of a file or level.

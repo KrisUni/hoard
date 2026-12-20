@@ -66,6 +66,14 @@ class Hoard:
     def proposals(self, board, stage, card):
         return self._call("/api/blender/proposals", query={"board": board, "stage": stage, "card": card})
 
+    def plans(self):
+        """Plans staged for Blender in Hoard (Canvas 1.26)."""
+        return self._call("/api/blender/plans")
+
+    def plan_step(self, job_id, op, body=None):
+        """claim, result ({"record": ...}), fail or restore for a staged plan."""
+        return self._call(f"/api/blender/plans/{job_id}/{op}", body or {})
+
     def send(self, place, *, glb=None, name="", cameras=(), file="", objects=(), scope="scene", blender="", note="",
              applied=None):
         """Send a GLB and/or cameras for one placement (board, stage, card). Returns the draft job."""

@@ -376,7 +376,8 @@ class EditorScriptTest(UnrealFixture):
         unpaired, editor = self.load(actors=actors, selected=selected)
         menu = unpaired.menus["LevelEditor.MainMenu"].subs["Hoard"]
         self.assertEqual([e.label for e in menu.entries], ["Status of selection", "Send level to Hoard", "Run captures",
-                                                         "Get board cameras", "Check connection"])
+                                                         "Get board cameras", "Apply plans", "Restore last apply",
+                                                         "Check connection"])
         self.assertTrue(all(e.command[1].startswith("import hoard_unreal.editor") for e in menu.entries))
         editor.send_level()
         self.assertIn("No pairing code", unpaired.dialogs[-1][1])

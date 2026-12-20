@@ -136,6 +136,43 @@ try:
 except RuntimeError:
     result["restoreAgain"] = ui.CACHE["message"]
 
+# 1.26 Staged plan: staged in Hoard (as the board does), listed by Refresh, a dry run, applied, reported, restored.
+from urllib.request import Request, urlopen  # noqa: E402
+
+port = int(code.split(":")[1])
+
+
+def hoard_call(path, body=None):
+    request = Request(f"http://127.0.0.1:{port}{path}", data=None if body is None else json.dumps(body).encode(),
+                      headers={"Content-Type": "application/json"})
+    with urlopen(request, timeout=10) as response:
+        return json.loads(response.read())
+
+
+job = hoard_call("/api/apply-data/plan", {"board": "east", "stage": "whitebox", "tool": "blender", "by": "Sam",
+                                          "steps": [{"stage": "whitebox", "card": "bridge", "revision": "v2"}]})["job"]
+assert bpy.ops.hoard.refresh() == {"FINISHED"}
+state = bpy.context.window_manager.hoard
+result["plans"] = [p["id"] for p in ui.CACHE["plans"]] == [job["id"]]
+result["planDryRun"] = ui.convert.plan_step_lines(ui._planned(bpy.context, False)[1])
+try:   # the pillar is still where 1.23's test left it, so the plan leaves it alone
+    bpy.ops.hoard.apply_plan()
+    result["planRefused"] = False
+except RuntimeError:
+    result["planRefused"] = ui.CACHE["message"]
+pillar.location.z = -1
+assert bpy.ops.hoard.apply_plan() == {"FINISHED"}
+result["planApplied"] = {"message": ui.CACHE["message"], "at": [round(v, 4) for v in pillar.matrix_world.translation],
+                         "scale": [round(v, 4) for v in pillar.matrix_world.to_scale()],
+                         "record": {k: ui.scene.applied_records(bpy.context.scene)[0].get(k) for k in ("job", "version")},
+                         "job": hoard_call(f"/api/jobs/{job['id']}")}
+bpy.ops.wm.save_as_mainfile(filepath=blend)
+bpy.ops.wm.open_mainfile(filepath=blend)
+pillar = bpy.data.objects["Pillar_4.5"]
+assert bpy.ops.hoard.restore() == {"FINISHED"}
+result["planRestored"] = {"message": ui.CACHE["message"], "at": [round(v, 4) for v in pillar.matrix_world.translation],
+                          "job": hoard_call(f"/api/jobs/{job['id']}").get("restored")}
+
 # 1.23 Keep up to date: a timer starts a background request and takes its answer later, never waiting.
 state = bpy.context.window_manager.hoard
 ui.CACHE["status"] = None

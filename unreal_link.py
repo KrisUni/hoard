@@ -1,6 +1,6 @@
-"""Unreal, read-only (Canvas 1.24).
+"""Unreal (Canvas 1.24 read-only; captures since 1.25; staged plans since 1.26, see apply_link.py).
 
-Two ways in, neither of which writes to an Unreal project:
+Reading, in two ways (the only writes are the capture actors and cameras of 1.25 and the plans of 1.26, all on a menu press):
 
 * Without the editor: the name tables of the project's levels (.umap) and World Partition actor packages
   (Content/__ExternalActors__) list the /Game packages placed in each level (uasset.read_references).
@@ -439,7 +439,15 @@ class UnrealLink:
             return self.pending_captures()
         if method == "GET" and name == "cameras":
             return self.board_cameras()
+        if method == "GET" and name == "plans":
+            return self.state.apply.pending("unreal")
+        if method == "GET" and name == "applied":
+            return self.state.apply.applied("unreal")
         parts = name.split("/")
+        if method == "POST" and len(parts) == 3 and parts[0] == "plans":
+            if not isinstance(body, dict):
+                raise ValueError("Send a JSON object.")
+            return self.state.apply.unreal_step(parts[1], parts[2], body)
         if method == "POST" and len(parts) == 3 and parts[0] == "captures":
             if not isinstance(body, dict):
                 raise ValueError("Send a JSON object.")

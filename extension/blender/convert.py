@@ -292,11 +292,12 @@ def plan_apply(entries, found, include_moved=False):
     return rows
 
 
-def plan_lines(rows):
+def plan_lines(rows, missing="not in this file"):
     """One readable line per object for the confirmation dialog."""
     lines = []
     for row in rows:
-        status = STATUS_TEXT[row["status"]] + (f" ({row['reason']})" if row.get("reason") else "")
+        status = (missing if row["status"] == "missing" else STATUS_TEXT[row["status"]]) \
+            + (f" ({row['reason']})" if row.get("reason") else "")
         if row["status"] == "moved":
             status += ", will apply" if row["apply"] else ", left as it is"
         lines.append(f"{row['object']}: {row['change']} · {status}")
@@ -397,3 +398,124 @@ def review_annotations(spatial):
 
 def annotation_count(annotations):
     return sum(len(annotations.get(k) or []) for k in ("pins", "masks", "strokes", "measurements"))
+
+
+# Canvas 1.26: staged application. A plan is a list of steps, each one saved 3D review, requested in Hoard and applied
+# in Blender or Unreal on a button press. The same functions plan both tools: Unreal sends its actors' transforms in
+# Hoard's convention to the server, Blender plans locally. Steps run in order, so a later step sees the objects as an
+# earlier one left them. The record keeps every step's transforms before and after; restore goes back step by step.
+
+PLAN_FORMAT = "hoard-plan-v1"
+MAX_STEPS = 10
+
+
+def plan_steps(steps, found, include_moved=False):
+    """[{**step without entries, "rows": plan_apply rows}] for each step, as if the earlier steps had been applied."""
+    current = {name: dict(value) for name, value in found.items()}
+    planned = []
+    for step in steps:
+        rows = plan_apply(step.get("entries") or [], current, include_moved)
+        for row in rows:
+            if row["apply"]:
+                current[row["object"]] = {**current[row["object"]], "world": row["proposed"]}
+        planned.append({**{k: v for k, v in step.items() if k != "entries"}, "rows": rows})
+    return planned
+
+
+def step_label(step, index=None):
+    """"Step 2 · Bridge v3" (or without the step number)."""
+    name = f"{step.get('cardName') or 'Card'} v{step.get('version') or '?'}"
+    return f"Step {index + 1} · {name}" if index is not None else name
+
+
+def plan_step_lines(planned, missing="not in this file"):
+    """The dry run, as lines: a heading per step, then one line per object."""
+    lines = []
+    for index, step in enumerate(planned):
+        count = sum(1 for row in step["rows"] if row["apply"])
+        lines.append(f"{step_label(step, index)}: {count} to apply" + ("" if step.get("approved") else " (not approved)"))
+        lines += ["  " + line for line in plan_lines(step["rows"], missing)]
+    return lines
+
+
+def plan_counts(planned):
+    rows = [row for step in planned for row in step["rows"]]
+    return {"apply": sum(1 for r in rows if r["apply"]), "moved": sum(1 for r in rows if r["status"] == "moved"),
+            "skipped": sum(1 for r in rows if not r["apply"] and r["status"] != "unchanged")}
+
+
+def plan_record(planned, *, tool, by="", at="", file="", engine="", done=None, stopped=None, missing="not in this file"):
+    """What a plan did: per step the objects with their transforms before and after, and what was left alone.
+    done is how many steps were applied (all by default); stopped is {"step": index, "message": why} after a failure."""
+    done = len(planned) if done is None else done
+    steps = []
+    for step in planned[:done]:
+        steps.append({**{k: step.get(k) for k in ("stage", "card", "cardName", "revision", "version", "title")},
+                      "objects": [{"object": r["object"], "before": _clean_transform(r["before"]),
+                                   "after": _clean_transform(r["proposed"])} for r in step["rows"] if r["apply"]],
+                      "skipped": [{"object": r["object"],
+                                   "reason": missing if r["status"] == "missing" else
+                                   (r.get("reason") or STATUS_TEXT[r["status"]])}
+                                  for r in step["rows"] if not r["apply"] and r["status"] != "unchanged"]})
+    return {"format": PLAN_FORMAT, "tool": tool, "by": _text(by, MAX_NAME), "at": _text(at, 40), "file": _text(file, 1024),
+            "engine": _text(engine, 80), "steps": steps,
+            "stopped": {"step": int(stopped["step"]), "message": _text(stopped.get("message"), 400)} if stopped else None}
+
+
+def normalize_plan_record(value, steps_in_plan):
+    """Validate a plan record sent by a tool. Raises ValueError; returns a clean copy."""
+    if not isinstance(value, dict) or value.get("format") != PLAN_FORMAT or not isinstance(value.get("steps"), list):
+        raise ValueError("The applied plan record is not in Hoard's format.")
+    if len(value["steps"]) > steps_in_plan:
+        raise ValueError("The record lists more steps than the plan has.")
+    steps = []
+    for step in value["steps"]:
+        if not isinstance(step, dict) or not isinstance(step.get("objects"), list) or len(step["objects"]) > 200:
+            raise ValueError("Each applied step lists up to 200 objects.")
+        objects = []
+        for item in step["objects"]:
+            before = _transform(item.get("before")) if isinstance(item, dict) else None
+            after = _transform(item.get("after")) if isinstance(item, dict) else None
+            if not before or not after:
+                raise ValueError("Each applied object needs its transform before and after.")
+            objects.append({"object": _text(item.get("object"), 120) or "Object",
+                            "before": _clean_transform(before), "after": _clean_transform(after)})
+        skipped = step.get("skipped") if isinstance(step.get("skipped"), list) else []
+        version = step.get("version")
+        steps.append({**{k: _text(step.get(k), 240) for k in ("stage", "card", "cardName", "revision", "title")},
+                      "version": version if type(version) is int and 0 <= version < 100000 else 0, "objects": objects,
+                      "skipped": [{"object": _text(s.get("object"), 120), "reason": _text(s.get("reason"), 80)}
+                                  for s in skipped[:200] if isinstance(s, dict)]})
+    stopped = value.get("stopped")
+    if stopped is not None:
+        if not isinstance(stopped, dict) or type(stopped.get("step")) is not int or not 0 <= stopped["step"] < steps_in_plan:
+            raise ValueError("A stopped plan names the step that failed.")
+        stopped = {"step": stopped["step"], "message": _text(stopped.get("message"), 400)}
+    if len(steps) != (stopped["step"] if stopped else steps_in_plan):
+        raise ValueError("A plan reports every step it applied, up to the one that stopped it.")
+    return {"format": PLAN_FORMAT, "tool": value.get("tool") if value.get("tool") in ("blender", "unreal") else "",
+            **{k: _text(value.get(k), n) for k, n in (("by", MAX_NAME), ("at", 40), ("file", 1024), ("engine", 80))},
+            "steps": steps, "stopped": stopped}
+
+
+def plan_objects(record):
+    """Every object a plan changed, with its transform before the first step and after the last: what Restore uses."""
+    combined = {}
+    for step in record.get("steps") or []:
+        for item in step.get("objects") or []:
+            if item["object"] in combined:
+                combined[item["object"]]["after"] = item["after"]
+            else:
+                combined[item["object"]] = dict(item)
+    return list(combined.values())
+
+
+def plan_summary(record):
+    """"3 objects in 2 steps" or "Steps 1–2 of 3, stopped at step 3: why"."""
+    steps = record.get("steps") or []
+    count = len(plan_objects(record))
+    text = f"{count} object{'s' if count != 1 else ''} in {len(steps)} step{'s' if len(steps) != 1 else ''}"
+    stopped = record.get("stopped")
+    if stopped:
+        text += f", stopped at step {stopped['step'] + 1}" + (f": {stopped['message']}" if stopped.get("message") else "")
+    return text

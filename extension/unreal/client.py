@@ -93,3 +93,12 @@ class Hoard:
 
     def board_cameras(self):
         return self._call("/api/unreal/cameras")
+
+    def plans(self):
+        return self._call("/api/unreal/plans")
+
+    def applied(self):
+        return self._call("/api/unreal/applied")
+
+    def plan_step(self, job_id, op, body=None):
+        return self._call(f"/api/unreal/plans/{job_id}/{op}", body or {})

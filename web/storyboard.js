@@ -18,6 +18,7 @@ import { replacePlan, resolvePlan, planKey, applyReplace, laneName, mergeImpact,
 import { mountCollections } from './collections.js';
 import { pendingSends, blenderRevision, mergeCameras, sendSummary } from './blender.js';
 import { captureEntries, captureRevision, findingSummary, capturesByCamera, CAPTURE_SIZES } from './unreal.js';
+import { TOOLS, reviewSteps, checkSteps, planEntries, planState, planLine, skippedLines, stepsText, appliedLines } from './apply.js';
 
 const ENDPOINT = '/api/workspace/boards';
 const ITEM_MIME = 'application/x-hoard-item';
@@ -680,7 +681,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const title = accepted ? `<button type="button" class="sb-btn sb-quiet sb-fold-title" data-sb-action="fold" data-sb-value="${stage}" aria-expanded="${!folded}" title="${folded ? 'Expand' : 'Collapse'} ${esc(details.label)}">${icon(folded ? 'chevron' : 'down', 14)}${esc(details.label)}</button>` : `<span class="sb-phase-label">${esc(details.label)}</span>`;
     const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
     return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" data-sheet-height="${layout.bottom - layout.top}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
-      <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${blenderButton(stage)}${captureButton(stage)}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
+      <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${blenderButton(stage)}${captureButton(stage)}${applyButton(stage)}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
       ${folded ? '' : `<div class="sb-phase-content">${lanes(source)}${shapesMarkup({...source, cards: shownCards(source)}, stage, {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined})}${shownCards(source).map(card => cardMarkup(card, stage)).join('')}</div>`}</section>`;
   }
 
@@ -700,8 +701,9 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       const all = (await response.json()).jobs || [];
       blenderJobs = all.filter((job) => job.kind === 'extension');
       captureJobs = all.filter((job) => job.kind === 'capture');
+      applyJobs = all.filter((job) => job.kind === 'apply');
     } catch { return; }
-    const key = JSON.stringify([...blenderJobs, ...captureJobs].map((job) => [job.id, job.dismissed, job.status]));
+    const key = JSON.stringify([...blenderJobs, ...captureJobs, ...applyJobs].map((job) => [job.id, job.dismissed, job.status, !!job.restored]));
     if (key !== blenderKey) {
       blenderKey = key;
       if (!dialog.open && !gesture) render();
@@ -831,6 +833,54 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         closeDialog();
         announce(result.paired ? result.message : `${result.message} Pair the Unreal editor script in Connections first.`);
       } });
+  }
+  // Canvas 1.26: plans of saved 3D reviews staged for Blender or Unreal, and what the tools report back.
+  let applyJobs = [];
+  let applyStage = '';
+  let applyTool = 'blender';
+  const plans = (stage) => planEntries(applyJobs, board(), stage);
+  function applyButton(stage) {
+    const list = plans(stage);
+    if (!list.length && !reviewSteps(board(), [stage]).length) return '';
+    const waiting = list.filter((job) => ['waiting', 'applying'].includes(planState(job))).length;
+    return button('apply', waiting ? `Apply · ${waiting} waiting` : 'Apply', 'check', { compact: true, value: stage, css: waiting ? '' : 'sb-quiet',
+      title: 'Stage saved 3D reviews to apply in Blender or Unreal, and see what was applied' });
+  }
+  function openApply(stage) {
+    applyStage = stage;
+    const owner = board();
+    const history = plans(stage).map((job) => {
+      const state = planState(job);
+      const skipped = skippedLines(job);
+      const actions = state === 'waiting' ? button('apply-cancel', 'Cancel', 'close', { compact: true, value: job.id, css: 'sb-quiet' })
+        : state === 'applying' ? '' : button('apply-dismiss', 'Dismiss', 'close', { compact: true, value: job.id, css: 'sb-quiet' });
+      return `<li class="sb-blender-send sb-plan" data-job="${esc(job.id)}" data-state="${esc(state)}"><div><strong>${esc(TOOLS[job.plan.tool])} · ${esc(stepsText(job))}</strong><p>${esc(planLine(job))}</p><p>Staged ${esc(new Date(job.created).toLocaleString())}</p>${skipped.length ? `<ul class="sb-capture-findings">${skipped.slice(0, 12).map((line) => `<li data-status="check">${esc(line)}</li>`).join('')}</ul>` : ''}</div><div class="sb-actions">${actions}</div></li>`;
+    }).join('');
+    const steps = reviewSteps(owner, stageKeys(owner));
+    const choices = steps.map((step) => `<label class="sb-check"><input type="checkbox" name="step" value="${esc(`${step.stage}|${step.card}|${step.revision}`)}"${step.stage === stage && step.current ? ' checked' : ''}> ${esc(STAGES[step.stage]?.label || step.stage)} · ${esc(step.cardName)} v${step.version} · ${step.count} change${step.count === 1 ? '' : 's'}${step.approved ? ' · approved' : ''}</label>`).join('');
+    modal({ title: 'Apply in Blender or Unreal', id: 'apply', css: 'sb-blender',
+      description: 'A plan applies saved 3D reviews in order, only when someone presses Apply in the tool after a dry run. Each step can be restored there. Hoard never saves the file or level, and nothing is approved.',
+      body: `${history ? `<ul class="sb-blender-sends">${history}</ul>` : ''}${steps.length ? `<fieldset class="sb-capture-cameras"><legend>Stage a plan: reviews, applied in this order</legend>${choices}</fieldset>
+        <label>Apply in<select name="tool">${Object.entries(TOOLS).map(([id, label]) => `<option value="${id}"${id === applyTool ? ' selected' : ''}>${label}</option>`).join('')}</select><span class="sb-fieldhint">Objects are matched by name in Blender and by actor label in Unreal.</span></label>` : '<p>No saved 3D review on this board proposes changes. Save one in 3D Focus first.</p>'}`,
+      footer: steps.length ? submitButton('Stage plan') : '',
+      async onSubmit(form) {
+        applyTool = String(form.get('tool'));
+        const chosen = checkSteps(form.getAll('step').map((value) => { const [stage, card, revision] = String(value).split('|'); return { stage, card, revision }; }));
+        const response = await fetch('/api/apply-data/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ board: owner.id, stage, tool: String(form.get('tool')), steps: chosen }) });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || 'Hoard could not stage the plan.');
+        applyJobs = [result.job, ...applyJobs];
+        render();
+        openApply(stage);
+        announce(result.paired ? result.message : `${result.message} Pair ${TOOLS[result.job.plan.tool]} in Connections first.`);
+      } });
+  }
+  async function applyJobAction(jobId, op) {
+    const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || 'Hoard could not update this plan.');
+    const job = await response.json();
+    applyJobs = applyJobs.map((entry) => entry.id === jobId ? job : entry);
   }
   async function dismissBlenderSend(jobId) {
     const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/dismiss`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
@@ -1562,7 +1612,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const changed = assetChanged(savedRevision) || approvalAssetChanged(pinnedRevision ? pinned : null) ||
       !!(savedRevision.asset && savedRevision.sha256 && verifiedHashes.has(savedRevision.asset.uid) &&
         savedRevision.sha256 !== verifiedHashes.get(savedRevision.asset.uid));
-    const revisionRows = timelineMarkup(cardTimeline(frame(), card, { summarize: spatial3dSummary, stale }),
+    const revisionRows = timelineMarkup(cardTimeline(frame(), card, { summarize: spatial3dSummary, stale, applies: (cardId, revisionId) => appliedLines(applyJobs, cardId, revisionId) }),
       { esc, button, dateLabel, thisCard: card, preview: (revision, row) => preview(historicalRevision(named(row?.cardId) || card, revision, row?.approvalId)) });
     const source = safeURL(rev.url);
     const asset = rev.asset;
@@ -2624,7 +2674,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Canvas 1.25',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Canvas 1.26',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>3D cards</dt><dd>Double-click a card marked 3D to explore it in place. Drag to orbit, middle-drag or right-drag to pan, scroll to zoom, F frames the model and Escape returns to the board.</dd>
@@ -2736,6 +2786,12 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     else if (action === 'blender-sends') openBlenderSends(value);
     else if (action === 'captures') openCaptures(value);
     else if (action === 'capture-request') openCaptureRequest(value);
+    else if (action === 'apply') openApply(value);
+    else if (action === 'apply-cancel' || action === 'apply-dismiss') {
+      await applyJobAction(value, action === 'apply-cancel' ? 'cancel' : 'dismiss');
+      render();
+      openApply(applyStage);
+    }
     else if (action === 'capture-add' || action === 'capture-dismiss' || action === 'capture-cancel') {
       const stage = captures().find((entry) => entry.job.id === value)?.stage;
       if (action === 'capture-add') await addCapture(value);

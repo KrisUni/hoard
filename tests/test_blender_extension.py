@@ -71,6 +71,7 @@ class BlenderExtensionTest(HoardFixture):
         self.assertEqual(seen["meshes"], 1)
         self.assertIn("Pair", seen["wrongCode"])
         self.check_123(seen)
+        self.check_126(seen)
         print(f"Checked in Blender {seen['blender']}", file=sys.stderr)
 
 
@@ -106,6 +107,25 @@ class BlenderExtensionTest(HoardFixture):
         self.assertIn("No applied proposal", seen["restoreAgain"])
         self.assertTrue(seen["timer"] and seen["timerStopped"])
         self.assertEqual(seen["live"], {"first": 1.0, "after": 30.0, "places": 2})
+
+    def check_126(self, seen):
+        """Canvas 1.26: a plan staged in Hoard, refused while the object moved, applied, reported, reopened, restored."""
+        self.assertTrue(seen["plans"])
+        self.assertEqual(seen["planDryRun"], ["Step 1 · Bridge v2: 0 to apply (not approved)",
+                                              "  Pillar_4.5: moved −2 m along X; scaled ×2 along Z · moved since the review, left as it is"])
+        self.assertIn("1 object(s) moved since the review", seen["planRefused"])
+        applied = seen["planApplied"]
+        self.assertEqual((applied["at"], applied["scale"]), ([2.5, 0, -1], [1, 1, 2]))
+        self.assertIn("1 object in 1 step. Applied 1 change.", applied["message"])
+        job = applied["job"]
+        self.assertEqual((applied["record"]["job"], job["status"], job["applied"]["tool"], job["applied"]["by"]),
+                         (job["id"], "ready", "blender", ""))
+        self.assertEqual(job["applied"]["steps"][0]["objects"][0]["before"]["location"], [4.5, 0, -1])
+        self.assertTrue(job["applied"]["file"].endswith("Bridge.blend"))
+        restored = seen["planRestored"]
+        self.assertEqual(restored["at"], [4.5, 0, -1])
+        self.assertIn("Restored 1 object from before the plan", restored["message"])
+        self.assertEqual(restored["job"]["objects"], ["Pillar_4.5"])
 
 
 if __name__ == "__main__":

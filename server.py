@@ -24,6 +24,7 @@ from jobs import Jobs
 from connections import Connections
 from blender_link import BlenderLink, extension_zip
 from unreal_link import UnrealLink, extension_zip as unreal_zip
+from apply_link import ApplyPlans
 from snapshots import snapshot
 import anims  # noqa: E402
 import discover  # noqa: E402
@@ -475,6 +476,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_error(400)
         if url.path.startswith("/api/unreal-data/"):
             return self.send_json(self.state.unreal.view(url.path, parse_qs(url.query), body))
+        if url.path == "/api/apply-data/plan":
+            return self.send_json(self.state.apply.stage(body))
         if url.path.startswith("/api/unreal/"):
             return self.send_json(self.state.unreal.handle("POST", url.path, parse_qs(url.query), body,
                                                            self.headers.get("X-Hoard-Token")))
@@ -566,6 +569,7 @@ def build_server(cfg, port=8765, workspace=None, watch=True):
     state.jobs.connections = state.connections
     state.blender = BlenderLink(state)
     state.unreal = UnrealLink(state)
+    state.apply = ApplyPlans(state)
     if watch:
         state.watch()
         state.previews.start()
@@ -593,7 +597,7 @@ def main():
         url = f"http://127.0.0.1:{server.server_port}/?tab=board&build={UI_PREFIX.split('/')[2]}"
         if args.demo:
             url += "&demo=1"
-        print(f"Hoard Canvas 1.25 · {cfg.name} · {HERE}", flush=True)
+        print(f"Hoard Canvas 1.26 · {cfg.name} · {HERE}", flush=True)
         print(url, flush=True)
         if args.open:
             def launch():

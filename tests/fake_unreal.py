@@ -120,6 +120,7 @@ class Actor:
         self.name, self.label, self.cls, self.components = name, label, cls, list(components)
         self.location, self.rotation, self.scale = location, rotation, scale
         self.tags, self.folder, self.modified = [], "", 0
+        self.fail_move = False      # Canvas 1.26: an actor the engine refuses to move
 
     def get_editor_property(self, name):
         if name == "tags":
@@ -143,8 +144,13 @@ class Actor:
         self.modified += 1
 
     def set_actor_location_and_rotation(self, location, rotation, sweep, teleport):
+        if self.fail_move:
+            raise Exception(f"{self.label} is locked")
         self.location = (location.x, location.y, location.z)
         self.rotation = (rotation.pitch, rotation.yaw, rotation.roll)
+
+    def set_actor_scale3d(self, scale):
+        self.scale = (scale.x, scale.y, scale.z)
 
     def get_cine_camera_component(self):
         return self.components[0]
@@ -283,9 +289,12 @@ def install(world_path="/Game/Maps/Harbor.Harbor", actors=(), selected=(), answe
     actor_sub.get_selected_level_actors = lambda: list(selected)
     editor_sub.get_editor_world = lambda: world
     module.get_editor_subsystem = lambda cls: {EditorActorSubsystem: actor_sub, UnrealEditorSubsystem: editor_sub}[cls]
+    answers = list(answer) if isinstance(answer, (list, tuple)) else None
+
     def show(title, text, kind):
         dialogs.append((title, text))
-        return AppReturnType.YES if answer == "yes" else AppReturnType.NO
+        reply = (answers.pop(0) if answers else "yes") if answers is not None else answer
+        return AppReturnType.YES if reply == "yes" else AppReturnType.NO
     module.EditorDialog = types.SimpleNamespace(show_message=show)
 
     def create_target(world_context, width, height, fmt):

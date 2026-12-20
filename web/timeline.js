@@ -54,7 +54,7 @@ export function relatedCards(frame, card) {
 const caption = (card) => card?.caption || 'Untitled';
 
 // Words for what a revision changed, compared with the revision it came from.
-export function changesOf(frame, card, revision, { summarize = () => '' } = {}) {
+export function changesOf(frame, card, revision, { summarize = () => '', applies = () => [] } = {}) {
   const out = [];
   const origin = revision.branchedFrom || revision.copiedFrom;
   if (origin) {
@@ -94,11 +94,13 @@ export function changesOf(frame, card, revision, { summarize = () => '' } = {}) 
       }
     }
   }
+  // A plan that applied this review in Blender or Unreal (1.26), derived from the jobs.
+  if (revision.spatial3d) out.push(...applies(card.id, revision.id));
   if (revision.earlier) out.push('Earlier brief');
   return out;
 }
 
-function row(frame, card, revision, { summarize, stale, ancestor = false, snapshot = null } = {}) {
+function row(frame, card, revision, { summarize, stale, applies, ancestor = false, snapshot = null } = {}) {
   const lane = branchOf(frame, card);
   const approval = snapshot ? (snapshot.id === frame?.approvalId ? 'approved' : 'earlier') : approvalState(frame, card, revision.id);
   const parent = parentOf(card, revision);
@@ -111,7 +113,7 @@ function row(frame, card, revision, { summarize, stale, ancestor = false, snapsh
     lane: (frame?.branches?.length) ? laneLabel(frame, card) : '', laneLetter: lane?.letter || '',
     current: card.revisionId === revision.id, approval, stale: approval === 'approved' && !!stale?.(activeApproval(frame)),
     parentVersion: parent ? versionOf(card, parent.id) : 0,
-    changes: changesOf(frame, card, revision, { summarize }), notes: revision.notes || '',
+    changes: changesOf(frame, card, revision, { summarize, applies }), notes: revision.notes || '',
     ancestor, snapshotOnly: !!snapshot, revision,
   };
 }
@@ -137,9 +139,9 @@ export function mergesOf(frame, cardId) {
 
 // The timeline of a card on its phase: { rows, related }. Rows are newest first: this card, then revisions kept only
 // with an approval, then the ancestry of an alternative. `related` lists the same object in the other lanes.
-export function cardTimeline(frame, card, { summarize = () => '', stale = () => false } = {}) {
+export function cardTimeline(frame, card, { summarize = () => '', stale = () => false, applies = () => [] } = {}) {
   if (!card || card.kind === 'note') return { rows: [], related: [], merges: [], inMain: true };
-  const options = { summarize, stale };
+  const options = { summarize, stale, applies };
   const rows = [...revisionsOf(card)].reverse().map((revision) => row(frame, card, revision, options));
   // An approved revision no longer on the card survives in its approval snapshot. Each approval keeps its own snapshot,
   // so each is its own row, keyed by approval (20-B).

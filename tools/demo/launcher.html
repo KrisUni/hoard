@@ -30,7 +30,7 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:var(--panel);border:1px so
 
 <main class="band"><div class="wrap">
   <h1>Hoard, live in your browser</h1>
-  <p class="lead">This is the real Hoard interface from branch <code>claude/hoard-1.25</code> (Canvas 1.25). A stand-in server inside the page answers its requests, keeps your edits in this browser, and plays a demo agent that sends a draft back a few seconds after you queue a job.</p>
+  <p class="lead">This is the real Hoard interface from branch <code>claude/hoard-1.26</code> (Canvas 1.26). A stand-in server inside the page answers its requests, keeps your edits in this browser, and plays a demo agent that sends a draft back a few seconds after you queue a job.</p>
   <a class="open" href="app.html?tab=board">Open Hoard</a>
   <p class="note">Works best on a laptop or desktop with a trackpad. <b>Reset</b>, bottom right inside the app, puts the board back to the start.</p>
 
@@ -61,6 +61,7 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:var(--panel);border:1px so
         <li><b>Bring a camera in from Unreal (stand-in)</b><span>In <b>Connections</b>, choose <b>Pair editor script</b> under Unreal Engine. A few seconds later a stand-in Unreal sends its open level, as <b>Hoard › Send level to Hoard</b> would in the editor. Open 3D Focus on Main's Bridge and choose <b>Camera</b>: <b>From Unreal</b> lists “Shot 010”. Click it to look through it, then <b>Add</b>; only then does it join the board's cameras.</span></li>
         <li><b>Unreal values for a board camera</b><span>With a board camera selected, open <b>In Unreal</b> under it: location in centimetres, rotation as Unreal's pitch, yaw and roll, focal length and filmback, ready to <b>Copy</b> into a CineCameraActor. “Shot 010” reads back as sent: Y=1400, Z=300, Pitch=-12, Yaw=-90. Hoard never creates anything in Unreal.</span></li>
         <li><b>Capture in Unreal (stand-in)</b><span>With Unreal paired, open 3D Focus on Main's Bridge, choose <b>Camera</b>, select a board camera (add “Shot 010” first) and press <b>Capture in Unreal</b>. In the editor this waits for <b>Hoard › Run captures</b>; the stand-in runs it after a few seconds. Whitebox's header then shows <b>Unreal · 1 ready</b>: the image, what Hoard checked (the bridge is placed in the level, its dependencies) and one thing to check by eye. <b>Add draft</b> puts it on a new card; nothing is approved.</span></li>
+        <li><b>Stage a plan for Unreal (stand-in)</b><span>With Unreal paired, choose <b>Apply</b> at the top right of Whitebox. Main's Bridge review is ticked; choose <b>Unreal</b> under Apply in and <b>Stage plan</b>. In the editor the plan waits for <b>Hoard › Apply plans</b>, which shows a dry run first and moves the actors only on Yes; the stand-in applies it after a few seconds. Open <b>Apply</b> again: “Applied in Unreal · EastApproach by Stand-in Unreal · restore available”. Bridge's Details say the same on the reviewed revision. Nothing on the board changes and nothing is approved. With Blender paired, choose Blender instead.</span></li>
         <li><b>Where the bridge is used in Unreal</b><span>Open the <b>Library</b> tab and choose <b>Hoard assets</b> on the left, then Bridge. <b>In Unreal</b> shows its <code>/Game</code> path and the actor “Bridge_Main” in the EastApproach level, read-only.</span></li>
         <li><b>Make your own alternative</b><span>Select a card and press <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>D</kbd>. Press <kbd>N</kbd> for a note, and tick “Applies to every direction” to share it with all lanes.</span></li>
       </ol>
@@ -69,7 +70,7 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:var(--panel);border:1px so
       <div class="box">
         <h2>What the demo can't do</h2>
         <ul>
-          <li>No real agents, Blender or Unreal: the demo agent and the stand-in Blender always return the same wide-deck model, and the stand-in Unreal always sends the same level.</li>
+          <li>No real agents, Blender or Unreal: the demo agent and the stand-in Blender always return the same wide-deck model, the stand-in Unreal always sends the same level, and both stand-ins apply every staged plan in full without a dry run.</li>
           <li>Reading levels from an Unreal project's files needs Hoard running on your computer.</li>
           <li>No generated thumbnails for 3D cards; they need Blender.</li>
           <li>Files you upload last until you reload the page. Board edits are kept.</li>
