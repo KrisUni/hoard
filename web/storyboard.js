@@ -56,23 +56,37 @@ const ICONS = {
 
 const STAGES = {
   concept: { label: 'Concept', question: 'What direction should we explore?', description: 'Collect references and compare a few directions.', accept: 'Choose direction', add: 'Add reference', empty: 'Add your first reference', checks: [] },
-  whitebox: { label: 'Whitebox', question: 'Does the layout work at gameplay scale?', description: 'Use plain geometry to check the route, sightlines and clearance.', accept: 'Approve layout', add: 'Add blockout', empty: 'Add a blockout', checks: ['Playable route checked', 'Entrance and sightlines checked', 'Doorway clearance checked', 'Camera clipping checked'] },
+  whitebox: { label: 'Whitebox', question: 'Does the layout work at gameplay scale?', description: 'Use plain geometry to check proportions, scale and modular bounds.', accept: 'Approve whitebox', add: 'Add blockout', empty: 'Add a blockout', checks: ['Scale and proportions checked', 'Footprint and modular snap bounds checked'] },
+  detail: { label: 'Detail mesh', question: 'Is the geometry clean and ready for color?', description: 'Review the detailed mesh, topology, UVs and pivot before texturing.', accept: 'Approve mesh', add: 'Add mesh draft', empty: 'Add a detail mesh draft', checks: ['Silhouette and proportions checked', 'Topology, UVs and pivot checked'] },
+  base_color: { label: 'Base color', question: 'Do the flat colors and material zones read cleanly?', description: 'Lock the base color palette and material IDs before adding surface noise or wear.', accept: 'Approve base color', add: 'Add base color draft', empty: 'Add a base color pass', checks: ['Color palette and contrast checked', 'Material zones clearly separated'] },
+  textures: { label: 'Textures & materials', question: 'Do the PBR maps and surface details hold up?', description: 'Review roughness, normal, metallic, wear and decal passes on the 3D mesh.', accept: 'Approve textures', add: 'Add texture draft', empty: 'Add a textured mesh or material pass', checks: ['Roughness, normal and metallic response checked', 'Seams, tiling and wear checked'] },
+  anim_brief: { label: 'Brief & reference', question: 'What is the action and its gameplay timing?', description: 'Lock reference footage, pose sheets and key gameplay cues.', accept: 'Approve brief', add: 'Add reference', empty: 'Add animation reference', checks: [] },
+  key_poses: { label: 'Key poses', question: 'Do the anticipation, impact and recovery silhouettes read?', description: 'Review stepped blocking poses before splining motion.', accept: 'Approve key poses', add: 'Add blocking clip', empty: 'Add a key-pose blocking clip', checks: ['Silhouette readability checked', 'Anticipation, impact and recovery poses checked'] },
+  timing: { label: 'Timing & motion', question: 'Do the arcs, weight and travel distance feel right?', description: 'Check splined timing, root motion and weapon arcs.', accept: 'Approve timing', add: 'Add motion pass', empty: 'Add a timing and motion clip', checks: ['Pacing and weight checked', 'Arcs and root travel checked'] },
+  anim_polish: { label: 'Polish & contacts', question: 'Are foot contacts, secondary motion and seams clean?', description: 'Verify foot locking, follow-through and loop or transition seams.', accept: 'Approve polish', add: 'Add polished clip', empty: 'Add a polished animation clip', checks: ['Foot contacts and weapon alignment checked', 'Transitions and secondary motion checked'] },
+  vfx_concept: { label: 'Concept & timing', question: 'What gameplay cue and silhouette should this effect sell?', description: 'Lock the keyframe strip, duration and visual hierarchy.', accept: 'Approve VFX concept', add: 'Add VFX concept', empty: 'Add a VFX concept or timing strip', checks: [] },
+  vfx_shape: { label: 'Shape & motion', question: 'Do the grayscale bounds, speed and trajectory read?', description: 'Check emitter shape and motion without color distraction.', accept: 'Approve shape & motion', add: 'Add motion proxy', empty: 'Add a grayscale shape and motion draft', checks: ['Emitter bounds and scale checked', 'Speed and trajectory checked'] },
+  vfx_color: { label: 'Color & value', question: 'Do the core glow, midtones and fade read against the scene?', description: 'Lock the value contrast and color palette.', accept: 'Approve color & value', add: 'Add color pass', empty: 'Add a color and value pass', checks: ['Contrast against dark and light backgrounds checked', 'Palette matches art direction'] },
+  vfx_shaders: { label: 'Textures & shaders', question: 'Do the flipbooks, masks and erosion shaders hold up?', description: 'Inspect flipbook playback, noise masks and tiling.', accept: 'Approve textures & shaders', add: 'Add shader draft', empty: 'Add flipbooks or shader capture', checks: ['Flipbook timing and seams checked', 'Shader readability checked'] },
   build: { label: 'Build', question: 'What pieces make up the approved layout?', description: 'Review the geometry and kit pieces before adding surface detail.', accept: 'Approve geometry', add: 'Add mesh draft', empty: 'Add a mesh draft', checks: ['Scale and pivots checked', 'Collision checked', 'Topology and UVs checked'] },
   surface: { label: 'Surface and motion', question: 'How should this look and move?', description: 'Review the material, animation or effects against the approved work.', accept: 'Approve surface and motion', add: 'Add craft draft', empty: 'Add a craft draft', checks: ['Target inputs checked', 'Appearance or movement checked'] },
   material: { label: 'Material', question: 'How does the surface respond on the target mesh?', description: 'Compare colour, tile size and roughness in neutral and scene lighting.', accept: 'Approve material', add: 'Add material draft', empty: 'Add a material draft', checks: ['Maps and colour space checked', 'Tiling and seams checked', 'Scene lighting and memory checked'] },
   animation: { label: 'Animation', question: 'Do the key poses and timing read on the target character?', description: 'Check anticipation, impact and recovery against the gameplay cue.', accept: 'Approve animation', add: 'Add an animation take', empty: 'Add an animation take', checks: ['Target skeleton checked', 'Foot contacts and root motion checked', 'Timing and transitions checked'] },
-  effect: { label: 'VFX', question: 'Does the effect communicate its gameplay cue?', description: 'Compare timing, readability and cost with a rough emitter.', accept: 'Approve effect', add: 'Add effect draft', empty: 'Add an effect draft', checks: ['Timing and readability checked', 'Emitter bounds and cost checked'] },
-  encounter: { label: 'Encounter', question: 'Do movement, impact and effects land together?', description: 'Align the takes to one gameplay event and capture a normal-speed pass.', accept: 'Approve encounter', add: 'Add encounter draft', empty: 'Add an encounter draft', checks: ['Named event recorded', 'Gameplay timing checked', 'Readability checked'] },
-  game: { label: 'In game', question: 'How does it play in the game?', description: 'Attach a capture of the exact revisions in a separate project workspace.', accept: 'Approve capture', add: 'Add gameplay capture', empty: 'Add a gameplay capture', checks: ['Gameplay distance and lighting checked', 'Playable traversal checked', 'Representative load checked'] },
+  effect: { label: 'VFX', question: 'Does the effect communicate its gameplay cue?', description: 'Compare timing, readability and cost with a rough emitter.', accept: 'Approve effect', add: 'Add effect draft', empty: 'Add effect draft', checks: ['Timing and readability checked', 'Emitter bounds and cost checked'] },
+  encounter: { label: 'Encounter', question: 'Do movement, impact and effects land together?', description: 'Align the takes to one gameplay event and capture a normal-speed pass.', accept: 'Approve encounter', add: 'Add encounter draft', empty: 'Add encounter draft', checks: ['Named event recorded', 'Gameplay timing checked', 'Readability checked'] },
+  game: { label: 'In-engine QA', question: 'How does it play in the game?', description: 'Attach a capture of the exact revisions in a separate project workspace.', accept: 'Approve capture', add: 'Add gameplay capture', empty: 'Add a gameplay capture', checks: ['Gameplay distance and lighting checked', 'Performance and readability checked'] },
   review: { label: 'Review', question: 'What’s in the reviewed handoff?', description: 'Review the selected revisions, evidence and dependencies.', accept: 'Keep as draft', add: 'Add review evidence', empty: 'Review the selected revisions', checks: [] },
 };
 
 const RECIPES = {
-  location: { label: 'Location or mesh', stages: ['concept', 'whitebox', 'build', 'surface', 'game', 'review'] },
+  asset: { label: '3D Asset (Layered)', stages: ['concept', 'whitebox', 'detail', 'base_color', 'textures', 'game'] },
+  animation_layered: { label: 'Animation (Layered)', stages: ['anim_brief', 'key_poses', 'timing', 'anim_polish', 'game'] },
+  vfx_layered: { label: 'VFX (Layered)', stages: ['vfx_concept', 'vfx_shape', 'vfx_color', 'vfx_shaders', 'game'] },
+  location: { label: 'Location or mesh (Classic)', stages: ['concept', 'whitebox', 'build', 'surface', 'game', 'review'] },
   concept: { label: 'Concept only', stages: ['concept'] },
   material: { label: 'Texture or material', stages: ['material', 'game', 'review'] },
-  animation: { label: 'Character animation', stages: ['animation', 'game', 'review'] },
-  effect: { label: 'Niagara VFX', stages: ['effect', 'game', 'review'] },
+  animation: { label: 'Character animation (Classic)', stages: ['animation', 'game', 'review'] },
+  effect: { label: 'Niagara VFX (Classic)', stages: ['effect', 'game', 'review'] },
   encounter: { label: 'Combined encounter', stages: ['encounter', 'game', 'review'] },
 };
 
@@ -1576,7 +1590,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   function openNote(card = null, point = null) {
     const items = candidates();
     const choices = items.map((item) => `<option value="${esc(item.id)}"${card?.pin?.cardId === item.id ? ' selected' : ''}>${esc(item.caption)}</option>`).join('');
-    modal({ title: card ? 'Edit note' : 'Add note', body: `<label>Label<input name="label" type="text" maxlength="50" value="${esc(card?.caption || 'Note')}"></label><label>Note<textarea name="text" maxlength="1200" required autofocus>${esc(card?.text || '')}</textarea></label>${items.length ? `<label>Pin to current revision<select name="pin"><option value="">Unpinned</option>${choices}</select></label>` : ''}<label class="sb-check"><input name="share" type="checkbox"${card?.private === false ? ' checked' : ''}><span>Include in the agent brief</span></label>${frame().branches?.length || card?.global ? `<label class="sb-check"><input name="global" type="checkbox"${card?.global ? ' checked' : ''}><span>Applies to every direction</span></label>` : ''}`, footer: `${card ? button('remove-one', 'Remove from board', '', { value: card.id, css: 'sb-danger' }) : ''}${submitButton(card ? 'Save note' : 'Add note')}`,
+    modal({ title: card ? 'Edit note' : 'Add note', body: `<label>Label<input name="label" type="text" maxlength="50" value="${esc(card?.caption || 'Note')}"></label><label>Note<textarea name="text" maxlength="1200" required autofocus>${esc(card?.text || '')}</textarea></label>${items.length ? `<label>Pin to current revision<select name="pin"><option value="">Unpinned</option>${choices}</select></label>` : ''}<label class="sb-check"><input name="share" type="checkbox"${card?.private !== true ? ' checked' : ''}><span>Include in the agent brief</span></label>${frame().branches?.length || card?.global ? `<label class="sb-check"><input name="global" type="checkbox"${card?.global ? ' checked' : ''}><span>Applies to every direction</span></label>` : ''}`, footer: `${card ? button('remove-one', 'Remove from board', '', { value: card.id, css: 'sb-danger' }) : ''}${submitButton(card ? 'Save note' : 'Add note')}`,
       onSubmit(values) {
         const content = trim(values.get('text'));
         if (!content) throw new Error('Write a note first.');
@@ -1912,7 +1926,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     let captured;
     const checks = stageInfo.checks.map((check) => `<label class="sb-check"><input type="checkbox" name="check" value="${esc(check)}"${checkValues[check] ? ' checked' : ''}><span>${esc(check)}</span></label>`).join('');
     modal({ title: stageInfo.accept, description: `${selected.caption} · v${selected.revisions.indexOf(revision) + 1}`,
-      body: `${impact}${checks}${previewOnly ? '<p>This blockout illustrates the layout. Record measured checks against your own working blockout.</p>' : ''}${unresolved.length ? `<p>Review the earlier ${esc(unresolved.map((dep) => STAGES[dep.stage].label.toLowerCase()).join(', '))} decision first.</p>` : ''}<label>${stage === 'concept' ? 'What should stay?' : 'Decision notes and measured evidence'}<textarea name="rationale" maxlength="4000" placeholder="${stage === 'concept' ? 'Keep the doorway visible from the first step.' : 'Record the capture, dimensions and entry points.'}"></textarea></label>${next ? `<p>Approval saves this revision and opens ${esc(STAGES[next].label)}.</p>` : '<p>Approval saves this revision to the storyboard.</p>'}${revision.asset ? '<p>Hoard will fingerprint the source. When copying is available, a retained snapshot keeps the approved file accessible.</p>' : ''}`,
+      body: `${impact}${checks}${previewOnly ? '<p>This blockout illustrates the layout. Record measured checks against your own working blockout.</p>' : ''}${unresolved.length ? `<p>Review the earlier ${esc(unresolved.map((dep) => STAGES[dep.stage].label.toLowerCase()).join(', '))} decision first.</p>` : ''}<label>${stage === 'concept' ? 'What should stay?' : 'Decision notes and measured evidence'}<textarea name="rationale" maxlength="4000" placeholder="${stage === 'concept' ? 'Keep the doorway visible from the first step.' : 'Record the capture, dimensions and entry points.'}"></textarea></label>${next ? `<p>Approval saves this revision and opens ${esc(STAGES[next].label)}.</p>${typeof openAgent === 'function' ? `<label class="sb-check"><input type="checkbox" name="handoffAgent" value="1" checked><span>Open Ask agent for ${esc(STAGES[next].label)} after approval</span></label>` : ''}` : '<p>Approval saves this revision to the storyboard.</p>'}${revision.asset ? '<p>Hoard will fingerprint the source. When copying is available, a retained snapshot keeps the approved file accessible.</p>' : ''}`,
       footer: `${stageInfo.checks.length ? button('save-checks', 'Save checks') : ''}${submitButton(stage === 'concept' && next === 'whitebox' ? 'Approve and open whitebox' : stageInfo.accept)}`,
       id: 'approval',
       async onSubmit(values, form) {
@@ -1959,6 +1973,10 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
             focusBoard();
           }
         }, `${stageInfo.label} decision saved`);
+        // The approval above moved the board to the next stage, so this opens Ask agent there.
+        if (next && values.get('handoffAgent') === '1' && typeof openAgent === 'function') {
+          openAgentForStage();
+        }
       },
     });
   }
@@ -2060,7 +2078,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     // Only this lane's shared notes and notes marked global: Main's notes never reach an alternative's job, nor the reverse.
     const lane = selected ? laneOf(frame(), selected) : MAIN;
     const laneName = frame().branches?.length ? (lane === MAIN ? mainName(frame()) : laneLabel(frame(), selected)) : '';
-    const shared = laneNotes(frame(), lane, revision?.id).filter((card) => card.private === false);
+    const shared = laneNotes(frame(), lane, revision?.id).filter((card) => card.private !== true);
     const laneShared = shared.filter((note) => note.global !== true), globalShared = shared.filter((note) => note.global === true);
     const pinned = dependencies();
     const hasArt = rev => rev?.markup?.layers?.length || rev?.markup?.paths?.length;
@@ -2078,11 +2096,56 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const spatialData = review ? { name: dataName, document: spatial3dData(review, { title: selected.caption, file: modelFile, view: reviewView,
       revision: revision.id, card: selected.id, stage }), files: [modelFile, reviewView].filter(Boolean) } : undefined;
     const brief = review ? spatial3dBrief(review, { title: selected.caption, file: modelFile, view: reviewView, dataFile: dataName }) : '';
+    // The lane rule holds for the whole board: in this phase the job sees its lane's shared notes and global ones;
+    // other phases' alternatives are unrelated to this job, so it sees their main direction's shared notes and global ones.
+    const visibleNotes = new Map(stageKeys(target).map((s) => {
+      const f = target.frames[s];
+      if (s === stage) return [s, new Set(shared.map((note) => note.id))];
+      const notes = (f?.cards || []).filter((c) => c.kind === 'note' && c.private !== true && laneNotes(f, MAIN,
+        c.pin ? activeRevision((f.cards || []).find((item) => item.id === c.pin.cardId))?.id : undefined).includes(c));
+      return [s, new Set(notes.map((note) => note.id))];
+    }));
+    const objectLabel = (stageKey, id) => {
+      const f = target.frames[stageKey];
+      if (!f) return id;
+      if (String(id).startsWith('@frame/')) {
+        const g = (f.groups || []).find((group) => '@frame/' + group.id === id);
+        return g ? `Frame "${g.title}"` : id;
+      }
+      const c = (f.cards || []).find((item) => item.id === id);
+      if (!c) return id;
+      if (c.kind !== 'note') return `Card "${c.caption}"`;
+      return visibleNotes.get(stageKey)?.has(c.id) ? `Note "${c.caption}: ${c.text}"` : 'Note (not shared with this job)';
+    };
+    const boardSummary = stageKeys(target).map((s) => {
+      const f = target.frames[s];
+      if (!f) return '';
+      const label = STAGES[s]?.label || s;
+      const accepted = activeApproval(f);
+      const drafts = (f.cards || []).filter((c) => c.kind !== 'note').map((c) => {
+        const rev = activeRevision(c);
+        const tag = accepted?.cardId === c.id ? ' [approved]' : f.pick === c.id ? ' [pick]' : '';
+        return `${c.caption}${tag}${rev?.notes ? ` (${rev.notes})` : ''}`;
+      });
+      const notes = (f.cards || []).filter((c) => c.kind === 'note' && visibleNotes.get(s)?.has(c.id)).map((n) => `${n.caption}: ${n.text}`);
+      const frames = (f.groups || []).map((g) => `Frame "${g.title}": ${(g.cardIds || []).map((id) => objectLabel(s, id)).join(', ')}`);
+      const links = (f.links || []).map((l) => `${objectLabel(s, l.from)} -> ${objectLabel(s, l.to)}`);
+      if (!drafts.length && !notes.length && !frames.length && !links.length) return '';
+      return [`Stage: ${label}${s === stage ? ' (current)' : ''}`,
+        drafts.length && `  Drafts: ${drafts.join('; ')}`,
+        notes.length && `  Notes: ${notes.join(' | ')}`,
+        frames.length && `  Frames: ${frames.join('; ')}`,
+        links.length && `  Arrows: ${links.join('; ')}`].filter(Boolean).join('\n');
+    }).filter(Boolean).join('\n');
+    const crossArrows = (target.links || []).map((l) =>
+      `${STAGES[l.from.stage]?.label || l.from.stage} ${objectLabel(l.from.stage, l.from.cardId)} -> ${STAGES[l.to.stage]?.label || l.to.stage} ${objectLabel(l.to.stage, l.to.cardId)}`);
     let context = [target.brief, frame().question,
       related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`,
       selected && branchOf(frame(), selected) && `Direction: alternative ${laneLabel(frame(), selected)} of this phase (main direction: ${mainName(frame())}). Work on this alternative only.`,
       laneShared.length && `${laneName ? `Notes for ${laneName}` : 'Notes'}:\n${laneShared.map((note) => `- ${note.caption}: ${note.text}`).join('\n')}`,
-      globalShared.length && `Notes for every direction:\n${globalShared.map((note) => `- ${note.caption}: ${note.text}`).join('\n')}`, brief].filter(Boolean).join('\n\n');
+      globalShared.length && `Notes for every direction:\n${globalShared.map((note) => `- ${note.caption}: ${note.text}`).join('\n')}`,
+      boardSummary && `Full board context:\n${boardSummary}`,
+      crossArrows.length && `Cross-stage arrows:\n${crossArrows.map((line) => `- ${line}`).join('\n')}`, brief].filter(Boolean).join('\n\n');
     // Shorten at a paragraph, never mid-line; exact spatial data is in its attachment, not here.
     if (context.length > 27000) {
       const cut = context.lastIndexOf('\n', 26800);
@@ -2383,7 +2446,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         root, url, title: card.caption, compareWith: compareId,
         subtitle: `${STAGES[stage]?.label || stage}${lane} · ${revisionLabel(owner, stage, card, revision)}${readOnly ? ' · read only' : ''}`,
         cameras: duplicate(owner.cameras || []), others, phases, unrealCameras, captures: capturesByCamera(owner),
-        // A capture is an image: it goes to the In game phase (to the card already holding captures from this camera,
+        // A capture is an image: it goes to the In-engine QA (game) phase (to the card already holding captures from this camera,
         // or a new one), not onto this 3D card. Hoard still checks this card's asset in the level.
         async onCapture({ camera }) {
           if (board() !== owner) throw new Error('This board is no longer open.');

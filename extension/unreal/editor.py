@@ -250,7 +250,7 @@ def run_captures():
         _dialog([str(error)])
         return
     if not waiting:
-        _dialog(["No captures are waiting. Request one in Hoard: 3D Focus, Camera, Capture in Unreal, or the In game phase."])
+        _dialog(["No captures are waiting. Request one in Hoard: 3D Focus, Camera, Capture in Unreal, or the In-engine QA phase."])
         return
     world = _world()
     lines = [f"Capture {len(waiting)} view{'s' if len(waiting) != 1 else ''} in {world.get_path_name() if world else 'this level'}?", ""]

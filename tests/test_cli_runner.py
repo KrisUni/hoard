@@ -46,18 +46,20 @@ class LocalAgentRunnerTest(unittest.TestCase):
                     assert not (Path.cwd() / ".git").exists()
                     if agent == "codex":
                         assert arguments[:3] == ["exec", "--sandbox", "workspace-write"]
-                        assert "--ignore-user-config" in arguments
+                        assert "--ignore-user-config" not in arguments
                         assert arguments[-1] == "-"
                     elif agent == "claude":
-                        assert "-p" in arguments and "--restricted" in arguments
+                        assert "-p" in arguments and "--permission-mode=acceptEdits" in arguments
+                        assert "--restricted" not in arguments and "--strict-mcp-config" not in arguments
                     else:
                         assert "-p" in arguments and "--sandbox" in arguments
-                        assert "Do not use MCP" in arguments[-1]
+                        assert "--settings" not in arguments
+                        assert "configured local tools and MCP servers" in arguments[-1]
                     if agent == "antigravity":
                         brief = json.loads(Path("brief.json").read_text())
                     else:
                         prompt = sys.stdin.read()
-                        assert "Do not use MCP" in prompt
+                        assert "configured local tools and MCP servers" in prompt
                         brief = json.loads(prompt.split("Hoard brief:\\n", 1)[1])
                     assert brief["context"] == "private context"
                     assert brief["request"] == "Build the private crossing."

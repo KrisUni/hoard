@@ -136,12 +136,22 @@ MIGRATIONS = [
 
 TYPES = ("Environment", "Prop", "Character", "Material", "Texture", "Animation", "VFX",
          "Encounter", "Concept", "Capture", "Other")
-RECIPE_TYPES = {"location": "Environment", "concept": "Concept", "material": "Material",
+RECIPE_TYPES = {"asset": "Prop", "animation_layered": "Animation", "vfx_layered": "VFX",
+                "location": "Environment", "concept": "Concept", "material": "Material",
                 "animation": "Animation", "effect": "VFX", "encounter": "Encounter"}
-STAGES = {"concept": "Concept", "whitebox": "Whitebox", "build": "Build",
-          "surface": "Surface and motion", "material": "Material", "animation": "Animation",
-          "effect": "VFX", "encounter": "Encounter", "game": "In game", "review": "Review"}
+STAGES = {"concept": "Concept", "whitebox": "Whitebox", "detail": "Detail mesh",
+          "base_color": "Base color", "textures": "Textures & materials",
+          "anim_brief": "Brief & reference", "key_poses": "Key poses",
+          "timing": "Timing & motion", "anim_polish": "Polish & contacts",
+          "vfx_concept": "Concept & timing", "vfx_shape": "Shape & motion",
+          "vfx_color": "Color & value", "vfx_shaders": "Textures & shaders",
+          "build": "Build", "surface": "Surface and motion", "material": "Material",
+          "animation": "Animation", "effect": "VFX", "encounter": "Encounter",
+          "game": "In-engine QA", "review": "Review"}
 RECIPE_STAGES = {
+    "asset": ["concept", "whitebox", "detail", "base_color", "textures", "game"],
+    "animation_layered": ["anim_brief", "key_poses", "timing", "anim_polish", "game"],
+    "vfx_layered": ["vfx_concept", "vfx_shape", "vfx_color", "vfx_shaders", "game"],
     "location": ["concept", "whitebox", "build", "surface", "game", "review"],
     "concept": ["concept"],
     "material": ["material", "game", "review"],
