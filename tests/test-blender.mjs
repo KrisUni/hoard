@@ -61,6 +61,7 @@ console.log('blender ok');
     { id: 'stone', caption: 'Stone', revisions: [{ id: 's1', blender: { applied: { ...revision.blender.applied, by: '' } } }] }] };
   const [bridge, stone] = frame.cards;
   assert.ok(changesOf(frame, bridge, bridge.revisions[1]).includes('Applied proposal v1 in Blender by Sam'));
+  assert.ok(!changesOf(frame, bridge, bridge.revisions[1]).includes('3D review cleared'), 'a Blender export does not clear the review');
   assert.ok(changesOf(frame, stone, stone.revisions[0]).includes('Applied Bridge proposal v1 in Blender'));
   const reviewed = changesOf(frame, bridge, bridge.revisions[0]);
   assert.ok(reviewed.includes('Applied in Blender → v2'), reviewed.join(' | '));

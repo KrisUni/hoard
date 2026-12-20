@@ -72,7 +72,7 @@ export function changesOf(frame, card, revision, { summarize = () => '' } = {}) 
   }
   const parent = parentOf(card, revision);
   if (revision.spatial3d) out.push(`3D review${summarize(revision.spatial3d) ? ` · ${summarize(revision.spatial3d)}` : ''}`);
-  else if (parent?.spatial3d) out.push('3D review cleared');
+  else if (parent?.spatial3d && !revision.blender) out.push('3D review cleared'); // a Blender export is a new file, not a cleared review
   if (parent && fileOf(parent) !== fileOf(revision)) out.push('New file');
   if (!parent && !origin && !revision.restoredRevision && revisionsOf(card)[0] === revision) out.push('First version');
   if (revision.blender) out.push(`Sent from Blender${revision.blender.file ? ` · ${revision.blender.file.split(/[\\/]/).pop()}` : ''}`);
