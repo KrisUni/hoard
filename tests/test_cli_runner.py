@@ -28,6 +28,20 @@ class LocalAgentRunnerTest(unittest.TestCase):
         executable.chmod(0o700)
         return executable
 
+    def test_a_signed_out_client_says_so_and_receives_the_user_name(self):
+        client = self.fixture("""
+            import os
+            import sys
+            print("Starting")
+            assert os.environ["USER"] == "sample"
+            print("Not logged in. private detail")
+            sys.exit(1)
+        """)
+        with patch.dict(os.environ, {"USER": "sample"}):
+            with self.assertRaisesRegex(ValueError, "code 1. It is not signed in") as failure:
+                cli_runner.run_client(client, self.job, [], lambda: False)
+        self.assertNotIn("private", str(failure.exception))
+
     def test_clients_receive_only_the_brief_and_copied_inputs(self):
         for agent in ("codex", "claude", "antigravity"):
             with self.subTest(agent=agent):

@@ -118,6 +118,30 @@ export function addLights(scene) {
 
 export { dispose as disposeObject, widthDepthHeight, stats as modelStats };
 
+// A still of a model for its board card. It uses its own renderer, so a live card is never disturbed.
+export async function modelSnapshot(url, width = 1120, height = 632) {
+  const { scene: root } = await new GLTFLoader().loadAsync(url);
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  try {
+    renderer.setSize(width, height, false);
+    const scene = addLights(new THREE.Scene());
+    scene.background = new THREE.Color(BACKGROUND);
+    scene.add(root);
+    const sphere = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
+    const camera = new THREE.PerspectiveCamera(40, width / height, sphere.radius / 200, sphere.radius * 200);
+    camera.position.copy(sphere.center).addScaledVector(new THREE.Vector3(1, .7, 1.25).normalize(),
+      sphere.radius / Math.sin(THREE.MathUtils.degToRad(20)) * .85);
+    camera.lookAt(sphere.center);
+    renderer.render(scene, camera);
+    return await new Promise((resolve, reject) => renderer.domElement.toBlob((blob) =>
+      blob ? resolve(blob) : reject(new Error('The preview could not be drawn.')), 'image/png'));
+  } finally {
+    dispose(root);
+    renderer.dispose();
+    renderer.forceContextLoss();
+  }
+}
+
 export function createLiveView({ onExit, onError, onFocus } = {}) {
   const engine = sharedEngine();
   const { renderer, canvas, load } = engine;

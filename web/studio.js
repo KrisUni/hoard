@@ -1,7 +1,7 @@
 import {openConnections} from './connections.js';
 import {mountStoryboard} from './storyboard.js';
 import {mountCollections} from './collections.js';
-import {openAgent} from './agents.js';
+import {openAgent, runAgent} from './agents.js';
 import {openEvidence} from './evidence.js';
 
 const $ = id => document.getElementById(id);
@@ -71,7 +71,7 @@ async function navigate(tab) {
     t.setAttribute('aria-pressed', String(t.dataset.tab === tab));
   }
   if (tab === 'board') {
-    board ??= mountStoryboard($('boardRoot'), {openAgent, demo:query.get('demo') === '1'});
+    board ??= mountStoryboard($('boardRoot'), {openAgent, runAgent, demo:query.get('demo') === '1'});
     await board;
   } else if (tab === 'collections') {
     if (!catalogue) catalogue = mountCollections($('collectionsRoot'), {sendToBoard, openOnBoard});
