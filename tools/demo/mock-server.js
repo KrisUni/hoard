@@ -238,6 +238,14 @@
     return method === 'GET' ? json({}) : notHere();
   }
 
+  // The extension zip is served by a real Hoard only.
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest?.('a[href*="/api/blender/extension.zip"]');
+    if (!link) return;
+    event.preventDefault();
+    window.alert('Downloading the Blender extension needs Hoard running on your computer: Connections, Blender, Download extension.');
+  }, true);
+
   window.fetch = async function (input, init) {
     const request = input instanceof Request ? input : null;
     const url = new URL(request ? request.url : String(input), location.href);
