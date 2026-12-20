@@ -221,10 +221,14 @@
       steps.push({ stage: item.stage, card: card.id, cardName: card.caption || 'Card', revision: item.revision, version: index + 1,
         title: card.revisions[index].title || '', approved: approval?.cardId === card.id && approval.revisionId === item.revision, entries });
     }
+    const target = body.tool === 'unreal' ? { project: body.project, level: body.level } : null;
+    if (target && !state.unrealLevels?.some(item => item.level === target.level && item.project === target.project)) {
+      return { error: 'Choose a level sent from Unreal.' };
+    }
     const where = body.tool === 'blender' ? 'Blender' : 'Unreal';
     const job = { id: hex(), kind: 'apply', board: owner.id, stage: body.stage, revision: '', status: 'queued', created: now(), updated: now(),
       request: `Apply in ${where}.`, maxVariants: 1, inputs: [], dependencies: [], settings: {}, results: [], route: {},
-      plan: { tool: body.tool, by: '', steps },
+      plan: { tool: body.tool, by: '', steps, target },
       message: `Waiting for ${where}.`, activity: [{ at: now(), status: 'queued', message: 'Plan staged.' }],
       cost: { amount: 0, currency: 'USD', scope: 'Hoard' }, bridgeKey: null };
     state.jobs.unshift(job);
@@ -243,7 +247,7 @@
     const count = new Set(steps.flatMap((step) => step.objects.map((o) => o.object))).size;
     Object.assign(job, { status: 'ready', updated: now(), message: `Applied ${count} change${count === 1 ? '' : 's'}. Restore is available in the tool.`,
       applied: { format: 'hoard-plan-v1', tool: job.plan.tool, by: unreal ? 'Stand-in Unreal' : 'Stand-in Blender', at: now(),
-        file: unreal ? '/Game/EastApproach/Maps/EastApproach' : '/projects/east-approach/Bridge.blend', engine: unreal ? '5.4.4' : '5.2.6', steps, stopped: null } });
+        file: unreal ? job.plan.target?.level || '/Game/EastApproach/Maps/EastApproach' : '/projects/east-approach/Bridge.blend', engine: unreal ? '5.4.4' : '5.2.6', steps, stopped: null } });
     job.activity.push({ at: now(), status: 'ready', message: `Applied in the stand-in ${unreal ? 'Unreal' : 'Blender'}.` });
     persist();
   }

@@ -179,7 +179,7 @@ try {
   await page.click(`[data-ha-asset="${asset}"]`);
   await page.waitForSelector('.ha-unreal');
   const unreal = (await page.textContent('.ha-unreal')).replace(/\s+/g, ' ');
-  assert.match(unreal, /In Unreal ?\/Game\/Props\/SM_Bridge Harbor 1 actor: Bridge_1 at 1\.00, 2\.00, 0\.50 m/);
+  assert.match(unreal, /In Unreal ?\/Game\/Props\/SM_Bridge Harbor Observed in editor · 1 actor: Bridge_1 at 1\.00, 2\.00, 0\.50 m/);
   if (shots) await page.screenshot({ path: join(shots, 'unreal-asset.png') });
 
   await api('/api/connections/unreal/unpair', {});

@@ -54,6 +54,9 @@ try {
   const code = (await api('/api/connections/unreal/pair', {})).body.code;
   const asUnreal = { 'X-Hoard-Token': code.split(':')[2] };
 
+  const destination = {project: 'Harbor', level: '/Game/Maps/Harbor'};
+  await api('/api/unreal/level', { ...destination, actors: [], cameras: [] }, asUnreal);
+  await api('/api/unreal/level', { ...destination, level: '/Game/Maps/Other', actors: [], cameras: [] }, asUnreal);
   browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({ viewport: { width: 1400, height: 880 } });
   const errors = [];
@@ -73,6 +76,11 @@ try {
   assert.deepEqual(choices.map(([value, checked]) => [value, checked]), [['build|bridge|b-1', true], ['build|tower|t-1', true]]);
   assert.match(choices[0][2], /Build · Bridge v1 · 1 change/);
   await page.selectOption('select[name="tool"]', 'unreal');
+  await page.waitForSelector('select[name="level"]');
+  assert.equal(await page.inputValue('select[name="level"]'), '');
+  await page.click('.sb-dialog button[type="submit"]');
+  assert.equal((await api('/api/unreal/plans', undefined, asUnreal)).body.plans.length, 0);
+  await page.selectOption('select[name="level"]', destination.level);
   if (shots) await page.screenshot({ path: join(shots, 'apply-stage.png') });
   await page.click('.sb-dialog button[type="submit"]');
   await page.waitForSelector('.sb-plan[data-state="waiting"]');
@@ -82,15 +90,16 @@ try {
 
   // "Unreal": the dry run, then apply both steps.
   const [plan] = (await api('/api/unreal/plans', undefined, asUnreal)).body.plans;
+  assert.deepEqual(plan.target, destination);
   assert.deepEqual(plan.objects, ['Deck', 'Pillar']);
-  const actors = [{ label: 'Deck', location: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
-    { label: 'Pillar', location: [500, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }];
-  const preview = (await api(`/api/unreal/plans/${plan.id}/preview`, { actors }, asUnreal)).body;
+  const actors = [{ label: 'Deck', actorId: '1'.repeat(32) + ':' + '2'.repeat(32), location: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+    { label: 'Pillar', actorId: '3'.repeat(32) + ':' + '4'.repeat(32), location: [500, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }];
+  const preview = (await api(`/api/unreal/plans/${plan.id}/preview`, { ...destination, actors }, asUnreal)).body;
   assert.deepEqual(preview.counts, { apply: 2, moved: 0, skipped: 0 });
   assert.deepEqual(preview.steps.map((s) => [s.label, s.actors[0].label, s.actors[0].location, s.actors[0].scale]),
     [['Step 1 · Bridge v1', 'Deck', [200, 0, 0], [1, 1, 1]], ['Step 2 · Tower v1', 'Pillar', [500, 0, 0], [1, 1, 2]]]);
-  assert.equal((await api(`/api/unreal/plans/${plan.id}/claim`, {}, asUnreal)).body.status, 'working');
-  const done = (await api(`/api/unreal/plans/${plan.id}/result`, { actors, level: '/Game/Maps/Harbor.Harbor', engine: '5.4.4', by: 'Sam' }, asUnreal)).body;
+  assert.equal((await api(`/api/unreal/plans/${plan.id}/claim`, destination, asUnreal)).body.status, 'working');
+  const done = (await api(`/api/unreal/plans/${plan.id}/result`, { ...destination, actors, engine: '5.4.4', by: 'Sam' }, asUnreal)).body;
   assert.equal(done.status, 'ready');
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.waitForFunction((query) => document.querySelector(query)?.textContent.trim() === 'Stage changes', head);
@@ -111,9 +120,9 @@ try {
 
   // "Unreal" restores; the history says so.
   const moved = [{ ...actors[0], location: [200, 0, 0] }, { ...actors[1], scale: [1, 1, 2] }];
-  const back = (await api(`/api/unreal/plans/${plan.id}/restore-preview`, { actors: moved }, asUnreal)).body;
+  const back = (await api(`/api/unreal/plans/${plan.id}/restore-preview`, { ...destination, actors: moved }, asUnreal)).body;
   assert.deepEqual(back.actors.map((a) => [a.label, a.location, a.scale]), [['Deck', [0, 0, 0], [1, 1, 1]], ['Pillar', [500, 0, 0], [1, 1, 1]]]);
-  await api(`/api/unreal/plans/${plan.id}/restore`, { objects: ['Deck', 'Pillar'], by: 'Sam' }, asUnreal);
+  await api(`/api/unreal/plans/${plan.id}/restore`, { ...destination, objects: ['Deck', 'Pillar'], by: 'Sam' }, asUnreal);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.waitForTimeout(300);
   await press(head);

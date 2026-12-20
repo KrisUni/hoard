@@ -66,6 +66,10 @@ export function planLine(job) {
   const where = applied?.file ? (job.plan.tool === 'unreal' ? levelName(applied.file) : applied.file.split(/[\\/]/).pop()) : '';
   const objects = applied ? new Set(applied.steps.flatMap((step) => step.objects.map((o) => o.object))).size : 0;
   const by = applied?.by ? ` by ${applied.by}` : '';
+  if (job.plan?.tool === 'unreal' && !job.plan.target) {
+    if (job.status === 'queued') return 'No target level saved. Cancel and stage again for a specific Unreal level.';
+    if (job.status === 'ready' && !job.restored) return `Applied in Unreal${where ? ` · ${where}` : ''}${by}. Older record without actor identities. Restore manually.`;
+  }
   switch (planState(job)) {
     case 'waiting': return `Waiting for ${tool}: ${job.plan.tool === 'blender' ? 'Apply plan in the Hoard panel' : 'Hoard, Apply plans in the editor'}`;
     case 'applying': return `${tool} is applying it`;
