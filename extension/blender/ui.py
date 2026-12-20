@@ -8,9 +8,11 @@ Fetched data is kept as plain Python values (never bpy references), so undo and 
 import datetime
 import os
 import threading
+import textwrap
+from copy import deepcopy
 
 import bpy
-from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, IntProperty, PointerProperty, StringProperty
 
 from . import convert, scene
 from .client import Hoard, HoardError
@@ -365,6 +367,17 @@ class HOARD_OT_clear_proposal(_HoardOperator):
         return f"Removed {scene.clear_proposal()} review objects."
 
 
+def _draw_review(operator, layout):
+    layout.prop(operator, "include_moved")
+    lines = [part for line in operator._lines[operator.include_moved] for part in textwrap.wrap(line, 68)]
+    pages = max(1, (len(lines) + 15) // 16)
+    page = min(operator.page, pages)
+    if pages > 1:
+        layout.prop(operator, "page", text=f"Review page {page} of {pages}")
+    for line in lines[16 * (page - 1):16 * page]:
+        layout.label(text=line)
+
+
 class HOARD_OT_apply_proposal(_HoardOperator):
     bl_idname = "hoard.apply_proposal"
     bl_label = "Apply proposal"
@@ -374,9 +387,12 @@ class HOARD_OT_apply_proposal(_HoardOperator):
 
     include_moved: BoolProperty(name="Also apply objects moved since the review", default=False)
 
+    page: IntProperty(name="Page", default=1, min=1, options={"SKIP_SAVE"})
+
     def invoke(self, context, event):
         try:
-            self._lines = convert.plan_lines(_apply_plan(context, True)[2])
+            self._reviews = {flag: deepcopy(_apply_plan(context, flag)) for flag in (False, True)}
+            self._lines = {flag: convert.plan_lines(review[-1]) for flag, review in self._reviews.items()}
         except (HoardError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -385,13 +401,14 @@ class HOARD_OT_apply_proposal(_HoardOperator):
 
     def draw(self, context):
         layout = self.layout
-        for line in getattr(self, "_lines", [])[:30]:
-            layout.label(text=line[:110])
-        layout.prop(self, "include_moved")
+        if hasattr(self, "_lines"):
+            _draw_review(self, layout)
         layout.label(text="Nothing is saved or sent. Ctrl+Z undoes it.", icon="INFO")
 
     def run(self, context):
         place, proposal, rows = _apply_plan(context, self.include_moved)
+        if hasattr(self, "_reviews") and self._reviews[self.include_moved] != (place, proposal, rows):
+            raise ValueError("The scene or review changed. Open the dry run again.")
         if not any(row["apply"] for row in rows):
             moved = [r["object"] for r in rows if r["status"] == "moved"]
             raise ValueError("Nothing to apply" + (f": moved since the review: {', '.join(moved[:5])}. "
@@ -415,9 +432,12 @@ class HOARD_OT_apply_plan(_HoardOperator):
 
     include_moved: BoolProperty(name="Also apply objects moved since the review", default=False)
 
+    page: IntProperty(name="Page", default=1, min=1, options={"SKIP_SAVE"})
+
     def invoke(self, context, event):
         try:
-            self._lines = convert.plan_step_lines(_planned(context, True)[1])
+            self._reviews = {flag: deepcopy(_planned(context, flag)) for flag in (False, True)}
+            self._lines = {flag: convert.plan_step_lines(review[-1]) for flag, review in self._reviews.items()}
         except (HoardError, ValueError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -425,13 +445,14 @@ class HOARD_OT_apply_plan(_HoardOperator):
 
     def draw(self, context):
         layout = self.layout
-        for line in getattr(self, "_lines", [])[:40]:
-            layout.label(text=line[:110])
-        layout.prop(self, "include_moved")
+        if hasattr(self, "_lines"):
+            _draw_review(self, layout)
         layout.label(text="Nothing is saved. Hoard records what was applied.", icon="INFO")
 
     def run(self, context):
         plan, planned = _planned(context, self.include_moved)
+        if hasattr(self, "_reviews") and self._reviews[self.include_moved] != (plan, planned):
+            raise ValueError("The scene or review changed. Open the dry run again.")
         counts = convert.plan_counts(planned)
         if not counts["apply"]:
             raise ValueError("Nothing to apply" + (f": {counts['moved']} object(s) moved since the review. Tick \"Also "
@@ -440,14 +461,9 @@ class HOARD_OT_apply_plan(_HoardOperator):
         hoard.plan_step(plan["id"], "claim")
         done, stopped = len(planned), None
         for index, step in enumerate(planned):
-            applied = []
             try:
-                for row in step["rows"]:
-                    if row["apply"]:
-                        scene.set_world([row], "proposed")
-                        applied.append(row)
-            except Exception as error:      # put this step back, keep the earlier ones
-                scene.set_world(applied, "before")
+                scene.set_world(step["rows"], "proposed")
+            except Exception as error:
                 done, stopped = index, {"step": index, "message": f"Blender could not change an object: {error}"}
                 break
         at = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
@@ -484,8 +500,9 @@ class HOARD_OT_restore(_HoardOperator):
         found = scene.found_objects([o["object"] for o in record["objects"]])
         rows = convert.plan_restore(record, found)
         restored = scene.set_world(rows, "before")
-        scene.save_applied(context.scene, records[1:])
         left = [r["object"] for r in rows if not r["apply"]]
+        record["objects"] = [o for o in record["objects"] if o["object"] in left]
+        scene.save_applied(context.scene, records if left else records[1:])
         told = ""
         if record.get("job") and not record.get("unreported"):
             try:

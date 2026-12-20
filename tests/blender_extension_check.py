@@ -185,6 +185,29 @@ result["live"] = {"first": interval, "after": interval_after, "places": len(ui._
 state.live = False
 result["timerStopped"] = not bpy.app.timers.is_registered(ui._live_tick)
 
+# World targets must survive dependency graph updates, regardless of proposal order.
+parent, child = (bpy.data.objects.new(name, None) for name in ("Arch", "Lantern"))
+for obj in (parent, child):
+    bpy.context.scene.collection.objects.link(obj)
+child.parent = parent
+child.location.x = 1
+parent.rotation_euler.z = .4
+parent.scale = (2, 2, 2)
+bpy.context.view_layer.update()
+for order in ((child, parent), (parent, child)):
+    entries = []
+    for obj in order:
+        original = ui.scene._world(obj)
+        target = dict(original, location=[5 if obj == child else 2, 0, 0])
+        entries.append(dict(object=obj.name, original=original, proposed=target))
+    found = lambda: ui.scene.found_objects([parent.name, child.name])
+    rows = ui.convert.plan_apply(entries, found())
+    ui.scene.set_world(rows, "proposed")
+    assert abs(child.matrix_world.translation.x - 5) < 1e-5
+    record = {"objects": [dict(object=e["object"], before=e["original"], after=e["proposed"]) for e in entries]}
+    ui.scene.set_world(ui.convert.plan_restore(record, found()), "before")
+    assert all(not ui.convert.transform_differs(e["original"], found()[e["object"]]["world"]) for e in entries)
+
 # A wrong code is reported in Blender, not raised.
 bpy.context.preferences.addons[module].preferences.code = code.rsplit(":", 1)[0] + ":" + "z" * 43
 try:  # an operator that reports an error raises when called from a script
