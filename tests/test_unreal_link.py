@@ -1,5 +1,6 @@
 """Canvas 1.24: Unreal, read-only. Pairing, the offline level scan, level sends, status, the asset view, and the
 editor script driven through a stand-in `unreal` module against a real Hoard server."""
+import base64
 import hashlib
 import importlib
 import importlib.util
@@ -41,8 +42,12 @@ def boards():
                             {"id": "v2", "title": "Bridge v2", "url": "/drafts/" + "b" * 64 + ".glb"}]}]
     frame = {"cards": cards, "approvals": [{"id": "ap1", "cardId": "bridge", "revisionId": "v1", "snapshot": {}}],
              "approvalId": "ap1"}
-    return {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "build", "cameras": [],
-                        "frames": {"build": frame}}]}
+    camera = {"id": "cam-1", "name": "Shot 010", "projection": "perspective", "position": [0, -10, 1.7],
+              "rotation": [0.766044, 0.642788, 0, 0], "euler": [80, 0, 0], "target": [0, 0, 0], "lens": 35, "sensor": 36,
+              "fov": 32.269, "aspect": 1.777778, "units": "metres", "axes": "z-up"}
+    game = {"cards": [], "approvals": [], "approvalId": None}
+    return {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "build", "cameras": [camera],
+                        "frames": {"build": frame, "game": game}}]}
 
 
 def tree_digest(folder):
@@ -221,6 +226,113 @@ class UnrealLinkTest(UnrealFixture):
         self.assertEqual(len(levels), 20)
 
 
+class CaptureTest(UnrealFixture):
+    """Canvas 1.25: a capture requested in Hoard, run by Unreal, returned as a ready draft with a report."""
+
+    def request(self, expected=200, **extra):
+        body = {"board": "east", "stage": "build", "card": "bridge", "cameras": ["cam-1"], "resolution": [1280, 720], **extra}
+        return self.call("/api/unreal-data/capture", body, expected=expected)
+
+    def test_request_run_and_report(self):
+        _, token = self.pair()
+        self.link()
+        boards_before = self.call("/api/workspace/boards")
+        made = self.request()
+        self.assertTrue(made["paired"])
+        job = made["jobs"][0]
+        self.assertEqual((job["kind"], job["status"], job["route"]["card"], job["capture"]["paths"]),
+                         ("capture", "queued", "bridge", ["/Game/Props/SM_Bridge"]))
+        waiting = self.call("/api/unreal/captures", token=token)["captures"]
+        self.assertEqual(len(waiting), 1)
+        item = waiting[0]
+        self.assertEqual((item["camera"], item["cardName"], item["stageLabel"], item["size"]), ("Shot 010", "Bridge", "Build", [1280, 720]))
+        self.assertEqual(item["unreal"]["location"], [0.0, 1000.0, 170.0])
+        self.assertEqual(item["unreal"]["rotation"], [-10.0, -90.0, 0.0])
+        self.call("/api/unreal/captures", expected=401)
+        self.call(f"/api/unreal/captures/{job['id']}/claim", {}, token=token)
+        self.assertEqual(self.call(f"/api/jobs/{job['id']}")["status"], "working")
+        report = {"level": "/Game/Maps/Harbor.Harbor", "engine": "5.4.4", "project": "Harbor",
+                  "pose": {"location": [0, 1000, 170], "rotation": [-10, -90, 0]},
+                  "actors": [{"name": "SM_3", "label": "Bridge_1", "assets": ["/Game/Props/SM_Bridge.SM_Bridge"]}],
+                  "dependencies": {"/Game/Props/SM_Bridge": ["/Game/Props/M_Stone", "/Script/Engine"]}}
+        done = self.call(f"/api/unreal/captures/{job['id']}/result",
+                         {"data": base64.b64encode(fake_unreal.PNG).decode(), "report": report}, token=token)
+        self.assertEqual(done["status"], "ready")
+        self.assertTrue(done["results"][0]["url"].endswith(".png"))
+        findings = done["source"]["report"]["findings"]
+        self.assertEqual([f["status"] for f in findings], ["ok", "ok", "ok", "info"])
+        self.assertIn("/Game/Props/SM_Bridge is placed 1 time in Harbor.", [f["text"] for f in findings])
+        self.assertIn("2 direct dependencies", findings[2]["text"])
+        self.assertEqual(done["source"]["report"]["level"], "/Game/Maps/Harbor")
+        # Finished: no longer offered to Unreal, and a second result is refused.
+        self.assertEqual(self.call("/api/unreal/captures", token=token)["captures"], [])
+        self.call(f"/api/unreal/captures/{job['id']}/result", {"data": base64.b64encode(fake_unreal.PNG).decode()}, token=token, expected=400)
+        self.call(f"/api/jobs/{job['id']}/retry", {}, expected=400)
+        self.call(f"/api/jobs/{job['id']}/dismiss", {})
+        self.assertTrue(self.call(f"/api/jobs/{job['id']}")["dismissed"])
+        # Nothing on the board changed; nothing was approved; no agent can see the job.
+        self.assertEqual(self.call("/api/workspace/boards"), boards_before)
+        self.assertNotIn(job["id"], json.dumps(self.state.jobs.paired("claude", "x", {"op": "list"})))
+        self.assertEqual(tree_digest(self.project), self.before)
+
+    def test_findings_when_things_differ(self):
+        _, token = self.pair()
+        job = self.request()["jobs"][0]        # not linked to Unreal yet
+        # The board camera moves after the request, and Unreal reports a different pose.
+        data = self.call("/api/workspace/boards")
+        data["data"]["boards"][0]["cameras"][0]["position"] = [3, -10, 1.7]
+        self.call("/api/workspace/boards", {"revision": data["revision"], "data": data["data"]})
+        done = self.call(f"/api/unreal/captures/{job['id']}/result", {"data": base64.b64encode(fake_unreal.PNG).decode(),
+                         "report": {"level": "/Game/Maps/Harbor", "pose": {"location": [0, 1010, 170], "rotation": [-10, -90, 0]}}}, token=token)
+        texts = [f"{f['status']}: {f['text']}" for f in done["source"]["report"]["findings"]]
+        self.assertIn("check: The capture camera was 10 cm and 0° away from Shot 010.", texts)
+        self.assertIn("check: Shot 010 changed on the board after this capture was requested. Capture again to match.", texts)
+        self.assertTrue(any(t.startswith("info: This card's asset is not linked") for t in texts))
+        # Linked but not placed, and missing from the asset registry.
+        self.link()
+        job = self.request()["jobs"][0]
+        done = self.call(f"/api/unreal/captures/{job['id']}/result", {"data": base64.b64encode(fake_unreal.PNG).decode(),
+                         "report": {"level": "/Game/Maps/Open", "pose": {"location": [300, 1000, 170], "rotation": [-10, -90, 0]},
+                                    "actors": [], "dependencies": {"/Game/Props/SM_Bridge": None}}}, token=token)
+        statuses = {f["status"] for f in done["source"]["report"]["findings"]}
+        self.assertTrue({"check", "blocked"} <= statuses)
+
+    def test_refusals_cancel_and_fail(self):
+        _, token = self.pair()
+        self.request(cameras=["nope"], expected=400)
+        self.request(resolution=[999, 999], expected=400)
+        self.request(card="gone", expected=400)
+        self.request(stage="nowhere", expected=400)
+        # A new card in the In game phase: no card yet, so the draft asks for its lane when added.
+        job = self.request(stage="game", card=None)["jobs"][0]
+        self.assertEqual(job["route"], {"cardName": "", "revision": ""})
+        self.call(f"/api/jobs/{job['id']}/cancel", {})
+        self.assertEqual(self.call("/api/unreal/captures", token=token)["captures"], [])
+        self.call(f"/api/unreal/captures/{job['id']}/claim", {}, token=token, expected=400)
+        job = self.request()["jobs"][0]
+        failed = self.call(f"/api/unreal/captures/{job['id']}/fail", {"message": "No render target"}, token=token)
+        self.assertEqual((failed["status"], failed["message"]), ("failed", "No render target"))
+        job = self.request()["jobs"][0]
+        self.call(f"/api/unreal/captures/{job['id']}/result", {"data": base64.b64encode(b"GIF89a....").decode()}, token=token, expected=400)
+        self.call("/api/unreal/captures/" + "f" * 32 + "/claim", {}, token=token, expected=404)
+        # From 3D Focus: filed under In game, checked against the Build card's linked asset.
+        self.link()
+        job = self.request(stage="game", card=None, source={"stage": "build", "card": "bridge"})["jobs"][0]
+        self.assertEqual((job["stage"], job["route"]["for"], job["capture"]["paths"]),
+                         ("game", {"stage": "build", "card": "bridge"}, ["/Game/Props/SM_Bridge"]))
+        self.request(stage="game", card=None, source={"stage": "build", "card": "gone"}, expected=400)
+        # A locked asset takes no new drafts.
+        self.call(f"/api/assets/{self.asset}/lock", {"locked": True})
+        self.request(expected=423)
+
+    def test_board_cameras_for_unreal(self):
+        _, token = self.pair()
+        boards = self.call("/api/unreal/cameras", token=token)["boards"]
+        self.assertEqual([(b["id"], b["title"], [c["name"] for c in b["cameras"]]) for b in boards], [("east", "East", ["Shot 010"])])
+        values = boards[0]["cameras"][0]["unreal"]
+        self.assertEqual((values["focalLength"], values["sensorWidth"], values["sensorHeight"]), (35.0, 36.0, 20.25))
+
+
 class EditorScriptTest(UnrealFixture):
     """extension/unreal/editor.py, installed from the downloaded zip, run against a stand-in `unreal` module."""
 
@@ -263,7 +375,8 @@ class EditorScriptTest(UnrealFixture):
         actors, selected = self.scene()
         unpaired, editor = self.load(actors=actors, selected=selected)
         menu = unpaired.menus["LevelEditor.MainMenu"].subs["Hoard"]
-        self.assertEqual([e.label for e in menu.entries], ["Status of selection", "Send level to Hoard", "Check connection"])
+        self.assertEqual([e.label for e in menu.entries], ["Status of selection", "Send level to Hoard", "Run captures",
+                                                         "Get board cameras", "Check connection"])
         self.assertTrue(all(e.command[1].startswith("import hoard_unreal.editor") for e in menu.entries))
         editor.send_level()
         self.assertIn("No pairing code", unpaired.dialogs[-1][1])
@@ -293,6 +406,61 @@ class EditorScriptTest(UnrealFixture):
         with mock.patch.dict(os.environ, {"HOARD_PAIRING": code.rsplit(":", 1)[0] + ":" + "z" * 43}):
             editor.check()
         self.assertIn("Pair the editor script again", fake.dialogs[-1][1])
+        self.assertEqual(tree_digest(self.project), self.before)
+
+    def test_run_captures_and_get_board_cameras(self):
+        self.link()
+        self.pair()
+        actors, _ = self.scene()
+        fake, editor = self.load(actors=actors, dependencies={"/Game/Props/SM_Bridge": ["/Game/Props/M_Stone"]})
+        menu = fake.menus["LevelEditor.MainMenu"].subs["Hoard"]
+        self.assertIn("Run captures", [e.label for e in menu.entries])
+        editor.run_captures()
+        self.assertIn("No captures are waiting", fake.dialogs[-1][1])
+        job = self.call("/api/unreal-data/capture", {"board": "east", "stage": "build", "card": "bridge", "cameras": ["cam-1"],
+                                                     "resolution": [1920, 1080]})["jobs"][0]
+        # Saying No leaves the request waiting.
+        no, editor = self.load(actors=actors, answer="no")
+        editor.run_captures()
+        self.assertIn("Capture 1 view in /Game/Maps/Harbor.Harbor?", no.dialogs[-1][1])
+        self.assertEqual(self.call(f"/api/jobs/{job['id']}")["status"], "queued")
+        fake, editor = self.load(actors=actors, dependencies={"/Game/Props/SM_Bridge": ["/Game/Props/M_Stone"]})
+        editor.run_captures()
+        self.assertIn("Shot 010 for Bridge (East / Build), 1920 × 1080", fake.dialogs[0][1])
+        self.assertIn("Shot 010: sent", fake.dialogs[-1][1])
+        done = self.call(f"/api/jobs/{job['id']}")
+        self.assertEqual(done["status"], "ready")
+        self.assertEqual([f["status"] for f in done["source"]["report"]["findings"]], ["ok", "ok", "ok", "info"])
+        capture = fake.spawned[0]
+        self.assertTrue(capture.transient)
+        self.assertEqual(fake.destroyed, [capture], "the capture actor is removed again")
+        self.assertEqual(capture.location, (0.0, 1000.0, 170.0))
+        component = capture.components[0]
+        self.assertEqual((component.get_editor_property("fov_angle"), component.get_editor_property("capture_source")),
+                         (54.432, "final-color-ldr"))
+        self.assertEqual(fake.targets[0]["size"], (1920, 1080))
+        # An engine error is reported to Hoard as a failed capture, and the actor is still removed.
+        job = self.call("/api/unreal-data/capture", {"board": "east", "stage": "build", "card": "bridge", "cameras": ["cam-1"],
+                                                     "resolution": [1280, 720]})["jobs"][0]
+        broken, editor = self.load(actors=actors, fail_render=True)
+        editor.run_captures()
+        self.assertEqual(self.call(f"/api/jobs/{job['id']}")["status"], "failed")
+        self.assertEqual(len(broken.destroyed), 1)
+        # Board cameras as CineCameraActors, in a transaction; a second run updates in place.
+        fake, editor = self.load(actors=actors)
+        editor.get_board_cameras()
+        self.assertEqual(fake.transactions, ["Hoard: get board cameras"])
+        camera = fake.spawned[0]
+        self.assertEqual((camera.label, camera.folder, [str(t) for t in camera.tags]),
+                         ("Shot 010", "Hoard cameras/East", ["hoard-camera:east:cam-1"]))
+        self.assertEqual((camera.location, camera.rotation), ((0.0, 1000.0, 170.0), (-10.0, -90.0, 0.0)))
+        film = camera.components[0].get_editor_property("filmback")
+        self.assertEqual((film.get_editor_property("sensor_width"), film.get_editor_property("sensor_height"),
+                          camera.components[0].get_editor_property("current_focal_length")), (36.0, 20.25, 35.0))
+        self.assertIn("1 added, 0 updated", fake.dialogs[-1][1])
+        editor.get_board_cameras()
+        self.assertEqual(len(fake.spawned), 1)
+        self.assertIn("0 added, 1 updated", fake.dialogs[-1][1])
         self.assertEqual(tree_digest(self.project), self.before)
 
     def test_unsaved_level_and_empty_selection(self):

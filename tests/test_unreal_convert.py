@@ -131,6 +131,23 @@ class UnrealConvertTest(unittest.TestCase):
         self.assertTrue(any("Not linked" in line for line in lines))
         self.assertEqual(convert.status_lines({}), ["Select actors in the level first."])
 
+    def test_capture_size_and_drift(self):
+        """1.25: a capture takes the board camera's own aspect; drift compares view axes, not rotator numbers."""
+        self.assertEqual(convert.capture_size(16 / 9, (1920, 1080)), [1920, 1080])
+        self.assertEqual(convert.capture_size(2.39, (1920, 1080)), [1920, 804])
+        self.assertEqual(convert.capture_size(9 / 16, (1920, 1080)), [608, 1080])
+        self.assertEqual(convert.capture_size(None, (1280, 720)), [1280, 720])
+        self.assertEqual(convert.capture_size(50, (3840, 2160)), [3840, 2160])     # an absurd aspect falls back to the size
+        same = {"location": [0, 0, 0], "rotation": [-90, 0, 0]}
+        self.assertEqual(convert.pose_drift(same, {"location": [0, 0, 0], "rotation": [-90, 90, 0]})[1], 90.0)
+        # Straight down, yaw 30 and yaw 0 with roll 30 are the same view (pitch -90 folds roll into yaw).
+        self.assertLess(convert.pose_drift({"location": [0, 0, 0], "rotation": [-90, 30, 0]},
+                                           {"location": [0, 0, 0], "rotation": [-90, 0, 30]})[1], 1e-3)
+        self.assertEqual(convert.pose_drift({"location": [0, 0, 0], "rotation": [0, 0, 0]},
+                                            {"location": [3, 4, 0], "rotation": [0, 359.99, 0]}), (5.0, 0.01))
+        self.assertIsNone(convert.pose_drift({}, {"location": [0, 0, 0], "rotation": [0, 0, 0]}))
+        self.assertEqual(convert.capture_lines([{"status": "check", "text": "X"}]), ["Check: X"])
+
     @unittest.skipUnless(shutil.which("node"), "node is needed to compare with web/coords.js")
     def test_same_values_as_coords_js(self):
         records = [{"position": [3, -12, 1.7], "rotation": euler(82, 0, 20), "lens": 35, "aspect": 2.39},

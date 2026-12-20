@@ -418,6 +418,64 @@ class Jobs:
                        (job["id"], board, job["kind"], job["status"], now, json.dumps(job)))
         return self._public(job)
 
+    # Unreal captures (Canvas 1.25) ------------------------------------------------------------------
+    # A person asks for a capture of a board camera for one card; the job waits (queued) until the Hoard editor script
+    # in Unreal runs it (working), then holds the image as a ready draft. Agents never see these jobs: they are not
+    # assigned to an agent and the local worker only claims Blender recipes.
+
+    def create_capture(self, *, board, stage, route, camera, resolution, paths, asset=None):
+        now = _stamp()
+        job_id = secrets.token_hex(16)
+        name = camera.get("name") or "Camera"
+        job = {
+            "id": job_id, "board": board, "stage": stage, "revision": route.get("revision", ""), "context": "",
+            "request": f"Capture in Unreal from {name} at {resolution[0]} × {resolution[1]}.",
+            "maxVariants": 1, "kind": "capture", "settings": {}, "dependencies": [], "route": route,
+            "status": "queued", "created": now, "updated": now, "inputs": [], "inputOrigin": job_id, "parent": None,
+            "results": [], "capture": {"camera": camera, "resolution": list(resolution), "paths": list(paths), "asset": asset},
+            "message": "Waiting for Unreal: in the editor, choose Hoard, Run captures.",
+            "cost": {"amount": 0, "currency": "USD", "scope": "Hoard"},
+            "activity": [{"at": now, "status": "queued", "message": "Capture requested."}], "bridgeKey": None,
+        }
+        with self._connect(write=True) as db:
+            db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
+                       (job_id, board, "capture", "queued", now, json.dumps(job)))
+        return self._public(job)
+
+    def captures(self):
+        """Capture requests Unreal can run: queued, or claimed but not finished."""
+        with self._connect() as db:
+            rows = db.execute("SELECT data FROM jobs WHERE kind = 'capture' AND status IN ('queued','working') "
+                              "ORDER BY rowid").fetchall()
+        return [self._public(json.loads(raw)) for (raw,) in rows]
+
+    def capture_step(self, job_id, op, *, image=None, name="", source=None, message=""):
+        """claim (working), result (ready with the image and report) or fail, for a capture job."""
+        if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
+            raise FileNotFoundError(job_id)
+        with self._connect(write=True) as db:
+            try:
+                job = self._get(db, job_id)
+            except ValueError:
+                raise FileNotFoundError(job_id) from None
+            if job["kind"] != "capture":
+                raise FileNotFoundError(job_id)
+            if job["status"] not in ("queued", "working"):
+                raise ValueError("This capture was cancelled or already finished in Hoard.")
+            if op == "claim":
+                self._state(db, job, "working", "Capturing in Unreal.")
+            elif op == "fail":
+                self._state(db, job, "failed", (message or "Unreal could not capture this view.")[:400])
+            elif op == "result":
+                if _image_type(image or b"") != "image/png":
+                    raise ValueError("Send the capture as a PNG image.")
+                job["results"] = [{**self.workspace.upload(name, image), "earlier": False, "created": _stamp()}]
+                job["source"] = source or {}
+                self._state(db, job, "ready", "Captured in Unreal. Add it on the board to review it as a draft.")
+            else:
+                raise FileNotFoundError(op)
+            return self._public(job)
+
     def _read(self, job, body):
         index, offset = body.get("index"), body.get("offset", 0)
         if type(index) is not int or not 0 <= index < len(job["inputs"]):
@@ -631,6 +689,8 @@ class Jobs:
         if op == "retry":
             with self._connect() as db:
                 job = self._get(db, job_id)
+            if job["kind"] == "capture":
+                raise ValueError("Request a new capture instead of retrying.")
             if job["status"] not in {"cancelled", "failed"}:
                 raise ValueError("Only a cancelled or failed job can be retried.")
             return self._create(body, parent=job)
@@ -640,7 +700,7 @@ class Jobs:
                 return self._bridge(db, job, body)
             if op == "input":
                 return self._read(job, body)
-            if op == "dismiss" and job["kind"] == "extension":
+            if op == "dismiss" and job["kind"] in ("extension", "capture"):
                 # Hides a Blender send from the board's list. Its files stay in the workspace.
                 job["dismissed"] = True
                 self._save(db, job)

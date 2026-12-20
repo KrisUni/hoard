@@ -6,6 +6,7 @@
 
 import { branchOf, laneLabel, laneOf, MAIN, objectOf } from './alternatives.js';
 import { appliedText } from './blender.js';
+import { captureText } from './unreal.js';
 
 const activeApproval = (frame) => (frame?.approvals || []).find((approval) => approval.id === frame.approvalId) || null;
 const revisionsOf = (card) => (Array.isArray(card?.revisions) ? card.revisions : []).filter((r) => r && r.id);
@@ -75,6 +76,7 @@ export function changesOf(frame, card, revision, { summarize = () => '' } = {}) 
   else if (parent?.spatial3d && !revision.blender) out.push('3D review cleared'); // a Blender export is a new file, not a cleared review
   if (parent && fileOf(parent) !== fileOf(revision)) out.push('New file');
   if (!parent && !origin && !revision.restoredRevision && revisionsOf(card)[0] === revision) out.push('First version');
+  if (revision.unreal?.job) out.push(captureText(revision.unreal));
   if (revision.blender) out.push(`Sent from Blender${revision.blender.file ? ` · ${revision.blender.file.split(/[\\/]/).pop()}` : ''}`);
   const applied = revision.blender?.applied;
   if (applied?.revision) {

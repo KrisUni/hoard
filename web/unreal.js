@@ -1,4 +1,4 @@
-// Unreal, read-only (Canvas 1.24). Pure helpers for what the Hoard editor script sent: cameras that can join a
+// Unreal (Canvas 1.24, captures since 1.25). Pure helpers for what the Hoard editor script sent: cameras that can join a
 // board in 3D Focus, and where an asset is used. Nothing here writes to Unreal.
 
 const close = (a, b, tolerance) => Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, i) => Math.abs(value - b[i]) <= tolerance);
@@ -57,3 +57,68 @@ export function usageLines(view) {
       sent: entry.actors[0]?.at || '' };
   });
 }
+
+// Captures (Canvas 1.25). A capture job waits for Unreal (queued, working), then holds one image (ready) until it is
+// on the board (a revision whose unreal.job is the job id) or dismissed. Failed and cancelled ones show until dismissed.
+const revisionsOf = (board) => Object.values(board?.frames || {}).flatMap((phase) => (phase?.cards || []).flatMap((card) => card.revisions || []));
+
+export function captureEntries(jobs, board) {
+  if (!board) return [];
+  const added = new Set(revisionsOf(board).map((revision) => revision.unreal?.job).filter(Boolean));
+  return (jobs || []).filter((job) => job?.kind === 'capture' && job.board === board.id && !job.dismissed && !added.has(job.id)
+      && job.status !== 'cancelled')
+    .map((job) => ({ job, stage: job.stage, state: job.status === 'ready' ? (job.results?.length ? 'ready' : 'failed') : job.status === 'failed' ? 'failed' : 'waiting' }));
+}
+
+export function findingCounts(report) {
+  const counts = { ok: 0, info: 0, check: 0, blocked: 0 };
+  for (const finding of report?.findings || []) if (finding.status in counts) counts[finding.status] += 1;
+  return counts;
+}
+
+// "2 to check · 1 blocked", or "No problems found" when every finding is ok or a note.
+export function findingSummary(report) {
+  const counts = findingCounts(report);
+  const parts = [counts.check && `${counts.check} to check`, counts.blocked && `${counts.blocked} blocked`].filter(Boolean);
+  return parts.length ? parts.join(' · ') : 'No problems found';
+}
+
+// The draft revision for a capture: the image, credited to the person who asked for it (not an agent).
+export function captureRevision(job) {
+  const result = job.results[0];
+  const report = job.source?.report || {};
+  const camera = job.capture?.camera || {};
+  const counts = findingCounts(report);
+  return {
+    name: result.name, title: `${camera.name || 'Camera'} in Unreal`, url: result.url, sha256: result.sha256, kind: 'Unreal capture',
+    unreal: { job: job.id, level: report.level || '', engine: report.engine || '', camera: camera.id || '', cameraName: camera.name || '',
+      size: report.size || null, findings: (report.findings || []).slice(0, 20).map((f) => ({ status: f.status, text: String(f.text || '').slice(0, 300) })),
+      check: counts.check, blocked: counts.blocked },
+  };
+}
+
+// "Captured in Unreal · Harbor · Shot 010 · 1 to check"
+export function captureText(unreal) {
+  if (!unreal?.job) return '';
+  const counts = { check: unreal.check || 0, blocked: unreal.blocked || 0 };
+  const problems = [counts.check && `${counts.check} to check`, counts.blocked && `${counts.blocked} blocked`].filter(Boolean).join(' · ');
+  return ['Captured in Unreal', unreal.level && levelName(unreal.level), unreal.cameraName, problems].filter(Boolean).join(' · ');
+}
+
+// The newest capture of each board camera, for "Phases from this camera".
+export function capturesByCamera(board) {
+  const latest = {};
+  for (const phase of Object.values(board?.frames || {})) {
+    for (const card of phase?.cards || []) {
+      for (const revision of card.revisions || []) {
+        const camera = revision.unreal?.camera;
+        if (!camera || !revision.url) continue;
+        const at = revision.created || '';
+        if (!latest[camera] || at >= latest[camera].at) latest[camera] = { at, url: revision.url, level: revision.unreal.level, caption: card.caption || '' };
+      }
+    }
+  }
+  return latest;
+}
+
+export const CAPTURE_SIZES = [[1280, 720], [1920, 1080], [2560, 1440], [3840, 2160], [1080, 1920], [1024, 1024]];

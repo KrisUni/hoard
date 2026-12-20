@@ -197,7 +197,7 @@ function figure(color) {
 }
 
 export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras = [], others = [], phases = [], initialTool = 'select', spatial = null,
-  compareWith = '', unrealCameras = [], onCameras, onDetails, onSave, onAsk, onClose } = {}) {
+  compareWith = '', unrealCameras = [], captures = {}, onCapture, onCameras, onDetails, onSave, onAsk, onClose } = {}) {
   const existing = root.querySelector('.hoard-focus3d[open]');
   if (existing) return existing.focus3d;
   const engine = sharedEngine();  // throws a friendly error without WebGL
@@ -331,6 +331,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
                 <pre class="f3-unreal-values" data-f3-out="unreal"></pre>
                 <button type="button" class="hf-button" data-f3-action="copyUnreal">Copy for Unreal</button>
               </details>
+              ${onCapture ? `<button type="button" class="hf-button" data-f3-action="captureUnreal" title="Ask Unreal to render this camera for this card. It comes back as a draft.">${icon('camera', 16)}Capture in Unreal</button>` : ''}
             </div>
           </div>
           <div class="f3-panel" data-panel="compare" hidden>
@@ -732,6 +733,16 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     cameraMoved = false;
     commitCameras(updating ? `${activeCamera.name} updated from Unreal` : `${activeCamera.name} added from Unreal`);
     syncCameraPanel();
+  }
+  async function captureUnreal() {
+    const stored = activeCamera && cameraList.find((entry) => entry.id === activeCamera.id);
+    if (!stored || !onCapture) return;
+    if (cameraMoved) { say(`Update ${stored.name} to this view first, or view it again: the capture uses the saved camera.`); return; }
+    try {
+      say(await onCapture({ camera: structuredClone(stored) }) || 'Capture requested');
+    } catch (error) {
+      say(error?.message || 'Hoard could not request the capture.');
+    }
   }
   async function copyUnreal() {
     const text = query('[data-f3-out="unreal"]').textContent;
@@ -1171,7 +1182,9 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     const aspect = view.aspect;
     grid.innerHTML = phases.map((phase, index) => `<figure class="f3-phase" data-f3-phase="${index}"><div class="f3-phase-view" style="aspect-ratio:${aspect}">${phase.kind === 'image'
       ? `<img alt="${esc(phase.caption)}" src="${esc(phase.url)}">` : phase.kind === 'model' ? '<span>Rendering…</span>' : '<span>Nothing to show yet</span>'}</div>
-      <figcaption><strong>${esc(phase.label)}</strong><span>${esc([phase.caption, phase.note, phase.kind === 'model' && (phase.self ? 'as edited here' : phase.spatial?.transforms?.length ? 'proposal applied' : 'source geometry')].filter(Boolean).join(' · '))}</span></figcaption></figure>`).join('');
+      <figcaption><strong>${esc(phase.label)}</strong><span>${esc([phase.caption, phase.note, phase.kind === 'model' && (phase.self ? 'as edited here' : phase.spatial?.transforms?.length ? 'proposal applied' : 'source geometry')].filter(Boolean).join(' · '))}</span></figcaption></figure>`).join('')
+      + (captures[activeCamera.id] && !phases.some((phase) => phase.url === captures[activeCamera.id].url) ? `<figure class="f3-phase f3-phase-unreal"><div class="f3-phase-view" style="aspect-ratio:${aspect}"><img alt="In Unreal" src="${esc(captures[activeCamera.id].url)}"></div>
+      <figcaption><strong>In Unreal</strong><span>${esc([captures[activeCamera.id].caption, (captures[activeCamera.id].level || '').split('/').pop(), 'newest capture from this camera'].filter(Boolean).join(' · '))}</span></figcaption></figure>` : '');
     say(`Every phase from ${activeCamera.name}`);
     for (const [index, phase] of phases.entries()) {
       if (phase.kind !== 'model') continue;
@@ -1967,6 +1980,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (name === 'updateCamera') updateCamera();
     else if (name === 'deleteCamera') deleteCamera();
     else if (name === 'copyUnreal') void copyUnreal();
+    else if (name === 'captureUnreal') void captureUnreal();
     else if (name === 'clearMeasures') { remember(); measures.length = 0; pending = hover = null; renderMeasures(); syncDirty(); }
     else if (name === 'undo') undo();
     else if (name === 'redo') redo();

@@ -1,13 +1,21 @@
-"""The only code that uses Unreal's `unreal` module (Canvas 1.24). Read-only: it reads the open level and the
-selection on a menu press and never changes, saves or creates anything in the project.
+"""The only code that uses Unreal's `unreal` module (Canvas 1.24, captures and board cameras since 1.25).
+Nothing runs until a menu item is chosen, and nothing here saves a level or an asset.
 
 Hoard menu (Level Editor main menu):
   Status of selection   which Hoard card each selected actor's asset belongs to, and its approval state
   Send level to Hoard   the actors that use /Game assets (with transforms) and the level's cameras
+  Run captures          the captures requested in Hoard: a temporary scene capture at each board camera, sent back
+                        as a draft image with a report; the capture actor is removed again
+  Get board cameras     CineCameraActors for the board cameras in a "Hoard cameras" folder (Ctrl+Z undoes; the
+                        level is changed in memory only until you save it)
   Check connection      where the pairing code came from and whether Hoard answers
 """
 
+import base64
+import glob
 import os
+import shutil
+import tempfile
 
 import unreal
 
@@ -155,9 +163,179 @@ def check():
              f"Pairing code read from {where}."])
 
 
+# Captures (1.25) ------------------------------------------------------------------------------
+
+def _actors():
+    return unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+
+
+def _world():
+    return unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
+
+
+def _make_rotator(values):
+    pitch, yaw, roll = values
+    return unreal.Rotator(roll=roll, pitch=pitch, yaw=yaw)
+
+
+def render(values, size):
+    """PNG bytes and the pose used, from a temporary SceneCapture2D at an Unreal camera pose. Always removed again."""
+    world = _world()
+    actors = _actors()
+    capture = actors.spawn_actor_from_class(unreal.SceneCapture2D, unreal.Vector(*values["location"]),
+                                            _make_rotator(values["rotation"]), True)
+    folder = tempfile.mkdtemp(prefix="hoard-capture-")
+    try:
+        component = capture.get_editor_property("capture_component2d")
+        component.set_editor_property("capture_source", unreal.SceneCaptureSource.SCS_FINAL_COLOR_LDR)
+        component.set_editor_property("capture_every_frame", False)
+        component.set_editor_property("capture_on_movement", False)
+        if values["projection"] == "orthographic":
+            component.set_editor_property("projection_type", unreal.CameraProjectionMode.ORTHOGRAPHIC)
+            component.set_editor_property("ortho_width", values["orthoWidth"])
+        else:
+            component.set_editor_property("fov_angle", values["fieldOfView"])
+        target = unreal.RenderingLibrary.create_render_target2d(world, size[0], size[1],
+                                                                unreal.TextureRenderTargetFormat.RTF_RGBA8_SRGB)
+        component.set_editor_property("texture_target", target)
+        component.capture_scene()
+        unreal.RenderingLibrary.export_render_target(world, target, folder, "capture.png")
+        files = sorted(glob.glob(os.path.join(folder, "capture*")))
+        if not files:
+            raise RuntimeError("Unreal wrote no image for the capture.")
+        with open(files[0], "rb") as handle:
+            data = handle.read()
+        pose = {"location": _vector(capture.get_actor_location()), "rotation": _rotator(capture.get_actor_rotation())}
+        return data, pose
+    finally:
+        actors.destroy_actor(capture)
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def report(paths, pose):
+    """What Hoard checks a capture against: the level, the actors using the card's assets, their direct dependencies."""
+    world = _world()
+    wanted = set(paths)
+    actors = []
+    for actor in _actors().get_all_level_actors():
+        used = [p for p in asset_paths(actor) if p in wanted]
+        if used:
+            actors.append({"name": actor.get_name(), "label": actor.get_actor_label(), "assets": used})
+    dependencies = {}
+    if paths:
+        registry = unreal.AssetRegistryHelpers.get_asset_registry()
+        options = unreal.AssetRegistryDependencyOptions(
+            include_soft_package_references=True, include_hard_package_references=True, include_searchable_names=False,
+            include_soft_management_references=False, include_hard_management_references=False)
+        for path in paths:
+            refs = registry.get_dependencies(path, options)
+            dependencies[path] = None if refs is None else sorted(str(ref) for ref in refs)
+    return {"level": world.get_path_name() if world else "", "project": unreal.SystemLibrary.get_game_name(),
+            "engine": unreal.SystemLibrary.get_engine_version(), "by": os.environ.get("HOARD_NAME", ""),
+            "pose": pose, "actors": actors, "dependencies": dependencies}
+
+
+def run_captures():
+    try:
+        hoard, _ = _hoard()
+        waiting = hoard.captures().get("captures") or []
+    except client.HoardError as error:
+        _dialog([str(error)])
+        return
+    if not waiting:
+        _dialog(["No captures are waiting. Request one in Hoard: 3D Focus, Camera, Capture in Unreal, or the In game phase."])
+        return
+    world = _world()
+    lines = [f"Capture {len(waiting)} view{'s' if len(waiting) != 1 else ''} in {world.get_path_name() if world else 'this level'}?", ""]
+    lines += [f"· {c['camera']} for {c['cardName'] or 'a new card'} ({c['boardTitle']} / {c['stageLabel']}), "
+              f"{c['size'][0]} × {c['size'][1]}" for c in waiting]
+    lines += ["", "Each view uses a temporary capture actor that is removed again. Nothing is saved."]
+    answer = unreal.EditorDialog.show_message(TITLE, "\n".join(lines), unreal.AppMsgType.YES_NO)
+    if answer != unreal.AppReturnType.YES:
+        return
+    done, failed = [], []
+    for item in waiting:
+        try:
+            hoard.capture_step(item["id"], "claim")
+            data, pose = render(item["unreal"], item["size"])
+            job = hoard.capture_result(item["id"], data, report(item["paths"], pose))
+            checks = [f for f in (job.get("source") or {}).get("report", {}).get("findings", []) if f["status"] in ("check", "blocked")]
+            done.append(f"{item['camera']}: sent" + (f", {len(checks)} to check" if checks else ""))
+        except client.HoardError as error:
+            failed.append(f"{item['camera']}: {error}")
+        except Exception as error:      # an engine error: tell Hoard, keep going with the next view
+            failed.append(f"{item['camera']}: {error}")
+            try:
+                hoard.capture_step(item["id"], "fail", message=f"Unreal could not capture: {error}")
+            except client.HoardError:
+                pass
+    _dialog(done + failed + ["", "The images wait in Hoard under Unreal captures on their phase. Nothing is added until you choose Add."])
+
+
+# Board cameras as actors (1.25) ---------------------------------------------------------------
+
+TAG = "hoard-camera"
+
+
+def _tag(board, camera):
+    return f"{TAG}:{board}:{camera}"
+
+
+def get_board_cameras():
+    try:
+        hoard, _ = _hoard()
+        boards = hoard.board_cameras().get("boards") or []
+    except client.HoardError as error:
+        _dialog([str(error)])
+        return
+    if not boards:
+        _dialog(["No board has cameras yet. Save one in Hoard: 3D Focus, Camera, Save view as camera."])
+        return
+    actors = _actors()
+    existing = {}
+    for actor in actors.get_all_level_actors():
+        for tag in actor.get_editor_property("tags") or []:
+            if str(tag).startswith(TAG + ":"):
+                existing[str(tag)] = actor
+    added = updated = 0
+    with unreal.ScopedEditorTransaction("Hoard: get board cameras"):
+        for board in boards:
+            for camera in board["cameras"]:
+                values = camera["unreal"]
+                tag = _tag(board["id"], camera["id"])
+                actor = existing.get(tag)
+                location, rotation = unreal.Vector(*values["location"]), _make_rotator(values["rotation"])
+                if actor:
+                    actor.modify()
+                    actor.set_actor_location_and_rotation(location, rotation, False, False)
+                    updated += 1
+                else:
+                    actor = actors.spawn_actor_from_class(unreal.CineCameraActor, location, rotation)
+                    actor.set_editor_property("tags", [unreal.Name(tag)])
+                    added += 1
+                actor.set_actor_label(camera["name"])
+                actor.set_folder_path(f"Hoard cameras/{board['title']}")
+                component = actor.get_cine_camera_component()
+                component.modify()
+                filmback = component.get_editor_property("filmback")
+                filmback.set_editor_property("sensor_width", values["sensorWidth"])
+                filmback.set_editor_property("sensor_height", values["sensorHeight"])
+                component.set_editor_property("filmback", filmback)
+                component.set_editor_property("current_focal_length", values["focalLength"])
+                if values["projection"] == "orthographic":
+                    component.set_editor_property("projection_mode", unreal.CameraProjectionMode.ORTHOGRAPHIC)
+                    component.set_editor_property("ortho_width", values["orthoWidth"])
+                else:
+                    component.set_editor_property("projection_mode", unreal.CameraProjectionMode.PERSPECTIVE)
+    _dialog([f"Board cameras: {added} added, {updated} updated in the Hoard cameras folder.",
+             "Ctrl+Z undoes this. Hoard does not save the level; save it yourself to keep them."])
+
+
 ENTRIES = (
     ("HoardStatus", "Status of selection", "Which Hoard card each selected actor's asset belongs to", "status"),
     ("HoardSendLevel", "Send level to Hoard", "Send this level's actors and cameras to Hoard. Changes nothing here.", "send_level"),
+    ("HoardRunCaptures", "Run captures", "Capture the views requested in Hoard and send them back as drafts", "run_captures"),
+    ("HoardGetCameras", "Get board cameras", "Add or update CineCameraActors for Hoard's board cameras (Ctrl+Z undoes)", "get_board_cameras"),
     ("HoardCheck", "Check connection", "Where the pairing code came from and whether Hoard answers", "check"),
 )
 

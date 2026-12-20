@@ -162,6 +162,46 @@
         created: now(), fromUnreal: { level: '/Game/EastApproach/Maps/EastApproach', actor: 'CineCameraActor_1' } }] }];
     persist();
   }
+  // 1.25: a capture request waits; when the stand-in Unreal is paired it "runs" it a few seconds later and sends back
+  // an image with a report, as Hoard, Run captures would.
+  function demoCaptureRequest(body) {
+    const owner = state.boards.data.boards.find((b) => b.id === body.board);
+    if (!owner?.frames?.[body.stage]) return { error: 'That phase is no longer on the board.' };
+    const cameras = (owner.cameras || []).filter((camera) => (body.cameras || []).includes(camera.id));
+    if (!cameras.length) return { error: 'Choose a board camera.' };
+    const card = body.card ? owner.frames[body.stage].cards.find((c) => c.id === body.card) : null;
+    const linked = body.source?.card === 'bridge' || /bridge/i.test(card?.caption || '');
+    const jobs = cameras.map((camera) => {
+      const job = { id: hex(), kind: 'capture', board: owner.id, stage: body.stage, revision: card?.revisionId || '', status: 'queued', created: now(), updated: now(),
+        request: `Capture in Unreal from ${camera.name}.`, maxVariants: 1, inputs: [], dependencies: [], settings: {}, results: [],
+        route: card ? { card: card.id, cardName: card.caption || 'Card', revision: card.revisionId || '' } : { cardName: '', revision: '' },
+        capture: { camera, resolution: body.resolution || [1920, 1080], paths: linked ? [UNREAL_BRIDGE] : [] },
+        message: 'Waiting for Unreal: in the editor, choose Hoard, Run captures.', activity: [{ at: now(), status: 'queued', message: 'Capture requested.' }],
+        cost: { amount: 0, currency: 'USD', scope: 'Hoard' }, bridgeKey: null };
+      state.jobs.unshift(job);
+      if (state.unrealCode) setTimeout(() => demoRunCapture(job.id), 4000);
+      return job;
+    });
+    persist();
+    return { jobs, paired: !!state.unrealCode, message: `${jobs.length} capture${jobs.length === 1 ? '' : 's'} waiting for Unreal. In the editor, choose Hoard, Run captures.` };
+  }
+  function demoRunCapture(id) {
+    const job = state.jobs.find((item) => item.id === id);
+    if (!job || job.status !== 'queued') return;
+    const name = job.capture.camera.name || 'Camera';
+    const linked = job.capture.paths.length > 0;
+    const findings = [{ status: 'ok', text: `Captured from ${name} as saved on the board.` },
+      ...(linked ? [{ status: 'ok', text: `${UNREAL_BRIDGE} is placed 1 time in EastApproach.` }, { status: 'ok', text: `${UNREAL_BRIDGE} has 3 direct dependencies.` }]
+        : [{ status: 'info', text: "This card's asset is not linked to an Unreal path, so Hoard cannot tell whether it is in this level." }]),
+      { status: 'check', text: 'The level uses auto exposure: the stand-in capture shows a fixed exposure. Compare brightness in the game.' },
+      { status: 'info', text: "A scene capture uses the camera's view and post-process settings. Auto exposure, some lighting features, gameplay and performance are not reproduced: check them in the game." }];
+    Object.assign(job, { status: 'ready', updated: now(), message: 'Captured in Unreal. Add it on the board to review it as a draft.',
+      results: [{ url: '/storyboard-art/whitebox.jpg', sha256: 'demo-capture', name: `${name} - EastApproach.png`, earlier: false, created: now() }],
+      source: { report: { level: '/Game/EastApproach/Maps/EastApproach', engine: '5.4.4', project: 'EastApproach', by: 'Stand-in Unreal', at: now(),
+        camera: { id: job.capture.camera.id, name }, size: [1920, 1080], findings } } });
+    job.activity.push({ at: now(), status: 'ready', message: 'Captured in the stand-in Unreal.' });
+    persist();
+  }
   function unrealAsset(id) {
     const linked = bridgeAsset()?.id === id;
     const actors = linked ? (state.unrealLevels || []).flatMap((level) => level.actors.map((actor) => ({ level: level.level, at: level.at, ...actor }))) : [];
@@ -216,7 +256,7 @@
       if (!job) return json({ error: 'Not found' }, 404);
       const action = jobMatch[2];
       if (method === 'GET' && !action) return json(job);
-      if (action === 'dismiss' && job.kind === 'extension') job.dismissed = true;
+      if (action === 'dismiss' && (job.kind === 'extension' || job.kind === 'capture')) job.dismissed = true;
       else if (action === 'cancel') { job.status = 'cancelled'; job.activity.push({ at: now(), status: 'cancelled', message: null }); }
       else if (action === 'finish') { job.status = 'ready'; job.activity.push({ at: now(), status: 'ready', message: null }); }
       else if (action === 'retry') { persist(); return json(makeJob(job, job)); }
@@ -273,6 +313,7 @@
       return json({ client: connectionsSummary().clients[4], code: state.unrealCode,
         message: action === 'pair' ? 'Pairing code created. In the demo, a stand-in Unreal sends its open level in a few seconds.' : 'Pairing code for this workspace. Keep it private.' });
     }
+    if (path === '/api/unreal-data/capture' && method === 'POST') return json(demoCaptureRequest(await jsonBody(init, request)));
     if (path === '/api/unreal-data/cameras') return json({ levels: state.unrealLevels || [] });
     if (path === '/api/unreal-data/paths') return json({ paths: state.unrealLevels ? ['/Game/EastApproach/SM_Railing', '/Game/EastApproach/SM_Rock'] : [] });
     const unrealMatch = path.match(/^\/api\/unreal-data\/asset\/([^/]+)$/);

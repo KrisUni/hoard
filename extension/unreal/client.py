@@ -5,6 +5,7 @@ The code is read from, in order: the HOARD_PAIRING environment variable, ~/.hoar
 pairing.txt beside this package (written into the zip when it is downloaded after pairing).
 """
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -79,3 +80,16 @@ class Hoard:
 
     def send_level(self, level):
         return self._call("/api/unreal/level", level)
+
+    def captures(self):
+        return self._call("/api/unreal/captures")
+
+    def capture_step(self, job_id, op, message=""):
+        return self._call(f"/api/unreal/captures/{job_id}/{op}", {"message": message} if message else {})
+
+    def capture_result(self, job_id, png, report):
+        return self._call(f"/api/unreal/captures/{job_id}/result",
+                          {"data": base64.b64encode(png).decode("ascii"), "report": report})
+
+    def board_cameras(self):
+        return self._call("/api/unreal/cameras")

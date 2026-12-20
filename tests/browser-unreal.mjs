@@ -43,6 +43,10 @@ try {
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.build = frame([{ id: 'bridge', kind: 'draft', x: 20, y: 10, w: 300, h: 190, caption: 'Bridge', revisionId: 'b-1', revisions: [rev('b-1')] }]);
   Object.assign(frames.build, { pick: 'bridge', approvalId: 'ok', approvals: [{ id: 'ok', cardId: 'bridge', revisionId: 'b-1', rationale: '', checks: {}, dependencies: [], created: 't0', snapshot: { caption: 'Bridge', revision: rev('b-1') } }] });
+  // Surface is approved, so In game is open.
+  const look = { id: 's-1', title: 'Stone look', url: upload.url, sha256: upload.sha256, kind: 'Craft draft', created: '2026-12-02T10:00:00Z' };
+  frames.surface = { ...frame([{ id: 'look', kind: 'draft', x: 20, y: 10, w: 300, h: 190, caption: 'Stone look', revisionId: 's-1', revisions: [look] }]),
+    pick: 'look', approvalId: 'ok-s', approvals: [{ id: 'ok-s', cardId: 'look', revisionId: 's-1', rationale: '', checks: {}, dependencies: [], created: 't0', snapshot: { caption: 'Stone look', revision: look } }] };
   const boards = { activeBoard: 'ue', boards: [{ id: 'ue', title: 'Harbor crossing', recipe: 'location', stage: 'build', brief: '', frames, cameras: [] }] };
   const current = await api('/api/workspace/boards');
   await api('/api/workspace/boards', { revision: current.body.revision, data: boards });
@@ -100,10 +104,74 @@ try {
   assert.match(values, /Location {2}X=0 Y=1000 Z=170 {2}\(cm\)\nRotation {2}Roll=0 Pitch=-10 Yaw=-90/);
   assert.match(values, /Current Focal Length=35 mm {2}Sensor Width=36 mm {2}Sensor Height=20\.25 mm/);
   if (shots) await page.screenshot({ path: join(shots, 'unreal-focus-values.png') });
+
+  // 1.25: Capture in Unreal from 3D Focus queues a request for the In game phase, checked against Bridge's asset.
+  await page.click('[data-f3-action="captureUnreal"]');
+  await page.waitForFunction(() => /waiting for Unreal.*a new card in In game/s.test(document.querySelector('.hoard-focus3d')?.textContent || ''));
+  const waiting = (await api('/api/unreal/captures', undefined, asUnreal)).body.captures;
+  assert.equal(waiting.length, 1);
+  assert.deepEqual([waiting[0].camera, waiting[0].stage, waiting[0].paths, waiting[0].unreal.location], ['Shot 010', 'game', ['/Game/Props/SM_Bridge'], [0, 1000, 170]]);
+  // "Unreal" runs it: claim, render, send the PNG and what it saw.
+  assert.equal((await api(`/api/unreal/captures/${waiting[0].id}/claim`, {}, asUnreal)).status, 200);
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+  const done = await api(`/api/unreal/captures/${waiting[0].id}/result`, { data: png, report: { level: '/Game/Maps/Harbor.Harbor', engine: '5.4.4',
+    pose: { location: [0, 1000, 170], rotation: [-10, -90, 0] }, actors: [{ name: 'StaticMeshActor_3', label: 'Bridge_1', assets: ['/Game/Props/SM_Bridge'] }],
+    dependencies: { '/Game/Props/SM_Bridge': ['/Game/Props/M_Stone'] } } }, asUnreal);
+  assert.equal(done.status, 200, JSON.stringify(done.body));
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('.hoard-focus3d[open]'));
   const board = await stored();
   assert.equal(board.frames.build.approvals[0].revisionId, 'b-1', 'approvals stay as they are');
+
+  // The capture waits under In game until it is added; then the timeline credits Unreal and names what to check.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const gameHead = '[data-sb-section="game"] [data-sb-action="captures"]';
+  await page.waitForSelector(gameHead);
+  assert.equal((await page.textContent(gameHead)).trim(), 'Unreal · 1 ready');
+  assert.equal((await stored()).frames.game.cards.length, 0);
+  const press = (selector) => page.evaluate((query) => document.querySelector(query).click(), selector);  // the phase is off screen
+  await press(gameHead);
+  await page.waitForSelector('.sb-capture');
+  assert.match(await page.textContent('.sb-capture'), /Shot 010 for a new card.*No problems found · Harbor/s);
+  if (shots) await page.screenshot({ path: join(shots, 'unreal-captures.png') });
+  await page.click('[data-sb-action="capture-add"]');
+  await page.waitForSelector(gameHead, { state: 'detached' });
+  for (let i = 0; i < 50 && !(await stored()).frames.game.cards.length; i++) await page.waitForTimeout(100);
+  const shot = (await stored()).frames.game.cards[0];
+  assert.deepEqual([shot.revisions.length, shot.revisions[0].kind, shot.revisions[0].unreal.camera, shot.revisions[0].unreal.level, shot.revisions[0].jobId],
+    [1, 'Unreal capture', camera.id, '/Game/Maps/Harbor', undefined]);
+  assert.equal((await stored()).frames.game.approvalId ?? null, null, 'nothing is approved');
+  await press(`[data-sb-card="${shot.id}"] .sb-card-name`);
+  await press('.sb-work.is-active .sb-footer [data-sb-action="card"]');
+  await page.waitForSelector('[data-sb-timeline]');
+  const rows = await page.$$eval('[data-sb-timeline-row]', (list) => list.map((row) => row.textContent.replace(/\s+/g, ' ').trim()));
+  assert.match(rows[0], /Captured in Unreal · Harbor · Shot 010/);
+  await page.keyboard.press('Escape');
+
+  // Request from the In game phase for that card, then cancel it before Unreal runs it.
+  await press('[data-sb-section="game"] [data-sb-action="capture-request"]');
+  await page.waitForSelector('[name="camera"]');
+  assert.equal(await page.inputValue('select[name="card"]'), shot.id);
+  await page.click('.sb-dialog button[type="submit"]');
+  await page.waitForSelector(gameHead);
+  assert.equal((await page.textContent(gameHead)).trim(), 'Unreal · 1 waiting');
+  await press(gameHead);
+  await page.click('[data-sb-action="capture-cancel"]');
+  await page.waitForSelector(gameHead, { state: 'detached' });
+  assert.equal((await api('/api/unreal/captures', undefined, asUnreal)).body.captures.length, 0);
+
+  // Phases from this camera now ends with the capture, next to the concept and the models.
+  await press('[data-sb-card="bridge"] [data-sb-action="focus3d"]');
+  await page.waitForSelector('.hoard-focus3d[open]');
+  await page.click('[data-f3-tool="camera"]');
+  await page.click(`[data-f3-camera="${camera.id}"]`);
+  await page.click('[data-f3-action="sheet"]');
+  await page.waitForFunction(() => /In game.*Shot 010 in Unreal/s.test(document.querySelector('.f3-sheet-grid')?.textContent || ''));
+  assert.equal(await page.$('.f3-phase-unreal'), null, 'the capture is already the In game tile, so no second tile');
+  if (shots) await page.screenshot({ path: join(shots, 'unreal-phase-sheet.png') });
+  await page.click('[data-f3-action="closeSheet"]');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => !document.querySelector('.hoard-focus3d[open]'));
 
   // Library, Hoard assets: In Unreal lists the level and the actor.
   await page.goto(`${origin}/?tab=collections`);

@@ -14,7 +14,7 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 | 1.22 | Blender extension and export | Usable, pending real Blender UI verification |
 | 1.23 | Bidirectional Blender editing | Usable, pending real Blender UI verification |
 | 1.24 | Unreal read-only integration | Usable, pending real Unreal Editor verification |
-| 1.25 | Unreal camera capture and QA | Planned |
+| 1.25 | Unreal camera capture and QA | Usable, pending real Unreal Editor verification |
 | 1.26 | Staged application and recovery | Planned |
 | 2.0 | Integration testing, optimization and polish | Planned |
 
@@ -100,7 +100,7 @@ Done so far
 
 Still to do for 1.17
 
-- Cameras for Unreal: import done in 1.24 (From Unreal in 3D Focus) and export as values to copy (In Unreal); creating camera actors in Unreal moves to 1.25. Blender: done in 1.22 (Get board cameras, Send selected cameras).
+- Cameras for Unreal: import done in 1.24 (From Unreal in 3D Focus), export as values to copy (In Unreal) in 1.24 and as CineCameraActors (Get board cameras) in 1.25. Blender: done in 1.22 (Get board cameras, Send selected cameras).
 - Camera roll. Orbit controls keep the horizon level, so a camera imported with roll loses it when moved.
 
 Measurements persist with the 1.18 review.
@@ -276,4 +276,31 @@ Still to do for 1.24
 - Actors are matched by their meshes and Blueprint class; materials, sublevels and level instances are not followed yet. Unsaved changes in the editor reach Hoard only through Send level.
 
 Left for 1.25: creating camera actors in Unreal from board cameras, captures from Unreal cameras and QA. Left for 1.26: any change applied to a live Unreal project.
+
+## 1.25 Unreal camera capture and QA
+
+Decided with the user (20 December 2026): a capture is requested in Hoard and run in Unreal from the menu, as a job routed to its card; board cameras become CineCameraActors on a menu press with Ctrl+Z and are never saved by Hoard; QA is a report of findings kept with the draft, no automatic verdict and no image scoring; requests come from 3D Focus and from the In game phase. No SQLite schema change and no registry schema step.
+
+Done so far
+
+- Jobs: kind `capture` (`Jobs.create_capture`, `captures`, `capture_step`: claim, result, fail). Queued until Unreal claims it, working while it renders, ready with one PNG and the report. Never assigned to an agent, never claimed by the local worker, not listed in agent drawers; retry is refused (request again), cancel and dismiss work as for other jobs.
+- `unreal_link.py`: `POST /api/unreal-data/capture` (board, phase, optional card, 1 to 10 board cameras, an offered size, optional `source` card whose asset is checked; a locked asset refuses; one job per camera). Token routes `GET /api/unreal/captures` (with each camera's Unreal values and the render size from its aspect), `POST /api/unreal/captures/<id>/{claim,result,fail}` and `GET /api/unreal/cameras`.
+- `convert.py`: `capture_size`, `pose_drift` (compares view axes, so equivalent rotators agree), `capture_findings` (pose, board camera changed or removed since the request, linked asset placed or not, direct dependencies or missing, and the scene-capture limits) and `capture_lines`.
+- `editor.py`: **Run captures** (lists and asks; a transient SceneCapture2D with final colour LDR at the pose and field of view or orthographic width, an RGBA8 sRGB render target exported to a temporary folder, the actor always removed; actors using the card's paths and their asset-registry dependencies; an engine error marks the job failed and goes on) and **Get board cameras** (CineCameraActors tagged `hoard-camera:<board>:<camera>` in `Hoard cameras/<board>`, filmback and focal length set, updated in place, inside one `ScopedEditorTransaction`).
+- Board (`web/unreal.js`, `storyboard.js`): **Unreal · N ready / waiting** in the phase header lists requests (Cancel), failures (Dismiss) and images with their findings (Add draft, Dismiss); **Capture in Unreal** in the In game header. An added capture is a revision of kind "Unreal capture" with `unreal` (job, level, engine, camera, findings) and no `jobId`; the timeline reads "Captured in Unreal · level · camera · n to check". Undo puts it back in the list.
+- 3D Focus: **Capture in Unreal** for the selected board camera (to In game when that phase is open, otherwise a new card beside the card, checked against the card's asset); **Phases from this camera** adds an In Unreal tile with the newest capture when no phase shows it.
+- Demo: with Unreal paired, the stand-in runs a requested capture after a few seconds.
+- Tests: `tests/test_unreal_link.py` (request, claim, result, report and findings including drift and a camera changed after the request, refusals, cancel, fail, a locked asset, the Focus routing to In game, board cameras; the editor script's Run captures with Yes and No, a render error, and Get board cameras twice, against `tests/fake_unreal.py`), `tests/test_unreal_convert.py` (sizes, drift), `tests/test-unreal.mjs` and `tests/browser-unreal.mjs` (Chromium: request from Focus, Unreal's result, the list, Add draft, the timeline, a request from In game and its cancel, the phase sheet).
+
+Verified only without Unreal
+
+- No Unreal Editor ran. `SceneCapture2D` (`capture_source`, `fov_angle`, orthographic settings), `RenderingLibrary.create_render_target2d` and `export_render_target` (file name and format), `spawn_actor_from_class` with transient actors, `EditorDialog` Yes/No, `ScopedEditorTransaction` undo, actor tags and folders, and the CineCamera filmback setters were exercised only against the stand-in module written from the Unreal 5 Python API. Target Unreal 5.3 to 5.7.
+- Image fidelity: a scene capture differs from the game (auto exposure, some Lumen and post-process behaviour, gameplay). The report says so on every capture.
+
+Still to do for 1.25
+
+- Verify in the Unreal Editor 5.3 and the current release: a capture matching the board camera's framing (perspective and orthographic), the exported PNG, the actor removed and the level not dirtied beyond the editor's own marking, Get board cameras and Ctrl+Z.
+- Captures are one still per camera; sequences, Movie Render Queue and gameplay recordings are not covered.
+
+Left for 1.26: staged application to a live Unreal project and recovery.
 

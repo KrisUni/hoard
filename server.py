@@ -473,6 +473,8 @@ class Handler(SimpleHTTPRequestHandler):
             body = json.loads(raw) if raw else {}
         except ValueError:
             return self.send_error(400)
+        if url.path.startswith("/api/unreal-data/"):
+            return self.send_json(self.state.unreal.view(url.path, parse_qs(url.query), body))
         if url.path.startswith("/api/unreal/"):
             return self.send_json(self.state.unreal.handle("POST", url.path, parse_qs(url.query), body,
                                                            self.headers.get("X-Hoard-Token")))
@@ -591,7 +593,7 @@ def main():
         url = f"http://127.0.0.1:{server.server_port}/?tab=board&build={UI_PREFIX.split('/')[2]}"
         if args.demo:
             url += "&demo=1"
-        print(f"Hoard Canvas 1.24 · {cfg.name} · {HERE}", flush=True)
+        print(f"Hoard Canvas 1.25 · {cfg.name} · {HERE}", flush=True)
         print(url, flush=True)
         if args.open:
             def launch():

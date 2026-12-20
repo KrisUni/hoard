@@ -394,7 +394,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
   }
 
   function mergeJobs(jobs, openID) {
-    const visible = jobs.filter((job) => job.board === board && job.stage === stage && job.kind !== 'extension');  // Blender sends: the board's From Blender list
+    const visible = jobs.filter((job) => job.board === board && job.stage === stage && job.kind !== 'extension' && job.kind !== 'capture');  // Blender sends and Unreal captures have their own lists
     element('.agent-count').textContent = visible.length || '';
     if (!visible.length) {
       jobsView.innerHTML = '<p class="agent-muted">No jobs for this stage yet.</p>';
