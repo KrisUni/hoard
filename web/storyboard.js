@@ -16,6 +16,7 @@ import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollap
   laneCards, laneLabel, nextLetter, lanesMarkup, headroom, branchOf, branchById, mainName, MAIN, laneOf, laneNotes, lanePlacement } from './alternatives.js';
 import { replacePlan, resolvePlan, planKey, applyReplace, laneName, mergeImpact, mergeBlockers, removalBlockers, holdsSomething, impactWords, NEW, SKIP } from './merge.js';
 import { mountCollections } from './collections.js';
+import { pendingSends, blenderRevision, mergeCameras, sendSummary } from './blender.js';
 
 const ENDPOINT = '/api/workspace/boards';
 const ITEM_MIME = 'application/x-hoard-item';
@@ -677,8 +678,77 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const title = accepted ? `<button type="button" class="sb-btn sb-quiet sb-fold-title" data-sb-action="fold" data-sb-value="${stage}" aria-expanded="${!folded}" title="${folded ? 'Expand' : 'Collapse'} ${esc(details.label)}">${icon(folded ? 'chevron' : 'down', 14)}${esc(details.label)}</button>` : `<span class="sb-phase-label">${esc(details.label)}</span>`;
     const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
     return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" data-sheet-height="${layout.bottom - layout.top}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
-      <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
+      <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${blenderButton(stage)}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
       ${folded ? '' : `<div class="sb-phase-content">${lanes(source)}${shapesMarkup({...source, cards: shownCards(source)}, stage, {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined})}${shownCards(source).map(card => cardMarkup(card, stage)).join('')}</div>`}</section>`;
+  }
+
+  // Canvas 1.22: drafts and cameras the Blender extension sent to this board wait here until someone adds them.
+  let blenderJobs = [];
+  let blenderKey = '';
+  const blenderSends = (stage) => pendingSends(blenderJobs, board()).filter((send) => !stage || send.stage === stage);
+  function blenderButton(stage) {
+    const count = blenderSends(stage).length;
+    return count ? button('blender-sends', `From Blender · ${count}`, 'upload', { compact: true, value: stage, title: 'Drafts and cameras sent from Blender. Nothing is added until you choose Add.' }) : '';
+  }
+  async function refreshBlenderSends() {
+    if (demo || !data || document.visibilityState === 'hidden') return;
+    try {
+      const response = await fetch('/api/jobs', { cache: 'no-store' });
+      if (!response.ok) return;
+      blenderJobs = ((await response.json()).jobs || []).filter((job) => job.kind === 'extension');
+    } catch { return; }
+    const key = JSON.stringify(blenderJobs.map((job) => [job.id, job.dismissed]));
+    if (key !== blenderKey) {
+      blenderKey = key;
+      if (!dialog.open && !gesture) render();
+    }
+  }
+  function openBlenderSends(stage) {
+    const sends = blenderSends(stage);
+    if (!sends.length) { closeDialog(); announce('Nothing from Blender is waiting'); return; }
+    const owner = board();
+    const rows = sends.map(({ job, draft, cameras }) => {
+      const card = owner.frames[job.stage]?.cards.find((entry) => entry.id === job.route?.card);
+      const where = `${card?.caption || job.route?.cardName || 'Card'}${job.route?.laneName ? ` · ${job.route.laneName}` : ''}`;
+      const file = (job.source?.file || '').split(/[\\/]/).pop() || 'an unsaved file';
+      return `<li class="sb-blender-send" data-job="${esc(job.id)}"><div><strong>${esc(sendSummary({ draft, cameras }))}</strong><p>For ${esc(where)} · from ${esc(file)} · ${esc(new Date(job.created).toLocaleString())}</p>${card ? '' : '<p>Its card is no longer on this phase. You choose where the draft goes.</p>'}</div><div class="sb-actions">${draft ? button('blender-add', 'Add draft', 'plus', { compact: true, value: job.id, css: 'sb-primary' }) : ''}${cameras.length ? button('blender-cameras', 'Add cameras', 'plus', { compact: true, value: job.id }) : ''}${button('blender-dismiss', 'Dismiss', 'close', { compact: true, value: job.id, css: 'sb-quiet' })}</div></li>`;
+    }).join('');
+    modal({ title: 'From Blender', description: 'Each draft is added as a new revision of its card. Approvals stay as they are and nothing is approved.',
+      body: `<ul class="sb-blender-sends">${rows}</ul>`, id: 'blender-sends', css: 'sb-blender' });
+  }
+  async function addBlenderDraft(jobId) {
+    const send = blenderSends().find((entry) => entry.job.id === jobId);
+    if (!send?.draft) return;
+    const { job } = send;
+    const owner = board();
+    const phase = owner.frames[job.stage];
+    if (!phase) throw new Error('This phase is no longer on the board. The draft stays in Blender’s send list.');
+    const card = phase.cards.find((entry) => entry.id === job.route?.card && entry.kind !== 'note');
+    const input = blenderRevision(job);
+    if (card) {
+      // Sent for the version that was shown then; if the card moved on, the draft is added without switching to it.
+      createCandidates([{ ...input, earlier: !!job.route?.revision && activeRevision(card)?.id !== job.route.revision }], { toBoard: owner, toStage: job.stage, revisionCardId: card.id });
+    } else {
+      closeDialog();
+      createCandidates([input], { toBoard: owner, toStage: job.stage, lane: await resultLane(phase, job.route || {}) });
+    }
+    announce(`Draft from Blender added to ${card?.caption || 'the board'}`);
+  }
+  function addBlenderCameras(jobId) {
+    const send = blenderSends().find((entry) => entry.job.id === jobId);
+    if (!send?.cameras.length) return;
+    const owner = board();
+    let result;
+    edit(() => {
+      result = mergeCameras(owner.cameras, send.cameras, jobId, uid);
+      owner.cameras = result.list;
+    }, 'Cameras from Blender added');
+    announce(`${result.added} camera${result.added === 1 ? '' : 's'} added, ${result.updated} updated`);
+  }
+  async function dismissBlenderSend(jobId) {
+    const response = await fetch(`/api/jobs/${encodeURIComponent(jobId)}/dismiss`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (!response.ok) throw new Error('Hoard could not dismiss this send.');
+    blenderJobs = blenderJobs.map((job) => job.id === jobId ? { ...job, dismissed: true } : job);
   }
 
   function canvasMarkup(stages) {
@@ -1123,7 +1193,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
       ...(input.url && { url: input.url }), ...(input.preview && { preview: input.preview }),
       ...(input.previews && { previews: input.previews }), ...(input.sha256 && { sha256: input.sha256 }),
       ...(input.asset && { asset: input.asset }), ...(input.notes && { notes: input.notes }),
-      ...(input.jobId && { jobId: input.jobId }), ...(input.earlier && { earlier: true }),
+      ...(input.jobId && { jobId: input.jobId }), ...(input.blender && { blender: input.blender }), ...(input.earlier && { earlier: true }),
       ...(Number.isFinite(input.time) && { time: input.time }),
       ...(input.sourceRevision && { sourceRevision: input.sourceRevision }),
       ...(input.dependencies && { dependencies: input.dependencies }) };
@@ -2451,7 +2521,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Canvas 1.21',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Canvas 1.22',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
         <dt>3D cards</dt><dd>Double-click a card marked 3D to explore it in place. Drag to orbit, middle-drag or right-drag to pan, scroll to zoom, F frames the model and Escape returns to the board.</dd>
@@ -2560,6 +2630,15 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     else if (action === 'request-changes') reviewStatus('Changes requested');
     else if (action === 'download-review') downloadJSON(handoff(), `hoard-${board().title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-review.json`);
     else if (action === 'agent') openAgentForStage();
+    else if (action === 'blender-sends') openBlenderSends(value);
+    else if (action === 'blender-add' || action === 'blender-cameras' || action === 'blender-dismiss') {
+      const stage = blenderSends().find((send) => send.job.id === value)?.stage;
+      if (action === 'blender-add') await addBlenderDraft(value);
+      else if (action === 'blender-cameras') addBlenderCameras(value);
+      else await dismissBlenderSend(value);
+      render();
+      if (dialogID === 'blender-sends' || !dialog.open) blenderSends(stage).length ? openBlenderSends(stage) : closeDialog();
+    }
     else if (action === 'inherited') {
       const ref = inheritedReference();
       if (ref) modal({ title: ref.title, description: 'Inherited reference', body: preview(ref.revision, { controls: true, height: 245 }),
@@ -2979,6 +3058,10 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
   }).observe(root);
   await load();
   void refreshAssets();
+  void refreshBlenderSends();
+  // unref: under Node (tests) the poll must not keep the process alive; browsers return a number and skip it.
+  setInterval(() => void refreshBlenderSends(), 15000)?.unref?.();
+  window.addEventListener('focus', () => void refreshBlenderSends());
   // Open a board at the phase that holds a card and select it, for Library's Hoard assets.
   function reveal({ board: boardId, stage, card: cardId } = {}) {
     const target = data?.boards.find((entry) => entry.id === boardId);

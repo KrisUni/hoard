@@ -13,6 +13,8 @@ async function request(path = '', body) {
 }
 
 function connectionStatus(client) {
+  if (client.extensionLive) return ['Extension live', 'ready'];
+  if (client.extension) return ['Extension paired', 'paired'];
   if (client.kind === 'engine') return client.detected ? ['Detected', 'ready'] : ['Undetected', ''];
   if (client.live) return ['Live', 'ready'];
   if (client.connected) return ['Paired', 'paired'];
@@ -46,7 +48,7 @@ export function openConnections() {
       </section>
       <section aria-labelledby="connections-engines" hidden>
         <h3 id="connections-engines">Engine tools</h3>
-        <p class="connections-description">Blender uses Hoard’s local recipe. Unreal supports executable detection.</p>
+        <p class="connections-description">The Hoard extension for Blender shows the board status of the open file and sends drafts and cameras here. They wait on the board until you add them. Blender also renders previews and runs the local recipe. Unreal supports executable detection.</p>
         <div class="connections-list" data-kind="engine"></div>
       </section>
     </div>`;
@@ -74,6 +76,10 @@ export function openConnections() {
           <button type="button" data-action="config">Configure</button>
           <button type="button" data-action="test">Test</button>
           <button type="button" data-action="disconnect" class="connections-danger">Disconnect</button>
+          <button type="button" data-action="pair" class="connections-primary" hidden>Pair extension</button>
+          <button type="button" data-action="code" hidden>Show code</button>
+          <button type="button" data-action="unpair" class="connections-danger" hidden>Unpair</button>
+          <a class="connections-download" href="/api/blender/extension.zip" download hidden>Download extension</a>
         </div>
         <form class="connections-model">
           <label>Default model<input type="text" placeholder="Client default" autocomplete="off" spellcheck="false"></label>
@@ -113,8 +119,13 @@ export function openConnections() {
     card.buttons.get('config').hidden = !agent || !client.connected;
     card.buttons.get('disconnect').hidden = !agent || !client.connected;
     card.form.hidden = !agent || !client.connected;
+    const blender = client.id === 'blender';
+    card.buttons.get('pair').hidden = !blender || !!client.extension;
+    card.buttons.get('code').hidden = !blender || !client.extension;
+    card.buttons.get('unpair').hidden = !blender || !client.extension;
+    card.element.querySelector('.connections-download').hidden = !blender;
     if (!previous || card.model.value === (previous.model || '')) card.model.value = client.model || '';
-    if (!client.connected) clearConfig(card);
+    if (!client.connected && !client.extension) clearConfig(card);
     return card;
   }
 
@@ -151,9 +162,12 @@ export function openConnections() {
     card.config.querySelector('textarea').value = '';
   }
 
-  function showConfig(card, text) {
+  function showConfig(card, text, code = false) {
     const format = card.client.id === 'codex' ? 'TOML' : 'JSON';
-    card.config.querySelector('span').textContent = `Copy this ${format} into your ${card.client.name} MCP settings. Keep the connection configuration private.`;
+    card.config.querySelector('span').textContent = code
+      ? 'Paste this code in Blender: Edit, Preferences, Add-ons, Hoard. Keep it private. Unpair to revoke it.'
+      : `Copy this ${format} into your ${card.client.name} MCP settings. Keep the connection configuration private.`;
+    card.config.querySelector('[data-action="copy"]').textContent = code ? 'Copy code' : 'Copy configuration';
     const textarea = card.config.querySelector('textarea');
     textarea.value = text;
     card.config.hidden = false;
@@ -172,7 +186,7 @@ export function openConnections() {
       const textarea = card.config.querySelector('textarea');
       try {
         await navigator.clipboard.writeText(textarea.value);
-        setFeedback(card, 'Configuration copied.');
+        setFeedback(card, textarea.value.startsWith('hoard:') ? 'Code copied.' : 'Configuration copied.');
       } catch {
         textarea.focus();
         textarea.select();
@@ -193,6 +207,8 @@ export function openConnections() {
       disconnect: client.managed
         ? `Revoke the ${client.name} pairing and remove the “${server}” entry from your user configuration? This also revokes its active job grants.`
         : `Revoke the ${client.name} pairing and revoke its active job grants? Remove any manually installed MCP entry in the client’s settings.`,
+      pair: 'Create a pairing code for the Hoard extension in Blender? It lets Blender on this computer send drafts and cameras to this workspace.',
+      unpair: 'Unpair the Blender extension? Its code stops working. Drafts it already sent stay.',
       save: model ? `Set the Hoard default model for ${client.name} to “${model}”?`
         : `Reset the Hoard model for ${client.name} to the client default?`,
     }[action];
@@ -212,6 +228,8 @@ export function openConnections() {
         if (endpoint === 'save') card.model.value = client.model || '';
         if (result.client) updateCard(result.client);
         if (result.config) showConfig(card, result.config);
+        if (result.code) showConfig(card, result.code, true);
+        if (endpoint === 'unpair') clearConfig(card);
         setFeedback(card, result.message || 'Done.');
       }
       if (confirmation) window.dispatchEvent(new Event('hoard-connections-changed'));

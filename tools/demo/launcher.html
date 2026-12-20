@@ -30,7 +30,7 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:var(--panel);border:1px so
 
 <main class="band"><div class="wrap">
   <h1>Hoard, live in your browser</h1>
-  <p class="lead">This is the real Hoard interface from branch <code>claude/hoard-1.21</code> (Canvas 1.21). A stand-in server inside the page answers its requests, keeps your edits in this browser, and plays a demo agent that sends a draft back a few seconds after you queue a job.</p>
+  <p class="lead">This is the real Hoard interface from branch <code>claude/hoard-1.22</code> (Canvas 1.22). A stand-in server inside the page answers its requests, keeps your edits in this browser, and plays a demo agent that sends a draft back a few seconds after you queue a job.</p>
   <a class="open" href="app.html?tab=board">Open Hoard</a>
   <p class="note">Works best on a laptop or desktop with a trackpad. <b>Reset</b>, bottom right inside the app, puts the board back to the start.</p>
 
@@ -56,6 +56,8 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:var(--panel);border:1px so
         <li><b>Compare and measure on B</b><span>Press <kbd>K</kbd>; the other lane comes first. Pick “v2 draft”, choose <b>Side by side</b>. B shows its pillar at 2 m, A at 5 m. Press <kbd>1</kbd> for the front view, <kbd>T</kbd> to measure, and click two points on B's pillar.</span></li>
         <li><b>Try to leave without saving</b><span>Click <b>Details</b> or press <kbd>Esc</kbd>: Hoard asks first. <b>Save revision</b> adds a new draft; the approval stays on v1.</span></li>
         <li><b>Walkable slope</b><span>Open 3D Focus on <b>Ramp test</b> and set Shading to Walkable slope. The 30° ramp squeezed to half width is really 49° and shows red.</span></li>
+        <li><b>Send from Blender (stand-in)</b><span>Open <b>Connections</b> in the top bar and choose <b>Pair extension</b> under Blender. The code is what you would paste in Blender. A few seconds later a stand-in Blender sends a model and a camera: Whitebox shows <b>From Blender · 1</b> at the top right.</span></li>
+        <li><b>Add what Blender sent</b><span>Click <b>From Blender</b>. <b>Add draft</b> puts the model on Main's Bridge as a new revision, credited “Sent from Blender” in Details; the approval stays where it was. <b>Add cameras</b> adds “Blender view” to the board's cameras in 3D Focus. <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>Z</kbd> brings either back to the list.</span></li>
         <li><b>Make your own alternative</b><span>Select a card and press <kbd>Ctrl</kbd>/<kbd>Cmd</kbd> + <kbd>D</kbd>. Press <kbd>N</kbd> for a note, and tick “Applies to every direction” to share it with all lanes.</span></li>
       </ol>
     </section>
@@ -63,7 +65,7 @@ kbd{font:13px ui-monospace,Menlo,monospace;background:var(--panel);border:1px so
       <div class="box">
         <h2>What the demo can't do</h2>
         <ul>
-          <li>No real agents, Blender or Unreal: the demo agent always returns the same wide-deck model.</li>
+          <li>No real agents, Blender or Unreal: the demo agent and the stand-in Blender always return the same wide-deck model.</li>
           <li>No generated thumbnails for 3D cards; they need Blender.</li>
           <li>Files you upload last until you reload the page. Board edits are kept.</li>
           <li>The Assets tab shows a recorded snapshot; renames work, links don't.</li>
