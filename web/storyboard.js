@@ -334,6 +334,23 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     } catch { /* The server can still persist the board when browser storage is full. */ }
   }
 
+  async function postBoards(snapshot) {
+    const response = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: serverRevision, data: snapshot }) });
+    if (response.status === 409) {
+      const conflict = new Error('This workspace changed in another tab.');
+      conflict.conflict = true;
+      throw conflict;
+    }
+    if (response.status === 423) {
+      const { error } = await response.json();
+      throw Object.assign(new Error(error), { locked: true });
+    }
+    if (!response.ok) throw new Error('Hoard could not save the board.');
+    const result = await response.json();
+    if (!Number.isInteger(result.revision)) throw new Error('Missing board revision.');
+    return result.revision;
+  }
+
   async function flushSave() {
     if (saving) { updateSave(); return; }
     if (!data || JSON.stringify(data) === JSON.stringify(committed)) { settleWaiters(editSerial); updateSave(); return; }
@@ -342,20 +359,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     const snapshot = duplicate(data);
     const serial = editSerial;
     try {
-      const response = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: serverRevision, data: snapshot }) });
-      if (response.status === 409) {
-        const conflict = new Error('This workspace changed in another tab.');
-        conflict.conflict = true;
-        throw conflict;
-      }
-      if (response.status === 423) {
-        const { error } = await response.json();
-        announce(error);
-        throw new Error(error);
-      }
-      if (!response.ok) throw new Error('Hoard could not save the board.');
-      const result = await response.json();
-      serverRevision = result.revision;
+      serverRevision = await postBoards(snapshot);
       committed = snapshot;
       saveError = null;
       clearTimeout(previewTimer);
@@ -2544,29 +2548,46 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
         if (board() !== target || activeStage() !== stage || stateKey(replacePlan(frame(), ids, plan.target)) !== openedKey) throw new Error('The board changed. Close this and replace again.');
         const late = mergeBlockers(pairs, mergeImpact(impactContext(recheck), pairs.flatMap((pair) => [pair.incoming, pair.outgoing].filter(Boolean))), laneName(frame(), plan.target));
         if (late.length) throw new Error(late.join(' '));
-        closeDialog();
-        const before = duplicate(data);
-        let result;
-        edit(() => {
-          result = applyReplace(frame(), fresh, pairs, { prefer: values.get('prefer') === 'yes', stamp: stamp(), id: uid() });
-          selection = new Set(pairs.map((pair) => pair.incoming.id));
-        }, '');
-        if (!result) return;
-        const after = JSON.stringify(data);
-        announce('Saving the merge…');
+        // A pending merge must never be in autosave, session recovery or undo.
+        // Keep the modal open while the private copy is in flight.
+        form.inert = true;
+        let sending = false;
         try {
           await persisted();
+          if (dialog.querySelector('form') !== form || board() !== target || activeStage() !== stage ||
+              stateKey(replacePlan(frame(), ids, plan.target)) !== openedKey) {
+            throw new Error('The board changed. Review the merge again.');
+          }
+          const snapshot = duplicate(data);
+          const phase = snapshot.boards.find(b => b.id === target.id).frames[stage];
+          const options = { prefer: values.get('prefer') === 'yes', stamp: stamp(), id: uid() };
+          const staged = replacePlan(phase, ids, plan.target);
+          applyReplace(phase, staged, resolvePlan(phase, staged, choices), options);
+          saving = sending = true;
+          updateSave();
+          announce('Saving the merge…');
+          serverRevision = await postBoards(snapshot);
+          committed = snapshot;
+          saveError = null;
+          // Publish only the merge. Keep viewport changes and unrelated edits made while waiting.
+          closeDialog();
+          let result;
+          edit(() => {
+            result = applyReplace(target.frames[stage], fresh, pairs, options);
+            selection = new Set(pairs.map((pair) => pair.incoming.id));
+          });
+          if (!unsaved()) rememberLocal(true);
           announce(`${pairs.length === 1 ? `${pairs[0].incoming.caption} is` : `${pairs.length} cards are`} now in ${laneName(frame(), plan.target) || mainName(frame())}. ${result.pickMoved ? 'Preferred draft moved; approvals are unchanged' : 'Approvals are unchanged'}`, true);
         } catch (error) {
-          // Not saved: take the merge back out so nothing half-applied stays on screen, and retrying starts clean.
-          if (JSON.stringify(data) === after) {
-            data = before;
-            if (undos.length && JSON.stringify(undos.at(-1)) === JSON.stringify(before)) undos.pop();
-            selection = new Set();
-            if (JSON.stringify(data) !== JSON.stringify(committed)) enqueueSave(); else { saveError = null; rememberLocal(true); updateSave(); }
-            render();
+          closeDialog();
+          announce(`${error.message} ${!sending || error.conflict || error.locked ? 'The merge was rejected.' : 'Merge unconfirmed. Reload to check the saved board before trying again.'}`);
+        } finally {
+          form.inert = false;
+          if (sending) {
+            saving = false;
+            if (unsaved()) void flushSave();
+            else { settleWaiters(editSerial); updateSave(); }
           }
-          announce(`${error.message} The merge was taken back; nothing changed. Replace again when ready.`);
         }
       } });
   }
@@ -3139,7 +3160,7 @@ export async function mountStoryboard(root, { openAgent, demo = false, project =
     for (const media of dialog.querySelectorAll('.sb-compare-tile img, .sb-compare-tile video, .sb-compare-tile .sb-markup-layer')) media.style.transform = `scale(${Number(event.target.value)})`;
   });
   dialog.addEventListener('close', () => { if (!dialog.open) closeDialog(); });
-  dialog.addEventListener('cancel', (event) => { event.preventDefault(); closeDialog(); });
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); if (!dialog.querySelector('form')?.inert) closeDialog(); });
 
   function visible() { return !!data && root.getClientRects().length > 0 && !root.closest('[hidden]'); }
   function typing(target) { return !!target.closest?.('input, textarea, select, [contenteditable=true]'); }
