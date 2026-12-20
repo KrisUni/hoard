@@ -473,6 +473,8 @@ class Handler(SimpleHTTPRequestHandler):
             body = json.loads(raw) if raw else {}
         except ValueError:
             return self.send_error(400)
+        if url.path.startswith("/api/unreal-data/"):
+            return self.send_json(self.state.unreal.view(url.path, parse_qs(url.query), body))
         if url.path.startswith("/api/unreal/"):
             return self.send_json(self.state.unreal.handle("POST", url.path, parse_qs(url.query), body,
                                                            self.headers.get("X-Hoard-Token")))

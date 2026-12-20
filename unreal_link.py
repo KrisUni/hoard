@@ -12,6 +12,8 @@ The script authenticates with the token from Connections, Unreal, Pair (X-Hoard-
 Nothing here edits a board, approves anything or writes under a project folder.
 """
 
+import base64
+import binascii
 import hashlib
 import importlib.util
 import io
@@ -23,6 +25,7 @@ import time
 import zipfile
 
 import uasset
+from registry import STAGES
 from workspace import Conflict
 
 EXTENSION = Path(__file__).resolve().with_name("extension") / "unreal"
@@ -280,6 +283,135 @@ class UnrealLink:
                 seen.update(actor.get("assets") or ())
         return {"paths": sorted(seen - linked)[:convert.MAX_PATHS]}
 
+    # Captures (Canvas 1.25) ------------------------------------------------------------------------
+
+    def _boards(self):
+        return self.state.blender._boards()
+
+    def request_capture(self, body):
+        """A person asks Unreal for a capture of board cameras for one card (or a new card in a phase)."""
+        if not isinstance(body, dict):
+            raise ValueError("Send a JSON object.")
+        boards = self._boards()
+        board_id, stage = _text(body.get("board"), "Board", 240), _text(body.get("stage"), "Phase", 80)
+        board = boards.boards.get(board_id)
+        if not board or not boards.frame(board_id, stage):
+            raise ValueError("That phase is no longer on the board.")
+        ids = body.get("cameras")
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 10:
+            raise ValueError("Choose 1 to 10 board cameras.")
+        cameras = {c.get("id"): c for c in board.get("cameras") or [] if isinstance(c, dict)}
+        chosen = [cameras.get(i) for i in ids]
+        if not all(chosen):
+            raise ValueError("A chosen camera is no longer on this board.")
+        resolution = body.get("resolution") or [1920, 1080]
+        if tuple(resolution) not in convert.RESOLUTIONS:
+            raise ValueError("Choose one of the offered capture sizes.")
+        route, paths, asset = {"cardName": "", "revision": ""}, [], None
+        if body.get("card"):
+            card_id = _text(body["card"], "Card", 240)
+            card = boards.card(board_id, stage, card_id)
+            if not card or card.get("kind") == "note":
+                raise ValueError("That card is no longer on this phase.")
+            try:
+                detail = self.state.registry.placement(board_id, stage, card_id)
+            except FileNotFoundError:
+                detail = None
+            if detail:
+                if detail.get("locked"):
+                    from registry import AssetLocked
+                    raise AssetLocked(f"{detail['name']} is locked in Hoard. Unlock it there before capturing a new draft.")
+                asset = detail["id"]
+                paths = sorted(p for p, assets in self.linked_paths().items() if asset in assets)
+            from registry import _current_revision
+            route = {"card": card_id, "cardName": (card.get("caption") or "Card")[:240], "revision": _current_revision(card) or "",
+                     "lane": card.get("branch") or "", "laneName": boards.lane_name(board_id, stage, card_id) or ""}
+            if boards.lane(board_id, stage, card_id) is None:
+                route.pop("lane")
+        jobs = [self.state.jobs.create_capture(board=board_id, stage=stage, route=route, camera=camera,
+                                               resolution=resolution, paths=paths, asset=asset) for camera in chosen]
+        return {"jobs": jobs, "paired": bool(self.state.connections.extension("unreal")),
+                "message": f"{len(jobs)} capture{'s' if len(jobs) != 1 else ''} waiting for Unreal. In the editor, choose Hoard, Run captures."}
+
+    def pending_captures(self):
+        boards = self._boards()
+        result = []
+        for job in self.state.jobs.captures():
+            capture = job.get("capture") or {}
+            camera = capture.get("camera") or {}
+            board = boards.boards.get(job["board"]) or {}
+            values = convert.unreal_camera(camera)
+            result.append({"id": job["id"], "status": job["status"], "board": job["board"], "boardTitle": board.get("title") or "",
+                           "stage": job["stage"], "stageLabel": STAGES.get(job["stage"], job["stage"]),
+                           "cardName": (job.get("route") or {}).get("cardName") or "", "camera": camera.get("name") or "Camera",
+                           "unreal": values, "size": convert.capture_size(camera.get("aspect"), capture.get("resolution") or [1920, 1080]),
+                           "paths": capture.get("paths") or []})
+        return {"captures": result}
+
+    def capture_step(self, job_id, op, body):
+        if op in ("claim", "fail"):
+            return self.state.jobs.capture_step(job_id, op, message=_text(body.get("message"), "Message", 400, optional=True))
+        if op != "result":
+            raise FileNotFoundError(op)
+        encoded = body.get("data")
+        if not isinstance(encoded, str) or len(encoded) > (convert.MAX_CAPTURE + 2) // 3 * 4:
+            raise ValueError("A capture must be a PNG of at most 16 MiB.")
+        try:
+            image = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error):
+            raise ValueError("The capture must be base64.") from None
+        with self.state.jobs._connect() as db:
+            try:
+                job = self.state.jobs._get(db, job_id)
+            except ValueError:
+                raise FileNotFoundError(job_id) from None
+        if job.get("kind") != "capture":
+            raise FileNotFoundError(job_id)
+        capture = job.get("capture") or {}
+        requested = capture.get("camera") or {}
+        raw = body.get("report") if isinstance(body.get("report"), dict) else {}
+        level = convert.package_path(raw.get("level")) or ""
+        pose = raw.get("pose") if isinstance(raw.get("pose"), dict) else {}
+        used = {k: [convert._round(v, 4) for v in pose[k]] for k in ("location", "rotation") if convert._finite(pose.get(k), 3)}
+        paths = capture.get("paths") or []
+        actors = []
+        for actor in (raw.get("actors") or [])[:200] if isinstance(raw.get("actors"), list) else []:
+            if isinstance(actor, dict):
+                actors.append({"name": _text(actor.get("name"), "Actor", 200, optional=True),
+                               "label": _text(actor.get("label"), "Actor", 200, optional=True),
+                               "assets": sorted({p for p in map(convert.package_path, actor.get("assets") or []) if p})[:16]})
+        dependencies = {}
+        raw_deps = raw.get("dependencies") if isinstance(raw.get("dependencies"), dict) else {}
+        for path in paths:
+            if path in raw_deps:
+                refs = raw_deps[path]
+                dependencies[path] = None if refs is None else sorted({r for r in refs if isinstance(r, str)})[:500]
+        board = self._boards().boards.get(job["board"]) or {}
+        board_now = next((c for c in board.get("cameras") or [] if isinstance(c, dict) and c.get("id") == requested.get("id")), None)
+        findings = convert.capture_findings(level=level, requested=requested, used=used, board_now=board_now,
+                                            paths=paths, actors=actors, dependencies=dependencies)
+        report = {"level": level, "project": _text(raw.get("project"), "Project", 200, optional=True),
+                  "engine": _text(raw.get("engine"), "Engine version", 80, optional=True),
+                  "by": _text(raw.get("by"), "Name", 80, optional=True), "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                  "camera": {"id": requested.get("id"), "name": requested.get("name")}, "pose": used,
+                  "size": convert.capture_size(requested.get("aspect"), capture.get("resolution") or [1920, 1080]),
+                  "actors": actors[:50], "dependencies": dependencies, "findings": findings}
+        name = f"{(requested.get('name') or 'capture')[:60]} - {level.rsplit('/', 1)[-1] or 'Unreal'}.png"
+        name = "".join(ch if ch.isalnum() or ch in " ._()-" else "_" for ch in name)
+        return self.state.jobs.capture_step(job_id, "result", image=image, name=name, source={"report": report})
+
+    def board_cameras(self):
+        """Every board's cameras with their Unreal values, for Hoard, Get board cameras in the editor."""
+        boards = self._boards()
+        result = []
+        for board_id, board in boards.boards.items():
+            cameras = [c for c in board.get("cameras") or [] if isinstance(c, dict) and c.get("id")]
+            if cameras:
+                result.append({"id": board_id, "title": board.get("title") or "Board",
+                               "cameras": [{"id": c["id"], "name": c.get("name") or "Camera", "unreal": convert.unreal_camera(c)}
+                                           for c in cameras[:convert.MAX_CAMERAS]]})
+        return {"boards": result[:20]}
+
     # Routing ------------------------------------------------------------------------------------
 
     def handle(self, method, path, query, body, token):
@@ -288,6 +420,15 @@ class UnrealLink:
         name = path.removeprefix("/api/unreal/")
         if method == "GET" and name == "hello":
             return {"connected": True, "workspace": self.state.cfg.name}
+        if method == "GET" and name == "captures":
+            return self.pending_captures()
+        if method == "GET" and name == "cameras":
+            return self.board_cameras()
+        parts = name.split("/")
+        if method == "POST" and len(parts) == 3 and parts[0] == "captures":
+            if not isinstance(body, dict):
+                raise ValueError("Send a JSON object.")
+            return self.capture_step(parts[1], parts[2], body)
         if method == "POST":
             if not isinstance(body, dict):
                 raise ValueError("Send a JSON object.")
@@ -297,9 +438,13 @@ class UnrealLink:
                 return self.level(body)
         raise FileNotFoundError(path)
 
-    def view(self, path, query):
+    def view(self, path, query, body=None):
         """The board's and asset browser's read-only routes (/api/unreal-data/...)."""
         name = path.removeprefix("/api/unreal-data/")
+        if body is not None:
+            if name == "capture":
+                return self.request_capture(body)
+            raise FileNotFoundError(path)
         if name == "cameras":
             return self.cameras()
         if name == "paths":

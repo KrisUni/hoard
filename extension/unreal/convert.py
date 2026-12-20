@@ -266,3 +266,87 @@ def status_lines(answer):
 
 STATUS_TEXT = {"approved": "Approved", "changes_pending": "Draft changes", "needs_review": "Needs review",
                "draft": "Draft", "unplaced": "Not on a board"}
+
+
+# Captures and QA (Canvas 1.25) ------------------------------------------------------------------
+
+RESOLUTIONS = ((1280, 720), (1920, 1080), (2560, 1440), (3840, 2160), (1080, 1920), (1024, 1024))
+MAX_CAPTURE = 16 * 1024 * 1024
+
+
+def capture_size(aspect, resolution):
+    """The render target for a board camera: the requested width, the height from the camera's own aspect, so the
+    capture frames what the board camera frames. Even sizes between 64 and 4096."""
+    width, height = resolution
+    aspect = aspect if type(aspect) in (int, float) and .1 < aspect < 10 else width / height
+    if aspect >= 1:
+        width, height = width, width / aspect
+    else:
+        width, height = height * aspect, height
+    clamp = lambda v: max(64, min(4096, int(round(v / 2)) * 2))
+    return [clamp(width), clamp(height)]
+
+
+def _angle(a, b):
+    return abs((a - b + 180) % 360 - 180)
+
+
+def pose_drift(expected, used):
+    """Distance (cm) and largest angle (degrees) between two Unreal poses {location, rotation}."""
+    if not (_finite(expected.get("location"), 3) and _finite(used.get("location"), 3)
+            and _finite(expected.get("rotation"), 3) and _finite(used.get("rotation"), 3)):
+        return None
+    distance = math.dist(expected["location"], used["location"])
+    # Compare view axes rather than rotator numbers: two rotators can describe the same view.
+    fa, _, ua = _axes(*expected["rotation"])
+    fb, _, ub = _axes(*used["rotation"])
+    angle = max(math.degrees(math.acos(max(-1.0, min(1.0, _dot(fa, fb))))),
+                math.degrees(math.acos(max(-1.0, min(1.0, _dot(ua, ub))))))
+    return _round(distance, 3), _round(angle, 3)
+
+
+def _same_view(a, b):
+    near = lambda x, y, t: _finite(x, len(y or [])) and _finite(y, len(x or [])) and all(abs(p - q) <= t for p, q in zip(x, y))
+    return (near(a.get("position"), b.get("position"), 1e-4) and near(a.get("rotation"), b.get("rotation"), 1e-5)
+            and abs((a.get("lens") or 0) - (b.get("lens") or 0)) < .01 and abs((a.get("aspect") or 0) - (b.get("aspect") or 0)) < 1e-4
+            and (a.get("projection") or "perspective") == (b.get("projection") or "perspective"))
+
+
+def capture_findings(*, level, requested, used, board_now, paths, actors, dependencies):
+    """What a capture report says, as [{status, text}] with status ok, info, check or blocked. Never a verdict:
+    a person reads them and ticks the phase's checks."""
+    findings = []
+    name = requested.get("name") or "The camera"
+    level_name = (level or "the level").rsplit("/", 1)[-1]
+    drift = pose_drift(unreal_camera(requested), used or {})
+    if drift is None:
+        findings.append({"status": "check", "text": "Unreal did not report where the capture camera stood."})
+    elif drift[0] > .5 or drift[1] > .05:
+        findings.append({"status": "check", "text": f"The capture camera was {drift[0]:g} cm and {drift[1]:g}° away from {name}."})
+    else:
+        findings.append({"status": "ok", "text": f"Captured from {name} as saved on the board."})
+    if board_now is None:
+        findings.append({"status": "check", "text": f"{name} was removed from the board after this capture was requested."})
+    elif not _same_view(board_now, requested):
+        findings.append({"status": "check", "text": f"{name} changed on the board after this capture was requested. Capture again to match."})
+    if not paths:
+        findings.append({"status": "info", "text": "This card's asset is not linked to an Unreal path, so Hoard cannot tell whether it is in this level."})
+    for path in paths:
+        placed = [a.get("label") or a.get("name") for a in actors if path in (a.get("assets") or [])]
+        if placed:
+            findings.append({"status": "ok", "text": f"{path} is placed {len(placed)} time{'s' if len(placed) != 1 else ''} in {level_name}."})
+        else:
+            findings.append({"status": "check", "text": f"{path} is not placed in {level_name}. The capture may not show this card's asset."})
+        refs = dependencies.get(path, False)
+        if refs is None:
+            findings.append({"status": "blocked", "text": f"{path} was not found in the project's asset registry."})
+        elif refs is not False:
+            findings.append({"status": "ok", "text": f"{path} has {len(refs)} direct dependenc{'ies' if len(refs) != 1 else 'y'}."})
+    findings.append({"status": "info", "text": "A scene capture uses the camera's view and post-process settings. Auto exposure, "
+                                               "some lighting features, gameplay and performance are not reproduced: check them in the game."})
+    return findings
+
+
+def capture_lines(findings):
+    marks = {"ok": "OK", "info": "Note", "check": "Check", "blocked": "Blocked"}
+    return [f"{marks.get(f['status'], f['status'])}: {f['text']}" for f in findings]

@@ -13,6 +13,12 @@ class _Props:
             raise Exception(f"Failed to find property '{name}'")
         return self._props[name]
 
+    def set_editor_property(self, name, value):
+        self._props[name] = value
+
+    def modify(self):
+        pass
+
 
 class Vector:
     def __init__(self, x, y, z):
@@ -73,11 +79,75 @@ class CameraProjectionMode:
     PERSPECTIVE, ORTHOGRAPHIC = "perspective", "orthographic"
 
 
+class SceneCaptureComponent2D(SceneComponent):
+    def capture_scene(self):
+        self._props["captured"] = True
+
+
+class SceneCapture2D:
+    """Spawned as a class marker; see install() for the actor it becomes."""
+
+
+class SceneCaptureSource:
+    SCS_FINAL_COLOR_LDR = "final-color-ldr"
+
+
+class TextureRenderTargetFormat:
+    RTF_RGBA8_SRGB = "rgba8-srgb"
+
+
+class Name(str):
+    pass
+
+
+class AppReturnType:
+    YES, NO = "yes", "no"
+
+
+class AssetRegistryDependencyOptions:
+    def __init__(self, **options):
+        self.options = options
+
+
+# A 1×1 PNG, as RenderingLibrary.export_render_target would write for an RGBA8 target.
+PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+                    "1f15c4890000000d49444154789c63f8cfc0f01f0005000201a0f0a8b60000000049454e44ae426082")
+
+
 class Actor:
     def __init__(self, name, label, cls="/Script/Engine.StaticMeshActor", components=(), location=(0, 0, 0),
                  rotation=(0, 0, 0), scale=(1, 1, 1)):
         self.name, self.label, self.cls, self.components = name, label, cls, list(components)
         self.location, self.rotation, self.scale = location, rotation, scale
+        self.tags, self.folder, self.modified = [], "", 0
+
+    def get_editor_property(self, name):
+        if name == "tags":
+            return list(self.tags)
+        if name == "capture_component2d":
+            return self.components[0]
+        raise Exception(f"Failed to find property '{name}'")
+
+    def set_editor_property(self, name, value):
+        if name != "tags":
+            raise Exception(f"Failed to find property '{name}'")
+        self.tags = list(value)
+
+    def set_actor_label(self, label):
+        self.label = label
+
+    def set_folder_path(self, path):
+        self.folder = path
+
+    def modify(self):
+        self.modified += 1
+
+    def set_actor_location_and_rotation(self, location, rotation, sweep, teleport):
+        self.location = (location.x, location.y, location.z)
+        self.rotation = (rotation.pitch, rotation.yaw, rotation.roll)
+
+    def get_cine_camera_component(self):
+        return self.components[0]
 
     def get_name(self):
         return self.name
@@ -131,7 +201,7 @@ class UnrealEditorSubsystem(_Subsystem):
 
 
 class AppMsgType:
-    OK = "ok"
+    OK, YES_NO = "ok", "yes-no"
 
 
 class MultiBlockType:
@@ -169,22 +239,82 @@ class ToolMenu:
         self.entries.append(entry)
 
 
-def install(world_path="/Game/Maps/Harbor.Harbor", actors=(), selected=()):
-    """A fresh module object, with a level, its actors and a selection. Returns (module, record of dialogs)."""
+def install(world_path="/Game/Maps/Harbor.Harbor", actors=(), selected=(), answer="yes", dependencies=None, fail_render=False):
+    """A fresh module object, with a level, its actors and a selection. Dialogs, spawned and destroyed actors,
+    transactions and render targets are recorded on the module."""
     module = types.ModuleType("unreal")
     dialogs, logs = [], []
+    actors = list(actors)
+    spawned, destroyed, transactions, targets = [], [], [], []
     menus = {"LevelEditor.MainMenu": ToolMenu("LevelEditor.MainMenu")}
     for cls in (Vector, Rotator, Object, StaticMeshComponent, SkeletalMeshComponent, CameraComponent, CineCameraComponent,
                 CameraProjectionMode, Actor, StaticMeshActor, CameraActor, CineCameraActor, EditorActorSubsystem,
-                UnrealEditorSubsystem, AppMsgType, MultiBlockType, ToolMenuStringCommandType, ToolMenuEntry):
+                UnrealEditorSubsystem, AppMsgType, MultiBlockType, ToolMenuStringCommandType, ToolMenuEntry,
+                SceneCapture2D, SceneCaptureSource, TextureRenderTargetFormat, Name, AppReturnType, AssetRegistryDependencyOptions):
         setattr(module, cls.__name__, cls)
     world = Object(world_path)
     actor_sub, editor_sub = EditorActorSubsystem(), UnrealEditorSubsystem()
     actor_sub.get_all_level_actors = lambda: list(actors)
+
+    def spawn(cls, location, rotation, transient=False):
+        pose = dict(location=(location.x, location.y, location.z), rotation=(rotation.pitch, rotation.yaw, rotation.roll))
+        if cls is SceneCapture2D:
+            actor = Actor("SceneCapture2D_0", "SceneCapture2D", "/Script/Engine.SceneCapture2D",
+                          components=[SceneCaptureComponent2D()], **pose)
+            actor.transient = transient
+        elif cls is CineCameraActor:
+            filmback = Object("", sensor_width=23.76, sensor_height=13.365)
+            actor = CineCameraActor(f"CineCameraActor_{len(spawned)}", "CineCameraActor", "/Script/CinematicCamera.CineCameraActor",
+                                    components=[CineCameraComponent(filmback=filmback, current_focal_length=35.0,
+                                                                    projection_mode=CameraProjectionMode.PERSPECTIVE)], **pose)
+        else:
+            raise Exception("unexpected spawn")
+        spawned.append(actor)
+        actors.append(actor)
+        return actor
+
+    def destroy(actor):
+        destroyed.append(actor)
+        actors.remove(actor)
+        return True
+
+    actor_sub.spawn_actor_from_class = spawn
+    actor_sub.destroy_actor = destroy
     actor_sub.get_selected_level_actors = lambda: list(selected)
     editor_sub.get_editor_world = lambda: world
     module.get_editor_subsystem = lambda cls: {EditorActorSubsystem: actor_sub, UnrealEditorSubsystem: editor_sub}[cls]
-    module.EditorDialog = types.SimpleNamespace(show_message=lambda title, text, kind: dialogs.append((title, text)))
+    def show(title, text, kind):
+        dialogs.append((title, text))
+        return AppReturnType.YES if answer == "yes" else AppReturnType.NO
+    module.EditorDialog = types.SimpleNamespace(show_message=show)
+
+    def create_target(world_context, width, height, fmt):
+        target = {"size": (width, height), "format": fmt}
+        targets.append(target)
+        return target
+
+    def export(world_context, target, folder, name):
+        if fail_render:
+            raise Exception("render target export failed")
+        with open(f"{folder}/{name}", "wb") as handle:
+            handle.write(PNG)
+    module.RenderingLibrary = types.SimpleNamespace(create_render_target2d=create_target, export_render_target=export)
+    deps = dependencies or {}
+    module.AssetRegistryHelpers = types.SimpleNamespace(get_asset_registry=lambda: types.SimpleNamespace(
+        get_dependencies=lambda path, options: deps.get(path)))
+
+    class ScopedEditorTransaction:
+        def __init__(self, text):
+            self.text = text
+
+        def __enter__(self):
+            transactions.append(self.text)
+            return self
+
+        def __exit__(self, *exc):
+            return False
+    module.ScopedEditorTransaction = ScopedEditorTransaction
+    module.spawned, module.destroyed, module.transactions, module.targets, module.level_actors = spawned, destroyed, transactions, targets, actors
     module.SystemLibrary = types.SimpleNamespace(get_game_name=lambda: "Harbor", get_engine_version=lambda: "5.4.4-0+++UE5")
     module.ToolMenus = types.SimpleNamespace(get=lambda: types.SimpleNamespace(
         find_menu=lambda name: menus.get(name), refresh_all_widgets=lambda: None))
