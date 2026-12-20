@@ -3,6 +3,7 @@ editor script's Apply plans and Restore last apply against a real Hoard server a
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fake_unreal  # noqa: E402
@@ -232,6 +233,182 @@ class UnrealApplyTest(PlanFixture):
         editor.apply_plans()
         self.assertNear(at(bridge), BRIDGE_TO)
         self.assertEqual(self.call(f"/api/jobs/{job['id']}")["status"], "ready")
+
+
+class ApplyFailures(PlanFixture):
+    load = test_unreal_link.EditorScriptTest.load
+    level = UnrealApplyTest.level
+
+    def begin(self):
+        self.pair()
+        self.actors = self.level()
+        self.fake, self.editor = self.load(actors=self.actors)
+        self.job_id = self.stage()['job']['id']
+
+    def job(self):
+        return self.call('/api/jobs/' + self.job_id)
+
+    def test_scale_failure_leaves_no_partial_transform(self):
+        self.begin()
+        bridge = self.actors[0]
+        setter = bridge.set_actor_scale3d
+        attempts = 0
+
+        def fail_once(value):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError('Simulated scale failure')
+            return setter(value)
+
+        with patch.object(bridge, 'set_actor_scale3d', fail_once):
+            self.editor.apply_plans()
+        self.assertNear(at(bridge), BRIDGE_AT)
+
+    def test_refused_move_cannot_be_recorded_as_success(self):
+        self.begin()
+        with patch.object(self.actors[0], 'set_actor_location_and_rotation', return_value=False):
+            self.editor.apply_plans()
+        job = self.job()
+        records = [o for step in (job.get('applied') or {}).get('steps', [])
+                   for o in step['objects'] if o['object'] == 'Bridge']
+        if records:
+            self.assertNear(records[-1]['after'], at(self.actors[0]))
+        else:
+            self.assertNear(at(self.actors[0]), BRIDGE_AT)
+
+    def test_restore_after_result_delivery_failure(self):
+        self.begin()
+        original = self.editor.client.Hoard.plan_step
+
+        def interrupted(client, job_id, op, body=None):
+            if op == 'result':
+                raise self.editor.client.HoardError('Simulated disconnect')
+            return original(client, job_id, op, body)
+
+        with patch.object(self.editor.client.Hoard, 'plan_step', interrupted):
+            self.editor.apply_plans()
+        self.editor.apply_plans()
+        self.editor.restore_last_apply()
+        self.assertNear(at(self.actors[0]), BRIDGE_AT)
+
+    def test_readback_detects_silent_failure(self):
+        self.begin()
+        with patch.object(self.actors[0], "set_actor_location_and_rotation", return_value=True):
+            self.editor.apply_plans()
+        self.assertEqual(self.job()["status"], "failed")
+        self.assertNear(at(self.actors[0]), BRIDGE_AT)
+
+    def test_failed_rollback_records_the_observed_pose(self):
+        self.begin()
+        bridge = self.actors[0]
+        setter = bridge.set_actor_location_and_rotation
+        def refuse_rollback(*args):
+            if bridge.modified > 1:
+                return False
+            return setter(*args)
+        with patch.object(bridge, "set_actor_location_and_rotation", refuse_rollback), \
+                patch.object(bridge, "set_actor_scale3d", side_effect=RuntimeError("locked scale")):
+            self.editor.apply_plans()
+        self.assertEqual(self.job()["status"], "ready")
+        self.assertNear(self.job()["applied"]["steps"][0]["objects"][0]["after"], at(bridge))
+        self.editor.restore_last_apply()
+        self.assertNear(at(bridge), BRIDGE_AT)
+
+    def test_lost_acknowledgements_do_not_repeat_writes(self):
+        self.begin()
+        for op, action in [("result", "apply_plans"), ("restore", "restore_last_apply")]:
+            original = self.editor.client.Hoard.plan_step
+            def lose_reply(client, job, operation, body=None):
+                response = original(client, job, operation, body)
+                if operation == op:
+                    raise self.editor.client.HoardError("lost reply")
+                return response
+            with patch.object(self.editor.client.Hoard, "plan_step", lose_reply):
+                getattr(self.editor, action)()
+            activity = self.job()["activity"]
+            writes = [a.modified for a in self.actors]
+            self.fake, self.editor = self.load(actors=self.actors)
+            self.editor.apply_plans()
+            self.assertEqual(self.job()["activity"], activity)
+            self.assertEqual([a.modified for a in self.actors], writes)
+            self.assertFalse(list(self.editor._outbox(self.editor._hoard()[0]).glob("*.json")))
+        self.assertIn("restored", self.job())
+
+    def test_restore_retry_skips_later_edits_and_completed_actors(self):
+        self.begin()
+        self.editor.apply_plans()
+        bridge, tower = self.actors[:2]
+        saved = bridge.location
+        bridge.location = (800, 700, 600)
+        self.editor.restore_last_apply()
+        self.assertEqual(bridge.location, (800, 700, 600))
+        self.assertNear(at(tower), TOWER_AT)
+        self.assertNotIn("restored", self.job())
+        self.assertEqual(self.job()["partialRestore"]["left"][0]["object"], "Bridge")
+        self.assertEqual(self.editor._hoard()[0].applied()["plans"][0]["objects"], ["Bridge"])
+        bridge.location = saved
+        tower.location = (200, 200, 200)
+        self.editor.restore_last_apply()
+        self.assertNear(at(bridge), BRIDGE_AT)
+        self.assertEqual(tower.location, (200, 200, 200))
+        self.assertCountEqual(self.job()["restored"]["objects"], ["Bridge", "Tower"])
+
+    def test_restore_refused_and_disconnected(self):
+        self.begin()
+        self.editor.apply_plans()
+        self.actors[0].fail_move = True
+        self.editor.restore_last_apply()
+        self.assertNotIn("restored", self.job())
+        self.assertNear(at(self.actors[1]), TOWER_TO)
+        self.actors[0].fail_move = False
+        original = self.editor.client.Hoard.plan_step
+        def interrupt(client, job, op, body=None):
+            if op == "restore":
+                raise self.editor.client.HoardError("offline")
+            return original(client, job, op, body)
+        with patch.object(self.editor.client.Hoard, "plan_step", interrupt):
+            self.editor.restore_last_apply()
+        self.assertNear(at(self.actors[0]), BRIDGE_AT)
+        self.assertNotIn("restored", self.job())
+        writes = self.actors[0].modified
+        self.editor.restore_last_apply()
+        self.assertIn("restored", self.job())
+        self.assertEqual(self.actors[0].modified, writes)
+
+    def test_interruption_during_step(self):
+        self.begin()
+        write = self.editor._write_step
+        def interrupt(*args):
+            write(*args)
+            raise SystemExit
+        with patch.object(self.editor, "_write_step", interrupt), self.assertRaises(SystemExit):
+            self.editor.apply_plans()
+        self.assertEqual(self.job()["status"], "working")
+        self.fake, self.editor = self.load(actors=self.actors)
+        self.editor.restore_last_apply()
+        self.assertNear(at(self.actors[0]), BRIDGE_AT)
+        self.assertIn("restored", self.job())
+
+    def test_dry_run_shows_every_page_and_allows_cancellation(self):
+        self.begin()
+        fake, editor = self.load(actors=self.actors, answer=["yes", "no"])
+        self.assertFalse(editor._confirm("Confirm?", [f"Actor {i}" for i in range(45)], "Apply?"))
+        self.assertIn("Actor 44", fake.dialogs[-1][1])
+        self.assertEqual(fake.transactions, [])
+
+    def test_restore_order_follows_application(self):
+        self.begin()
+        self.stage()
+        client = self.editor._hoard()[0]
+        first, second = client.plans()['plans']
+        self.editor.apply_plan(client, second)
+        self.actors[0].location = (100, -200, 50)
+        self.editor.apply_plan(client, first)
+        plans = client.applied()['plans']
+        self.assertEqual(len(plans), 2)
+        self.assertEqual(plans[0]['id'], first['id'], 'The last applied plan should come first.')
+
 
 
 if __name__ == "__main__":

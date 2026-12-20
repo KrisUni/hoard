@@ -520,23 +520,44 @@ class Jobs:
             raise FileNotFoundError(job_id)
         return self._public(job)
 
-    def apply_step(self, job_id, tool, op, *, record=None, restored=None, message=""):
+    def apply_step(self, job_id, tool, op, *, record=None, restored=None, message="", receipt=""):
         """claim (working), result (ready with the record, or failed when nothing was applied), fail, or restore."""
         self.apply_job(job_id, tool)
         with self._connect(write=True) as db:
             job = self._get(db, job_id)
+            # Reports can reach SQLite even when the editor never receives the response.
+            if receipt:
+                key = f"{op}/{receipt}"
+                if key in job.get("_receipts", []):
+                    return self._public(job)
+                job.setdefault("_receipts", []).append(key)
             if op == "restore":
                 if job["status"] != "ready" or not job.get("applied"):
                     raise ValueError("Only an applied plan can be restored.")
                 if job.get("restored"):
                     raise ValueError("This plan was already restored.")
-                job["restored"] = restored
-                job["activity"].append({"at": _stamp(), "status": "ready", "message": "Restored in the tool."})
-                self._save(db, job)
+                names = {o["object"] for step in job["applied"]["steps"] for o in step["objects"]}
+                previous = job.get("partialRestore", {}).get("objects", [])
+                remaining = names.difference(previous)
+                restored_now = set(restored["objects"])
+                left = {o["object"] for o in restored["left"]}
+                if restored_now & left or restored_now | left != remaining:
+                    raise ValueError("Account for every unresolved object exactly once.")
+                restored["objects"] = list(dict.fromkeys(previous + restored["objects"]))
+                if left:
+                    job["partialRestore"] = restored
+                    message = f"Partially restored. {len(left)} still unresolved."
+                else:
+                    job.pop("partialRestore", None)
+                    job["restored"] = restored
+                    message = "Restored in the tool."
+                self._state(db, job, "ready", message)
                 return self._public(job)
             if op == "claim":
                 if job["status"] != "queued":
                     raise ValueError("This plan was cancelled or already applied in Hoard.")
+                if receipt:
+                    job["claimReceipt"] = receipt
                 self._state(db, job, "working", "Applying.")
                 return self._public(job)
             if job["status"] not in ("queued", "working"):
@@ -544,11 +565,18 @@ class Jobs:
             if op == "fail":
                 self._state(db, job, "failed", (message or "The plan could not be applied.")[:400])
             elif op == "result":
+                # BEGIN IMMEDIATE serializes completions, including two in the same second.
+                job["applyOrder"] = db.execute(
+                    "SELECT COALESCE(MAX(json_extract(data, '$.applyOrder')), 0) + 1 FROM jobs WHERE kind='apply'"
+                ).fetchone()[0]
                 job["applied"] = record
                 changed = sum(len(step["objects"]) for step in record["steps"])
                 stopped = record.get("stopped")
                 if not changed and stopped:
                     self._state(db, job, "failed", f"Nothing applied: step {stopped['step'] + 1} failed. {stopped['message']}"[:400])
+                elif stopped and len(record["steps"]) > stopped["step"]:
+                    self._state(db, job, "ready", f"Partial change at step {stopped['step'] + 1}. Restore is available. "
+                                                  f"{stopped['message']}"[:400])
                 elif stopped:
                     self._state(db, job, "ready", f"Applied steps 1 to {stopped['step']}, stopped at step "
                                                   f"{stopped['step'] + 1}. {stopped['message']}"[:400])

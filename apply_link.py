@@ -102,23 +102,30 @@ class ApplyPlans:
             board = boards.boards.get(job["board"]) or {}
             plans.append({"id": job["id"], "status": job["status"], "board": job["board"],
                           "boardTitle": board.get("title") or "", "created": job["created"],
+                          "claimReceipt": job.get("claimReceipt"),
                           "by": job["plan"].get("by") or "", "steps": job["plan"]["steps"],
                           "objects": sorted({e["object"] for s in job["plan"]["steps"] for e in s["entries"]})})
         return {"plans": plans}
 
+    @staticmethod
+    def _remaining(job):
+        restored = set(job.get("partialRestore", {}).get("objects", []))
+        return [o for o in _convert().plan_objects(job["applied"]) if o["object"] not in restored]
+
     def applied(self, tool):
         """Applied plans not restored yet, newest first: what Restore in the tool can undo."""
         jobs = [j for j in self.state.jobs.applies(tool, ("ready",)) if j.get("applied") and not j.get("restored")]
+        jobs.sort(key=lambda j: (j.get("applyOrder", 0), j["applied"].get("at", "")))
         return {"plans": [{"id": j["id"], "board": j["board"], "created": j["created"], "applied": j["applied"],
-                           "objects": [o["object"] for o in _convert().plan_objects(j["applied"])]} for j in jobs[::-1]]}
+                           "objects": [o["object"] for o in self._remaining(j)]} for j in jobs[::-1]]}
 
     def _restored(self, body):
         names = body.get("objects") if isinstance(body.get("objects"), list) else []
         left = body.get("left") if isinstance(body.get("left"), list) else []
         return {"by": _text(body.get("by"), "Name", 80, optional=True), "at": _now(),
-                "objects": [_text(n, "Object", 120) for n in names[:400]],
+                "objects": [_text(n, "Object", 120) for n in names[:2000]],
                 "left": [{"object": _text(i.get("object"), "Object", 120, optional=True),
-                          "reason": _text(i.get("reason"), "Reason", 120, optional=True)} for i in left[:400] if isinstance(i, dict)]}
+                          "reason": _text(i.get("reason"), "Reason", 120, optional=True)} for i in left[:2000] if isinstance(i, dict)]}
 
     def blender_step(self, job_id, op, body):
         jobs = self.state.jobs
@@ -130,9 +137,11 @@ class ApplyPlans:
             job = jobs.apply_job(job_id, "blender")
             record = _convert().normalize_plan_record(body.get("record"), len(job["plan"]["steps"]))
             record["tool"] = "blender"
-            return jobs.apply_step(job_id, "blender", "result", record=record)
+            return jobs.apply_step(job_id, "blender", "result", record=record,
+                                   receipt=_text(body.get("receipt"), "Report ID", 80, optional=True))
         if op == "restore":
-            return jobs.apply_step(job_id, "blender", "restore", restored=self._restored(body))
+            return jobs.apply_step(job_id, "blender", "restore", restored=self._restored(body),
+                                   receipt=_text(body.get("receipt"), "Report ID", 80, optional=True))
         raise FileNotFoundError(op)
 
     # Unreal: Hoard plans, the editor moves actors ------------------------------------------------
@@ -191,14 +200,25 @@ class ApplyPlans:
                                      stopped=stopped and {"step": stopped["step"],
                                                           "message": _text(stopped.get("message"), "Message", 400, optional=True)},
                                      missing="not in this level")
-        return self.state.jobs.apply_step(job_id, "unreal", "result", record=record)
+        # A failed reversal can leave an actor between two poses. Only record
+        # observed changes to targets from the interrupted step.
+        if stopped and body.get("residual"):
+            residual = self._found({"actors": body["residual"]})
+            step = planned[stopped["step"]]
+            rows = {r["object"]: r for r in step["rows"] if r["apply"]}
+            if not residual.keys() <= rows.keys():
+                raise ValueError("Unexpected actor in the interrupted step.")
+            partial = {**step, "rows": [{**rows[name], "proposed": item["world"]} for name, item in residual.items()]}
+            record["steps"].extend(convert.plan_record([partial], tool="unreal")["steps"])
+        return self.state.jobs.apply_step(job_id, "unreal", "result", record=record,
+                                          receipt=_text(body.get("receipt"), "Report ID", 80, optional=True))
 
     def unreal_restore_preview(self, job_id, body):
         convert = _convert()
         job = self.state.jobs.apply_job(job_id, "unreal")
         if job["status"] != "ready" or not job.get("applied") or job.get("restored"):
             raise ValueError("This plan is not applied, or was restored already.")
-        rows = convert.plan_restore({"objects": convert.plan_objects(job["applied"])}, self._found(body))
+        rows = convert.plan_restore({"objects": self._remaining(job)}, self._found(body))
         reasons = {"missing": "not in this level", "changed": "changed since the apply"}
         return {"id": job_id, "actors": self._targets(rows, "before"),
                 "left": [{"object": r["object"], "reason": r.get("reason") or reasons.get(r["status"], r["status"])}
@@ -209,7 +229,8 @@ class ApplyPlans:
         if op == "preview":
             return self.unreal_preview(job_id, body)
         if op == "claim":
-            return jobs.apply_step(job_id, "unreal", "claim")
+            return jobs.apply_step(job_id, "unreal", "claim",
+                                   receipt=_text(body.get("receipt"), "Report ID", 80, optional=True))
         if op == "result":
             return self.unreal_result(job_id, body)
         if op == "fail":
@@ -217,5 +238,6 @@ class ApplyPlans:
         if op == "restore-preview":
             return self.unreal_restore_preview(job_id, body)
         if op == "restore":
-            return jobs.apply_step(job_id, "unreal", "restore", restored=self._restored(body))
+            return jobs.apply_step(job_id, "unreal", "restore", restored=self._restored(body),
+                                   receipt=_text(body.get("receipt"), "Report ID", 80, optional=True))
         raise FileNotFoundError(op)
