@@ -1,5 +1,6 @@
 """Exercise the local runner with inert fake client executables."""
 
+import json
 import os
 from pathlib import Path
 import sys
@@ -62,7 +63,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
                     if agent == "codex":
                         assert arguments[:3] == ["exec", "--sandbox", "workspace-write"]
                         assert "--ignore-user-config" not in arguments
-                        assert arguments[-1] == "-"
+                        assert "--json" in arguments and arguments[-1] == "-"
                     elif agent == "claude":
                         assert "-p" in arguments and "--permission-mode=acceptEdits" in arguments
                         assert "--restricted" not in arguments and "--strict-mcp-config" not in arguments
@@ -171,6 +172,34 @@ class LocalAgentRunnerTest(unittest.TestCase):
         time.sleep(0.8)
         self.assertFalse(completed.exists())
 
+    def test_token_reports_replace_cumulative_deltas_and_ignore_duplicate_tool_blocks(self):
+        progress = Progress()
+
+        def feed(event):
+            data = json.dumps(event).encode() + b"\n"
+            progress.feed(data[:10])
+            progress.feed(data[10:])
+
+        self.assertIsNone(progress.tokens())
+        message = {"id": "m1", "usage": {"input_tokens": 15, "cache_read_input_tokens": 20,
+                   "cache_creation_input_tokens": 10, "output_tokens": 1}, "content": []}
+        feed({"type": "stream_event", "event": {"type": "message_start", "message": message}})
+        for n in (2, 9):
+            feed({"type": "stream_event", "event": {"type": "message_delta", "usage": {"output_tokens": n}}})
+        for _ in range(2):
+            feed({"type": "assistant", "message": message})
+        feed({"type": "assistant", "message": {"id": "m2", "usage": {"input_tokens": 5, "output_tokens": 1}, "content": []}})
+        self.assertEqual(progress.tokens(), {"input": 20, "cacheRead": 20, "cacheWrite": 10, "output": 10, "final": False})
+        feed({"type": "result", "usage": {"input_tokens": 20}, "modelUsage": {
+            "first": {"inputTokens": 20, "cacheReadInputTokens": 20, "cacheCreationInputTokens": 10, "outputTokens": 18},
+            "second": {"inputTokens": 1, "outputTokens": 2}}})
+        self.assertEqual(progress.tokens(), {"input": 21, "cacheRead": 20, "cacheWrite": 10, "output": 20, "final": True})
+
+    def test_codex_cache_hits_are_already_in_input(self):
+        progress = Progress()
+        progress.feed(b'{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":75,"output_tokens":12}}\n')
+        self.assertEqual(progress.tokens(), {"input": 25, "cacheRead": 75, "cacheWrite": 0, "output": 12, "final": True})
+
     def test_a_claude_run_reports_each_action_and_its_model_so_far(self):
         seen = self.root / "seen"
         client = self.fixture(f"""
@@ -192,6 +221,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
             output.write_text(json.dumps({{"format": "hoard-parts-v1", "parts": [part]}}))
             while not Path({str(seen)!r}).exists():
                 time.sleep(.02)
+            print(json.dumps({{"type":"result","usage":{{"input_tokens":123,"output_tokens":45}}}}), end="")
         """)
         progress = Progress()
 
@@ -207,6 +237,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
         self.assertEqual([line["text"] for line in public["lines"]],
                          ["Blocking out the deck.", "Looking at Bell tower", "Writing parts: 2", "Running a command"])
         self.assertEqual(public["model"], 1)
+        self.assertEqual(progress.tokens(), {"input": 123, "output": 45, "cacheRead": 0, "cacheWrite": 0, "final": True})
 
     def test_blender_runs_only_through_its_background_command(self):
         blender = self.root / "Blender app"

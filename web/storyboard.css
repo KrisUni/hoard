@@ -282,3 +282,24 @@ div.sb-warning p { margin: 4px 0; }
 .sb-revising > span { min-width: 0; color: var(--sb-text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sb-revising.is-error { color: #ffabae; border-color: #9a5c5e; pointer-events: auto; }
 .sb-revising .sb-spinner, .sb-stat .sb-spinner { flex: 0 0 15px; width: 15px; height: 15px; border-width: 2px; }
+
+/* Job feedback stays at screen scale while the canvas moves. */
+.sb-run-bar {
+  display: flex; flex: 0 0 auto; align-items: center; gap: 8px; padding: 4px max(12px, 2.45vw);
+  background: #1c302a; border-bottom: 1px solid #406a56; font-size: 13px;
+}
+.sb-run-bar .sb-spinner { flex: 0 0 15px; width: 15px; height: 15px; border-width: 2px; }
+.sb-run-bar .sb-btn { min-height: 29px; padding: 4px 7px; color: var(--sb-mint); }
+.sb-run-bar > span, .sb-run-bar .sb-btn span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sb-run-bar > span { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.sb-run-bar [data-sb-action=stage] { max-width: 46%; }
+.sb-run-bar.is-error { background: #382727; color: #ffbaba; border-color: #784b4b; }
+
+.sb-usage-row { display: grid; gap: 3px; border-top: 1px solid var(--sb-line); padding: 11px 0; font-variant-numeric: tabular-nums; }
+.sb-usage-row strong { color: var(--sb-mint); }
+.sb-usage-row span, .sb-usage-row small { color: var(--sb-dim); font-size: 12px; }
+.sb-command [data-sb-action=tokens] { font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .sb-command { flex-wrap: wrap; }
+  .sb-command .sb-actions:last-child { flex: 1 1 auto; justify-content: flex-end; }
+}

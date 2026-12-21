@@ -58,7 +58,7 @@ def _command(executable, agent, model, prompt, blender=False):
     model_args = [f"--model={model}"] if model else []
     if agent == "codex":
         return [executable, "exec", "--sandbox", "workspace-write", "--skip-git-repo-check",
-                "--ephemeral", *model_args, "-"]
+                "--ephemeral", "--json", *model_args, "-"]
     if agent == "claude":
         return [executable, "-p", "--permission-mode=acceptEdits",
                 "--no-session-persistence", "--output-format=stream-json", "--verbose", "--include-partial-messages",
@@ -121,6 +121,9 @@ def _run(command, client, directory, source, env, cancelled, cleanup, progress, 
                 continue
     finally:
         _stop(process)
+        # A fast exit can leave the result event after our last poll. Flush
+        # any partial final line too, including on an unsuccessful run.
+        progress.feed(log.read() + b"\n")
     if returncode:
         # Client output can hold private text, so it only selects one of these messages.
         log.seek(max(0, log.seek(0, os.SEEK_END) - 20000))

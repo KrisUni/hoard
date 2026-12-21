@@ -220,14 +220,12 @@ export function mergeBlockers(pairs, impact, into = 'Main') {
   return [...new Set(out)];
 }
 
-// Reasons that block removing cards: the pick and the active approval must be resolved first (19-B).
-export function removalBlockers(impact) {
-  return impact.flatMap((entry) => [
-    entry.approved ? `${entry.caption} holds the approval of this phase. Approve another draft first, or keep it.` : '',
-    entry.pick && !entry.approved ? `${entry.caption} is the preferred draft. Choose another draft first.` : '',
-    entry.locked ? `${entry.caption} is locked. Unlock it in Library → Hoard assets first.` : '',
-  ].filter(Boolean));
-}
+// Picks and approvals are reversible board state. Only references from other
+// work need a warning, and only explicit asset locks prevent removal.
+export const removalBlockers = (impact) => impact.filter(entry => entry.locked)
+  .map(entry => `${entry.caption} is locked. Unlock it in Library → Hoard assets first.`);
+export const removalAffectsOthers = (entry) => !!(entry.downstream.length || entry.children.length ||
+  entry.descendants?.length || entry.jobs);
 
 // Words for one impact entry, for the confirmation dialogs. Revisions are named so the approved one is never confused
 // with the one shown (21-D).

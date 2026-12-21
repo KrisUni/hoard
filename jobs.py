@@ -180,6 +180,9 @@ class Jobs:
 
     def _state(self, db, job, status, message=None):
         job["status"] = status
+        if status in TERMINAL and (progress := self._progress.get(job["id"])):
+            if tokens := progress.tokens():
+                job["tokens"] = tokens
         job["message"] = message
         job["activity"].append({"at": _stamp(), "status": status, "message": message})
         self._save(db, job)
@@ -189,6 +192,8 @@ class Jobs:
         progress = self._progress.get(job["id"])
         if progress and job["status"] == "working":
             public["progress"] = progress.public()
+            if tokens := progress.tokens():
+                public["tokens"] = tokens
         return public
 
     def live_model(self, job_id):
