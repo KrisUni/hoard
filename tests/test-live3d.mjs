@@ -34,8 +34,14 @@ Object.assign(frames.whitebox,{cards:[
   {id:'sketch',kind:'draft',x:460,y:10,w:400,h:225,caption:'Sketch',revisionId:image.id,revisions:[image]},
 ],viewport:{x:24,y:70,z:.9}});
 const uploads = [];
+const editedURL = `/drafts/${'e'.repeat(64)}.glb`;
+const changes = [{ node: 1, remove: true }];
 let db={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'West tower',recipe:'location',stage:'whitebox',brief:'Keep the route visible.',frames}]}};
 globalThis.fetch = async (url,options={})=>{
+  if (url === '/api/model-edit') {
+    assert.deepEqual(JSON.parse(options.body), { url: model.url, changes });
+    return {ok:true, json:async()=>({url:editedURL, sha256:'e'.repeat(64)})};
+  }
   if(url==='/api/workspace/boards'){
     if(options.method==='POST'){ const input=JSON.parse(options.body); db={revision:db.revision+1,data:input.data}; }
     return {ok:true,json:async()=>structuredClone(db)};
@@ -50,6 +56,7 @@ const root = q('main');
 let focusOptions = null, focusLoads = 0;
 const agentCalls = [];
 await mountStoryboard(root,{openAgent(options){ agentCalls.push(options); },
+  loadLive3d: async () => ({modelSnapshot:async url => new Blob([url])}),
   loadFocus3d: async () => { focusLoads++; return {openFocus3d: options => { focusOptions = options; return {}; }}; }});
 await wait();
 q('[data-map-action="in"]').click();
@@ -180,4 +187,22 @@ assert.equal(focusOptions.spatial.transforms[0].object, 'Pillar_4.5');
 await focusOptions.onSave({spatial:review, camera:shot, image:null});
 await wait(250);
 await assert.rejects(stale.onSave({spatial:review, camera:shot, image:null}), /active draft changed/);
+// The Parts button opens the active model. The edited GLB and updated still travel together.
+card('block').querySelector('.sb-chip.sb-3d').click();
+await wait(20);
+const parent = block().revisionId;
+await focusOptions.onSave({changes, spatial:null});
+const edited = block().revisions.at(-1);
+assert.equal(edited.parent, parent);
+assert.equal(edited.url, editedURL);
+assert.equal(edited.preview, `/drafts/${'c'.repeat(64)}.png`);
+assert.equal(edited.spatial3d, undefined);
+assert.equal(block().revisions[0].url, model.url);
+assert.deepEqual(db.data.boards[0].frames.concept.approvals, approvalsBefore);
+focusOptions.onAsk();
+assert.ok(agentCalls.at(-1).inputs.some(i => i.url === editedURL));
+// Undoing every edit in the same Focus must restore the file that was opened.
+await focusOptions.onSave({changes:null, spatial:null});
+assert.equal(block().revisions.at(-1).url, model.url);
+assert.equal(block().revisions.at(-1).parent, edited.id);
 console.log('live3d ok');

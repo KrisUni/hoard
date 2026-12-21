@@ -244,7 +244,8 @@
 .sb-asset-views figcaption { font-size: 11px; color: var(--sb-dim); }
 
 /* 3D cards */
-.sb-chip.sb-3d { margin-left: auto; letter-spacing: .04em; }
+.sb-chip.sb-3d { margin-left: auto; letter-spacing: .04em; pointer-events: auto; cursor: pointer; border: 0; }
+.sb-chip.sb-3d:hover { color: #b7f4cf; background: #243f34; }
 /* Selective merging (1.21) */
 .sb-impact { margin: 10px 0; padding: 0 0 0 16px; font-size: 12px; color: var(--sb-dim); }
 .sb-impact li { margin: 3px 0; }

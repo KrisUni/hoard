@@ -559,7 +559,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       return `${open}<span class="sb-note-kicker">${esc(card.caption || 'Note')}</span><p class="sb-note-body">${esc(card.text || 'Double-click to write a note.')}</p>${card.pin ? `<span class="sb-pin">${icon('pin', 12)}${esc(source.cards.find(item => item.id === card.pin.cardId)?.caption || 'Pinned revision')}${card.pin.from ? ` · from v${Number(card.pin.from.version) || '?'} of the source` : ''}</span>` : ''}${resize}${arrowHandle}</article>`;
     }
     const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
-    return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}<div class="sb-overlays">${chip}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? '<span class="sb-chip sb-3d" title="Double-click to open in 3D Focus">3D</span>' : ''}</div><div class="sb-caption">
+    return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}<div class="sb-overlays">${chip}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? `<button type="button" class="sb-chip sb-3d" data-sb-action="focus3d" data-sb-value="${esc(card.id)}" title="Inspect parts in 3D Focus">3D · Parts</button>` : ''}</div><div class="sb-caption">
       ${branchOf(source, card) ? `<span class="sb-option is-branch" title="${esc(laneLabel(source, card))}">${esc(branchOf(source, card).letter)}</span>` : card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div></div>${resize}${arrowHandle}</article>`;
   }
 
@@ -2663,21 +2663,40 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
           return persisted();
         },
         spatial: duplicate(revision.spatial3d || null),
-        // A 3D review becomes a new draft revision of the same model file. Approvals and the original stay as they are.
-        async onSave({ spatial, camera, image }) {
+        // Each save starts from the GLB opened in Focus, including after Undo or a failed save.
+        async onSave({ spatial, camera, image, changes }) {
           const unchanged = () => data.boards.includes(owner) && owner.frames[stage]?.cards.includes(card) && activeRevision(card) === source;
           if (!unchanged()) throw new Error('The active draft changed. Reopen this card before saving.');
           const name = `${(card.caption || 'model').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'model'}-review.png`;
+          let edited;
+          if (changes) {
+            let draft = url;
+            if (!draft.startsWith('/drafts/')) {
+              const model = await fetch(url);
+              if (!model.ok) throw new Error('The model could not be copied into drafts.');
+              draft = (await readUpload(new File([await model.blob()], 'original.glb'))).url;
+            }
+            const response = await fetch('/api/model-edit', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: draft, changes }) });
+            edited = await response.json();
+            if (!response.ok) throw new Error(edited.error || 'Could not save the edited model.');
+            edited.preview = await snapshotDraft(edited.url);
+          }
           const view = image ? safeURL((await readUpload(new File([image], name, { type: 'image/png' }))).url) : '';
           if (!unchanged()) throw new Error('The active draft changed while saving. Reopen this card.');
-          const next = personRevision(source);
+          const next = personRevision(revision);
+          next.parent = source.id;
+          if (edited) {
+            for (const key of ['asset', 'previews', 'markup', 'blender', 'unreal']) delete next[key];
+            Object.assign(next, { url: edited.url, sha256: edited.sha256, preview: edited.preview });
+          }
           delete next.spatial3d;
           const review = spatial && normalizeSpatial3d({ ...spatial, camera, ...(view && { view }) });
           if (review) next.spatial3d = review;
-          next.notes = review ? `3D review · ${spatial3dSummary(review)}` : '3D review cleared';
+          next.notes = edited ? 'Edited model parts' : review ? `3D review · ${spatial3dSummary(review)}` : '3D review cleared';
           // A retry after a failed server save stores the revision already on the board instead of adding another.
           const same = (a, b) => JSON.stringify({ ...a, camera: null, view: null }) === JSON.stringify({ ...b, camera: null, view: null });
-          if (!(unconfirmed === source && same(source.spatial3d || null, review || null))) {
+          if (!(unconfirmed === source && next.url === source.url && same(source.spatial3d || null, review || null))) {
             edit(() => {
               card.revisions.push(next);
               card.revisionId = next.id;
@@ -3011,8 +3030,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       modal({title:'Canvas shortcuts',description:'Canvas 1.26',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Focus</dt><dd>Double-click an image to draw, add notes and move masked areas.</dd>
-        <dt>3D Focus</dt><dd>Double-click a card marked 3D to orbit, measure, cut sections, save board cameras and compare drafts. 1, 3 and 7 give front, right and top views. 5 switches perspective and orthographic.</dd>
-        <dt>3D review</dt><dd>In 3D Focus, G, R and S move, rotate and scale objects as proposals. D draws, P pins a note and M marks a region. Save revision keeps the review as a new draft. The model file is never changed.</dd>
+        <dt>3D Focus</dt><dd>Click 3D · Parts to browse individual parts. Scale the selection or the whole model. Delete or Backspace removes a selected part. Save revision keeps the edited model as a new draft. 1, 3 and 7 give front, right and top views. 5 switches perspective and orthographic.</dd>
+        <dt>3D review</dt><dd>In 3D Focus, G, R and S move, rotate and scale objects. Scaling or deleting saves all current transforms into the new model. Moves and rotations alone stay as proposals. D draws, P pins a note and M marks a region. The original stays in history.</dd>
         <dt>Move around</dt><dd>Drag the background to pan. Scroll to move between phases.</dd>
         <dt>Zoom</dt><dd>Ctrl or Cmd + scroll. F fits this phase. Shift + 1 opens history.</dd>
         <dt>Select</dt><dd>Shift + click to add cards or Shift + drag a box around them.</dd>
