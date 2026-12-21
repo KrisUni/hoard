@@ -63,7 +63,7 @@ try {
   await page.goto(`${origin}/?tab=board`);
   await page.waitForSelector('[data-map-board="cmp"]', { state: 'attached' });
   await page.evaluate(() => document.querySelector('[data-map-board="cmp"]').click());
-  await page.click('[data-sb-card="bridge"] [data-sb-action="focus3d"]');
+  await page.dblclick('[data-sb-card="bridge"] .sb-preview');
   await page.waitForSelector('.hoard-focus3d[open]');
   await page.waitForFunction(() => /triangles/.test(document.querySelector('.f3-stats')?.textContent || ''));
   const api = (body, arg) => page.evaluate(([source, value]) => (0, eval)(source)(document.querySelector('.hoard-focus3d').focus3d, value), [body.toString(), arg]);

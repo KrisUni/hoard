@@ -158,8 +158,6 @@
 .sb-resize[data-resize=se] { right: -5px; bottom: -5px; cursor: nwse-resize; }
 .sb-resize[data-resize=sw] { left: -5px; bottom: -5px; cursor: nesw-resize; }
 .sb-marquee { position: absolute; z-index: 8; pointer-events: none; background: #88e9c018; border: 1px solid var(--sb-mint); }
-.sb-card .sb-caption button { opacity: 0; }
-.sb-card:is(:hover, :focus-within, .is-selected) .sb-caption button { opacity: 1; }
 .sb-viewport .sb-nav { opacity: .63; transition: opacity .16s ease; }
 .sb-viewport:is(:hover, :focus-within) .sb-nav { opacity: 1; }
 .sb-footer .sb-actions { column-gap: 3px; }

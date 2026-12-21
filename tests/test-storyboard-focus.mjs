@@ -50,7 +50,7 @@ assert.equal(root.querySelectorAll('.sb-viewport').length,1);
 assert.equal(root.querySelectorAll('[data-sb-section]').length,2);
 assert.equal(q('.sb-zoom').textContent,'90%');
 function focus(){
-  click('[data-sb-card="bridge"] [data-sb-action="focus"]');
+  event(q('[data-sb-card="bridge"]'),'keydown',{key:'Enter'});
   assert.equal(loadImage(1100,750),legacy.url);
 }
 focus();
@@ -98,4 +98,4 @@ await wait(200);
 assert.equal(db.data.boards[0].frames.concept.cards[0].revisions.length,2);
 click('[data-sb-action="map"]');
 assert.equal(q('.hm-zoom output').textContent,zoom);
-console.log('PASS 1.4 map migration, shared camera, image dots, legacy drawing, mask move, note, Ask agent, pinned approval, map return');
+console.log('PASS 1.4 map migration, shared camera, open image, legacy drawing, mask move, note, Ask agent, pinned approval, map return');

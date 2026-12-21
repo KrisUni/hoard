@@ -110,7 +110,7 @@ The timeline reads the board as it is: nothing new is stored apart from `restore
 
 ## Art direction in Focus
 
-Open an image using its three dots or double-click it. **Details** still opens the card history. For a model, the editable area is the image preview. No vertices in a 3D file are changed.
+Double-click an image to open it. **Details** still opens the card history. For a model, the editable area is the image preview. No vertices in a 3D file are changed.
 
 1. Choose **Draw** or **Arrow** to mark up the image. Choose **Note** and click a point to attach an instruction. Select any layer to adjust it or drag it to another position.
 2. Choose **Mask** and pick an intent. Green preserves, red removes, blue modifies and violet moves. Paint over the desired area. Use the eraser to refine it.
@@ -157,24 +157,11 @@ Previews are keyed by file content, so identical files share one preview and a c
 
 ### 3D cards
 
-Cards holding a GLB draft or a ready 3D preview show a **3D** badge. Double-click one, or select it and press Enter, to explore the model inside the card. The card gets a mint border, and its label shows the triangle count and width × depth × height in metres.
-
-| Action | Result |
-| --- | --- |
-| Click | Select the card |
-| Drag the card border | Move the card |
-| Double-click the model | Explore in 3D |
-| Drag | Orbit |
-| Middle-drag or right-drag | Pan |
-| Scroll | Zoom |
-| F | Frame the model |
-| Escape or **Done** | Return to the storyboard |
-
-Only the card you are exploring renders live. Every other card keeps its static thumbnail. One WebGL viewport is shared across the board, and the three most recent models stay loaded so switching back is instant. Older ones are released. The 3D view is only loaded the first time you explore a model. Orbiting never moves, edits or approves the card.
+Cards holding a GLB draft or a ready 3D preview show a **3D** badge. Double-click one, or select it and press Enter, to open the model in 3D Focus. Cards on the board always show a still image.
 
 ### 3D Focus
 
-Click the three dots on a 3D card, or **Focus** on a live card, to open the model in 3D Focus. Inspecting never changes the model, its card or any approval. Changes you propose are saved as a new draft revision only when you choose **Save revision** (see 3D review below).
+Double-click a 3D card to open the model in 3D Focus. Inspecting never changes the model, its card or any approval. Changes you propose are saved as a new draft revision only when you choose **Save revision** (see 3D review below).
 
 | Tool | Key | What it does |
 | --- | --- | --- |

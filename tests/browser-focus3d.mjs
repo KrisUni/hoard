@@ -50,7 +50,7 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(`${origin}/?tab=board`);
   await page.click('[data-map-board="e2e"]');
-  await page.click('[data-sb-card="white"] [data-sb-action="focus3d"]');
+  await page.dblclick('[data-sb-card="white"] .sb-preview');
   await page.waitForSelector('.hoard-focus3d[open]');
   await page.waitForFunction(() => /triangles/.test(document.querySelector('.f3-stats')?.textContent || ''));
   const stats = await page.textContent('.f3-stats');
