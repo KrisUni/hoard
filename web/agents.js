@@ -1,3 +1,4 @@
+import {tokenLabel, tokenDetails} from './usage.js';
 import {openConnections} from './connections.js';
 import {spatialFileNames, spatialFiles, spatialInstructions} from './spatial.js';
 import {validSpatialData} from './spatial3d.js';
@@ -370,10 +371,11 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     </li>`).join('');
     return `
       <summary>
-        <div><strong>${escape(job.request)}</strong><small>${escape([jobTag, job.model, timeLabel(job.created)].filter(Boolean).join(' · '))}</small></div>
+        <div><strong>${escape(job.request)}</strong><small>${escape([jobTag, job.model, timeLabel(job.created), job.tokens && tokenLabel(job.tokens)].filter(Boolean).join(' · '))}</small></div>
         <span class="agent-status" data-status="${escape(job.status)}">${escape(STATUS[job.status] || job.status)}</span>
       </summary>
       <div class="agent-job-body">
+        ${job.tokens ? `<p class="agent-muted">${escape(tokenDetails(job.tokens))}</p>` : ''}
         ${earlier ? '<p class="agent-earlier">Earlier brief</p>' : ''}
         ${job.message ? `<p class="agent-muted agent-job-message">${escape(job.message)}</p>` : ''}
         ${job.kind === 'manual' && !job.agent && job.status === 'queued' ? '<p class="agent-muted">Copy the brief or connect a local MCP client. Import the returned draft here.</p>' : ''}

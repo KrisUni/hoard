@@ -134,11 +134,18 @@ try {
   await page.keyboard.press('Escape');
   await api(`/api/assets/${pillarAsset.id}/lock`, { locked: false, confirm: 'Pillar' });
 
-  // Removing the approved card is refused until the approval is resolved (19-B).
+  // Downstream work prompts for confirmation, without requiring a replacement.
   await page.click('[data-sb-card="bridge"] .sb-card-name');
   await page.click('[data-sb-section="concept"] .sb-footer [data-sb-action="remove"]');
-  await page.waitForSelector('dialog[open] [data-sb-blockers]');
-  await page.keyboard.press('Escape');
+  await page.click('dialog[open] button[type=submit]');
+  await page.waitForTimeout(500);
+  assert.equal((await concept()).approvalId, null);
+  assert.equal(JSON.stringify((await concept()).approvals), approvals);
+  assert.equal(JSON.stringify((await stored()).frames.whitebox.approvals), whitebox);
+  await page.waitForSelector('[data-sb-section="whitebox"] .sb-step-status.is-stale');
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(500);
+  assert.equal((await concept()).approvalId, 'ok');
   assert.ok((await concept()).cards.some((c) => c.id === 'bridge'));
 
   // Make main swaps whole lanes; the approved previous main cannot be discarded.

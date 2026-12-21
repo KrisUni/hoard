@@ -1,4 +1,4 @@
-"""What a running agent is doing, for the person watching the board. Kept in memory only."""
+"""Live agent activity stays in memory. Jobs save only the numeric token summary."""
 
 from collections import deque
 from datetime import datetime, timezone
@@ -10,6 +10,25 @@ import time
 MAX_LINES = 30
 MAX_PENDING = 64 * 1024 * 1024
 PART = '\\"shape\\"'  # one part, as it appears inside a file that is still being written
+
+
+# Keep disjoint counts. Claude reports cache reads and writes separately.
+_TOKEN_FIELDS = {"input": "input_tokens", "output": "output_tokens",
+                 "cacheRead": "cache_read_input_tokens", "cacheWrite": "cache_creation_input_tokens"}
+_MODEL_FIELDS = {"input": "inputTokens", "output": "outputTokens",
+                 "cacheRead": "cacheReadInputTokens", "cacheWrite": "cacheCreationInputTokens"}
+
+
+def _counts(usage, model=False):
+    if not isinstance(usage, dict):
+        return {}
+    fields = _MODEL_FIELDS if model else _TOKEN_FIELDS
+    return {key: value for key, name in fields.items()
+            if type(value := usage.get(name)) is int and 0 <= value < 2**53}
+
+
+def _sum_counts(rows):
+    return {key: sum(row.get(key, 0) for row in rows) for key in _TOKEN_FIELDS}
 
 
 class Progress:
@@ -24,6 +43,9 @@ class Progress:
         self.names = {}  # copied input file -> the name shown on the board
         self.model = b""
         self._version = 0
+        self._messages = {}
+        self._streams = {}
+        self._result = None
 
     def say(self, text, replace=False):
         text = " ".join(str(text).split())[:200]
@@ -44,8 +66,60 @@ class Progress:
         with self._lock:
             return {"lines": list(self._lines), "idle": round(time.monotonic() - self._seen), "model": self._version}
 
+    def tokens(self):
+        with self._lock:
+            if self._result is not None:
+                return {**self._result, "final": True}
+            if self._messages:
+                return {**_sum_counts(self._messages.values()), "final": False}
+            return None
+
+    def _usage(self, event):
+        kind = event.get("type")
+        if kind == "result":
+            # The final model totals cover the whole Claude run. Never add
+            # them to the provisional stream counts for the same messages.
+            models = event.get("modelUsage")
+            rows = [_counts(value, model=True) for value in models.values()] if isinstance(models, dict) else []
+            counts = _sum_counts(rows) if any(rows) else _counts(event.get("usage"))
+            if counts:
+                self._result = _sum_counts([counts])
+            return
+        if kind == "turn.completed":
+            # Codex includes cache hits in its input count.
+            usage = event.get("usage")
+            counts = _counts(usage)
+            if counts:
+                cached = usage.get("cached_input_tokens")
+                if type(cached) is int and 0 <= cached <= counts.get("input", 0):
+                    counts["cacheRead"] = cached
+                    counts["input"] = counts.get("input", 0) - cached
+                self._result = _sum_counts([counts])
+            return
+        if kind not in ("assistant", "stream_event"):
+            return
+        stream = event.get("event") or {}
+        parent = event.get("parent_tool_use_id")
+        if kind == "assistant" or stream.get("type") == "message_start":
+            message = (event if kind == "assistant" else stream)["message"]
+            message_id = message.get("id")
+            if kind == "stream_event":
+                self._streams[parent] = message_id
+            usage = message.get("usage")
+        elif stream.get("type") == "message_delta":
+            message_id = self._streams.get(parent)
+            usage = stream.get("usage")
+        else:
+            return
+        counts = _counts(usage)
+        if isinstance(message_id, str) and message_id and counts:
+            # Several tool blocks can share one message. Deltas are cumulative.
+            row = self._messages.setdefault(message_id, {})
+            for key, value in counts.items():
+                row[key] = max(row.get(key, 0), value)
+
     def feed(self, data):
-        """Client output as it arrives. Claude Code sends JSON lines; other output only shows that it is active."""
+        """Consume JSON lines from the local CLI, including split writes."""
         self._seen = time.monotonic()
         *lines, self._pending = (self._pending + data).split(b"\n")
         if len(self._pending) > MAX_PENDING:
@@ -53,6 +127,8 @@ class Progress:
         for line in lines:
             try:
                 event = json.loads(line)
+                with self._lock:
+                    self._usage(event)
                 if event.get("type") == "stream_event":
                     self._partial(event["event"])
                 elif event.get("type") == "assistant":

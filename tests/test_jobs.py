@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_bridge import Bridge
 from config import Config
 from jobs import Jobs, MAX_CHUNK
+from progress import Progress
 import server
 from workspace import Workspace
 
@@ -71,6 +72,19 @@ class JobQueueTest(unittest.TestCase):
         for bad in (b"not json", b"[1, 2]", b"\xff\xfe"):
             with self.assertRaisesRegex(ValueError, "JSON"):
                 self.workspace.upload("review.json", bad)
+
+    def test_token_counts_survive_job_completion_but_are_not_copied_to_retries(self):
+        job = self.jobs.handle("POST", "/api/jobs", brief())
+        progress = self.jobs._progress[job["id"]] = Progress()
+        progress.feed(b'{"type":"result","usage":{"input_tokens":42,"output_tokens":7}}\n')
+        with self.jobs._connect(write=True) as db:
+            self.jobs._state(db, job, "working")
+        self.assertEqual(self.jobs.handle("GET", "/api/jobs")["jobs"][0]["tokens"], progress.tokens())
+        self.call(job, "cancel")
+        self.jobs._progress.clear()
+        stored = self.jobs.handle("GET", "/api/jobs/" + job["id"])
+        self.assertEqual(stored["tokens"], progress.tokens())
+        self.assertNotIn("tokens", self.call(job, "retry", {"requestId": token()}))
 
     def test_route_is_kept_for_results_and_retries(self):
         route = {"lane": "branch-1", "laneName": "A · Wide", "card": "deckA", "cardName": "Deck",

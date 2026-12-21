@@ -1,7 +1,7 @@
 // Canvas 1.21: selective merging and dependency validation (web/merge.js), with the 1.21 and 1.19/1.20 audit cases.
 import assert from 'node:assert/strict';
 import { createAlternative, duplicateCards, promoteBranch, laneOf, MAIN, laneCards, objectOf } from '../web/alternatives.js';
-import { replacePlan, resolvePlan, planKey, applyReplace, sameObjectInMain, mergeImpact, mergeBlockers, removalBlockers, holdsSomething, impactWords, NEW, SKIP } from '../web/merge.js';
+import { replacePlan, resolvePlan, planKey, applyReplace, sameObjectInMain, mergeImpact, mergeBlockers, removalBlockers, removalAffectsOthers, holdsSomething, impactWords, NEW, SKIP } from '../web/merge.js';
 import { cardTimeline, mergesOf, timelineMarkup } from '../web/timeline.js';
 
 let n = 0;
@@ -213,9 +213,10 @@ const replaceAll = (frame, ids, opts = {}, choices = {}) => { const plan = repla
   const gate = mergeImpact(ctx, [concept.cards.find((c) => c.id === 'gate')])[0];
   assert.ok(holdsSomething(gate));
   assert.ok(impactWords(gate).includes('was approved earlier on v1'));
-  // 19-B: the pick and the active approval block removal.
-  assert.match(removalBlockers([pillar])[0], /holds the approval of this phase/);
-  assert.deepEqual(removalBlockers([gate]), []);
+  assert.deepEqual(removalBlockers([pillar, gate]), []);
+  assert.ok(removalAffectsOthers(pillar));
+  assert.equal(removalAffectsOthers(gate), false);
+  assert.match(removalBlockers([{...pillar, locked:true}])[0], /pillar is locked/);
 }
 
 // 1.21: merge into a lane other than Main, and from Main into an alternative.
