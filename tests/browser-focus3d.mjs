@@ -72,12 +72,36 @@ try {
   await page.keyboard.press('Backspace');
   assert.equal(await page.locator('.f3-object-row').count(), 1);
   await page.keyboard.press('Control+z');
-  await page.click('[data-f3-object="1"]');
+  assert.equal(await page.getAttribute('[data-f3-object="1"]','aria-pressed'), 'true');
   await page.click('[data-panel="select"] [data-f3-action="deletePart"]');
   assert.equal(await page.locator('.f3-object-row').count(), 1);
   await page.keyboard.press('Control+z');
   await page.keyboard.press('Control+z');
   assert.equal(await page.textContent('.f3-stats'), stats);
+  assert.equal(await focus(() => document.querySelector('.hoard-focus3d').focus3d.dirty), false);
+
+  // Trackpad-sized events zoom quickly and symmetrically in both projections.
+  const wheel = (deltaY, ctrlKey = false) => page.dispatchEvent('.f3-canvas', 'wheel', {deltaY, ctrlKey, clientX:450, clientY:390});
+  const distance = () => focus(() => {
+    const {position, target, orthoScale} = document.querySelector('.hoard-focus3d').focus3d.pose;
+    return orthoScale || Math.hypot(...position.map((v,i)=>v-target[i]));
+  });
+  for (const pinch of [false, true]) {
+    const initial = await distance();
+    await wheel(-24, pinch);
+    assert.ok(await distance() < initial * .91);
+    await wheel(24, pinch);
+    assert.ok(Math.abs(await distance() - initial) < .001);
+    await page.keyboard.press('5');
+  }
+  await page.keyboard.press('l');
+  await page.click('[data-light-action="add"]');
+  await page.locator('[data-light="reflections"]').evaluate(field => {
+    field.value = '1.2';
+    for (const type of ['input', 'change']) field.dispatchEvent(new Event(type, {bubbles:true}));
+  });
+  await page.waitForFunction(() => document.querySelector('.hoard-focus3d').focus3d.dirty);
+  await page.click('[data-light-action="reset"]');
   assert.equal(await focus(() => document.querySelector('.hoard-focus3d').focus3d.dirty), false);
 
   // Front view, then measure the deck's front top edge corner to corner: vertices snap, so it is exact.
@@ -97,6 +121,21 @@ try {
   await page.keyboard.press('v');
   const [px, py] = await focus(() => document.querySelector('.hoard-focus3d').focus3d.project([0, -.3, -1]));
   await page.mouse.click(px, py);
+  assert.equal(await focus(() => document.querySelector('.hoard-focus3d').focus3d.selected), 'Pillar');
+
+  assert.ok(await focus(() => {
+    const row = document.querySelector('[data-f3-object="1"]').getBoundingClientRect();
+    const side = document.querySelector('.f3-side').getBoundingClientRect();
+    return row.top >= side.top && row.bottom <= side.bottom + 1;
+  }));
+  await page.click('[data-f3-object="0"]', {modifiers:['Meta']});
+  assert.equal(await focus(() => document.querySelector('.hoard-focus3d').focus3d.selectedParts.length), 2);
+  assert.ok(await page.isDisabled('[data-panel="select"] .f3-delete'), 'cannot remove every part');
+  await page.fill('[data-f3-input="factor"]', '200');
+  await page.click('[data-f3-action="resizePart"]');
+  assert.match(await page.textContent('.f3-stats'), /12 × 4 × 6\.3 m/);
+  await page.keyboard.press('Control+z');
+  await page.click('[data-f3-object="0"]', {modifiers:['Control']});
   assert.equal(await focus(() => document.querySelector('.hoard-focus3d').focus3d.selected), 'Pillar');
 
   // Save the front view as a board camera: Blender's front view is at -Y with rotation (90°, 0°, 0°).
