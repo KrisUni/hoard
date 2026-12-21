@@ -33,11 +33,13 @@ Object.assign(frames.whitebox,{cards:[
   {id:'block',kind:'draft',x:20,y:10,w:400,h:225,caption:'Bridge block',revisionId:model.id,revisions:[model]},
   {id:'sketch',kind:'draft',x:460,y:10,w:400,h:225,caption:'Sketch',revisionId:image.id,revisions:[image]},
 ],viewport:{x:24,y:70,z:.9}});
+frames.build.run = {job:'revise-1',card:'build',started:new Date().toISOString()};
 const uploads = [];
 const editedURL = `/drafts/${'e'.repeat(64)}.glb`;
 const changes = [{ node: 1, remove: true }];
 let db={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'West tower',recipe:'location',stage:'whitebox',brief:'Keep the route visible.',frames}]}};
 globalThis.fetch = async (url,options={})=>{
+  if (url === '/api/jobs') return {ok:true,json:async()=>({jobs:[{id:'revise-1',status:'working',progress:{idle:1,lines:[{text:'Fitting the deck'}]}}]})};
   if (url === '/api/model-edit') {
     assert.deepEqual(JSON.parse(options.body), { url: model.url, changes });
     return {ok:true, json:async()=>({url:editedURL, sha256:'e'.repeat(64)})};
@@ -77,6 +79,10 @@ for(const type of ['pointerdown','pointerup']) event(card('block'),type,{clientX
 await wait();
 assert.ok(card('block').classList.contains('is-selected'));
 assert.equal(focusLoads, 0);
+assert.ok(document.querySelector('[data-sb-action="alternative"]'));
+assert.equal(document.querySelector('[data-sb-action="revise"], [data-sb-action="connect"]'), null);
+assert.match(q('[data-sb-card="build"] .sb-revising').textContent, /Revising.*Working.*Fitting the deck/);
+assert.equal(card('block').querySelector('.sb-revising'), null);
 
 // An image card still opens Focus on double-click.
 await wait(400); // outside the double-tap window
@@ -205,4 +211,33 @@ assert.ok(agentCalls.at(-1).inputs.some(i => i.url === editedURL));
 await focusOptions.onSave({changes:null, spatial:null});
 assert.equal(block().revisions.at(-1).url, model.url);
 assert.equal(block().revisions.at(-1).parent, edited.id);
+// Light-only edits refresh the thumbnail, survive reopening and don't change the source.
+const lighting = { fill:.7, reflections:1.5, lights:[{position:[1,2,3],color:'#faddac',intensity:12}] };
+await focusOptions.onSave({changes:null,spatial:null,lighting});
+assert.deepEqual(block().revisions.at(-1).lighting, lighting);
+assert.equal(block().revisions.at(-1).url, model.url);
+assert.ok(block().revisions.at(-1).preview);
+card('block').querySelector('.sb-chip.sb-3d').click();
+await wait(20);
+assert.deepEqual(focusOptions.lighting, lighting);
+await focusOptions.onSave({changes:null,spatial:null,lighting:null});
+assert.equal(block().revisions.at(-1).lighting, undefined);
+
+// Inline sticky notes use the same connection handle as other cards.
+q('[data-sb-action="note"]').click();
+const field = q('.sb-note-body');
+assert.ok(!document.querySelector('.sb-dialog').open);
+field.value = 'Bring the railing forward';
+event(field,'input');
+event(field,'keydown',{key:'Backspace'});
+event(field,'keydown',{key:'Escape'});
+event(q('.sb-note [data-arrow-handle]'),'click',{detail:0});
+event(card('block'),'keydown',{key:'Enter'});
+await wait(400);
+const phase = db.data.boards[0].frames.whitebox;
+assert.equal(phase.cards.find(c=>c.kind==='note').text, 'Bring the railing forward');
+assert.equal(phase.links.length, 1);
+for (const type of ['pointerdown','pointerup']) event(card('block'),type,{clientX:100,clientY:100,pointerId:7,button:0,detail:1});
+for (const type of ['pointerdown','pointerup']) event(card('sketch'),type,{clientX:100,clientY:100,pointerId:7,button:0,detail:1,metaKey:true});
+assert.ok(card('block').classList.contains('is-selected') && card('sketch').classList.contains('is-selected'));
 console.log('live3d ok');

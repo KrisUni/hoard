@@ -10,6 +10,8 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { sharedEngine, addLights, modelStats } from './live3d.js';
 import * as C from './coords.js';
+import { normalizeLighting, lightingRig, MAX_LIGHTS } from './lighting3d.js';
+import { wheelZoomFactor } from './camera.js';
 import { INTENTS, LIMITS, normalizeSpatial3d, describeChange } from './spatial3d.js';
 import { unrealCameraChoices, mergeUnrealCamera, levelName } from './unreal.js';
 
@@ -18,6 +20,7 @@ const ICONS = {
   select: 'M5 3l14 10-7 1-3 7L5 3z',
   measure: 'M3 17L17 3l4 4L7 21zM7 13l2 2m1-5l2 2m1-5l2 2',
   section: 'M4 7l8-4 8 4v10l-8 4-8-4zM4 12h16',
+  lighting: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 11-10 0 5 5 0 0110 0',
   camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 100-8 4 4 0 000 8z',
   compare: 'M12 3v18M4 6h5v12H4zm11 0h5v12h-5z',
   details: 'M12 8h.01M12 11v5m9-4a9 9 0 11-18 0 9 9 0 0118 0z',
@@ -49,6 +52,7 @@ const TOOLS = [
   ['pin', 'Pin note', 'P'],
   ['mask', 'Mask', 'M'],
   ['section', 'Section', 'X'],
+  ['lighting', 'Lighting', 'L'],
   ['camera', 'Camera', 'C'],
   ['compare', 'Compare', 'K'],
 ];
@@ -56,7 +60,7 @@ const TRANSFORM_TOOLS = { move: 'translate', rotate: 'rotate', scale: 'scale' };
 const SELECTION_TOOLS = new Set(['select', 'measure', 'move', 'rotate', 'scale']);
 const PANELS = { move: 'transform', rotate: 'transform', scale: 'transform' };
 const HINTS = {
-  select: 'Pick a part here or on the model. Drag to orbit, right-drag to pan, scroll to zoom.',
+  select: 'Click a part or its name. Ctrl/⌘-click to add or remove parts. Backspace deletes the selection.',
   move: 'Select an object, then drag an arrow or type a location. Moves alone are saved as proposals.',
   rotate: 'Select an object, then drag a ring or type angles. Angles are Blender\'s XYZ Euler degrees.',
   scale: 'Drag a handle or type factors. Save revision creates an edited model with all current transforms.',
@@ -65,6 +69,7 @@ const HINTS = {
   mask: 'Drag from a point on the model to size a region. Right-drag orbits.',
   measure: 'Click two points on the model. Points snap to nearby vertices. Esc cancels the first point.',
   section: 'Cut the model along an axis to look inside. Nothing is changed.',
+  lighting: 'Add a point light, then click the model to position it. Save revision keeps lighting in Hoard.',
   camera: 'Frame a view and save it. Saved cameras belong to this board and work for every model on it.',
   compare: 'Compare with another draft or with concept art, from the same viewpoint.',
 };
@@ -195,7 +200,7 @@ function figure(color) {
   return group;
 }
 
-export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras = [], others = [], phases = [], initialTool = 'select', spatial = null,
+export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras = [], others = [], phases = [], initialTool = 'select', spatial = null, lighting = null,
   compareWith = '', unrealCameras = [], captures = {}, onCapture, onCameras, onDetails, onSave, onAsk, onClose } = {}) {
   const existing = root.querySelector('.hoard-focus3d[open]');
   if (existing) return existing.focus3d;
@@ -257,6 +262,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
           <h3 class="f3-panel-title"></h3>
           <p class="hf-hint"></p>
           <div class="f3-panel" data-panel="select">
+            <div class="f3-selection-bar"><span data-f3-selected></span>${deleteButton}</div>
             <div class="f3-part-card">
               <div class="f3-part-nav">
                 <button type="button" class="hf-button hf-icon" data-f3-action="prevPart" aria-label="Previous part">${icon('back')}</button>
@@ -266,20 +272,21 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
               <canvas class="f3-part-preview" width="420" height="210" aria-label="Isolated part preview" hidden></canvas>
               <div class="f3-object" hidden></div>
               ${onSave ? `<div class="f3-uniform f3-field"><label for="f3-factor">Scale by (%)</label><input id="f3-factor" type="number" value="100" step="1" min="0" max="10000" data-f3-input="factor" aria-label="Scale by percent"><button class="hf-button" type="button" data-f3-action="resizePart">Apply</button></div>
-              <div class="f3-row f3-part-actions" hidden><button type="button" class="hf-button" data-f3-action="partAxes">${icon('scale', 16)}XYZ scale</button>${deleteButton}</div>` : ''}
+              <button type="button" class="hf-button f3-part-actions" data-f3-action="partAxes" hidden>${icon('scale', 16)}XYZ scale</button>` : ''}
             </div>
             <button type="button" class="hf-layer" data-f3-action="whole">${icon('section', 16)}Whole model</button>
             <h4>Parts <span class="f3-count"></span></h4>
             <div class="f3-objects" role="group" aria-label="Objects"></div>
           </div>
           <div class="f3-panel" data-panel="transform" hidden>
+            <div class="f3-selection-bar"><span data-f3-selected></span>${deleteButton}</div>
             <p class="hf-layer-empty f3-transform-empty">Select an object to change it.</p>
             <div class="f3-transform" hidden>
               <strong class="f3-transform-name"></strong>
               <div class="f3-xyz"><span>Location (m)</span>${['X', 'Y', 'Z'].map((axis, i) => `<label><i class="is-${axis.toLowerCase()}">${axis}</i><input type="number" step="0.01" data-f3-tf="location" data-axis="${i}" aria-label="Location ${axis}"></label>`).join('')}</div>
               <div class="f3-xyz"><span>Rotation (°)</span>${['X', 'Y', 'Z'].map((axis, i) => `<label><i class="is-${axis.toLowerCase()}">${axis}</i><input type="number" step="1" data-f3-tf="rotation" data-axis="${i}" aria-label="Rotation ${axis}"></label>`).join('')}</div>
               <div class="f3-xyz"><span>Scale</span>${['X', 'Y', 'Z'].map((axis, i) => `<label><i class="is-${axis.toLowerCase()}">${axis}</i><input type="number" step="0.01" data-f3-tf="scale" data-axis="${i}" aria-label="Scale ${axis}"></label>`).join('')}</div>
-              <div class="f3-row"><button type="button" class="hf-button" data-f3-action="resetObject">${icon('reset', 16)}Reset object</button>${deleteButton}</div>
+              <button type="button" class="hf-button" data-f3-action="resetObject">${icon('reset', 16)}Reset selection</button>
             </div>
             <label class="f3-check" title="Steps of 0.1 m, 15° and 0.1"><input type="checkbox" data-f3-input="snap"> Snap</label>
             <label class="f3-check"><input type="checkbox" data-f3-input="local"> Local axes</label>
@@ -314,6 +321,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
             <label class="hf-range">Position <output data-f3-out="section"></output><input type="range" min="0" max="1000" value="500" data-f3-input="section"></label>
             <button ${TOGGLE} class="hf-button" data-f3-action="flipSection">Flip side</button>
           </div>
+          <div class="f3-panel" data-panel="lighting" hidden></div>
           <div class="f3-panel" data-panel="camera" hidden>
             ${segmented('projection', [['perspective', 'Perspective'], ['orthographic', 'Orthographic']])}
             <label class="hf-range" data-f3-lens>Lens <output data-f3-out="lens"></output><input type="range" min="12" max="200" step="1" value="35" data-f3-input="lens"></label>
@@ -394,13 +402,49 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
 
   // ----- scene -----
   const scenes = { a: addLights(new THREE.Scene()), b: addLights(new THREE.Scene()), helpers: addLights(new THREE.Scene()) };
+  const rig = lightingRig(scenes.a), compareRig = lightingRig(scenes.b);
+  let lights = normalizeLighting(lighting), lightIndex = 0;
   scenes.a.background = new THREE.Color(BACKGROUND);
   const perspective = new THREE.PerspectiveCamera(40, 1, .01, 1000);
   const orthographic = new THREE.OrthographicCamera(-1, 1, 1, -1, .01, 1000);
   let camera = perspective;
+  // OrbitControls divides even tiny CSS-pixel deltas by the screen pixel ratio.
+  // Handle wheel/pinch once, before its wheel listener. Keep touch and drag controls.
+  function zoomAtPointer(event) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!loaded || !controls.enabled || !event.deltaY) return;
+    const dy = event.deltaY;
+    const factor = event.ctrlKey || event.metaKey ? wheelZoomFactor(dy, event.deltaMode) :
+      event.deltaMode ? Math.pow(1.25, -Math.sign(dy)) : Math.exp(clamp(-dy * .0045, -.27, .27));
+    const { ndc } = pointerView(event);
+    const side = compare.model && compare.mode === 'side';
+    if (side) updateProjection(size().width / 2 / size().height);
+    camera.updateMatrixWorld(true);
+    // Keep the point under the pointer fixed on the current focus plane.
+    const z = controls.target.clone().project(camera).z;
+    const anchor = new THREE.Vector3(ndc.x, ndc.y, z).unproject(camera);
+    if (camera.isOrthographicCamera) {
+      camera.zoom = clamp(camera.zoom * factor, .01, 1000);
+      camera.updateProjectionMatrix();
+      const shift = anchor.sub(new THREE.Vector3(ndc.x, ndc.y, z).unproject(camera));
+      camera.position.add(shift);
+      controls.target.add(shift);
+    } else {
+      const distance = camera.position.distanceTo(controls.target);
+      const next = clamp(distance / factor, camera.near * 2, camera.far / 2);
+      const ratio = next / Math.max(distance, 1e-9);
+      for (const point of [camera.position, controls.target]) point.sub(anchor).multiplyScalar(ratio).add(anchor);
+    }
+    if (side) updateProjection();
+    controls.update();
+    if (activeCamera) markCameraMoved();
+    if (tool === 'camera') syncCameraPanel();
+    request();
+  }
+  canvas.addEventListener('wheel', zoomAtPointer, { capture: true, passive: false });
   const controls = new OrbitControls(camera, canvas);
   controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
-  controls.zoomSpeed = .9;
   controls.rotateSpeed = .7;
   renderer.localClippingEnabled = true;
   // Move, rotate and scale handles, coloured as in Blender.
@@ -422,7 +466,19 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
 
   let model = null, fitBox = null, fitSphere = null;
   let tool = TOOLS.some(([key]) => key === initialTool) ? initialTool : 'select';
-  let selected = null;
+  const selection = new Set();
+  let selected = null; // Last part picked, used for previous/next navigation.
+  const pivot = new THREE.Object3D();
+  scenes.helpers.add(pivot);
+  const transformTarget = () => selection.size > 1 ? pivot : selected;
+  const selectionName = () => selection.size > 1 ? `${selection.size} parts` : selected ? nameOf(selected) : 'Whole model';
+  const selectionBox = () => [...selection].reduce((box, part) => box.expandByObject(part), new THREE.Box3());
+  function topLevel(parts) {
+    return [...parts].filter((part) => {
+      for (let p = part.parent; p && p !== model; p = p.parent) if (parts.has(p)) return false;
+      return true;
+    });
+  }
   const hiddenObjects = new Set();
   const removed = new Set(); // Detached from this clone only. Keep the objects for Undo.
   const childOrder = new Map(); // Original sibling order for parents touched by Delete.
@@ -530,9 +586,9 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     request();
   }
 
-  function frameObject(object = selected || model) {
-    if (!object) return;
-    const box = new THREE.Box3().setFromObject(object);
+  function frameObject(object = null) {
+    if (!model) return;
+    const box = !object && selected ? selectionBox() : new THREE.Box3().setFromObject(object || model);
     if (box.isEmpty()) return;
     const sphere = box.getBoundingSphere(new THREE.Sphere());
     const radius = Math.max(sphere.radius, 1e-3);
@@ -941,16 +997,23 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     const list = objectsOf(model);
     const preview = query('.f3-part-preview');
     preview.hidden = !selected;
-    query('.f3-part-name').textContent = selected ? nameOf(selected) : 'Whole model';
+    query('.f3-part-name').textContent = selectionName();
+    for (const label of all('[data-f3-selected]')) label.textContent = onSave ? `${selection.size} of ${list.length} selected` : 'Read-only revision';
     query('[data-f3-action="whole"]').setAttribute('aria-pressed', String(!selected));
     if (onSave) {
       query('.f3-part-actions').hidden = !selected;
-      for (const button of all('.f3-delete')) button.disabled = !selected || list.length < 2;
+      for (const button of all('.f3-delete')) button.disabled = !selected || selection.size === list.length;
     }
     const panel = query('.f3-object');
     panel.hidden = !selected;
     if (!selected) return;
-    const facts = describe(selected);
+    const parts = topLevel(selection);
+    const entries = parts.map(describe);
+    const facts = entries.length === 1 ? entries[0] : {
+      box: selectionBox(), triangles: entries.reduce((sum, item) => sum + item.triangles, 0),
+      materials: [...new Set(entries.flatMap((item) => item.materials))],
+      origin: C.toZup(pivot.position.toArray()),
+    };
     panel.innerHTML = `<dl><dt>Size</dt><dd>${esc(sizeText(facts.box))} m</dd>
       <dt>Origin</dt><dd>${facts.origin.map((v) => +v.toFixed(2)).join(', ')}</dd>
       <dt>Triangles</dt><dd>${facts.triangles.toLocaleString()}</dd>
@@ -958,7 +1021,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     // Share the renderer with the main view. Only the current part needs a still.
     const temp = addLights(new THREE.Scene());
     temp.background = new THREE.Color(BACKGROUND);
-    eachMesh(selected, (mesh) => {
+    for (const part of parts) eachMesh(part, (mesh) => {
       const copy = new THREE.Mesh(mesh.geometry, mesh.userData.base);
       copy.matrixAutoUpdate = false;
       copy.matrix.copy(mesh.matrixWorld);
@@ -980,20 +1043,45 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     finally { renderer.localClippingEnabled = clipping; request(); }
     preview.getContext('2d').drawImage(canvas, 0, canvas.height - height, width, height, 0, 0, preview.width, preview.height);
   }
-  function select(object) {
-    selected = object || null;
-    if (helpers.selection) { scenes.helpers.remove(helpers.selection); helpers.selection.geometry.dispose(); helpers.selection.material.dispose(); helpers.selection = null; }
+  function select(object, toggle = false) {
+    if (gizmo.dragging) return;
+    const next = new Set(toggle ? selection : []);
+    if (object) {
+      if (next.has(object)) next.delete(object);
+      else next.add(object);
+    }
+    setSelection(next);
+  }
+  function setSelection(parts, savedPivot) {
+    selection.clear();
+    for (const part of parts) if (part && !removed.has(part)) selection.add(part);
+    selected = [...selection].at(-1) || null;
+    if (helpers.selection) { disposeGroup(helpers.selection); helpers.selection = null; }
+    if (selection.size > 1) {
+      if (savedPivot) savedPivot.decompose(pivot.position, pivot.quaternion, pivot.scale);
+      else {
+        selectionBox().getCenter(pivot.position);
+        pivot.quaternion.identity();
+        pivot.scale.setScalar(1);
+      }
+      pivot.updateMatrixWorld(true);
+    }
+    if (selected) {
+      helpers.selection = new THREE.Group();
+      for (const part of selection) {
+        const box = new THREE.BoxHelper(part, MINT);
+        box.material.depthTest = false;
+        box.renderOrder = 6;
+        helpers.selection.add(box);
+      }
+      helpers.selection.visible = SELECTION_TOOLS.has(tool);
+      scenes.helpers.add(helpers.selection);
+    }
     updatePartPanel();
     syncGizmo();
     syncTransformPanel();
-    if (!selected) { renderObjects(); request(); return; }
-    helpers.selection = new THREE.BoxHelper(selected, MINT);
-    helpers.selection.material.depthTest = false;
-    helpers.selection.renderOrder = 6;
-    helpers.selection.visible = SELECTION_TOOLS.has(tool);
-    scenes.helpers.add(helpers.selection);
     renderObjects();
-    say(`${nameOf(selected)} selected`);
+    say(selected ? `${selectionName()} selected` : 'Selection cleared');
     request();
   }
   function renderObjects() {
@@ -1003,8 +1091,22 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     query('.f3-objects').innerHTML = list.map((object, index) => {
       const name = object.userData?.name || object.name || `Object ${index + 1}`;
       const hidden = hiddenObjects.has(object);
-      return `<div class="f3-object-row${hidden ? ' is-hidden' : ''}"><button type="button" class="hf-layer" data-f3-object="${index}" aria-pressed="${object === selected}"><span>${esc(name)}</span></button><button type="button" class="hf-button hf-icon f3-eye" data-f3-visibility="${index}" aria-pressed="${!hidden}" title="${hidden ? 'Show' : 'Hide'} ${esc(name)}" aria-label="${hidden ? 'Show' : 'Hide'} ${esc(name)}">${icon(hidden ? 'hidden' : 'eye', 16)}</button></div>`;
+      return `<div class="f3-object-row${hidden ? ' is-hidden' : ''}"><button type="button" class="hf-layer" data-f3-object="${index}" aria-pressed="${selection.has(object)}"><span>${esc(name)}</span></button><button type="button" class="hf-button hf-icon f3-eye" data-f3-visibility="${index}" aria-pressed="${!hidden}" title="${hidden ? 'Show' : 'Hide'} ${esc(name)}" aria-label="${hidden ? 'Show' : 'Hide'} ${esc(name)}">${icon(hidden ? 'hidden' : 'eye', 16)}</button></div>`;
     }).join('');
+  }
+
+  // The parts list and the inspector scroll independently. Reveal the clicked
+  // row in both, without moving the orbit target or taking keyboard focus.
+  function revealSelection() {
+    if (!selected || (tool !== 'select' && !TRANSFORM_TOOLS[tool])) return;
+    if (window.matchMedia?.('(max-width: 760px)').matches) {
+      query('.hf-workspace').classList.add('is-side-open');
+      query('[data-f3-action="side"]').setAttribute('aria-pressed', 'true');
+    }
+    const row = tool === 'select'
+      ? query(`[data-f3-object="${objectsOf(model).indexOf(selected)}"]`)
+      : query('.f3-transform-name');
+    row?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
   function cyclePart(step) {
@@ -1012,23 +1114,31 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     const list = objectsOf(model);
     const index = selected ? list.indexOf(selected) : step > 0 ? -1 : 0;
     select(list[(index + step + list.length) % list.length]);
+    if (selected) {
+      const row = query(`[data-f3-object="${list.indexOf(selected)}"]`);
+      if (row) query('.f3-objects').scrollTop += row.getBoundingClientRect().top - query('.f3-objects').getBoundingClientRect().top;
+    }
   }
   function deletePart() {
     if (!onSave || !selected || gizmo.dragging || saving || !query('.f3-confirm').hidden || !query('.f3-sheet').hidden) return;
-    const part = selected;
-    if (objectsOf(model).length < 2) { say('Keep at least one part in the model.'); return; }
-    if (objectsOf(model).some((other) => other !== part && part.getObjectById(other.id))) {
-      say('This object contains other parts. Select a child part first.');
+    const objects = objectsOf(model);
+    if (selection.size === objects.length) { say('Keep at least one part in the model.'); return; }
+    const parts = topLevel(selection);
+    if (objects.some((other) => !selection.has(other) && parts.some((part) => part.getObjectById(other.id)))) {
+      say('Select the child parts as well to delete this group.');
       return;
     }
+    const label = selectionName();
     remember();
-    if (!childOrder.has(part.parent)) childOrder.set(part.parent, [...part.parent.children]);
-    removed.add(part);
-    part.removeFromParent();
+    for (const part of parts) {
+      if (!childOrder.has(part.parent)) childOrder.set(part.parent, [...part.parent.children]);
+      removed.add(part);
+      part.removeFromParent();
+    }
     select(null);
     afterTransform();
     stage.focus({ preventScroll: true });
-    say(`${nameOf(part)} deleted · Undo to restore`);
+    say(`${label} deleted · Undo to restore`);
   }
   function resizePart() {
     if (!onSave || !model || gizmo.dragging || saving) return;
@@ -1039,13 +1149,9 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       return;
     }
     if (factor === 1) { say('100% keeps the current size. Try 150% to make it larger.'); return; }
-    const target = selected || model;
-    const center = new THREE.Box3().setFromObject(target).getCenter(new THREE.Vector3());
-    // Scale each top-level part once about the same pivot, including the space between parts.
-    const targets = selected ? [selected] : objectsOf(model).filter((part) => {
-      for (let p = part.parent; p && p !== model; p = p.parent) if (originals.has(p)) return false;
-      return true;
-    });
+    const center = (selected ? selectionBox() : fitBox).getCenter(new THREE.Vector3());
+    // A selected parent already carries its children with it.
+    const targets = topLevel(selected ? selection : new Set(objectsOf(model)));
     remember();
     for (const part of targets) {
       const pivot = part.parent.worldToLocal(center.clone());
@@ -1053,10 +1159,15 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       part.scale.multiplyScalar(factor);
       part.updateMatrixWorld(true);
     }
+    if (selection.size > 1) {
+      pivot.position.copy(center);
+      pivot.scale.multiplyScalar(factor);
+      pivot.updateMatrixWorld(true);
+    }
     field.value = '100';
     afterTransform();
     stage.focus({ preventScroll: true });
-    say(`${selected ? nameOf(selected) : 'Whole model'} scaled by ${+(factor * 100).toFixed(2)}%`);
+    say(`${selectionName()} scaled by ${+(factor * 100).toFixed(2)}%`);
   }
 
   // ----- picking and measuring -----
@@ -1213,6 +1324,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         if (ticket !== compare.loading || closed) return;
         compare.model = cloneModel(source);
         scenes.b.add(compare.model);
+        compareRig.update(compare.model, other.lighting);
         // Revisions of one model share the file; each keeps its proposal as transforms. Show B as proposed.
         const transforms = normalizeSpatial3d(other.spatial)?.transforms || [];
         const matched = transforms.length ? applyTransforms(compare.model, transforms) : 0;
@@ -1388,13 +1500,14 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         rotation: object.quaternion.toArray(), scale: object.scale.toArray(), euler: worldOf(object).euler })),
     ];
   }
-  const signature = () => JSON.stringify([reviewData(), modelChanges()]);
+  const signature = () => JSON.stringify([reviewData(), modelChanges(), lights]);
   const isDirty = () => loaded && signature() !== baseline;
 
-  // Undo and redo cover transforms, notes, drawings, masks and measurements.
+  // Restore selection, parts, lighting and annotations together.
   function state() {
     return {
-      removed: [...removed],
+      removed: [...removed], selection: [...selection], pivot: selection.size > 1 ? pivot.matrix.clone() : null,
+      lights: structuredClone(lights), lightIndex,
       locals: Array.from(originals.keys(), (object) => [object.position.toArray(), object.quaternion.toArray(), object.scale.toArray()]),
       pins: structuredClone(pins), strokes: structuredClone(strokes), masks: structuredClone(masks),
       measures: measures.map((entry) => ({ id: entry.id, a: entry.a.toArray(), b: entry.b.toArray(), against: entry.against })),
@@ -1423,7 +1536,10 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     measures.length = 0;
     measures.push(...saved.measures.map((entry) => ({ id: entry.id, a: toVector(entry.a), b: toVector(entry.b), against: entry.against })));
     pending = hover = null;
-    select(removed.has(selected) ? null : selected);
+    lights = saved.lights;
+    lightIndex = saved.lightIndex;
+    refreshLighting();
+    setSelection(saved.selection, saved.pivot);
     updateModelBounds();
     refreshReview();
   }
@@ -1465,18 +1581,47 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
 
   // Move, rotate and scale on the working clone.
-  let dragStart = null;
+  // The gizmo moves one temporary pivot. Apply the same delta to every selected
+  // root from its drag-start pose, without changing the model hierarchy.
+  function groupStart() {
+    if (selection.size < 2) return null;
+    return {
+      position: pivot.position.clone(), rotation: pivot.quaternion.clone(), scale: pivot.scale.clone(),
+      parts: topLevel(selection).map((part) => {
+        part.updateWorldMatrix(true, false);
+        return { part, world: part.matrixWorld.clone(), scale: part.scale.clone() };
+      }),
+    };
+  }
+  function applyGroup(start) {
+    if (!start) return;
+    const ratio = pivot.scale.clone().divide(start.scale);
+    const inverse = start.rotation.clone().invert();
+    const turn = pivot.quaternion.clone().multiply(inverse);
+    for (const { part, world, scale } of start.parts) {
+      const offset = new THREE.Vector3().setFromMatrixPosition(world).sub(start.position)
+        .applyQuaternion(inverse).multiply(ratio).applyQuaternion(pivot.quaternion);
+      const next = new THREE.Matrix4().makeRotationFromQuaternion(turn).multiply(world);
+      next.setPosition(offset.add(pivot.position));
+      setWorldMatrix(part, next);
+      part.scale.copy(scale).multiply(ratio);
+      part.updateMatrixWorld(true);
+    }
+  }
+  let dragStart = null, groupDrag = null;
   gizmo.addEventListener('change', request);
-  gizmo.addEventListener('objectChange', () => syncTransformPanel());
+  gizmo.addEventListener('objectChange', () => { applyGroup(groupDrag); syncTransformPanel(); });
   gizmo.addEventListener('dragging-changed', (event) => {
     controls.enabled = !event.value;
-    if (event.value) { dragStart = state(); return; }
+    if (event.value) { dragStart = state(); groupDrag = groupStart(); return; }
+    groupDrag = null;
     const before = dragStart;
     dragStart = null;
     if (before && overTransformLimit(before)) return;
     if (before && JSON.stringify(before.locals) !== JSON.stringify(state().locals)) {
       remember(before);
-      if (selected && isChanged(selected)) say(`${nameOf(selected)}: ${describeChange(originals.get(selected).world, worldOf(selected))}`);
+      if (selection.size > 1) say(`Updated ${selectionName()}`);
+      else if (selected && isChanged(selected)) say(`${nameOf(selected)}: ${describeChange(originals.get(selected).world, worldOf(selected))}`);
     }
     afterTransform();
   });
@@ -1484,7 +1629,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     const mode = TRANSFORM_TOOLS[tool];
     if (mode && selected && model && isVisible(selected)) {
       gizmo.setMode(mode);
-      if (gizmo.object !== selected) gizmo.attach(selected);
+      if (gizmo.object !== transformTarget()) gizmo.attach(transformTarget());
     } else if (gizmo.object) gizmo.detach();
     gizmo.setSpace(transformOptions.local ? 'local' : 'world');
     gizmo.setTranslationSnap(transformOptions.snap ? .1 : null);
@@ -1506,20 +1651,20 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     editor.hidden = !selected;
     query('.f3-transform-empty').hidden = !!selected;
     if (selected) {
-      query('.f3-transform-name').textContent = nameOf(selected);
-      const now = worldOf(selected);
+      query('.f3-transform-name').textContent = selectionName();
+      const now = worldOf(transformTarget());
       const values = { location: now.location, rotation: now.euler, scale: now.scale };
       for (const field of all('[data-f3-tf]')) {
         if (doc.activeElement === field) continue;
         field.value = String(+values[field.dataset.f3Tf][Number(field.dataset.axis)].toFixed(field.dataset.f3Tf === 'rotation' ? 2 : 4));
       }
-      query('[data-f3-action="resetObject"]').disabled = !isChanged(selected);
+      query('[data-f3-action="resetObject"]').disabled = ![...selection].some(isChanged);
     }
     const objects = objectsOf(model);
     const changed = objects.filter(isChanged);
     out('changed').textContent = changed.length || '';
     query('[data-f3-action="resetAll"]').hidden = !changed.length;
-    query('.f3-changes').innerHTML = changed.length ? changed.map((object) => `<button type="button" class="hf-layer f3-change" data-f3-changed="${objects.indexOf(object)}" aria-pressed="${object === selected}"><span>${esc(nameOf(object))}</span><small>${esc(describeChange(originals.get(object).world, worldOf(object)))}</small></button>`).join('')
+    query('.f3-changes').innerHTML = changed.length ? changed.map((object) => `<button type="button" class="hf-layer f3-change" data-f3-changed="${objects.indexOf(object)}" aria-pressed="${selection.has(object)}"><span>${esc(nameOf(object))}</span><small>${esc(describeChange(originals.get(object).world, worldOf(object)))}</small></button>`).join('')
       : '<p class="hf-layer-empty">No objects changed.</p>';
   }
   // A review keeps at most LIMITS.transforms changed objects. Going over undoes the change instead of losing one on save.
@@ -1534,9 +1679,10 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (!selected) return;
     const kind = field.dataset.f3Tf, axis = Number(field.dataset.axis), value = Number(field.value);
     if (field.value === '' || !Number.isFinite(value) || kind === 'scale' && Math.abs(value) < 1e-4) { syncTransformPanel(); return; }
-    selected.updateWorldMatrix(true, false);
+    const target = transformTarget(), group = groupStart();
+    target.updateWorldMatrix(true, false);
     const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
-    selected.matrixWorld.decompose(position, quaternion, scale);
+    target.matrixWorld.decompose(position, quaternion, scale);
     const before = state();
     if (kind === 'location') {
       const location = C.toZup(position.toArray());
@@ -1551,7 +1697,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       euler[axis] = value;
       quaternion.fromArray(C.objectQuaternionFromZup(C.quaternionFromEuler(euler)));
     }
-    setWorldMatrix(selected, new THREE.Matrix4().compose(position, quaternion, scale));
+    setWorldMatrix(target, new THREE.Matrix4().compose(position, quaternion, scale));
+    applyGroup(group);
     if (overTransformLimit(before)) return;
     if (JSON.stringify(before.locals) !== JSON.stringify(state().locals)) remember(before);
     afterTransform();
@@ -1568,6 +1715,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       object.updateMatrixWorld(true);
     }
     afterTransform();
+    if (selection.size > 1) setSelection([...selection]);
     say(targets.length === 1 ? `${nameOf(targets[0])} is back where it started` : 'Every object is back where it started');
   }
   // Wireframes where changed objects started. They share the model's geometry.
@@ -1872,6 +2020,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       const review = changes ? normalizeSpatial3d({ ...raw, transforms: [] }) : raw;
       // What is being saved, captured now: edits made while the save runs stay unsaved.
       const saved = signature();
+      const savedLights = lights.lights.length || lights.fill !== 1 || lights.reflections ? structuredClone(lights) : null;
       // Rebuilt parts can have new node numbers. Keep the name as the stable
       // reference, and retain a deleted part’s notes as unassigned world pins.
       if (review && removed.size) {
@@ -1882,7 +2031,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         }
       }
       const image = review ? await captureView() : null;
-      await onSave({ changes, spatial: review, camera: poseRecord({ id: 'review', name: 'Review view' }), image });
+      await onSave({ changes, lighting: savedLights, spatial: review, camera: poseRecord({ id: 'review', name: 'Review view' }), image });
       baseline = saved;
       say(isDirty() ? 'Saved as a new draft revision. Changes made while saving are not saved yet.' : 'Saved as a new draft revision. The original stays available.');
       return true;
@@ -1899,7 +2048,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
   async function ask() {
     if (!onAsk || saving || !loaded) return;
-    if (!reviewData() && !modelChanges()) { say('Add a note, drawing, mask or change first.'); return; }
+    if (!isDirty() && !reviewData() && !modelChanges()) { say('Add a note, drawing, mask or change first.'); return; }
     if (isDirty() && !(await save())) return;
     exit(onAsk);
   }
@@ -1944,6 +2093,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     renderer.setViewport(0, 0, width, height);
     renderer.autoClear = true;
     const other = compare.model ? compare.mode : null;
+    for (const box of helpers.selection?.children || []) box.update();
     const helpersPass = () => { renderer.autoClear = false; renderer.render(scenes.helpers, camera); renderer.autoClear = true; };
     if (other === 'side') {
       const half = Math.floor(width / 2);
@@ -1981,14 +2131,95 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -125%)`;
     }
     placePins(width, height, side);
-    if (helpers.selection) helpers.selection.update();
+
   }
 
   // ----- tools and events -----
+  const lightingPanel = query('[data-panel="lighting"]');
+  function labelLight() {
+    removeLabels('lighting');
+    const active = lights.lights[lightIndex];
+    if (tool === 'lighting' && active) {
+      addLabel('lighting', toVector(C.fromZup(active.position)), `☀ Light ${lightIndex + 1}`, 'is-light');
+    }
+  }
+  function refreshLighting() {
+    labelLight();
+    rig.update(model, lights);
+    const point = lights.lights[lightIndex];
+    const slider = (key, label) => `<label class="f3-field"><span>${label} <output>${lights[key].toFixed(2)}×</output></span>
+      <input data-light="${key}" type="range" min="0" max="3" step=".05" value="${lights[key]}"></label>`;
+    lightingPanel.innerHTML = `${slider('fill', 'Base lights')}${slider('reflections', 'Studio reflections')}
+      <h4>Point lights <span class="f3-count-lights">${lights.lights.length} / ${MAX_LIGHTS}</span></h4>
+      ${onSave ? `<button type="button" class="hf-button" data-light-action="add" ${lights.lights.length >= MAX_LIGHTS ? 'disabled' : ''}>+ Add light</button>` : ''}
+      ${point ? `<div class="f3-segments">${lights.lights.map((item, i) => `<button type="button" class="hf-button" data-light-index="${i}"
+        aria-pressed="${i === lightIndex}"><span class="f3-swatch" style="background:${item.color}"></span>Light ${i+1}</button>`).join('')}</div>
+        <div class="f3-light-fields"><label class="f3-field">Color<input type="color" data-light="color" value="${point.color}"></label>
+          <label class="f3-field">Intensity (cd)<input type="number" min="0" max="5000" data-light="intensity" value="${point.intensity}"></label></div>
+        <h4>Position in metres</h4>
+        <div class="f3-light-fields">${['X','Y','Z'].map((axis, i) => `<label class="f3-field">${axis}<input type="number" step=".1" data-light="${i}" value="${+point.position[i].toFixed(3)}"></label>`).join('')}</div>
+        ${onSave ? '<button type="button" class="hf-button f3-delete" data-light-action="remove">Remove light</button>' : ''}` : ''}
+      ${onSave ? '<button type="button" class="hf-button" data-light-action="reset">Reset lighting</button>' : 'Read-only revision'}`;
+    if (!onSave) for (const field of lightingPanel.querySelectorAll('input')) field.disabled = true;
+    syncDirty();
+    request();
+  }
+  lightingPanel.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button || button.disabled) return;
+    if (button.dataset.lightIndex !== undefined) {
+      lightIndex = Number(button.dataset.lightIndex);
+    } else if (onSave && button.dataset.lightAction) {
+      remember();
+      if (button.dataset.lightAction === 'add') {
+        const position = fitBox.getCenter(new THREE.Vector3());
+        position.y += fitBox.getSize(new THREE.Vector3()).y * .35;
+        lightIndex = lights.lights.length;
+        lights.lights.push({ position: C.toZup(position.toArray()), intensity: 20, color: '#ffdea8' });
+      } else if (button.dataset.lightAction === 'remove') {
+        lights.lights.splice(lightIndex, 1);
+        lightIndex = Math.max(0, lightIndex - 1);
+      } else {
+        lights = normalizeLighting();
+        lightIndex = 0;
+      }
+    }
+    refreshLighting();
+    stage.focus({ preventScroll: true });
+  });
+  function lightInput({ target, type }) {
+    const key = target.dataset.light;
+    if (!onSave || key === undefined || !target.value || (target.type === 'number' && type === 'input')) return;
+    const updated = structuredClone(lights);
+    const point = updated.lights[lightIndex];
+    if (key === 'color') point.color = target.value;
+    else if (key === 'intensity') point.intensity = Number(target.value);
+    else if (key === 'fill' || key === 'reflections') updated[key] = Number(target.value);
+    else point.position[Number(key)] = Number(target.value);
+    if (!target.dataset.changing) remember();
+    lights = normalizeLighting(updated);
+    if (type === 'change') {
+      delete target.dataset.changing;
+      if (target.type === 'number') {
+        target.value = String(key === 'intensity' ? lights.lights[lightIndex].intensity : lights.lights[lightIndex].position[Number(key)]);
+        labelLight();
+      }
+      if (key === 'color') query(`[data-light-index="${lightIndex}"] .f3-swatch`).style.background = lights.lights[lightIndex].color;
+    } else target.dataset.changing = 'true';
+    const output = target.closest('label').querySelector('output');
+    if (output) output.textContent = lights[key].toFixed(2) + '×';
+    rig.update(model, lights);
+    syncDirty();
+    request();
+  }
+  lightingPanel.addEventListener('input', lightInput);
+  lightingPanel.addEventListener('change', lightInput);
+
   function setTool(next) {
     if (!TOOLS.some(([key]) => key === next)) return;
     cancelSketch();
     tool = next;
+    labelLight();
     stage.dataset.tool = tool;
     for (const button of all('[data-f3-tool]')) button.setAttribute('aria-pressed', String(button.dataset.f3Tool === tool));
     const panelName = PANELS[tool] || tool;
@@ -2000,6 +2231,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     query('.f3-panel-title').textContent = TOOLS.find(([key]) => key === tool)[1];
     query('.hf-hint').textContent = HINTS[tool];
     if (tool !== 'measure') { pending = hover = null; cursor.hidden = true; renderMeasures(); }
+    query('.f3-side').scrollTop = 0;
     if (tool === 'camera') syncCameraPanel();
     if (tool === 'compare') syncCompare();
     showReference();
@@ -2019,7 +2251,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (closed) return;
     // A press on a transform handle belongs to the handle.
     if (gizmo.dragging || gizmo.axis) { press = null; return; }
-    press = { x: event.clientX, y: event.clientY, button: event.button, time: performance.now() };
+    press = { x: event.clientX, y: event.clientY, button: event.button, time: performance.now(), multi: event.metaKey || event.ctrlKey };
     if (event.button === 0 && model && !sketch && !placing && (tool === 'draw' || tool === 'mask')) startSketch(event);
   }
   function onPointerMove(event) {
@@ -2032,6 +2264,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (closed) return;
     if (sketch) { finishSketch(); press = null; return; }
     if (!press) return;
+    const multi = press.multi || event.ctrlKey || event.metaKey;
     const click = press.button === 0 && event.button === 0 && Math.hypot(event.clientX - press.x, event.clientY - press.y) < 5 && performance.now() - press.time < 700;
     press = null;
     if (!click || !model) return;
@@ -2047,11 +2280,22 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       return;
     }
     if (tool === 'measure') { measureClick(event); return; }
+    if (tool === 'lighting' && onSave && lights.lights[lightIndex]) {
+      const found = hit(event);
+      if (!found) return;
+      remember();
+      // Leave space between the emitter and the surface it lights.
+      const offset = camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(-.25);
+      lights.lights[lightIndex].position = C.toZup(found.point.clone().add(offset).toArray());
+      refreshLighting();
+      return;
+    }
     if (tool === 'pin') { pinClick(event); return; }
     if (SELECTION_TOOLS.has(tool)) {
       stage.focus({ preventScroll: true });
       const found = hit(event);
-      select(found ? objectOf(found.object, model) : null);
+      select(found ? objectOf(found.object, model) : null, multi);
+      revealSelection();
     }
   }
 
@@ -2086,7 +2330,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (f3UnrealAdd) addUnrealCamera(f3UnrealAdd);
     else if (f3UnrealView) { const camera = unrealChoice(f3UnrealView); if (camera) { applyCamera(camera); activeCamera = null; syncCameraPanel(); say(`Looking through ${camera.name} from Unreal. Add keeps it on the board.`); } }
     else if (f3Remove) removeItem(f3Remove);
-    else if (f3Changed !== undefined) { const object = objectsOf(model)[Number(f3Changed)]; if (object) select(object); }
+    else if (f3Changed !== undefined) { const object = objectsOf(model)[Number(f3Changed)]; if (object) select(object, event.ctrlKey || event.metaKey); }
     else if (f3Pin !== undefined) { setTool('pin'); query(`[data-f3-pin-text="${Number(f3Pin)}"]`)?.focus({ preventScroll: true }); }
     else if (f3Color) { brush.color = f3Color; syncBrush(); }
     else if (f3Intent) { brush.intent = f3Intent; syncBrush(); }
@@ -2097,13 +2341,20 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (f3Camera) { const record = cameraList.find((entry) => entry.id === f3Camera); if (record) { applyCamera(record); say(`Viewing ${record.name}`); } }
     else if (f3Object !== undefined) {
       const object = objectsOf(model)[Number(f3Object)];
-      select(object === selected ? null : object);
+      const multi = event.ctrlKey || event.metaKey;
+      select(!multi && selection.size === 1 && object === selected ? null : object, multi);
       stage.focus({ preventScroll: true });
     }
     else if (f3Visibility !== undefined) {
       const object = objectsOf(model)[Number(f3Visibility)];
       if (!object) return;
-      if (hiddenObjects.has(object)) { hiddenObjects.delete(object); object.visible = true; } else { hiddenObjects.add(object); object.visible = false; if (selected === object) select(null); }
+      const show = hiddenObjects.has(object);
+      const targets = selection.has(object) ? [...selection] : [object];
+      for (const part of targets) {
+        if (show) hiddenObjects.delete(part); else hiddenObjects.add(part);
+        part.visible = show;
+      }
+      if (!show && selection.has(object)) select(null);
       renderObjects();
       request();
     } else if (f3Measure !== undefined) removeItem(`measures:${Number(f3Measure)}`);
@@ -2137,7 +2388,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (name === 'confirmSave') { query('.f3-confirm').hidden = true; void save().then((done) => { if (done) exit(exitAfter); }); }
     else if (name === 'discard') { const after = exitAfter; finish(); after?.(); }
     else if (name === 'keepEditing') { query('.f3-confirm').hidden = true; exitAfter = null; exitWhenSaved = false; say(''); stage.focus({ preventScroll: true }); }
-    else if (name === 'resetObject') { if (selected) resetObjects([selected]); }
+    else if (name === 'resetObject') { if (selected) resetObjects([...selection]); }
     else if (name === 'resetAll') resetObjects(objectsOf(model));
     else if (name === 'swap') { compare.showB = !compare.showB; syncCompare(); }
     else if (name === 'sheet') void phaseSheet();
@@ -2200,10 +2451,24 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       rebuildOverlays();
     }
   });
+  function onDelete(event) {
+    if (closed || !dialog.open || event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey ||
+        event.altKey || event.shiftKey || !['Delete', 'Backspace'].includes(event.key)) return;
+    if (!dialog.contains(event.target) && event.target !== doc.body && event.target !== doc) return;
+    if (event.target.isContentEditable || event.target.closest?.('input, textarea, select, [contenteditable=true]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat || !onSave || !query('.f3-confirm').hidden || !query('.f3-sheet').hidden) return;
+    if (tool === 'select' || TRANSFORM_TOOLS[tool]) { deletePart(); return; }
+    const list = { measure: ['measures', measures], pin: ['pins', pins], draw: ['strokes', strokes], mask: ['masks', masks] }[tool];
+    if (list?.[1].length) removeItem(`${list[0]}:${list[1].length - 1}`);
+  }
+  doc.addEventListener('keydown', onDelete, true);
   dialog.addEventListener('keydown', (event) => {
     const command = (event.metaKey || event.ctrlKey) && !event.altKey;
     if (command && event.key.toLowerCase() === 's' && onSave) { event.preventDefault(); void save(); return; }
     if (event.isComposing || event.target.isContentEditable) return;
+    if (event.key === 'Enter' && event.target.matches('[data-light]')) { event.preventDefault(); stage.focus({ preventScroll: true }); return; }
     if (event.key === 'Enter' && event.target.dataset.f3Input === 'factor') { event.preventDefault(); resizePart(); return; }
     if (event.target.closest?.('select, textarea, input:not([type="checkbox"]):not([type="range"])')) {
       if (event.key === 'Enter' && event.target.dataset.f3Input === 'cameraName') { event.preventDefault(); renameCamera(event.target.value); stage.focus({ preventScroll: true }); }
@@ -2214,12 +2479,6 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (command && event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); return; }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key.toLowerCase();
-    if (key === 'delete' || key === 'backspace') {
-      event.preventDefault();
-      event.stopPropagation();
-      if (!event.repeat && !event.shiftKey && (tool === 'select' || TRANSFORM_TOOLS[tool])) deletePart();
-      return;
-    }
     const shortcut = TOOLS.find(([, , letter]) => letter.toLowerCase() === key);
     if (shortcut) { event.preventDefault(); setTool(shortcut[0]); return; }
     const views = { 1: 'front', 3: 'right', 7: 'top' };
@@ -2228,10 +2487,6 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (key === '0' && activeCamera) { event.preventDefault(); applyCamera(activeCamera); }
     else if (key === 'f') { event.preventDefault(); frameObject(); }
     else if (key === 'b' && compare.other) { event.preventDefault(); compare.mode = 'ab'; compare.showB = !compare.showB; syncCompare(); }
-    else if (key === 'delete' || key === 'backspace') {
-      const list = { measure: ['measures', measures], pin: ['pins', pins], draw: ['strokes', strokes], mask: ['masks', masks] }[tool];
-      if (list?.[1].length) { event.preventDefault(); removeItem(`${list[0]}:${list[1].length - 1}`); }
-    }
   });
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
@@ -2271,17 +2526,21 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   function finish() {
     if (closed) return;
     closed = true;
+    doc.removeEventListener('keydown', onDelete, true);
     exitAfter = null;
     globalThis.removeEventListener?.('beforeunload', beforeUnload);
     cancelSketch();
     gizmo.detach();
     gizmo.dispose();
+    rig.dispose();
+    compareRig.dispose();
     for (const line of [...annotations.strokes.children]) disposeLine(line);
     for (const group of [...annotations.masks.children]) disposeGroup(group);
     annotations.ghosts.clear();
     ghostMaterial.dispose();
     cancelAnimationFrame(frameRequest);
     observer.disconnect();
+    canvas.removeEventListener('wheel', zoomAtPointer, true);
     controls.dispose();
     canvas.removeEventListener('pointerdown', onPointerDown);
     canvas.removeEventListener('pointerup', onPointerUp);
@@ -2346,6 +2605,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     loadReview(spatial);
     if (spatial?.transforms?.length) updateModelBounds();
     loaded = true;
+    refreshLighting();
     updatePartPanel();
     baseline = signature();
     renderObjects();
@@ -2375,8 +2635,9 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     get measurements() { return measures.map((entry) => ({ a: C.toZup(entry.a.toArray()), b: C.toZup(entry.b.toArray()), against: entry.against || null, ...C.measure(C.toZup(entry.a.toArray()), C.toZup(entry.b.toArray())) })); },
     get pose() { return poseRecord({ id: 'current', name: 'Current view' }); },
     get selected() { return selected ? nameOf(selected) : null; },
+    get selectedParts() { return [...selection].map(nameOf); },
     // Select an object by its Blender name (tests and tools).
-    selectObject(name) { const object = model && objectsOf(model).find((entry) => nameOf(entry) === name || entry.name === name); select(object || null); return !!object; },
+    selectObject(name, toggle = false) { const object = model && objectsOf(model).find((entry) => nameOf(entry) === name || entry.name === name); select(object || null, toggle); return !!object; },
     get review() { return reviewData(); },
     // Model B in compare: its label and each object's world location (Z-up), for tests and tools.
     get compared() { return compare.model ? { label: compare.other?.label, objects: objectsOf(compare.model).map((object) => ({ name: nameOf(object), location: worldOf(object).location })) } : null; },

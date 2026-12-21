@@ -1,5 +1,6 @@
 // The shared WebGL renderer and model cache for 3D Focus, and still images of models for board cards.
 import * as THREE from 'three';
+import { lightingRig } from './lighting3d.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const CACHE_LIMIT = 3;            // loaded models kept for quick re-entry; older ones are disposed
@@ -111,14 +112,17 @@ export function addLights(scene) {
 export { dispose as disposeObject, stats as modelStats };
 
 // A still of a model for its board card. It uses its own renderer, so an open 3D Focus is never disturbed.
-export async function modelSnapshot(url, width = 1120, height = 632) {
+export async function modelSnapshot(url, width = 1120, height = 632, lighting = null) {
   const { scene: root } = await new GLTFLoader().loadAsync(url);
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  let rig;
   try {
     renderer.setSize(width, height, false);
     const scene = addLights(new THREE.Scene());
     scene.background = new THREE.Color(BACKGROUND);
     scene.add(root);
+    rig = lightingRig(scene);
+    rig.update(root, lighting);
     const sphere = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
     const camera = new THREE.PerspectiveCamera(40, width / height, sphere.radius / 200, sphere.radius * 200);
     camera.position.copy(sphere.center).addScaledVector(new THREE.Vector3(1, .7, 1.25).normalize(),
@@ -128,6 +132,7 @@ export async function modelSnapshot(url, width = 1120, height = 632) {
     return await new Promise((resolve, reject) => renderer.domElement.toBlob((blob) =>
       blob ? resolve(blob) : reject(new Error('The preview could not be drawn.')), 'image/png'));
   } finally {
+    rig?.dispose();
     dispose(root);
     renderer.dispose();
     renderer.forceContextLoss();
