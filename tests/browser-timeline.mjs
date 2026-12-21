@@ -102,7 +102,7 @@ try {
   await closeFocus();
 
   // 1.19.3: in 3D Focus on the main card, the same object in the other lane is the first compare choice.
-  await page.click('[data-sb-card="bridge"] [data-sb-action="focus3d"]');
+  await page.dblclick('[data-sb-card="bridge"] .sb-preview');
   await opened();
   const groups = await page.$$eval('[data-f3-input="compare"] optgroup', (list) => list.map((g) => [g.label, [...g.querySelectorAll('option')].map((o) => o.textContent)]));
   assert.equal(groups[0][0], 'Other lanes');

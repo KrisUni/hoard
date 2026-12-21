@@ -84,7 +84,7 @@ try {
 
   // 3D Focus offers the camera; nothing is on the board until Add.
   await page.click('[data-map-board="ue"]');
-  await page.click('[data-sb-card="bridge"] [data-sb-action="focus3d"]');
+  await page.dblclick('[data-sb-card="bridge"] .sb-preview');
   await page.waitForSelector('.hoard-focus3d[open]');
   await page.click('[data-f3-tool="camera"]');
   await page.waitForSelector('.f3-from-unreal:not([hidden]) [data-f3-unreal-add]');
@@ -161,7 +161,7 @@ try {
   assert.equal((await api('/api/unreal/captures', undefined, asUnreal)).body.captures.length, 0);
 
   // Phases from this camera now ends with the capture, next to the concept and the models.
-  await press('[data-sb-card="bridge"] [data-sb-action="focus3d"]');
+  await page.evaluate(() => document.querySelector('[data-sb-card="bridge"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
   await page.waitForSelector('.hoard-focus3d[open]');
   await page.click('[data-f3-tool="camera"]');
   await page.click(`[data-f3-camera="${camera.id}"]`);

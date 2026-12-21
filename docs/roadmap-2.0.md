@@ -80,6 +80,7 @@ Done so far
 - The view leaves on its own when the card is removed, its revision changes, the board changes or the map opens. Load failures keep the thumbnail and say so.
 - The readout gives triangles and width × depth × height in metres. It matches Blender's Z-up report.
 - `tests/test-live3d.mjs` covers the interaction with a stand-in 3D module.
+- Changed after 1.26: double-click and Enter open 3D Focus directly. The live view inside the card and the three dots are gone.
 
 Still to do for 1.16
 
@@ -89,7 +90,7 @@ Still to do for 1.16
 
 Done so far
 
-- `web/focus3d.js`: 3D Focus opens from the three dots on a 3D card, the live card's **Focus** button or card Details. It shares the WebGL renderer and model cache with live cards (`sharedEngine()` in `web/live3d.js`; models in use are never evicted). It works on a copy of the model's materials and never edits the model, card or approvals.
+- `web/focus3d.js`: 3D Focus opens from a double-click or Enter on a 3D card, or from card Details. It uses the WebGL renderer and model cache in `web/live3d.js` (`sharedEngine()`; models in use are never evicted). It works on a copy of the model's materials and never edits the model, card or approvals.
 - Tools: Select (object name, triangles, size, origin, materials, object list with hide), Measure (two points, vertex snapping, distance, horizontal and height), Section (X, Y or Z clipping with flip), Camera and Compare.
 - Spatial QA overlays: 1 m grid, bounds with W × D × H labels, object origins in Blender colours, a 1.8 m human, a sizable player capsule (kept in browser storage), and wireframe, face orientation and walkable-slope shading. Figures can be placed on the model.
 - Board cameras (`board.cameras` in the storyboard document): Z-up metres, position, quaternion (w, x, y, z), XYZ Euler degrees, lens on a 36 mm sensor with Auto fit, field of view, aspect, projection, orthographic scale, orbit target and an optional concept-art reference. The camera frame (gate) shows the saved aspect. A reference image sets the aspect and overlays the frame for matching. Saving, renaming and deleting go through the board's undo. Checked against Blender 4.0: the saved Euler angles and framing match.

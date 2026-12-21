@@ -234,7 +234,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const undos = [];
   const redos = [];
   const recoveryKey = 'hoard-pending-board-save';
-  let liveView = null, liveState = null;  // the one card shown as a live 3D viewport
 
   const board = () => data.boards.find((b) => b.id === data.activeBoard) || data.boards[0];
   const frame = () => board().frames[board().stage];
@@ -560,8 +559,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       return `${open}<span class="sb-note-kicker">${esc(card.caption || 'Note')}</span><p class="sb-note-body">${esc(card.text || 'Double-click to write a note.')}</p>${card.pin ? `<span class="sb-pin">${icon('pin', 12)}${esc(source.cards.find(item => item.id === card.pin.cardId)?.caption || 'Pinned revision')}${card.pin.from ? ` · from v${Number(card.pin.from.version) || '?'} of the source` : ''}</span>` : ''}${resize}${arrowHandle}</article>`;
     }
     const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
-    return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}<div class="sb-overlays">${chip}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? '<span class="sb-chip sb-3d" title="Double-click to explore in 3D">3D</span>' : ''}</div><div class="sb-caption">
-      ${branchOf(source, card) ? `<span class="sb-option is-branch" title="${esc(laneLabel(source, card))}">${esc(branchOf(source, card).letter)}</span>` : card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div>${modelURL(revision) ? button('focus3d', `Open in 3D Focus · ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id }) : button(drawable(revision) ? 'focus' : 'card', `${drawable(revision) ? 'Open in Focus' : 'Details'} · ${card.caption}`, 'dots', { css: 'sb-quiet', iconOnly: true, value: card.id })}</div>${resize}${arrowHandle}</article>`;
+    return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}<div class="sb-overlays">${chip}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? '<span class="sb-chip sb-3d" title="Double-click to open in 3D Focus">3D</span>' : ''}</div><div class="sb-caption">
+      ${branchOf(source, card) ? `<span class="sb-option is-branch" title="${esc(laneLabel(source, card))}">${esc(branchOf(source, card).letter)}</span>` : card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div></div>${resize}${arrowHandle}</article>`;
   }
 
   function listMarkup(stage) {
@@ -650,7 +649,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const { progress, shot } = live.get(run.job) || {};
     const lines = progress?.lines || [];
     if (short) return `${clock(run)} · ${esc(lines.at(-1)?.text && runState(run) === 'Working' ? lines.at(-1).text : runState(run))}`;
-    return `<div class="sb-live-state${runState(run) === 'Working' ? ' is-working' : ''}"><span>${esc(runState(run))}</span><span>${clock(run)}</span></div>${shot?.url ? `<img src="${shot.url}" alt="The model so far">` : ''}<ol>${lines.slice(-4).map((line) => `<li>${esc(line.text)}</li>`).join('')}</ol>`;
+    return `<div class="sb-live-state${runState(run) === 'Working' ? ' is-working' : ''}${answering ? '' : ' is-stopped'}"><span>${esc(runState(run))}</span><span>${clock(run)}</span></div>${shot?.url ? `<img src="${shot.url}" alt="The model so far">` : ''}<ol>${lines.slice(-4).map((line) => `<li>${esc(line.text)}</li>`).join('')}</ol>`;
   }
   function paintRuns() {
     for (const { phase: { run } } of phases()) {
@@ -679,7 +678,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const by = run?.agentName ? ` · ${run.agentName}` : '';
     const copy = working ? 'This can take several minutes. You can keep working on the board.'
       : run ? run.error : 'From the approved work, notes and arrows on this board. Uses your Claude usage.';
-    return `<div class="sb-dropzone is-step"><div class="sb-empty"><div class="sb-empty-icon">${icon('sparkle', 23)}</div><h2${working ? ' role="status"' : ''}>${working ? `Making ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} was not made` : `Make the ${esc(label)}`}</h2><p>${esc(copy)}</p>${working ? `<div class="sb-live" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</div>` : buildChoice(stage)}<div class="sb-inline">${working ? button('cancel-step', 'Cancel', 'close', { value: stage })
+    return `<div class="sb-dropzone is-step"><div class="sb-empty"><div class="sb-empty-icon">${working ? '<span class="sb-spinner"></span>' : icon('sparkle', 23)}</div><h2${working ? ' role="status"' : ''}>${working ? `Making ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} was not made` : `Make the ${esc(label)}`}</h2><p>${esc(copy)}</p>${working ? `<div class="sb-live" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</div>` : buildChoice(stage)}<div class="sb-inline">${working ? button('cancel-step', 'Cancel', 'close', { value: stage })
       : button(run ? 'retry-step' : 'open-step', run ? 'Retry' : `Make ${label}`, 'sparkle', { css: 'sb-primary', value: stage }) + button('upload', 'Use my own file', 'upload', { css: 'sb-quiet' })}</div></div></div>`;
   }
 
@@ -1125,7 +1124,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function render(reveal) {
     finishFold(host);
     cancelArrow();
-    if (mapActive) { exitLive(); renderMap(); return; }
+    if (mapActive) { renderMap(); return; }
     if (!data) return;
     const old = viewport();
     const same = old?.dataset.board === board().id;
@@ -1139,7 +1138,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     phaseLayout = layoutPhases(stages);
     host.innerHTML = menuBar() + (overview ? overviewMarkup() : canvasMarkup(stages));
     updateSave();
-    if (overview) { exitLive(); return; }
+    if (overview) return;
     markActive();
     let usedLegacy = false;
     if (!view && legacyView && phaseLayout.has(activeStage())) {
@@ -1181,52 +1180,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       area.querySelector('.sb-board-links')?.animate?.([{opacity: 0}, {opacity: 1}], {duration: 220});
     }
     foldAnimation = false;
-    syncLive();
-  }
-
-  // Live 3D: double-click a model card to orbit it in place. Other cards stay static thumbnails.
-  function liveElement() {
-    return liveState && section(liveState.stage)?.querySelector(`[data-sb-card="${CSS.escape(liveState.cardId)}"]`);
-  }
-
-  function exitLive() {
-    if (!liveState) return;
-    liveState = null;
-    liveView?.close(false);
-  }
-
-  function syncLive() {
-    if (!liveState) return;
-    const card = board().id === liveState.boardId ? board().frames[liveState.stage]?.cards.find((c) => c.id === liveState.cardId) : null;
-    const element = liveElement();
-    if (!card || !element || modelURL(liveRevision(activeRevision(card))) !== liveState.url) { exitLive(); return; }
-    element.classList.add('is-live3d');
-    liveView?.attach(element);
-  }
-
-  async function enterLive(card) {
-    const url = modelURL(liveRevision(activeRevision(card)));
-    if (!url) { focusCard(card); return; }
-    exitLive();
-    const state = { boardId: board().id, stage: activeStage(), cardId: card.id, url };
-    liveState = state;
-    selection = new Set([card.id]);
-    render();
-    try {
-      liveView ??= (await loadLive3d()).createLiveView({
-        onExit: () => { const id = liveState?.cardId; liveState = null; render(); if (id) section()?.querySelector(`[data-sb-card="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }); },
-        onError: () => announce('This model could not be loaded. Its thumbnail is unchanged.'),
-        onFocus: () => { const live = liveState && board().frames[liveState.stage]?.cards.find((c) => c.id === liveState.cardId); if (live) void openFocus3d(live); },
-      });
-    } catch (error) {
-      if (liveState === state) { liveState = null; render(); }
-      announce(error?.message || 'The live 3D view could not start.');
-      return;
-    }
-    if (liveState !== state) return;
-    const element = liveElement();
-    if (!element) { exitLive(); return; }
-    await liveView.open(element, { url, title: card.caption });
   }
 
   function applyView() {
@@ -2667,7 +2620,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const url = modelURL(media);
     if (!url) { focusCard(card); return; }
     const owner = board(), stage = activeStage();
-    exitLive();
     closeDialog();
     selection = new Set([card.id]);
     render();
@@ -3058,9 +3010,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (action === 'help') {
       modal({title:'Canvas shortcuts',description:'Canvas 1.26',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
-        <dt>Focus</dt><dd>Double-click an image or click its three dots to draw, add notes and move masked areas.</dd>
-        <dt>3D cards</dt><dd>Double-click a card marked 3D to explore it in place. Drag to orbit, middle-drag or right-drag to pan, scroll to zoom, F frames the model and Escape returns to the board.</dd>
-        <dt>3D Focus</dt><dd>Click the three dots on a 3D card to measure, cut sections, save board cameras and compare drafts. 1, 3 and 7 give front, right and top views. 5 switches perspective and orthographic.</dd>
+        <dt>Focus</dt><dd>Double-click an image to draw, add notes and move masked areas.</dd>
+        <dt>3D Focus</dt><dd>Double-click a card marked 3D to orbit, measure, cut sections, save board cameras and compare drafts. 1, 3 and 7 give front, right and top views. 5 switches perspective and orthographic.</dd>
         <dt>3D review</dt><dd>In 3D Focus, G, R and S move, rotate and scale objects as proposals. D draws, P pins a note and M marks a region. Save revision keeps the review as a new draft. The model file is never changed.</dd>
         <dt>Move around</dt><dd>Drag the background to pan. Scroll to move between phases.</dd>
         <dt>Zoom</dt><dd>Ctrl or Cmd + scroll. F fits this phase. Shift + 1 opens history.</dd>
@@ -3077,7 +3028,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (action === 'load') { await load(); return; }
     if (!data) return;
     if (action === 'map') goToMap();
-    else if (action === 'focus') focusCard(named(value));
     else if (action === 'focus3d') void openFocus3d(named(value));
     else if (action === 'stage') { closeDialog(); activate(value); }
     else if (action === 'open-step') {
@@ -3326,8 +3276,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       if (done.source) {
         if (event.detail > 1 || (lastTap?.card === done.source && performance.now() - lastTap.time < 340)) {
           lastTap = null;
-          if (modelURL(liveRevision(activeRevision(done.source)))) void enterLive(done.source);
-          else focusCard(done.source);
+          void openFocus3d(done.source);
         } else {
           lastTap = { card: done.source, time: performance.now() };
           selectCard(done.source.id, done.multi, true);
@@ -3544,18 +3493,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   document.addEventListener('keydown', (event) => {
     if (gesture?.wire && event.key==='Escape') {event.preventDefault();cancelArrow();return;}
     if (!visible() || dialog.open || otherDialog() || gesture || typing(event.target) || event.defaultPrevented || mapActive) return;
-    if (liveState && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      const key = event.key.toLowerCase();
-      if (key === 'escape') {
-        event.preventDefault();
-        const id = liveState.cardId;
-        exitLive();
-        render();
-        section()?.querySelector(`[data-sb-card="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
-        return;
-      }
-      if (key === 'f') { event.preventDefault(); liveView?.frame(); return; }
-    }
     if (overview) {
       if (event.key === 'Escape') { event.preventDefault(); overview = false; render(true); }
       return;
@@ -3584,8 +3521,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       focusSection(event.target.closest('[data-sb-section]'));
       if (connecting) return connectObjects(connecting,endpoint(event.target));
       const card = named(event.target.dataset.sbCard);
-      if (card && modelURL(liveRevision(activeRevision(card)))) void enterLive(card);
-      else if (card) focusCard(card);
+      void openFocus3d(card);
     }
     else if (event.key.startsWith('Arrow') && selection.size) {
       event.preventDefault();

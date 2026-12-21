@@ -1,4 +1,4 @@
-// Live 3D cards: double-click a model card to orbit it in place, F frames, Escape returns to the board.
+// 3D cards: double-click or Enter on a model card opens 3D Focus.
 import assert from 'node:assert/strict';
 import {mountStoryboard} from '../web/storyboard.js';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
@@ -46,19 +46,10 @@ globalThis.fetch = async (url,options={})=>{
   throw Error('Unexpected request '+url);
 };
 
-// A stand-in for live3d.js: records what the storyboard asks of the shared viewport.
-const calls = [];
-let hooks, loads = 0;
-const fake = {
-  open: async (host,{url,title}) => { calls.push(['open',host.dataset.sbCard,url,title]); },
-  attach: host => calls.push(['attach',host.dataset.sbCard]),
-  frame: () => calls.push(['frame']),
-  close: notify => calls.push(['close',notify]),
-};
 const root = q('main');
 let focusOptions = null, focusLoads = 0;
 const agentCalls = [];
-await mountStoryboard(root,{openAgent(options){ agentCalls.push(options); }, loadLive3d: async () => { loads++; return {createLiveView: options => { hooks = options; return fake; }}; },
+await mountStoryboard(root,{openAgent(options){ agentCalls.push(options); },
   loadFocus3d: async () => { focusLoads++; return {openFocus3d: options => { focusOptions = options; return {}; }}; }});
 await wait();
 q('[data-map-action="in"]').click();
@@ -68,7 +59,8 @@ await wait();
 const card = id => q(`[data-sb-card="${id}"]`);
 assert.ok(card('block').querySelector('.sb-chip.sb-3d'), 'model cards show the 3D chip');
 assert.equal(card('sketch').querySelector('.sb-chip.sb-3d'), null, 'image cards do not');
-assert.equal(loads, 0, 'the 3D module loads only when a model is explored');
+assert.equal(focusLoads, 0, '3D Focus loads only when a model is opened');
+assert.equal(document.querySelector('[data-sb-card] .sb-caption button'), null, 'cards have no three-dots button');
 
 const doubleClick = target => {
   for(const type of ['pointerdown','pointerup']) event(target,type,{clientX:100,clientY:100,pointerId:7,button:0,detail:2});
@@ -77,71 +69,21 @@ const doubleClick = target => {
 for(const type of ['pointerdown','pointerup']) event(card('block'),type,{clientX:100,clientY:100,pointerId:7,button:0,detail:1});
 await wait();
 assert.ok(card('block').classList.contains('is-selected'));
-assert.ok(!card('block').classList.contains('is-live3d'));
-assert.equal(calls.length, 0);
-
-await wait(400); // outside the double-tap window
-doubleClick(card('block'));
-await wait(20);
-assert.equal(loads, 1);
-assert.deepEqual(calls.find(c=>c[0]==='open'), ['open','block',model.url,'Bridge block']);
-assert.ok(card('block').classList.contains('is-live3d'), 'the live card gets the mint border');
-assert.ok(card('block').classList.contains('is-selected'));
-assert.ok(!card('sketch').classList.contains('is-live3d'));
-
-event(document,'keydown',{key:'f'});
-assert.deepEqual(calls.at(-1), ['frame']);
-
-calls.length = 0;
-event(document,'keydown',{key:'Escape'});
-await wait();
-assert.deepEqual(calls[0], ['close',false]);
-assert.ok(!card('block').classList.contains('is-live3d'));
-assert.ok(card('block').classList.contains('is-selected'), 'the card stays selected');
-assert.ok(document.querySelector('.sb-viewport'), 'Escape returns to the storyboard, not the map');
-assert.equal(document.querySelector('.hm'), null);
-
-// Done in the overlay calls onExit; the storyboard re-renders without the live card.
-doubleClick(card('block'));
-await wait(20);
-assert.ok(card('block').classList.contains('is-live3d'));
-assert.equal(loads, 1, 'one shared viewport is reused');
-hooks.onExit();
-await wait();
-assert.ok(!card('block').classList.contains('is-live3d'));
-
-// Enter on a focused model card enters 3D too.
-calls.length = 0;
-card('block').focus?.();
-event(card('block'),'keydown',{key:'Enter'});
-await wait(20);
-assert.ok(calls.some(c=>c[0]==='open'), 'Enter explores a model card');
-event(document,'keydown',{key:'Escape'});
-await wait();
-
-// A load failure keeps the thumbnail and explains.
-hooks.onError(new Error('bad glb'));
-assert.match(document.body.textContent, /could not be loaded/);
+assert.equal(focusLoads, 0);
 
 // An image card still opens Focus on double-click.
-calls.length = 0;
-await wait(400);
+await wait(400); // outside the double-tap window
 doubleClick(card('sketch'));
 await wait(20);
-assert.equal(calls.length, 0);
+assert.equal(focusOptions, null);
 assert.ok(document.querySelector('.hf-stage, .hf'), 'image cards open Focus');
 
-// 3D Focus: the three dots on a model card open it; image cards keep image Focus.
-assert.equal(focusLoads, 0, '3D Focus loads on first use');
+// Double-click on a model card opens 3D Focus.
 await wait(400);
 document.querySelector('dialog.hoard-focus')?.close?.();
 document.querySelector('.hoard-focus')?.remove();
-const dots = card('block').querySelector('[data-sb-action="focus3d"]');
-assert.ok(dots, 'model cards offer 3D Focus');
-assert.equal(card('sketch').querySelector('[data-sb-action="focus3d"]'), null);
-assert.ok(card('sketch').querySelector('[data-sb-action="focus"]'));
 const before = structuredClone(db.data.boards[0].frames);
-dots.click();
+doubleClick(card('block'));
 await wait(20);
 assert.equal(focusLoads, 1);
 assert.equal(focusOptions.url, model.url);
@@ -174,17 +116,13 @@ focusOptions.onCameras([]);
 await wait(250);
 assert.deepEqual(db.data.boards[0].cameras, []);
 
-// The live card's Focus button opens 3D Focus for that card.
+// Enter on a model card opens it too.
 focusOptions.onClose();
 await wait();
 focusOptions = null;
-doubleClick(card('block'));
-await wait(20);
-assert.ok(card('block').classList.contains('is-live3d'));
-hooks.onFocus();
+event(card('block'),'keydown',{key:'Enter'});
 await wait(20);
 assert.equal(focusOptions?.url, model.url);
-assert.ok(!card('block').classList.contains('is-live3d'), 'the live view closes when Focus opens');
 assert.equal(focusOptions.spatial, null, 'a model without a review opens empty');
 
 // A 3D review is saved as a new draft revision of the same model file. Approvals stay as they were.
@@ -236,7 +174,7 @@ assert.match(job.context, /Exact data: Bridge-block-spatial-review\.json/);
 // Reopening shows the saved review; a stale Focus cannot save over a newer draft.
 const stale = focusOptions;
 focusOptions = null;
-card('block').querySelector('[data-sb-action="focus3d"]').click();
+event(card('block'),'keydown',{key:'Enter'});
 await wait(20);
 assert.equal(focusOptions.spatial.transforms[0].object, 'Pillar_4.5');
 await focusOptions.onSave({spatial:review, camera:shot, image:null});

@@ -56,7 +56,7 @@ try {
   await page.goto(`${origin}/?tab=board`);
   await page.waitForSelector('[data-map-board="slope"]', { state: 'attached' });
   await page.evaluate(() => document.querySelector('[data-map-board="slope"]').click());
-  await page.click('[data-sb-card="ramps"] [data-sb-action="focus3d"]');
+  await page.dblclick('[data-sb-card="ramps"] .sb-preview');
   await page.waitForFunction(() => /triangles/.test(document.querySelector('.f3-stats')?.textContent || ''));
   await page.selectOption('[data-f3-input="shading"]', 'slope');
   const project = (point) => page.evaluate((p) => document.querySelector('.hoard-focus3d').focus3d.project(p), point);
