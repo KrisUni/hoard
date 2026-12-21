@@ -173,9 +173,26 @@ class ConnectionTest(unittest.TestCase):
             self.start()
             self.assertEqual(run.call_count,1)
 
+    def test_blender_is_used_only_when_chosen_and_found(self):
+        with patch("connections.executable", return_value="/fake/client"), patch("jobs.executable", return_value="/fake/client"), \
+                patch("cli_runner.run_client", return_value=[("draft.png", b"draft")]) as run:
+            self.connect("claude")
+            jobs = self.httpd.RequestHandlerClass.state.jobs
+            jobs.blender = None
+            with self.assertRaises(HTTPError):
+                self.request("jobs", self.brief(agent="claude", launch=True, buildWith="blender"))
+            jobs.blender = "/fake/blender"
+            for choice, blender in (({"buildWith": "blender"}, "/fake/blender"), ({}, None)):
+                task = self.request("jobs", self.brief(agent="claude", launch=True, **choice))
+                for _ in range(120):
+                    if self.request("jobs/" + task["id"])["status"] == "ready":
+                        break
+                    time.sleep(.025)
+                self.assertEqual(run.call_args.args[5], blender)
+
     def test_shutdown_marks_direct_run_failed_without_replaying(self):
         started = threading.Event()
-        def fake_run(exe, job, inputs, cancelled):
+        def fake_run(exe, job, inputs, cancelled, progress, blender):
             started.set()
             while not cancelled():
                 time.sleep(.01)

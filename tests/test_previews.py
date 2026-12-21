@@ -8,6 +8,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from previews import Previews, blender_path
 from registry import Registry
@@ -166,6 +167,17 @@ class PreviewTests(unittest.TestCase):
         with self.workspace._connect() as db:
             names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         self.assertTrue({"hoard_previews", "hoard_preview_sources"} <= names)
+
+
+class BlenderPathTest(unittest.TestCase):
+    def test_finds_the_mac_app_unless_another_command_is_configured(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = Path(temporary) / "Blender"
+            app.write_text("")
+            app.chmod(0o700)
+            with patch("previews.MAC_APPS", [str(app)]), patch.dict(os.environ, {"PATH": temporary + "/none"}):
+                self.assertEqual(blender_path(), str(app))
+                self.assertIsNone(blender_path("blender-4.5"))
 
 
 @unittest.skipUnless(blender_path(), "Blender is not installed")

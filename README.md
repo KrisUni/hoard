@@ -326,9 +326,13 @@ The server copies recognized legacy metadata once. Pending actions go into quara
 
 Whitebox, Detail mesh, Base color, Textures & materials, Build and Surface start on their own when you open them empty. Claude writes a list of named parts (`.parts.json`: boxes, cylinders, cones, spheres, wedges and meshes with position, size, rotation, color, roughness and metallic) and Hoard builds the GLB from it, so Blender is not needed. The list stays inside the GLB. The next step and **Revise** read it back, with your 3D Focus moves already applied.
 
+**Build with** chooses Blender instead, for each step. Once Hoard finds Blender on PATH or in the Mac Applications folder, the whitebox still uses the quick parts list, and the later steps use Blender to polish those same named parts. To polish a whitebox itself, choose Blender in **Revise**. Blender needs macOS or Linux. Claude then writes a Blender script, runs it in the background and exports the GLB. A Blender script can do anything your own account can, so only use it with boards and inputs you trust. The choices are kept in the browser and are also in **Stage settings**.
+
+While a step runs, the board shows a clock, what Claude is doing, and the model as it is saved. **No activity for …** means the client has sent nothing for that long. This is kept in memory only and never saved on the board.
+
 - A run uses the model saved for the client in **Connections**, or Opus for Claude Code. A reload keeps waiting for it. Undo does not start or forget one.
 - Claude never approves anything. If you change a draft while it is being revised, your version stays in front.
-- Materials are one color, roughness and metallic per part. There are no image textures. A model edited outside Hoard has no parts list, so Claude sees only its preview.
+- Materials are one color, roughness and metallic per part. There are no image textures. A model made or edited in Blender has no parts list, so build the next step with Blender too. Without it, Claude sees only the preview.
 - Animation, VFX, In-engine QA and Review steps are not made automatically. Use **Ask agent** or add your own work there.
 
 ### Request a draft

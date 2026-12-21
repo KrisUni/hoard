@@ -21,6 +21,7 @@ from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from connections import AGENTS, executable, model_name
+from progress import Progress
 from workspace import DRAFT_EXTENSIONS, DRAFT_FILENAME
 
 MIB = 1024 * 1024
@@ -97,7 +98,7 @@ class Jobs:
         self.workspace = workspace
         self.read_input = read_input
         self.database = self.root / "jobs.sqlite3"
-        blender = shutil.which("blender")
+        blender = executable("blender")
         self.blender = str(Path(blender).resolve()) if blender else None
         self.tools = {name: shutil.which(command) is not None for name, command in (
             ("claude", "claude"), ("codex", "codex"), ("antigravity", "agy"),
@@ -106,6 +107,7 @@ class Jobs:
         self.connections = None
         self._direct_lock = threading.Lock()
         self._direct = {}
+        self._progress = {}  # job ID -> what its direct run is doing now
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._worker = None
@@ -183,7 +185,18 @@ class Jobs:
         self._save(db, job)
 
     def _public(self, job):
-        return {key: value for key, value in job.items() if not key.startswith("_")}
+        public = {key: value for key, value in job.items() if not key.startswith("_")}
+        progress = self._progress.get(job["id"])
+        if progress and job["status"] == "working":
+            public["progress"] = progress.public()
+        return public
+
+    def live_model(self, job_id):
+        """The model a direct run has saved so far."""
+        progress = self._progress.get(job_id)
+        if not progress or not progress.model:
+            raise ValueError("This run has no model yet.")
+        return progress.model
 
     def _brief(self, job):
         fields = ("id", "board", "stage", "revision", "context", "request", "inputs", "maxVariants", "status")
@@ -340,6 +353,12 @@ class Jobs:
             fingerprint = self.connections.route(agent, launch)
             model = route.get("model", self.connections.describe(agent)["model"])
             payload.update(agent=agent, launch=launch, model=model_name(model), _pair=fingerprint)
+        if route.get("buildWith"):
+            if route["buildWith"] != "blender" or agent != "claude" or not launch:
+                raise ValueError("Only a direct Claude Code run can build with Blender.")
+            if not self.blender:
+                raise ValueError("Blender was not found. Install it, restart Hoard, or build without Blender.")
+            payload["buildWith"] = "blender"
         inputs = body.get("inputs", [])
         fingerprint = _digest(json.dumps([payload, inputs, parent and parent["id"]], sort_keys=True).encode())
         with self._connect(write=True) as db:
@@ -747,7 +766,9 @@ class Jobs:
                     if len(content) > MAX_INPUT or _digest(content) != item["sha256"]:
                         raise ValueError("A selected snapshot changed. Save a new brief.")
                     inputs.append((item["name"], content))
-                results = run_client(executable(agent), job, inputs, cancelled)
+                progress = self._progress[job_id] = Progress()
+                blender = self.blender if job.get("buildWith") == "blender" else None
+                results = run_client(executable(agent), job, inputs, cancelled, progress, blender)
                 if not results:
                     raise ValueError("No draft returned. Check client permissions and sign-in.")
                 with self._connect(write=True) as db:
@@ -765,6 +786,7 @@ class Jobs:
                     self._state(db, job, "failed", message)
         finally:
             self._direct.pop(job_id, None)
+            self._progress.pop(job_id, None)
 
     def _finish(self, db, job):
         if job["status"] in TERMINAL:

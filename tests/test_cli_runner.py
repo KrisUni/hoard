@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cli_runner
+from progress import Progress
 
 
 @unittest.skipUnless(os.name == "posix", "fake client executables use a POSIX shebang")
@@ -169,6 +170,60 @@ class LocalAgentRunnerTest(unittest.TestCase):
             cli_runner.run_client(client, self.job, [], started.is_file)
         time.sleep(0.8)
         self.assertFalse(completed.exists())
+
+    def test_a_claude_run_reports_each_action_and_its_model_so_far(self):
+        seen = self.root / "seen"
+        client = self.fixture(f"""
+            import json, time
+            from pathlib import Path
+            part = {{"name": "Deck", "shape": "box", "position": [0, 0, 0], "size": [1, 1, 1]}}
+            text = json.dumps({{"file_path": "/x/output/deck.parts.json", "content": json.dumps({{"format": "hoard-parts-v1", "parts": [part] * 2}})}})
+            send = lambda event: print(json.dumps(event), flush=True)
+            partial = lambda event: send({{"type": "stream_event", "event": event}})
+            use = lambda name, values: send({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "name": name, "input": values}}]}}}})
+            send({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "Blocking out the deck."}}]}}}})
+            use("Read", {{"file_path": "/x/inputs/input-1.png"}})
+            partial({{"type": "content_block_start", "content_block": {{"type": "tool_use", "name": "Write"}}}})
+            for start in range(0, len(text), 7):
+                partial({{"type": "content_block_delta", "delta": {{"type": "input_json_delta", "partial_json": text[start:start + 7]}}}})
+            use("Bash", {{"command": "echo private-token"}})
+            output = Path("output/deck.parts.json")
+            output.write_text('{{"format": "hoard-parts-v1", "parts": [')
+            output.write_text(json.dumps({{"format": "hoard-parts-v1", "parts": [part]}}))
+            while not Path({str(seen)!r}).exists():
+                time.sleep(.02)
+        """)
+        progress = Progress()
+
+        def cancelled():
+            if progress.model:
+                seen.touch()
+            return False
+        with patch.object(cli_runner, "MODEL_INTERVAL", 0), patch.object(cli_runner, "RUN_TIMEOUT", 20):
+            drafts = cli_runner.run_client(client, {**self.job, "agent": "claude"}, [("Bell tower", b"\x89PNG\r\n\x1a\n")],
+                                           cancelled, progress)
+        self.assertEqual(drafts, [("deck.glb", progress.model)])
+        public = progress.public()
+        self.assertEqual([line["text"] for line in public["lines"]],
+                         ["Blocking out the deck.", "Looking at Bell tower", "Writing parts: 2", "Running a command"])
+        self.assertEqual(public["model"], 1)
+
+    def test_blender_runs_only_through_its_background_command(self):
+        blender = self.root / "Blender app"
+        blender.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > output/args.txt\nprintf glTF-model > output/deck.glb\n')
+        blender.chmod(0o700)
+        client = self.fixture("""
+            import subprocess, sys
+            prompt = sys.stdin.read()
+            assert "--allowedTools=Bash(./blender:*)" in sys.argv
+            assert "./blender --python work/build.py" in prompt and "hoard-parts-v1" not in prompt
+            subprocess.run(["./blender", "--python", "work/build.py"], check=True)
+            from pathlib import Path
+            assert Path("output/args.txt").read_text().split() == [
+                "--background", "--factory-startup", "--disable-autoexec", "--python", "work/build.py"]
+        """)
+        drafts = cli_runner.run_client(client, {**self.job, "agent": "claude"}, [], lambda: False, None, str(blender))
+        self.assertEqual(drafts, [("deck.glb", b"glTF-model")])
 
     def test_timeout(self):
         client = self.fixture("""

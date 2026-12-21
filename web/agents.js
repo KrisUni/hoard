@@ -126,14 +126,15 @@ async function uploadSpatialData({name, document}, signal) {
 const STEP_MODEL = 'opus';
 
 // Start the paired CLI on a board step without opening the drawer. Returns the new job.
-export async function runAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId) {
+export async function runAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId, buildWith = '') {
   const response = await fetch('/api/connections', {cache: 'no-store'});
   const ready = response.ok ? (await response.json()).clients.filter(({id, kind, connected, automatic}) =>
     kind === 'agent' && connected && automatic && agentNames.has(id)) : [];
   const client = ready.find(({id}) => id === 'claude') || ready[0];
   if (!client) throw new Error('Claude Code is not connected. Open Connections, click Connect MCP, then try again.');
   const payload = {board, stage, revision, kind: 'manual', dependencies, request, route, context, inputs: [...inputs],
-    maxVariants: 1, agent: client.id, model: client.model || (client.id === 'claude' ? STEP_MODEL : ''), launch: true, requestId};
+    maxVariants: 1, agent: client.id, model: client.model || (client.id === 'claude' ? STEP_MODEL : ''), launch: true, requestId,
+    ...(buildWith && client.id === 'claude' && {buildWith})};
   const sourceURL = imageURL(spatial?.url);
   const names = sourceURL && spatial.markup ? spatialFileNames(spatial.markup) : [];
   if (names.length) {

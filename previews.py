@@ -21,6 +21,7 @@ import threading
 from uuid import uuid4
 
 RECIPE = 1
+MAC_APPS = [str(root / "Applications/Blender.app/Contents/MacOS/Blender") for root in (Path("/"), Path.home())]
 EXTENSIONS = {"blend", "fbx", "obj", "glb", "gltf"}
 DRAFT_URL = re.compile(r"/drafts/([0-9a-f]{64})\.([a-z0-9]+)")
 MAX_SOURCE = 512 * 1024**2
@@ -317,5 +318,8 @@ class Previews:
 
 
 def blender_path(configured="blender"):
-    """The Blender executable named in library.toml (tools.blender) or found on PATH."""
-    return shutil.which(configured) if configured else None
+    """The Blender executable named in library.toml (tools.blender), found on PATH, or installed as a Mac app."""
+    found = shutil.which(configured) if configured else None
+    if not found and configured == "blender":
+        found = next(filter(None, map(shutil.which, MAC_APPS)), None)
+    return found

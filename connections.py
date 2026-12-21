@@ -13,6 +13,8 @@ import tempfile
 import threading
 import time
 
+from previews import blender_path
+
 AGENTS = {"codex": ("Codex", "codex"), "claude": ("Claude Code", "claude"),
           "antigravity": ("Antigravity", "agy")}
 ENGINES = {"blender": ("Blender", "blender"), "unreal": ("Unreal Engine", "UnrealEditor")}
@@ -27,7 +29,7 @@ def model_name(value):
 
 
 def executable(client):
-    found = shutil.which(CLIENTS[client][1])
+    found = blender_path() if client == "blender" else shutil.which(CLIENTS[client][1])
     if client == "unreal" and not found and os.environ.get("UE_ROOT"):
         root = Path(os.environ["UE_ROOT"]).expanduser()
         for platform, binary in (("Linux", "UnrealEditor"), ("Win64", "UnrealEditor.exe"),
