@@ -58,6 +58,28 @@ try {
   assert.match(stats, /6 × 2 × 3\.15 m/);
   const focus = (body, arg) => page.evaluate(body, arg);
 
+  // Keep the assembly in view and browse its individual parts. Typing never deletes geometry.
+  await page.click('[data-f3-action="nextPart"]');
+  assert.equal(await page.textContent('.f3-part-name'), 'Deck');
+  assert.ok(await page.isVisible('.f3-part-preview'));
+  await page.fill('[data-f3-input="factor"]', '1500');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Backspace');
+  assert.equal(await page.locator('.f3-object-row').count(), 2);
+  await page.click('[data-f3-action="resizePart"]');
+  assert.match(await page.textContent('.f3-object'), /9 × 3 × 0.45/);
+  await page.click('[data-f3-object="1"]');
+  await page.keyboard.press('Backspace');
+  assert.equal(await page.locator('.f3-object-row').count(), 1);
+  await page.keyboard.press('Control+z');
+  await page.click('[data-f3-object="1"]');
+  await page.click('[data-panel="select"] [data-f3-action="deletePart"]');
+  assert.equal(await page.locator('.f3-object-row').count(), 1);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  assert.equal(await page.textContent('.f3-stats'), stats);
+  assert.equal(await focus(() => document.querySelector('.hoard-focus3d').focus3d.dirty), false);
+
   // Front view, then measure the deck's front top edge corner to corner: vertices snap, so it is exact.
   await page.keyboard.press('1');
   await page.keyboard.press('t');

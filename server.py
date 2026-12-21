@@ -30,6 +30,7 @@ import anims  # noqa: E402
 import discover  # noqa: E402
 import library  # noqa: E402
 import proposals  # noqa: E402
+from parts import edit_glb
 from config import Config  # noqa: E402
 
 WEB = HERE / "web"
@@ -476,6 +477,12 @@ class Handler(SimpleHTTPRequestHandler):
             body = json.loads(raw) if raw else {}
         except ValueError:
             return self.send_error(400)
+        if url.path == "/api/model-edit":
+            source = body["url"]
+            if not source.startswith("/drafts/") or not source.endswith(".glb"):
+                raise ValueError("Edit a GLB draft on the board.")
+            original = self.state.workspace.draft(source[8:]).read_bytes()
+            return self.send_json(self.state.workspace.upload("model.glb", edit_glb(original, body["changes"])))
         if url.path.startswith("/api/unreal-data/"):
             return self.send_json(self.state.unreal.view(url.path, parse_qs(url.query), body))
         if url.path == "/api/apply-data/plan":

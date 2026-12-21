@@ -57,6 +57,42 @@ class PartsTest(unittest.TestCase):
             parts.build_glb(document(box(), box()))
         self.assertIsNone(parts.read_parts(b"glTF" + b"\0" * 40))
 
+    def test_model_edits_rebuild_the_glb_and_agent_inputs(self):
+        original = parts.build_glb(document(box("Pier"), box()))
+        changes = [{"node": 0, "remove": True},
+                   {"node": 1, "translation": [3, 5, -4], "scale": [2, 4, 3],
+                    "rotation": [0, 0, 0, 1], "euler": [0, 0, 0]}]
+        edited = parts.edit_glb(original, changes)
+        scene, _ = content(edited)
+        self.assertEqual([node["name"] for node in scene["nodes"]], ["Deck"])
+        self.assertEqual(scene["accessors"][0]["max"], [4, 4, 9])
+        self.assertEqual(len(parts.read_parts(original)["parts"]), 2)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            entry, = cli_runner._copy_inputs(root / "inputs", [("edited.glb", edited)], 1 << 24)
+            deck, = json.loads((root / entry["parts"]).read_text())["parts"]
+        self.assertEqual(deck["position"], [3, 4, 5])
+        self.assertEqual(deck["size"], [8, 18, 8])
+        self.assertEqual(edited, parts.edit_glb(original, changes))
+
+    def test_imported_model_keeps_binary_data_and_original_node_indices(self):
+        data = parts.build_glb(document(box("Pier"), box()))
+        data = data.replace(b'"hoardParts"', b'"otherParts"')
+        edited = parts.edit_glb(data, [{"node": 0, "remove": True},
+                                      {"node": 1, "translation": [2, 3, 4], "rotation": [0, 0, 0, 1],
+                                       "scale": [1.5, 1.5, 1.5]}])
+        scene, geometry = content(edited)
+        self.assertEqual(scene["scenes"][0]["nodes"], [1])
+        self.assertEqual(scene["nodes"][1]["scale"], [1.5] * 3)
+        self.assertEqual(content(data)[1], geometry)
+        self.assertEqual(struct.unpack_from("<I", edited, 8)[0], len(edited))
+
+    def test_model_edits_reject_unknown_parts_and_empty_models(self):
+        glb = parts.build_glb(document(box()))
+        for index in (-1, 0, 1, None):
+            with self.assertRaises(ValueError):
+                parts.edit_glb(glb, [{"node": index, "remove": True}])
+
     def test_runner_builds_returned_parts_and_shares_them_with_the_next_step(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
