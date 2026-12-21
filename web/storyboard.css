@@ -94,6 +94,16 @@
 .sb-empty h2 { margin: 0; font-size: 19px; line-height: 1.25; }
 .sb-empty p { margin: 8px 0 17px; color: var(--sb-dim); font-size: 13px; }
 .sb-empty .sb-inline { justify-content: center; flex-wrap: wrap; }
+.sb-build { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 0 14px; color: var(--sb-dim); font-size: 12px; }
+.sb-empty .sb-build select { pointer-events: auto; }
+.sb-live { margin: 0 0 14px; font-size: 12px; text-align: left; }
+.sb-live-state { display: flex; justify-content: space-between; color: var(--sb-dim); font-variant-numeric: tabular-nums; }
+.sb-live-state.is-working span:first-child { color: var(--sb-mint); }
+.sb-live img { display: block; width: 100%; margin-top: 8px; border-radius: 8px; }
+.sb-live ol { margin: 8px 0 0; padding: 0; list-style: none; color: var(--sb-dim); }
+.sb-live li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-live li:last-child { color: var(--sb-text); white-space: normal; }
+.sb-live-line { max-width: 34ch; overflow: hidden; text-overflow: ellipsis; display: inline-block; }
 .sb-nav { position: absolute; z-index: 2; bottom: 13px; left: 13px; display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--sb-line); border-radius: 9px; background: #1a2121f5; box-shadow: 0 3px 12px #0f141450; cursor: default; }
 .sb-nav .sb-btn { min-width: 29px; min-height: 29px; padding: 4px; }
 .sb-zoom { min-width: 46px; text-align: center; color: var(--sb-dim); font-size: 12px; font-variant-numeric: tabular-nums; }

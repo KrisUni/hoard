@@ -12,6 +12,6 @@ export const canMake = (stage) => Object.hasOwn(REQUESTS, stage);
 
 export function stepRequest(stage, { revise = false, note = '' } = {}) {
   return [REQUESTS[stage],
-    revise && 'Revise the selected draft. Start from its parts file, keep every part that is not mentioned exactly as it is, and follow the notes and 3D review shared with this job. A person may have edited that draft: keep their edits.',
+    revise && 'Revise the selected draft. Start from that model (its parts file, if it has one), keep every part that is not mentioned exactly as it is, and follow the notes and 3D review shared with this job. A person may have edited that draft: keep their edits.',
     note && `Change this: ${note}`].filter(Boolean).join('\n\n');
 }

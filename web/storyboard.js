@@ -616,14 +616,70 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const runsStep = (stage) => typeof runAgent === 'function' && canMake(stage);
   const stepEmpty = (stage) => !board().frames[stage].cards.some((card) => card.kind !== 'note');
 
+  // The person's choice for each step, kept in this browser. By default Hoard parts make the quick whitebox,
+  // and Blender polishes those same parts in the later steps once Hoard finds it.
+  const BUILD_KEY = 'hoardBuildWith';
+  let blenderFound = false;
+  function buildWith(stage) {
+    let choice = null;
+    try { choice = localStorage.getItem(`${BUILD_KEY}.${stage}`); } catch { /* Uses the default. */ }
+    return blenderFound && (choice || (stage === 'whitebox' ? 'hoard' : 'blender')) === 'blender' ? 'blender' : '';
+  }
+  const buildChoice = (stage) => `<label class="sb-build">Build with<select data-sb-build="${stage}"><option value="blender"${buildWith(stage) ? ' selected' : ''}${blenderFound ? '' : ' disabled'}>Blender${blenderFound ? '' : ' (not found)'}</option><option value="hoard"${buildWith(stage) ? '' : ' selected'}>Hoard parts, no Blender</option></select></label>`;
+  function chooseBuild(event) {
+    if (!event.target.matches?.('[data-sb-build]')) return;
+    try { localStorage.setItem(`${BUILD_KEY}.${event.target.dataset.sbBuild}`, event.target.value); } catch { /* Uses the default. */ }
+  }
+
+  // What each run is doing now, by job. It comes from the server and is never saved on the board.
+  const live = new Map();
+  let answering = true;
+  const clock = (run) => {
+    const seconds = Math.max(0, Math.round((Date.now() - Date.parse(run.started)) / 1000));
+    return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  };
+  function runState(run) {
+    const { progress, status } = live.get(run.job) || {};
+    if (!answering) return 'Hoard is not answering. Check that it is running.';
+    // Every run is queued for a moment. Hoard makes one at a time, so a longer wait means another is running.
+    if (status === 'queued' && Date.now() - Date.parse(run.started) > 5000) return 'Waiting for another run to finish';
+    if (!progress) return 'Starting';
+    return progress.idle < 30 ? 'Working' : `No activity for ${progress.idle} s`;
+  }
+  function liveMarkup(run, short) {
+    const { progress, shot } = live.get(run.job) || {};
+    const lines = progress?.lines || [];
+    if (short) return `${clock(run)} · ${esc(lines.at(-1)?.text && runState(run) === 'Working' ? lines.at(-1).text : runState(run))}`;
+    return `<div class="sb-live-state${runState(run) === 'Working' ? ' is-working' : ''}"><span>${esc(runState(run))}</span><span>${clock(run)}</span></div>${shot?.url ? `<img src="${shot.url}" alt="The model so far">` : ''}<ol>${lines.slice(-4).map((line) => `<li>${esc(line.text)}</li>`).join('')}</ol>`;
+  }
+  function paintRuns() {
+    for (const { phase: { run } } of phases()) {
+      for (const element of run && !run.error ? root.querySelectorAll(`[data-sb-live="${run.job}"]`) : []) element.innerHTML = liveMarkup(run, 'short' in element.dataset);
+    }
+  }
+  async function shootModel(id, version) {
+    const entry = live.get(id);
+    if (entry.shot?.version === version) return;
+    const previous = entry.shot?.url;
+    entry.shot = { version, url: previous };
+    try {
+      const { modelSnapshot } = await loadLive3d();
+      const url = URL.createObjectURL(await modelSnapshot(`/api/jobs/${id}/live.glb?v=${version}`, 720, 405));
+      if (live.get(id) !== entry) { URL.revokeObjectURL(url); return; }
+      entry.shot.url = url;
+      if (previous) URL.revokeObjectURL(previous);
+      paintRuns();
+    } catch { /* The next version is tried again. */ }
+  }
+
   function stepMarkup(stage) {
     const { run } = board().frames[stage];
     const label = STAGES[stage].label.toLowerCase();
     const working = run && !run.error;
     const by = run?.agentName ? ` · ${run.agentName}` : '';
-    const copy = working ? `Started ${new Date(run.started).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}. This can take several minutes. It will appear here, and you can keep working on the board.`
+    const copy = working ? 'This can take several minutes. You can keep working on the board.'
       : run ? run.error : 'From the approved work, notes and arrows on this board. Uses your Claude usage.';
-    return `<div class="sb-dropzone is-step"><div class="sb-empty"${working ? ' role="status"' : ''}><div class="sb-empty-icon">${icon('sparkle', 23)}</div><h2>${working ? `Making ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} was not made` : `Make the ${esc(label)}`}</h2><p>${esc(copy)}</p><div class="sb-inline">${working ? button('cancel-step', 'Cancel', 'close', { value: stage })
+    return `<div class="sb-dropzone is-step"><div class="sb-empty"><div class="sb-empty-icon">${icon('sparkle', 23)}</div><h2${working ? ' role="status"' : ''}>${working ? `Making ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} was not made` : `Make the ${esc(label)}`}</h2><p>${esc(copy)}</p>${working ? `<div class="sb-live" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</div>` : buildChoice(stage)}<div class="sb-inline">${working ? button('cancel-step', 'Cancel', 'close', { value: stage })
       : button(run ? 'retry-step' : 'open-step', run ? 'Retry' : `Make ${label}`, 'sparkle', { css: 'sb-primary', value: stage }) + button('upload', 'Use my own file', 'upload', { css: 'sb-quiet' })}</div></div></div>`;
   }
 
@@ -698,7 +754,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     }
     if (runsStep(stage) && !stepEmpty(stage)) {
       const { run } = source;
-      if (run && !run.error) progress = `<span class="sb-stat" role="status">Making ${run.card ? 'a revision' : 'another take'}${run.agentName ? ` · ${esc(run.agentName)}` : ''}</span>${button('cancel-step', 'Cancel', 'close', { css: 'sb-quiet', value: stage })}`;
+      if (run && !run.error) progress = `<span class="sb-stat" role="status">Making ${run.card ? 'a revision' : 'another take'}${run.agentName ? ` · ${esc(run.agentName)}` : ''}</span><span class="sb-stat sb-live-line" data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run, true)}</span>${button('cancel-step', 'Cancel', 'close', { css: 'sb-quiet', value: stage })}`;
       else if (revision && !newPick && selected.length < 2) progress = `${run ? `<span class="sb-progress-reason" title="${esc(run.error)}">${esc(run.error)}</span>${button('retry-step', 'Retry', 'sparkle', { value: stage })}` : ''}${button('revise-step', 'Revise', 'pen', { value: stage, title: 'Change this draft and keep your edits' })}${button('redo-step', 'Redo', 'sparkle', { value: stage, title: 'Make another take from the approved work. This one stays on the board.' })}${progress}`;
     }
     return `<footer class="sb-footer"><div class="sb-actions"><span class="sb-stat">${selected.length ? selected.length+' selected' : count+' '+noun+(count === 1 ? '' : 's')}</span>${tools.join('')}</div><div class="sb-actions sb-progress">${progress}</div></footer>`;
@@ -1266,7 +1322,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     }
     const started = performance.now();
     function step(time) {
-      if (animation !== cameraAnimation || area !== viewport()) return;
+      // A redraw of this board, as when a run starts, must not stop the move.
+      if (animation !== cameraAnimation || area?.dataset.board !== viewport()?.dataset.board) return;
       const progress = clamp((time - started) / 240, 0, 1);
       view = {...view, y: start + (destination - start) * (1 - (1 - progress) ** 3)};
       applyView();
@@ -1648,7 +1705,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function openStageSettings() {
     const target = frame();
-    modal({ title: `${info().label} settings`, body: `<label>Stage question<input name="question" type="text" maxlength="150" required autofocus value="${esc(target.question)}"></label>${activeApproval(target) ? button('history', 'Decision history', 'history') : ''}${runsStep(activeStage()) ? button('agent', 'Custom agent request', 'sparkle') : ''}`, footer: submitButton('Save question'),
+    modal({ title: `${info().label} settings`, body: `<label>Stage question<input name="question" type="text" maxlength="150" required autofocus value="${esc(target.question)}"></label>${activeApproval(target) ? button('history', 'Decision history', 'history') : ''}${runsStep(activeStage()) ? buildChoice(activeStage()) + button('agent', 'Custom agent request', 'sparkle') : ''}`, footer: submitButton('Save question'),
       onSubmit(values) {
         const question = trim(values.get('question'));
         if (!question) throw new Error('Enter a stage question.');
@@ -1954,7 +2011,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     let captured;
     const checks = stageInfo.checks.map((check) => `<label class="sb-check"><input type="checkbox" name="check" value="${esc(check)}"${checkValues[check] ? ' checked' : ''}><span>${esc(check)}</span></label>`).join('');
     modal({ title: stageInfo.accept, description: `${selected.caption} · v${selected.revisions.indexOf(revision) + 1}`,
-      body: `${impact}${checks}${previewOnly ? '<p>This blockout illustrates the layout. Record measured checks against your own working blockout.</p>' : ''}${unresolved.length ? `<p>Review the earlier ${esc(unresolved.map((dep) => STAGES[dep.stage].label.toLowerCase()).join(', '))} decision first.</p>` : ''}<label>${stage === 'concept' ? 'What should stay?' : 'Decision notes and measured evidence'}<textarea name="rationale" maxlength="4000" placeholder="${stage === 'concept' ? 'Keep the doorway visible from the first step.' : 'Record the capture, dimensions and entry points.'}"></textarea></label>${next ? `<p>Approval saves this revision and opens ${esc(STAGES[next].label)}.</p>${runsStep(next) ? stepEmpty(next) ? `<label class="sb-check"><input type="checkbox" name="makeStep" value="1" checked><span>Generate the ${esc(STAGES[next].label.toLowerCase())} now (uses your Claude usage)</span></label>` : '' : typeof openAgent === 'function' ? `<label class="sb-check"><input type="checkbox" name="handoffAgent" value="1" checked><span>Open Ask agent for ${esc(STAGES[next].label)} after approval</span></label>` : ''}` : '<p>Approval saves this revision to the storyboard.</p>'}${revision.asset ? '<p>Hoard will fingerprint the source. When copying is available, a retained snapshot keeps the approved file accessible.</p>' : ''}`,
+      body: `${impact}${checks}${previewOnly ? '<p>This blockout illustrates the layout. Record measured checks against your own working blockout.</p>' : ''}${unresolved.length ? `<p>Review the earlier ${esc(unresolved.map((dep) => STAGES[dep.stage].label.toLowerCase()).join(', '))} decision first.</p>` : ''}<label>${stage === 'concept' ? 'What should stay?' : 'Decision notes and measured evidence'}<textarea name="rationale" maxlength="4000" placeholder="${stage === 'concept' ? 'Keep the doorway visible from the first step.' : 'Record the capture, dimensions and entry points.'}"></textarea></label>${next ? `<p>Approval saves this revision and opens ${esc(STAGES[next].label)}.</p>${runsStep(next) ? stepEmpty(next) ? `<label class="sb-check"><input type="checkbox" name="makeStep" value="1" checked><span>Generate the ${esc(STAGES[next].label.toLowerCase())} now (uses your Claude usage)</span></label>${buildChoice(next)}` : '' : typeof openAgent === 'function' ? `<label class="sb-check"><input type="checkbox" name="handoffAgent" value="1" checked><span>Open Ask agent for ${esc(STAGES[next].label)} after approval</span></label>` : ''}` : '<p>Approval saves this revision to the storyboard.</p>'}${revision.asset ? '<p>Hoard will fingerprint the source. When copying is available, a retained snapshot keeps the approved file accessible.</p>' : ''}`,
       footer: `${stageInfo.checks.length ? button('save-checks', 'Save checks') : ''}${submitButton(stage === 'concept' && next === 'whitebox' ? 'Approve and open whitebox' : stageInfo.accept)}`,
       id: 'approval',
       async onSubmit(values, form) {
@@ -2153,9 +2210,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       // The run is saved first, so a board that cannot be saved never starts a paid run.
       await persisted();
       if (!update({})) return;
-      const job = await runAgent(brief, stepRequest(stage, { revise: !!card, note }), id);
+      const job = await runAgent(brief, stepRequest(stage, { revise: !!card, note }), id, buildWith(stage));
       // Cancelled while it was starting: stop the job too.
-      if (!update({ agentName: job.agentName })) await cancelJob(id);
+      if (!update({ agentName: `${job.agentName}${job.buildWith ? ' with Blender' : ''}` })) await cancelJob(id);
     } catch (error) {
       // The job may exist even though its answer was lost; then keep waiting for it.
       const found = await fetch(`/api/jobs/${id}`, { cache: 'no-store' }).then((response) => response.ok).catch(() => false);
@@ -2189,7 +2246,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const card = pickedCard();
     if (!card) return;
     modal({ title: `Revise ${STAGES[stage].label.toLowerCase()}`, description: 'Starts from this version with your notes and 3D edits. The current version stays in the card’s history.',
-      body: '<label>What should change? (optional)<textarea name="note" maxlength="2000" autofocus placeholder="Widen the deck to 4 m. Keep the towers."></textarea></label>',
+      body: '<label>What should change? (optional)<textarea name="note" maxlength="2000" autofocus placeholder="Widen the deck to 4 m. Keep the towers."></textarea></label>' + buildChoice(stage),
       footer: submitButton('Revise'),
       onSubmit(values) {
         const note = trim(values.get('note'));
@@ -2232,9 +2289,16 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const open = () => phases().filter(({ phase: { run } }) => run && !run.error && !starting.has(run.started));
     if (!data || !open().length) return;
     const jobs = await fetch('/api/jobs', { cache: 'no-store' }).then(async (response) => response.ok ? (await response.json()).jobs : null).catch(() => null);
+    answering = !!jobs;
     for (const { target, stage, phase } of jobs && !gesture ? open() : []) {
       const job = jobs.find((entry) => entry.id === phase.run.job);
-      if (job?.status === 'queued' || job?.status === 'working') continue;
+      if (job?.status === 'queued' || job?.status === 'working') {
+        live.set(job.id, Object.assign(live.get(job.id) || {}, { progress: job.progress, status: job.status }));
+        if (job.progress?.model) void shootModel(job.id, job.progress.model);
+        continue;
+      }
+      if (live.get(phase.run.job)?.shot?.url) URL.revokeObjectURL(live.get(phase.run.job).shot.url);
+      live.delete(phase.run.job);
       if (job?.status === 'ready') await addStepDraft(target.id, stage, job);
       else {
         phase.run.error = job?.message || 'This run was interrupted. Try again.';
@@ -2242,8 +2306,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         render();
       }
     }
+    paintRuns();
     // unref: as for the Blender poll, the timer must not keep Node alive.
-    runTimer = setTimeout(watchRuns, 3000);
+    runTimer = setTimeout(watchRuns, 2000);
     runTimer?.unref?.();
   }
 
@@ -3454,6 +3519,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (alert) alert.hidden = true;
     Promise.resolve().then(() => handler(new FormData(form), form, submit)).catch(failDialog).finally(() => { if (submit) submit.disabled = false; });
   });
+  root.addEventListener('change', chooseBuild);
+  dialog.addEventListener('change', chooseBuild);
   dialog.addEventListener('change', (event) => {
     if (event.target.matches?.('[data-sb-replace-lane]')) { const ids = event.target.dataset.ids.split(','); const lane = event.target.value; closeDialog(); void openReplace(ids, lane); return; }
     if (!event.target.matches?.('[data-sb-timeline-pick]')) return;
@@ -3555,6 +3622,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     }
   }).observe(root);
   await load();
+  void fetch('/api/jobs', { cache: 'no-store' }).then((response) => response.json()).then(({ tools }) => {
+    blenderFound = !!tools?.blender;
+    if (blenderFound) render();
+  }).catch(() => {});
   void watchRuns();
   void refreshAssets();
   void refreshBlenderSends();
