@@ -117,15 +117,20 @@ assert.match(q('[data-sb-blockers]').textContent,/Gate is locked/);
 q('dialog').close();
 locked=new Set();
 
-// 19-B: the approved, preferred card cannot be removed until that is resolved; nothing changes.
+// The approved, preferred card can be removed, but asks first because Whitebox was approved on it. Undo restores both.
 await tap('bridge');
 q('.sb-work.is-active .sb-footer [data-sb-action="remove"]').click();
 await wait(250);
-assert.match(q('[data-sb-blockers]').textContent,/Bridge holds the approval of this phase/);
-assert.equal(root.querySelector('dialog button[type=submit]'),null);
-q('dialog').close();
+assert.match(q('[data-sb-impact]').textContent,/Bridge holds the approval of this phase on v1, Whitebox is approved on v1/);
+assert.match(q('dialog').textContent,/clears this phase’s approval/);
+await submit();
+assert.equal(card('bridge'),undefined);
+assert.deepEqual([concept().pick,concept().approvalId],[null,null]);
+assert.equal(JSON.stringify(concept().approvals),approvals,'the decision history stays');
+q('[data-sb-action="undo"]').click();
+await wait(250);
 assert.ok(card('bridge'));
-assert.equal(concept().approvalId,'ok');
+assert.deepEqual([concept().pick,concept().approvalId],['bridge','ok']);
 // A card an alternative was branched from asks first and names it.
 await tap('gate');
 q('.sb-work.is-active .sb-footer [data-sb-action="remove"]').click();

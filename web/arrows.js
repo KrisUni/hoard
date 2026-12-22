@@ -16,6 +16,12 @@ function border(rect, point) {
   return {x:x+dx*t, y:y+dy*t};
 }
 
+// How fast to scroll, from -1 to 1, with the pointer at n along a side of this size.
+export function edgeSpeed(n,size) {
+  const band=Math.min(48,size*.12);
+  return Math.max(-1,Math.min(1,(n<band ? n-band : n>size-band ? n-size+band : 0)/band));
+}
+
 export function startArrow(area, source, pan) {
   const layer=document.createElement('div');
   layer.className='sb-arrow-preview';
@@ -47,17 +53,12 @@ export function startArrow(area, source, pan) {
     layer.classList.toggle('has-target',!!hit);
   }
 
-  function velocity(n,size) {
-    const band=Math.min(48,size*.12);
-    return Math.max(-1,Math.min(1,(n<band ? n-band : n>size-band ? n-size+band : 0)/band));
-  }
-
   function scroll(time) {
     raf=null;
     if (closed || !area.isConnected) return;
     const rect=area.getBoundingClientRect();
-    const dx=velocity(point.x-rect.left,rect.width);
-    const dy=velocity(point.y-rect.top,rect.height);
+    const dx=edgeSpeed(point.x-rect.left,rect.width);
+    const dy=edgeSpeed(point.y-rect.top,rect.height);
     if (!dx && !dy) return;
     const step=Math.min(32,Math.max(0,time-(last ?? time-16)))*.85;
     last=time;

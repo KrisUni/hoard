@@ -2,6 +2,7 @@ import {modes} from './gates.js';
 const COVER = { width: 1080, height: 116 };
 const ROW = COVER.height + 60;
 const NOTE = { width: 238, height: 184 };
+const SWIPE = 170;  // how far a swiped storyboard stays open to show Delete
 const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 2.5;
 const ICONS = {
@@ -16,6 +17,7 @@ const ICONS = {
   link: '<path d="m10 13 4-4m-6 6-2 2a3.5 3.5 0 0 1-5-5l5-5a3.5 3.5 0 0 1 5 0m2 2 2-2a3.5 3.5 0 0 1 5 5l-5 5a3.5 3.5 0 0 1-5 0" transform="translate(1 0)"/>',
   fit: '<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
 };
 
 const icon = (name, size = 17) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -41,7 +43,7 @@ function coverPreview(board, keys, preview) {
   return `<span class="hm-cover-empty">${icon('map', 86)}</span>`;
 }
 
-export function mountMap(host, {boards, project, stages, recipes, layout = {}, preview, esc, openBoard, newBoard, addDemo, onChange, status = 'Saved', stale = () => false}) {
+export function mountMap(host, {boards, project, stages, recipes, layout = {}, preview, esc, openBoard, newBoard, deleteBoard, addDemo, onChange, status = 'Saved', stale = () => false}) {
   const boardById = new Map(boards.map(board => [board.id, board]));
   // Convert older free-form maps to reading order without reordering board data.
   const prior = layout.positions || {};
@@ -63,6 +65,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     : null;
   let automaticCamera = !camera || known.size < boards.length;
   let pointer, dragged, persistTimer, connectFrom;
+  let swiped = null;  // the storyboard slid aside to show Delete
   let mode = 'select';
   let space = false;
   const recipe = (board) => recipes[board.recipe] || recipes.location;
@@ -104,7 +107,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
 
   host.innerHTML = `<section class="hm" aria-label="Storyboard map">
     <header class="hm-header">
-      <div class="hm-heading"><div class="hm-project-line"><span class="hm-project">${icon('map', 15)}<span>${esc(project)}</span></span><span class="hm-version">Canvas 1.26</span></div><h1>Storyboard map</h1></div>
+      <div class="hm-heading"><div class="hm-project-line"><span class="hm-project">${icon('map', 15)}<span>${esc(project)}</span></span><span class="hm-version">Hoard 2.0</span></div><h1>Storyboard map</h1></div>
       <div class="hm-header-actions">
         <span class="sb-status hm-status" role="status">${esc(status)}</span>
         ${button('search', 'Find storyboard', 'search', {compact: true, pressed: false, disabled: !boards.length})}
@@ -121,7 +124,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
         <div class="hm-world">
           <svg class="hm-links" width="1" height="1" aria-hidden="true"></svg>
           <div class="hm-link-controls"></div>
-          <div class="hm-boards">${order.map((id,i) => coverMarkup(boardById.get(id),i)).join('')}</div>
+          <div class="hm-boards"><button type="button" class="hm-delete" data-map-action="delete">${icon('trash', 26)}<span>Delete</span></button>${order.map((id,i) => coverMarkup(boardById.get(id),i)).join('')}</div>
           <div class="hm-notes"></div>
         </div>
       </div>
@@ -135,7 +138,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
           ${button('note', 'Add note', 'note')}
           ${button('link', 'Connect storyboards', 'link', {compact: true, pressed: false, disabled: boards.length < 2})}
         </div>
-        <div class="hm-instructions" id="hm-instructions" role="status">Drag to reorder · Scroll to pan · Ctrl + scroll to zoom</div>
+        <div class="hm-instructions" id="hm-instructions" role="status">Drag to reorder · Swipe left to delete · Scroll to pan · Ctrl + scroll to zoom</div>
         <div class="hm-tools hm-zoom" role="group" aria-label="Map zoom">
           ${button('out', 'Zoom out', 'minus', {compact: true})}
           <output aria-label="Zoom level"></output>
@@ -161,6 +164,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
   const size = () => ({width: viewport.clientWidth, height: viewport.clientHeight});
   const center = () => { const {width, height} = size(); return {x: width / 2, y: height / 2}; };
   const zoomLevel = root.querySelector('output');
+  const deleteButton = action('delete');
 
   function persist() {
     clearTimeout(persistTimer);
@@ -288,7 +292,31 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     for (const name of ['select', 'pan', 'link']) action(name).setAttribute('aria-pressed', String(mode === name));
     for (const [id, cover] of covers) cover.classList.toggle('is-link-source', id === from);
     instructions.textContent = mode === 'link' ? (from ? 'Choose a second storyboard · Esc to cancel' : 'Choose a storyboard to connect · Esc to cancel')
-      : 'Drag to reorder · Scroll to pan · Ctrl + scroll to zoom';
+      : 'Drag to reorder · Swipe left to delete · Scroll to pan · Ctrl + scroll to zoom';
+  }
+
+  // Swipe left, as on a phone: a short swipe shows Delete, a swipe past the middle deletes.
+  function slide(id, offset) {
+    if (swiped && swiped !== id) closeSwipe();
+    swiped = id;
+    covers.get(id).style.left = `${-offset}px`;
+    deleteButton.style.top = `${positions[id].y}px`;
+    deleteButton.style.width = `${offset}px`;
+    deleteButton.classList.add('is-open');
+    deleteButton.classList.toggle('is-full', offset > COVER.width / 2);
+    deleteButton.setAttribute('aria-label', `Delete ${label(boardById.get(id))}`);
+  }
+
+  function closeSwipe() {
+    if (!swiped) return;
+    covers.get(swiped).style.left = '0px';
+    deleteButton.classList.remove('is-open', 'is-full');
+    swiped = null;
+  }
+
+  function removeBoard(id) {
+    closeSwipe();
+    deleteBoard(id);
   }
 
   function activateBoard(id) {
@@ -339,6 +367,12 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
 
   function click(event) {
     const target = event.target;
+    if (swiped && !(dragged && event.detail)) {
+      if (target.closest('[data-map-action=delete]')) return removeBoard(swiped);
+      const open = covers.get(swiped).contains(target);
+      closeSwipe();
+      if (open) return;  // a tap on the open storyboard only closes it
+    }
     const result = target.closest('[data-map-result]');
     if (result) return locate(result.dataset.mapResult);
     const cover = target.closest('[data-map-board]');
@@ -430,7 +464,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
   function down(event) {
     if (pointer || (event.button !== 0 && event.button !== 1)) return;
     dragged = false;
-    if (event.target.closest('textarea, [data-map-delete-note], .hm-unlink')) return;
+    if (event.target.closest('textarea, [data-map-delete-note], .hm-unlink, .hm-delete')) return;
     const picked = movable(event.target);
     if (mode === 'link' && picked?.cover && event.button === 0 && !space) return;
     const item = (mode === 'pan' || space || event.button === 1) ? null : picked;
@@ -450,8 +484,14 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
       dragged = true;
       viewport.classList.add('is-dragging');
       pointer.item?.node.classList.add('is-moving');
+      const id = pointer.item?.node.dataset.mapBoard;
+      if (id && Math.abs(dx) > Math.abs(dy) && (dx < 0 || swiped === id)) pointer.swipe = {id, from: swiped === id ? SWIPE : 0};
+      else closeSwipe();
     }
-    if (pointer.item) place(pointer.item, pointer.base.x + dx / camera.z, pointer.base.y + dy / camera.z);
+    if (pointer.swipe) {
+      pointer.swipe.offset = Math.min(COVER.width, Math.max(0, pointer.swipe.from - dx / camera.z));
+      slide(pointer.swipe.id, pointer.swipe.offset);
+    } else if (pointer.item) place(pointer.item, pointer.base.x + dx / camera.z, pointer.base.y + dy / camera.z);
     else {
       camera.x = pointer.base.x + dx;
       camera.y = pointer.base.y + dy;
@@ -461,7 +501,8 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
 
   function end(event) {
     if (!pointer || event.pointerId !== pointer.id) return;
-    if (dragged) {
+    const swipe = pointer.swipe;
+    if (dragged && !swipe) {
       if (event.type === 'pointerup') {
         if (pointer.item?.cover) reorder(pointer.item, Math.round(pointer.item.point.y / ROW));
         automaticCamera = false;
@@ -475,6 +516,10 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     viewport.classList.remove('is-dragging');
     pointer.item?.node.classList.remove('is-moving');
     pointer = null;
+    if (!swipe) return;
+    if (event.type !== 'pointerup' || swipe.offset < SWIPE / 2) closeSwipe();
+    else if (swipe.offset > COVER.width / 2) removeBoard(swipe.id);
+    else slide(swipe.id, SWIPE);
   }
 
   function wheel(event) {
@@ -494,6 +539,13 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
   }
 
   function keydown(event) {
+    if (event.key === 'Escape' && swiped) {
+      event.preventDefault();
+      event.stopPropagation();
+      covers.get(swiped).focus({preventScroll: true});
+      closeSwipe();
+      return;
+    }
     if (event.key === 'Escape' && (!search.hidden || mode === 'link')) {
       event.preventDefault();
       event.stopPropagation();
@@ -523,7 +575,12 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     } else if (event.key === '+' || event.key === '=' || event.key === '-') {
       event.preventDefault();
       zoomTo(camera.z * (event.key === '-' ? 1 / 1.24 : 1.24));
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && event.target.closest('[data-map-board]')) {
+      event.preventDefault();
+      slide(event.target.closest('[data-map-board]').dataset.mapBoard, SWIPE);
+      deleteButton.focus({preventScroll: true});
     } else if (event.key.startsWith('Arrow')) {
+      closeSwipe();
       const item = movable(event.target);
       if (!item && event.target !== viewport) return;
       event.preventDefault();
