@@ -154,7 +154,7 @@ export async function runAgent({stage, board, revision = '', context = '', input
   return {...await json('', payload), agentName: agentNames.get(client.id)};
 }
 
-export function openAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route, onResult}) {
+export function openAgent({stage, board, revision = '', request = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route, onResult}) {
   drawer?.close();
   styles();
 
@@ -176,9 +176,9 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     </header>
     <div class="agent-scroll">
       <form class="agent-form">
-        <label class="agent-label" for="agent-request">What should change?</label>
-        <textarea id="agent-request" name="request" rows="3" maxlength="4000" required autofocus
-          placeholder="${stage.toLowerCase() === 'whitebox' ? 'Widen the crossing. Keep both landings fixed.' : 'Describe one change to explore.'}"></textarea>
+        <label class="agent-label" for="agent-request">${request ? 'Prompt' : 'What should change?'}</label>
+        <textarea id="agent-request" name="request" rows="${request ? 10 : 3}" maxlength="4000" required autofocus
+          placeholder="${stage.toLowerCase() === 'whitebox' ? 'Widen the crossing. Keep both landings fixed.' : 'Describe one change to explore.'}">${escape(request)}</textarea>
         <fieldset class="agent-inputs">
           <legend>Shared inputs</legend>
           ${inputs.slice(0, 8).map((input, index) => {

@@ -1,4 +1,4 @@
-import {modes,library,instance,emptyFrame,copyTemplate,customize,range} from './gates.js';
+import {modes,library,instance,emptyFrame,copyTemplate,customize,range,promptFor,setPrompt,unused} from './gates.js';
 
 export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,button,submit,esc,uid,run,reset}) {
   const btn = (action,label,value,disabled=false) => button(action,label,'',{value,disabled,css:'sb-quiet'});
@@ -17,6 +17,20 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
       b.gates.splice(index,0,gate);
     });
   }
+  function restore(id) {
+    const [item] = b.removedGates.splice(b.removedGates.findIndex(r=>r.gate.id===id),1);
+    b.gates.splice(item.index,0,item.gate);
+    b.frames[id] = item.frame;
+    (b.links ||= []).push(...item.links.filter(l=>b.frames[l.from.stage] && b.frames[l.to.stage]));
+  }
+  // A gate that was removed comes back with its work.
+  function use(kind) {
+    const old = b.removedGates?.find(r=>r.gate.kind===kind);
+    if (old) return restore(old.gate.id);
+    const gate = instance(b.mode,kind,'g_'+uid());
+    b.gates.splice(unused(b).find(d=>d.kind===kind).at,0,gate);
+    b.frames[gate.id] = emptyFrame(gate);
+  }
   function list() {
     if (!b.gates) {
       modal({title:'Customize gates',description:'Keep the current order, cards and approvals. Unlock all sections and choose which ones need review.',
@@ -25,17 +39,22 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
       return;
     }
     const locked = busy() || !!b.flow;
-    const rows = b.gates.map((g,i) => `<div class="sb-gate-row" data-gate="${esc(g.id)}" draggable="${!locked}">
+    const rest = unused(b);
+    const off = at => rest.filter(d => d.at === at).map(d => `<div class="sb-gate-row sb-gate-off">
+      <span class="sb-gate-index">–</span><span class="sb-gate-name">${esc(d.label)}</span>
+      ${btn('gate-use','+ Add',d.kind,locked)}</div>`).join('');
+    const rows = b.gates.map((g,i) => off(i) + `<div class="sb-gate-row" data-gate="${esc(g.id)}" draggable="${!locked}">
       <span class="sb-gate-index">${i+1}</span>${btn('stage',g.label,g.id)}
       ${button('gate-lock',g.locked?'Unlock':'Lock','lock',{value:g.id,disabled:locked,iconOnly:true,pressed:!!g.locked,css:g.locked?'sb-primary':'sb-quiet'})}
       <span class="sb-stat">${g.review || (b.finalReview && i === b.gates.length-1) ? 'Review' : ''}</span>
       ${btn('gate-up','↑',g.id,locked || !i)}${btn('gate-down','↓',g.id,locked || i===b.gates.length-1)}
       ${btn('gate-edit','Edit',g.id,locked)}${btn('gate-copy','Duplicate',g.id,locked)}
       ${btn('gate-remove','Remove',g.id,locked || b.gates.length===1)}
-      ${btn('gate-add','+ Gate',g.id,locked)}</div>`).join('');
+      ${btn('gate-add','+ Gate',g.id,locked)}</div>`).join('') + off(b.gates.length);
     const removed = (b.removedGates || []).map(({gate}) => btn('gate-restore','Restore '+gate.label,gate.id,locked)).join('');
-    modal({title:modes[b.mode]+' gates',css:'sb-wide',description:locked ? 'Stop the run to edit the sequence.' : 'Drag to reorder. Click a name to inspect its work. + Gate inserts below that row.',
+    modal({title:modes[b.mode]+' gates',css:'sb-wide',description:locked ? 'Stop the run to edit the sequence.' : 'Every gate for this kind of board. Greyed gates are not in use: + Add puts one in. Drag to reorder. Click a name to inspect its work.',
       body:`<div>${rows}</div>${removed ? '<details><summary>Removed gates</summary>'+removed+'</details>':''}
+        ${rest.length ? btn('gate-use-all','Add all '+rest.length+' unused gates','',locked) : ''}
         ${btn('gate-final',b.finalReview ? 'Final review · On' : 'Final review · Off','',locked)}
         <label>Client control via MCP<select name="client" ${locked?'disabled':''}>
         ${[['','Off'],['claude','Claude Code'],['codex','Codex'],['antigravity','Antigravity']].map(([key,name]) => option(key,name,b.control===key)).join('')}</select>
@@ -57,36 +76,30 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
   function configure(gate, after) {
     const tools = library(b.mode);
     const base = gate || instance(b.mode,tools[0].kind,'g_'+uid());
-    modal({title:gate ? 'Edit gate' : 'Add gate',description:'Choose the closest toolset, then customize the question and checks.',
+    modal({title:gate ? 'Edit gate' : 'Add gate',description:'Choose the closest toolset, then customize the prompt and checks.',
       body:`${gate ? '' : '<label>Toolset<select name="kind">'+tools.map(d=>option(d.kind,d.label)).join('')+'</select></label>'}
         <label>Name<input name="label" type="text" maxlength="60" required value="${esc(base.label)}"></label>
-        <label>Design question<input type="text" name="question" maxlength="180" required value="${esc(base.question)}"></label>
-        <label>Agent instructions<textarea name="instructions" maxlength="1500">${esc(base.instructions || '')}</textarea></label>
+        <label>Prompt<textarea name="prompt" rows="8" maxlength="1500">${esc(promptFor(base))}</textarea>
+          <span class="sb-fieldhint">Clear the box to go back to the default.</span></label>
         <label>Review checks · one per line<textarea name="checks" maxlength="1000">${esc(base.checks.join('\n'))}</textarea></label>
-        ${b.mode==='asset' ? `<details><summary>Model checks</summary>
-          ${check('openSurfaces','Geometry · Allow intentional openings',base.openSurfaces)}
-          ${check('tiled','UVs · Allow tiling outside 0–1',base.tiled)}
-          ${check('stacked','UVs · Allow stacked triangles',base.stacked)}
-          <label>Texturing · Maximum image side in pixels<input type="number" name="maxTexture" min="1" max="65536" placeholder="No limit" value="${Number(base.maxTexture)||''}"></label>
-          </details>` : ''}
         ${check('review','Pause here for my review',base.review)}
         ${check('locked','Lock later agent jobs until I approve this gate',base.locked)}`,footer:btn('gates','Back')+submit(gate?'Save gate':'Add gate'),
       onSubmit(v) {
-        const item = {...base,kind:gate?.kind || v.get('kind'),label:v.get('label').trim(),question:v.get('question').trim(),
-          checks:v.get('checks').split('\n').map(s=>s.trim()).filter(Boolean),instructions:v.get('instructions').trim(),review:v.has('review'),locked:v.has('locked')};
-        if (b.mode==='asset') Object.assign(item,{openSurfaces:v.has('openSurfaces'),tiled:v.has('tiled'),
-          stacked:v.has('stacked'),maxTexture:Number(v.get('maxTexture'))||0});
-        if (!item.label || !item.question) throw Error('Name the gate and enter a question.');
+        const item = {...base,kind:gate?.kind || v.get('kind'),label:v.get('label').trim(),
+          checks:v.get('checks').split('\n').map(s=>s.trim()).filter(Boolean),review:v.has('review'),locked:v.has('locked')};
+        if (!item.label) throw Error('Name the gate.');
+        setPrompt(item,v.get('prompt'));
         mutate(() => {
-          if (gate) { Object.assign(gate,item); b.frames[gate.id].question = item.question; }
+          if (gate) Object.assign(gate,item);
           else insert(item,after);
         });
       }});
     const select = dialog.querySelector('[name=kind]');
     if (select) select.onchange = () => {
       const item = tools.find(t=>t.kind===select.value);
-      for (const field of ['label','question','checks']) dialog.querySelector('[name='+field+']').value =
+      for (const field of ['label','checks']) dialog.querySelector('[name='+field+']').value =
         field === 'checks' ? item.checks.join('\n') : item[field];
+      dialog.querySelector('[name=prompt]').value = promptFor(item);
     };
   }
   function insert(item,after) {
@@ -109,10 +122,12 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
           <label>Maximum reviews per job<input name="reviews" type="number" min="0" max="5" value="2"></label>
           <label>Reported review tokens per job (0 for unlimited)<input name="reviewTokens" type="number" min="0" max="1000000" value="0"></label>
           <small>Uses the agent’s reported usage. This does not cap provider billing.</small></details>` : ''}
+        <details><summary>Prompts</summary>${b.gates.map(g=>'<label>'+esc(g.label)+'<textarea name="prompt_'+esc(g.id)+'" maxlength="1500">'+esc(promptFor(g))+'</textarea></label>').join('')}</details>
         <details><summary>Skip for this run</summary>${b.gates.map(g=>check('skip_'+g.id,g.label,false)).join('')}</details>`,
       footer:submit('Start run'),onSubmit(v) {
         const skip = b.gates.filter(g=>v.has('skip_'+g.id)).map(g=>g.id);
         const path = range(b,v.get('start'),v.get('end'),skip);
+        for (const g of b.gates) setPrompt(g,v.get('prompt_'+g.id));
         const executor = v.get('executor');
         run({path,skip,maxReviews:Number(v.get('reviews') ?? 2),reviewTokenBudget:Number(v.get('reviewTokens')),policy:v.get('policy'),budget:Number(v.get('budget')),client:executor==='paired' ? b.control : executor,paired:executor==='paired'});
       }});
@@ -137,12 +152,9 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
         delete b.frames[id];
         if (b.stage===id) b.stage = b.gates[Math.min(i,b.gates.length-1)].id;
       });
-      case 'gate-restore': return mutate(()=>{
-        const [item] = b.removedGates.splice(b.removedGates.findIndex(r=>r.gate.id===id),1);
-        b.gates.splice(item.index,0,item.gate);
-        b.frames[id] = item.frame;
-        (b.links ||= []).push(...item.links.filter(l=>b.frames[l.from.stage] && b.frames[l.to.stage]));
-      });
+      case 'gate-restore': return mutate(()=>restore(id));
+      case 'gate-use': return mutate(()=>use(id));
+      case 'gate-use-all': return mutate(()=>unused(b).forEach(d=>use(d.kind)));
       case 'gate-template': return modal({title:'Save as template',description:'Copies this mode, order, instructions and review settings. Project work stays here.',
         body:'<label>Name<input name="title" type="text" maxlength="80" required autofocus></label>',footer:submit('Save template'),
         onSubmit(v) {

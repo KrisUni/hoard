@@ -79,7 +79,7 @@ export function demoProjects(sample, stages) {
     const frame = next.frames.concept;
     const card = frame.cards.find(item => item.id === id);
     Object.assign(card, {x:0, y:0, w:510, h:320, option:'A'});
-    Object.assign(frame, {cards:[card], pick:id, question:brief});
+    Object.assign(frame, {cards:[card], pick:id});
     Object.assign(next, {id:'sample-'+id, title:card.caption, brief});
     boards.push(next);
   }
