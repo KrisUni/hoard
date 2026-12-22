@@ -145,7 +145,7 @@ class ServerIntegrationTest(unittest.TestCase):
             with server.build_server(cfg, port=0, watch=False) as httpd:
                 state = httpd.RequestHandlerClass.state
                 try:
-                    self.assertTrue(state.workspace.root.is_relative_to(default_home))
+                    self.assertTrue(state.workspace.root.is_relative_to(default_home.resolve()))
                     self.assertEqual((state.workspace.root / "quarantine/actions.json").read_bytes(),
                                      (self.source / "actions.json").read_bytes())
                     self.assertEqual((cfg.data / "picks.json").read_bytes(), (self.source / "picks.json").read_bytes())

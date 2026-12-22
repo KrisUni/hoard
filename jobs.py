@@ -345,6 +345,7 @@ class Jobs:
         payload = self._prepare(body) if not parent else {
             key: parent[key] for key in ("stage", "board", "revision", "context", "request", "maxVariants", "kind", "settings")
         }
+        gate_control.check_lock(self.workspace.load("boards"), payload["board"], payload["stage"])
         if parent and parent.get("route"):
             payload["route"] = parent["route"]
         if parent:
@@ -684,6 +685,7 @@ class Jobs:
             raise ValueError("A bridge session is required.")
         owner = job["_worker"]
         if op == "claim":
+            gate_control.check_lock(self.workspace.load("boards"), job["board"], job["stage"])
             if job["status"] == "queued" and not owner:
                 job["_worker"] = worker
                 self._state(db, job, "working")

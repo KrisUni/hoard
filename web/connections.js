@@ -1,3 +1,4 @@
+import {confirmAction} from './confirm.js';
 let panel;
 
 async function request(path = '', body) {
@@ -222,7 +223,7 @@ export function openConnections() {
       save: model ? `Set the Hoard default model for ${client.name} to “${model}”?`
         : `Reset the Hoard model for ${client.name} to the client default?`,
     }[action];
-    if (confirmation && !window.confirm(confirmation)) return;
+    if (confirmation && !await confirmAction(dialog,confirmation,'Continue')) return;
 
     const endpoint = action === 'manual' ? 'connect' : action;
     const body = endpoint === 'connect' ? {automatic} : endpoint === 'save' ? {model} : {};
