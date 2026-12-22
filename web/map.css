@@ -110,12 +110,36 @@
     0 7px #d4ccb7, 0 8px #625a4b, 0 10px #e8dfc7, 0 23px 26px #060e0ba0;
   user-select: none;
   cursor: pointer;
-  transition: filter .16s;
+  transition: filter .16s, left .2s;
 }
+.hm-cover.is-moving { transition: none; }
 .hm .hm-ink-1 { --paper:#dce4d0; --ink:#2c4c56; }
 .hm .hm-ink-2 { --paper:#f0d7b6; --ink:#743b31; }
 .hm-cover:hover { filter:brightness(1.055); }
 .hm-cover:focus-visible, .hm-cover.is-moving { z-index: 2; }
+/* Sits under the storyboards, at the right edge of the one swiped aside. */
+.hm-delete {
+  position: absolute;
+  right: -1080px;
+  display: grid;
+  height: 116px;
+  place-content: center;
+  justify-items: center;
+  gap: 5px;
+  padding: 0;
+  overflow: hidden;
+  visibility: hidden;
+  color: #fff;
+  border: 0;
+  border-radius: 2px;
+  background: #c2402f;
+  font-size: 19px !important;
+  font-weight: 650 !important;
+  cursor: pointer;
+  transition: visibility .2s;
+}
+.hm-delete.is-open { visibility: visible; transition: none; }
+.hm-delete:hover, .hm-delete.is-full { background: #dc4a36; }
 .hm-cover.is-link-source { outline: 2px dashed var(--hm-mint); outline-offset: 7px; }
 .hm-cover-art {
   position:relative;
@@ -309,5 +333,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hm-cover, .hm-open { transition: none; }
+  .hm-cover, .hm-open, .hm-delete { transition: none; }
 }

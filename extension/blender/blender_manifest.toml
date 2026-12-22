@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "hoard"
-version = "1.26.2"
+version = "2.0.0"
 name = "Hoard"
 tagline = "Drafts, cameras and applying 3D reviews with a local Hoard"
 maintainer = "Hoard"

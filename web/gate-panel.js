@@ -1,4 +1,5 @@
-import {modes,library,instance,emptyFrame,copyTemplate,customize,range,promptFor,setPrompt,unused} from './gates.js';
+import {modes,library,instance,emptyFrame,copyTemplate,customize,range,promptFor,setPrompt,unused,
+  startsWithConcept,assertIdle,moveGate,removeGate} from './gates.js';
 
 export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,button,submit,esc,uid,run,reset}) {
   const btn = (action,label,value,disabled=false) => button(action,label,'',{value,disabled,css:'sb-quiet'});
@@ -6,16 +7,13 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
   const option = (value,label,selected) => `<option value="${esc(value)}"${selected ? ' selected':''}>${esc(label)}</option>`;
   const busy = () => Object.values(b.frames).some(f => f.run && !f.run.error);
   function mutate(fn) {
-    if (busy() || b.flow) throw Error('Finish or stop the run before changing gates.');
+    assertIdle(b);
     close();
     edit(() => { fn(); reset(); });
     list();
   }
   function move(id,index) {
-    mutate(() => {
-      const [gate] = b.gates.splice(b.gates.findIndex(g => g.id === id),1);
-      b.gates.splice(index,0,gate);
-    });
+    mutate(() => moveGate(b,id,index));
   }
   function restore(id) {
     const [item] = b.removedGates.splice(b.removedGates.findIndex(r=>r.gate.id===id),1);
@@ -40,14 +38,15 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
     }
     const locked = busy() || !!b.flow;
     const rest = unused(b);
+    const top = startsWithConcept(b) ? 1 : 0;  // the first place a gate can move to
     const off = at => rest.filter(d => d.at === at).map(d => `<div class="sb-gate-row sb-gate-off">
       <span class="sb-gate-index">–</span><span class="sb-gate-name">${esc(d.label)}</span>
       ${btn('gate-use','+ Add',d.kind,locked)}</div>`).join('');
-    const rows = b.gates.map((g,i) => off(i) + `<div class="sb-gate-row" data-gate="${esc(g.id)}" draggable="${!locked}">
+    const rows = b.gates.map((g,i) => off(i) + `<div class="sb-gate-row" data-gate="${esc(g.id)}" draggable="${!locked && i >= top}">
       <span class="sb-gate-index">${i+1}</span>${btn('stage',g.label,g.id)}
       ${button('gate-lock',g.locked?'Unlock':'Lock','lock',{value:g.id,disabled:locked,iconOnly:true,pressed:!!g.locked,css:g.locked?'sb-primary':'sb-quiet'})}
       <span class="sb-stat">${g.review || (b.finalReview && i === b.gates.length-1) ? 'Review' : ''}</span>
-      ${btn('gate-up','↑',g.id,locked || !i)}${btn('gate-down','↓',g.id,locked || i===b.gates.length-1)}
+      ${btn('gate-up','↑',g.id,locked || i<=top)}${btn('gate-down','↓',g.id,locked || i<top || i===b.gates.length-1)}
       ${btn('gate-edit','Edit',g.id,locked)}${btn('gate-copy','Duplicate',g.id,locked)}
       ${btn('gate-remove','Remove',g.id,locked || b.gates.length===1)}
       ${btn('gate-add','+ Gate',g.id,locked)}</div>`).join('') + off(b.gates.length);
@@ -69,7 +68,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
     for (const row of dialog.querySelectorAll('[data-gate]')) {
       row.ondragstart = e => { source = row.dataset.gate; e.dataTransfer.setData('text/plain',source); };
       row.ondragover = e => {if (source) e.preventDefault();};
-      row.ondrop = e => {e.preventDefault(); if(source && !locked) move(source,b.gates.findIndex(g=>g.id===row.dataset.gate));};
+      row.ondrop = e => {e.preventDefault(); if(source && !locked) move(source,Math.max(top,b.gates.findIndex(g=>g.id===row.dataset.gate)));};
     }
   }
 
@@ -144,14 +143,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
       case 'gate-down': return move(id,i+1);
       case 'gate-copy': return mutate(()=>insert({...structuredClone(gate),id:'g_'+uid(),label:gate.label+' copy'},id));
       case 'gate-final': return mutate(()=>{b.finalReview = !b.finalReview;});
-      case 'gate-remove': return mutate(()=>{
-        const links = (b.links || []).filter(l=>l.from.stage===id || l.to.stage===id);
-        (b.removedGates ||= []).push({gate,frame:b.frames[id],index:i,links});
-        b.links = (b.links || []).filter(l=>!links.includes(l));
-        b.gates.splice(i,1);
-        delete b.frames[id];
-        if (b.stage===id) b.stage = b.gates[Math.min(i,b.gates.length-1)].id;
-      });
+      case 'gate-remove': return mutate(()=>removeGate(b,id));
       case 'gate-restore': return mutate(()=>restore(id));
       case 'gate-use': return mutate(()=>use(id));
       case 'gate-use-all': return mutate(()=>unused(b).forEach(d=>use(d.kind)));

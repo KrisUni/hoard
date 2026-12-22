@@ -3,6 +3,7 @@ import {gatePanel} from './gate-panel.js';
 import {demoProjects, populateExample} from './demo.js';
 import { forkBranch } from './branches.js';
 import { arrowObject, endpoint, startArrow } from './arrows.js';
+import { dragVertically, nearestLine } from './fields.js';
 import { shapesMarkup, arrowHandle, groupCards, ungroup, linkCards, unlink, pruneShapes, groupIds,
   linkPhases, phaseLinksMarkup, prunePhaseLinks } from './shapes.js';
 import { markupLayer } from './markup.js';
@@ -26,6 +27,7 @@ import { canMake, stepRequest } from './steps.js';
 
 const ENDPOINT = '/api/workspace/boards';
 const ITEM_MIME = 'application/x-hoard-item';
+const EMPTY_FIELD = 370;
 const DEFAULT_VIEW = { x: 0, y: 0, z: 1 };
 const DRAFT_FORMATS = '.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.glb,.fbx,.obj,.blend,.zip';
 const ICONS = {
@@ -493,6 +495,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       boards:data.boards, project:board().sample ? 'Archtree' : project, stages:STAGES, recipes:RECIPES,
       layout:data.map || {}, preview, esc, status:'Saved', stale,
       newBoard:() => openNewBoard(),
+      deleteBoard,
       addDemo: data.boards.some(item => item.walkthrough) ? null : () => {
         const example = sampleData().boards[0];
         example.id = uid();
@@ -514,6 +517,47 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       },
     });
     updateSave();
+  }
+
+  function deleteBoard(id, confirmed = false) {
+    const target = data.boards.find(item => item.id === id);
+    if (data.boards.length === 1) return announce('Keep at least one storyboard.');
+    if (Object.values(target.frames).some(frameRunning)) return announce('A job is running on this storyboard. Wait for it or cancel it first.');
+    const linked = data.boards.filter(item => item.parent?.boardId === id);
+    if (linked.length && !confirmed) {
+      modal({ title: `Delete ${target.title}?`, id: 'delete-board', description: 'Other storyboards were made from this one.',
+        body: `<ul class="sb-impact">${linked.map(item => `<li><b>${esc(item.title)}</b></li>`).join('')}</ul><p>They keep their copy of the source, but will ask you to review the missing parent.</p>`,
+        footer: submitButton('Delete anyway'),
+        onSubmit() { closeDialog(); deleteBoard(id, true); } });
+      return;
+    }
+    edit(() => {
+      data.boards = data.boards.filter(item => item !== target);
+      if (data.activeBoard === id) data.activeBoard = data.boards[0].id;
+    }, `${target.title} deleted`);
+    undoIfLocked();
+  }
+
+  // The server refuses to drop a locked asset. Bring the work back instead of leaving the save stuck.
+  function undoIfLocked() {
+    persisted().catch(error => {
+      if (!saveError?.locked) return;
+      reverse();
+      redos.pop();
+      announce(error.message);
+    });
+  }
+
+  function removeGate(id) {
+    gates.assertIdle(board());
+    const {label} = detailsFor(id);
+    edit(() => {
+      gates.removeGate(board(), id);
+      selection.clear();
+      selectedByStage.clear();
+      resetTools();
+    }, `${label} removed. Gates keeps its work`);
+    undoIfLocked();
   }
 
   function goToMap() {
@@ -1030,7 +1074,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const by = run?.agentName ? ` · ${run.agentName}` : '';
     const copy = working ? 'This can take several minutes. You can keep working on the board.'
       : run ? run.error : wait ? `${wait}. You can add your own file or ask an agent that has its own tools.` : 'Uses the selected inputs, shared notes and arrows.';
-    return `<div class="sb-dropzone is-step"><div class="sb-empty"><div class="sb-empty-icon">${working ? '<span class="sb-spinner"></span>' : icon('sparkle', 23)}</div><h2${working ? ' role="status"' : ''}>${working ? `${verb === 'Check' ? 'Checking' : 'Making'} ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} job stopped` : `${verb} the ${esc(label)}`}</h2><p>${esc(copy)}</p>${working ? `<div class="sb-live" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</div>` : board().gates ? '' : buildChoice(stage)}<div class="sb-inline">${working ? button('cancel-step', 'Cancel', 'close', { value: stage })
+    return `<div class="sb-dropzone is-step${run ? ' has-run' : ''}"><div class="sb-empty"><div class="sb-empty-icon">${working ? '<span class="sb-spinner"></span>' : icon('sparkle', 23)}</div><h2${working ? ' role="status"' : ''}>${working ? `${verb === 'Check' ? 'Checking' : 'Making'} ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} job stopped` : `${verb} the ${esc(label)}`}</h2><p>${esc(copy)}</p>${working ? `<div class="sb-live" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</div>` : board().gates ? '' : buildChoice(stage)}<div class="sb-inline">${working ? button('cancel-step', 'Cancel', 'close', { value: stage })
       : wait ? button('upload', 'Use my own file', 'upload', { css: 'sb-primary' }) + button('agent', 'Ask agent', 'sparkle')
       : button(run ? 'retry-step' : 'open-step', run ? 'Retry' : `${verb} ${label}`, 'sparkle', { css: 'sb-primary', value: stage }) + button('upload', 'Use my own file', 'upload', { css: 'sb-quiet' })}</div></div></div>`;
   }
@@ -1096,7 +1140,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       if (matchMedia(activeRevision(single)?.url || '',/\.(mp4|webm)$/i))
         tools.push(button('clip-cues','Cues','film',{...compact,value:single.id}));
     }
-    if (!listMode && single && drawable(liveRevision(activeRevision(single)))) tools.push(button('draw','Draw','pen',{...compact,value:single.id}));
     if (single) tools.push(button('card',single.kind === 'note' ? 'Note settings' : 'Details','dots',{...compact,value:single.id}));
     if (!listMode && selected.length > 1) tools.push(button('group','Frame','group',compact));
     if (!listMode && stage !== 'review' && selected.some(card => card.kind !== 'note')) tools.push(button('alternative','Alternative','branch',{...compact, title:'Create a tracked alternative (Ctrl or Cmd + D)'}));
@@ -1144,6 +1187,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     });
   }
 
+  // The dotted line under a field. Dragging it makes that field taller or shorter.
+  const fieldLine = (stage) => phaseLayout.get(stage).folded ? '' :
+    `<span class="sb-field-line" data-field-line="${esc(stage)}" title="Drag to resize ${esc(detailsFor(stage).label)}"></span>`;
+
   function stageMarkup(stage) {
     const source = board().frames[stage];
     const details = detailsFor(stage);
@@ -1162,7 +1209,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       ['captures', 'Unreal', captures(stage).length],
       ['plans', 'Plans', plans(stage).filter(job => ['waiting', 'applying', 'failed', 'stopped', 'partial'].includes(planState(job))).length],
     ].map(([kind, label, count]) => count ? button(`overview-${kind}`, `${label} · ${count}`, '', { compact: true, value: stage, css: 'sb-overview-work' }) : '').join('');
-    const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${board().gates?.find(g=>g.id===stage)?.locked ? button('gate-lock','Unlock '+details.label,'lock',{value:stage,iconOnly:true,css:'sb-quiet'}) : ''}${board().gates ? button('gate-add','Add gate','plus',{css:'sb-quiet',iconOnly:true,value:stage,title:'Insert a gate below'}) : ''}${inbox}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
+    const order = [...phaseLayout.keys()];
+    const above = order[order.indexOf(stage) - 1];
+    const movable = board().gates?.length > 1 && !(above === undefined && gates.startsWithConcept(board()));
+    const crease = `<div class="sb-divider">${above ? fieldLine(above) : ''}<div class="sb-phase-heading">${movable ? `<span class="sb-gate-grip" data-gate-grip="${esc(stage)}" title="Drag to move ${esc(details.label)}">${title}</span>` : title}${board().gates?.find(g=>g.id===stage)?.locked ? button('gate-lock','Unlock '+details.label,'lock',{value:stage,iconOnly:true,css:'sb-quiet'}) : ''}${board().gates ? button('gate-add','Add gate','plus',{css:'sb-quiet',iconOnly:true,value:stage,title:'Insert a gate below'}) : ''}${movable ? button('remove-gate','Remove '+details.label,'close',{css:'sb-quiet',iconOnly:true,value:stage}) : ''}${inbox}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
     return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" data-sheet-height="${layout.bottom - layout.top}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
       <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><div class="sb-actions">${reference}${blenderButton(stage)}${captureButton(stage)}${applyButton(stage)}${source.approvals?.length || canStart(stage) ? button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true }) : ''}${details.action === 'review' && ref && isMesh(ref.revision) ? button('use-model','Use model','cube',{compact:true}) : ''}
       ${canStart(stage) ? '' : button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
@@ -1422,7 +1472,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function canvasMarkup(stages) {
     return `<div class="sb-viewport${connecting ? ' is-connecting' : ''}${hand ? ' is-hand' : ''}${listMode ? ' is-list' : ''}" data-board="${esc(board().id)}" tabindex="0" aria-label="Storyboard canvas">
-      <div class="sb-world">${stages.map(stageMarkup).join('')}${boardLinks()}</div>
+      <div class="sb-world">${stages.map(stageMarkup).join('')}<div class="sb-phase-chrome sb-field-end" style="top:${phaseLayout.get(stages.at(-1)).bottom}px">${fieldLine(stages.at(-1))}</div>${boardLinks()}</div>
       ${listMode ? `<div class="sb-list-pane">${listMarkup(activeStage())}${footerMarkup(activeStage())}</div>` : ''}${zoomMarkup()}</div>`;
   }
 
@@ -1494,8 +1544,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const minY = Math.min(0, ...source.cards.map(card => card.y - headroom(source)));
       const y = top + 154 - minY;
       const maxY = Math.max(0, ...source.cards.map(card => card.y + (card.h || 145) + (card.kind === 'note' ? 0 : 55)));
-      const bottom = folded ? top + 72 : source.cards.length ? y + maxY + 32 : top + 430;
-      const layout = { top, y, bottom, folded };
+      // A person can make a field taller. It never gets shorter than its cards, or than the empty state's buttons.
+      const least = source.cards.length ? y + maxY + 32 - top : EMPTY_FIELD;
+      const height = source.height ? Math.max(least, source.height) : source.cards.length ? least : 430;
+      const bottom = top + (folded ? 72 : height);
+      const layout = { top, y, bottom, folded, least };
       top = bottom;
       return [stage, layout];
     }));
@@ -3002,7 +3055,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     render(active && phaseLayout.get(stage).top * view.z + view.y < -50);
   }
 
-  function focusCard(card, initialTool = 'select') {
+  function focusCard(card) {
     const source = activeRevision(card);
     const image = liveRevision(source);
     if (!drawable(image)) return openCard(card);
@@ -3021,7 +3074,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         selection = new Set([card.id]);
       }, 'Focus edits saved as a new draft');
     }
-    openFocus({root, initialTool, url:safeURL(mediaURL(image)), title:card.caption, strokes:duplicate(source.markup),
+    openFocus({root, url:safeURL(mediaURL(image)), title:card.caption, strokes:duplicate(source.markup),
       onSave:save, onDetails:() => openCard(card),
       onAsk(markup) {
         save(markup);
@@ -3544,14 +3597,17 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Canvas 1.26',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Hoard 2.0',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
+        <dt>Delete a storyboard</dt><dd>On the map, swipe it left and press Delete, or keep swiping past the middle. Undo brings it back.</dd>
         <dt>Focus</dt><dd>Double-click an image to draw, add notes and move masked areas.</dd>
         <dt>3D Focus</dt><dd>Click 3D · Parts to browse individual parts. Scale the selection or the whole model. Delete or Backspace removes a selected part. Save revision keeps the edited model as a new draft. 1, 3 and 7 give front, right and top views. 5 switches perspective and orthographic.</dd>
         <dt>3D review</dt><dd>Ctrl or Cmd + click toggles parts. Backspace deletes selected parts. F frames them. G, R and S move, rotate and scale them. L opens lighting. Scaling or deleting saves all current transforms into the new model. Moves and rotations alone stay as proposals. D draws, P pins a note and M marks a region. The original stays in history.</dd>
         <dt>Move around</dt><dd>Drag the background to pan. Scroll to move between phases.</dd>
         <dt>Zoom</dt><dd>Ctrl or Cmd + scroll. F fits this phase. Shift + 1 opens history.</dd>
         <dt>Select</dt><dd>Hold Ctrl, Cmd or Shift while clicking cards or dragging a selection box.</dd>
+        <dt>Gates</dt><dd>Drag a gate by its name to move it. The concept stays first. × removes a gate; Undo or Gates brings it back with its work.</dd>
+        <dt>Field size</dt><dd>Drag the dotted line under a field to make it taller or shorter.</dd>
         <dt>Resize</dt><dd>Drag a selected corner. Hold Shift to keep proportions.</dd>
         <dt>Arrange</dt><dd>Ctrl or Cmd + G creates a frame. Drag its label to move the group.</dd>
         <dt>Alternatives</dt><dd>Select a card or frame and press Ctrl or Cmd + D. Create alternative keeps the asset and opens a lane beside the main direction; Duplicate makes a separate copy. With nothing selected, Alternative layout branches the whole phase. Collapse a lane into a stack or make it the main direction. Replace in Main brings single cards in and moves the cards they replace aside. Approvals never change.</dd>
@@ -3567,6 +3623,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       gatePanel({board:board(),data,stages:stageKeys(board()),legacy:STAGES,dialog,modal,close:closeDialog,edit,button,submit:submitButton,esc,uid,
         reset:()=>{selection.clear();selectedByStage.clear();resetTools();},run:startFlow})(action,value);
     }
+    else if (action === 'remove-gate') removeGate(value);
     else if (action === 'clear-run') {delete board().runMessage;enqueueSave();render();}
     else if (action === 'flow-stop') {
       const stage = board().flow.path[0];
@@ -3607,8 +3664,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (action === 'lane-discard') discardAlternative(value);
     else if (action === 'inspect-history') inspectApproval(value);
     else if (action === 'fold') toggleFold(value);
-    else if (action === 'draw') focusCard(named(value), 'draw');
-
     else if (action === 'unlink') deleteLink(value);
     else if (action === 'unlink-phase') deleteLink(value, null);
     else if (action === 'group') groupSelection();
@@ -3758,11 +3813,80 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     paintShapes(currentCards().map(item => item === source ? changed : item));
   }
 
+  const worldY = (clientY) => (clientY - viewport().getBoundingClientRect().top - view.y) / view.z;
+
+  // Move a gate by its name. The dotted line where it would land lights up.
+  function startGateDrag(area, stage, event) {
+    const from = stageKeys(board()).indexOf(stage), start = worldY(event.clientY);
+    const lines = [...phaseLayout.values()].map(layout => layout.top).concat([...phaseLayout.values()].at(-1).bottom);
+    const node = section(stage), grip = node.querySelector('[data-gate-grip]');
+    let to = from;
+    const drag = dragVertically(area, {worldY, pan: arrowPan, paint(y) {
+      const line = nearestLine(lines, y, gates.startsWithConcept(board()) ? 1 : 0);
+      to = line > from ? line - 1 : line;
+      node.classList.add('is-moving-gate');
+      grip.style.translate = `0 ${(y - start) * view.z}px`;
+      area.querySelectorAll('.sb-phase-chrome').forEach((chrome, index) => chrome.classList.toggle('is-drop-line', to !== from && index === line));
+    }});
+    return {begin: () => gates.assertIdle(board()), move: drag.move, finish(commit) {
+      drag.stop();
+      node.classList.remove('is-moving-gate');
+      grip.style.translate = '';
+      area.querySelector('.is-drop-line')?.classList.remove('is-drop-line');
+      if (!commit || to === from) return;
+      const camera = view;
+      edit(() => gates.moveGate(board(), stage, to), `${detailsFor(stage).label} moved`);
+      // render() follows the active gate. After a drag the board stays put, so the gate is where it was dropped.
+      view = camera;
+      applyView();
+      rememberView();
+    }};
+  }
+
+  function startFieldResize(area, stage, event) {
+    const source = board().frames[stage], before = source.height;
+    const {top, bottom, least} = phaseLayout.get(stage);
+    const grab = bottom - worldY(event.clientY);
+    const resize = (height) => { if (height) source.height = height; else delete source.height; };
+    const drag = dragVertically(area, {worldY, pan: arrowPan, paint(y) {
+      // Back at its cards, the field follows them again.
+      const height = Math.max(least, Math.round(y + grab - top));
+      resize(source.cards.length && height === least ? 0 : height);
+      placeFields();
+    }});
+    return {move: drag.move, finish(commit) {
+      drag.stop();
+      const height = source.height;
+      resize(before);
+      if (commit) edit(() => resize(height));
+      else placeFields();
+    }};
+  }
+
+  // Follow a resize without redrawing the cards.
+  function placeFields() {
+    phaseLayout = layoutPhases([...phaseLayout.keys()]);
+    for (const [stage, {top}] of phaseLayout) section(stage).style.top = `${top}px`;
+    host.querySelector('.sb-field-end').style.top = `${[...phaseLayout.values()].at(-1).bottom}px`;
+    const links = viewport().querySelector('.sb-board-links');
+    if (links && board().links?.length) links.outerHTML = boardLinks();
+  }
+
   function updateGesture(event) {
     if (!gesture || event.pointerId !== gesture.pointerId) return;
     const dx = event.clientX - gesture.clientX;
     const dy = event.clientY - gesture.clientY;
     if (!gesture.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+    if (gesture.vertical) {
+      if (!gesture.moved) {
+        try { gesture.vertical.begin?.(); }
+        catch (error) { gesture = null; announce(error.message); return; }
+        viewport().setPointerCapture(event.pointerId);
+      }
+      gesture.moved = true;
+      gesture.vertical.move(event);
+      return;
+    }
     gesture.moved = true;
     if (gesture.wire) { gesture.wire.move(event); return; }
     if (gesture.resize) { resizeCard(event, dx, dy); return; }
@@ -3809,6 +3933,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     gesture = null;
     if (refreshDeferred) queueMicrotask(refreshHeaders);
     viewport()?.classList.remove('is-grabbing');
+    if (done.vertical) {
+      if (done.moved) done.vertical.finish(!cancel);
+      return;
+    }
     if (done.wire) {
       const to=done.wire.finish(cancel ? null : event);
       if (!cancel && !done.moved) armArrow(done.from);
@@ -3868,9 +3996,16 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   root.addEventListener('pointerdown', (event) => {
     const area = event.target.closest('.sb-viewport');
     const handle=event.target.closest('[data-arrow-handle]');
-    if (!data || !area || listMode || (!handle && event.target.closest('button, input, video, .sb-nav, .sb-empty')) || (event.button !== 0 && event.button !== 1)) return;
+    const grip = !connecting && !hand && !space && event.button === 0 && event.target.closest('[data-gate-grip], [data-field-line]');
+    if (!data || !area || listMode || (!handle && !grip && event.target.closest('button, input, video, .sb-nav, .sb-empty')) || (event.button !== 0 && event.button !== 1)) return;
     if (gesture || (dialog.open && dialogID !== 'library')) return;
     stopCamera();
+    if (grip) {
+      const {gateGrip, fieldLine: line} = grip.dataset;
+      gesture = {pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, moved: false,
+        vertical: line ? startFieldResize(area, line, event) : startGateDrag(area, gateGrip, event)};
+      return;
+    }
     const phase = event.target.closest('[data-sb-section]');
     if (phase) focusSection(phase);
     if (!connecting && !hand && !space && !event.altKey && !event.ctrlKey && !event.metaKey &&
@@ -4056,6 +4191,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function otherDialog() { return document.querySelector('dialog[open]:not(.sb-dialog)'); }
   document.addEventListener('keydown', (event) => {
     if (gesture?.wire && event.key==='Escape') {event.preventDefault();cancelArrow();return;}
+    if (gesture?.vertical && event.key === 'Escape') { event.preventDefault(); finishGesture({pointerId: gesture.pointerId}, true); return; }
     if (!visible() || dialog.open || otherDialog() || gesture || typing(event.target) || event.defaultPrevented || mapActive) return;
     if (overview) {
       if (event.key === 'Escape') { event.preventDefault(); overview = false; render(true); }
@@ -4156,7 +4292,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         const path = gates.range(target,c.gate,c.through || c.gate,c.skip);
         startFlow({path,skip:c.skip || [],budget:c.budget || 1,paired:true,client:target.control,policy:'default'});
       } else edit(()=>{
-        if (c.action==='move') target.gates.splice(c.position-1,0,target.gates.splice(index,1)[0]);
+        if (c.action==='move') gates.moveGate(target,c.gate,c.position-1);
         else if (c.action==='review') target.gates[index].review=c.review;
       },'Gates updated by '+target.control);
     } catch (error) {

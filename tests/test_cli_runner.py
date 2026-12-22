@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cli_runner
+from jobs import MAX_INPUT
 from progress import Progress
 
 
@@ -120,7 +121,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
             (output / "nested/hidden.png").write_bytes(b"nested")
             (output / "outside.png").touch()
             with (output / "huge.png").open("wb") as handle:
-                handle.truncate(17 * 1024 * 1024)
+                handle.truncate({MAX_INPUT + 1})
             (output / "valid.png").write_bytes(b"valid")
             (output / "other.png").write_bytes(b"other")
         """)
