@@ -1,0 +1,81 @@
+"""Paired client to editor handoff, with a temporary local server."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from agent_bridge import PairedBridge
+from config import Config
+from registry import _Boards
+import server
+
+
+class GateControlTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        source = root / "source"
+        source.mkdir()
+        httpd = server.build_server(Config(None, {"name": "Gate test"}, base=source), port=0,
+                                    workspace=root / "project", watch=False)
+        self.state = httpd.RequestHandlerClass.state
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(self.state.jobs.close)
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        for client in ("codex", "claude"):
+            self.state.connections.handle(client, "connect", {"automatic": False})
+        self.codex = PairedBridge(self.state.connections._path("codex"))
+        self.claude = PairedBridge(self.state.connections._path("claude"))
+        ids = ["whitebox", "gameplay", "g_copy", "geometry"]
+        self.board = {"id": "test", "title": "Crossing", "control": "codex", "mode": "asset", "recipe":"asset",
+                      "gates": [{"id": k, "kind": "gameplay" if k == "g_copy" else k, "label": k} for k in ids],
+                      "frames": {k: {"cards": []} for k in ids}}
+        self.board["frames"]["whitebox"]["cards"].append({"kind":"note", "text":"private note", "private":True})
+        ws = self.state.workspace
+        rev = ws.save("boards",ws.load("boards")["revision"],{"boards":[self.board]},reconcile=True)["revision"]
+        self.request = dict(board="test", revision=rev, request_id="first", action="run", gate="whitebox",
+                            through="geometry", skip=["gameplay"], budget=2)
+
+    def test_scoped_delivery(self):
+        snapshot = self.codex.call("gates", {})
+        self.assertNotIn("private note", json.dumps(snapshot))
+        self.assertEqual(len(snapshot["boards"][0]["gates"]),4)
+        self.assertFalse(self.claude.call("gates", {})["boards"])
+        with self.assertRaises(ValueError):
+            self.claude.call("gate_command", self.request)
+        self.assertEqual(self.codex.call("gate_command", self.request)["status"], "queued")
+        path = "/api/jobs/gate-command"
+        receive = lambda: self.state.jobs.handle("POST",path,self.request)
+        self.assertEqual(receive()["command"]["skip"], ["gameplay"])
+        self.assertEqual(self.codex.call("gate_command", self.request)["status"], "delivered")
+        self.assertFalse(receive())
+        self.assertFalse(self.state.jobs.handle("GET","/api/jobs")["jobs"])
+        with self.assertRaises(ValueError):
+            self.codex.call("gate_command",dict(self.request, budget=3))
+
+    def test_invalid_commands_and_revocation(self):
+        for edit in (dict(action="approve"),dict(revision=-1),dict(position=0,action="move"),
+                     dict(gate="missing"),dict(skip=["bad"]),dict(budget=0),dict(action="review",review="yes")):
+            with self.assertRaises(ValueError):
+                self.codex.call("gate_command",{**self.request,**edit})
+        self.codex.call("gate_command",self.request)
+        self.state.connections.handle("codex","disconnect",{})
+        self.assertFalse(self.state.jobs.handle("POST","/api/jobs/gate-command",self.request))
+
+    def test_reorder_and_transitive_pins(self):
+        boards = _Boards({"boards":[self.board]})
+        self.assertGreater(boards.order("test","g_copy"),boards.order("test","gameplay"))
+        frame = self.board["frames"]["g_copy"]
+        frame["cards"] = [{"id":"model","revisionId":"r","revisions":[{"id":"r"}]}]
+        pin = dict(boardId="test",stage="g_copy",cardId="model",revisionId="r",cardOnly=True)
+        frame["passed"] = dict(cardId="model",revisionId="r",dependencies=[])
+        self.assertFalse(boards.stale({"dependencies":[pin]}))
+        frame["passed"]["dependencies"].append(dict(pin,stage="missing"))
+        self.assertTrue(boards.stale({"dependencies":[pin]}))

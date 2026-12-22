@@ -1,0 +1,100 @@
+"""Paired clients can request work only on an explicitly shared board.
+
+Only the open editor builds briefs and submits jobs. Commands expire rather
+than take effect on a future visit. No agent operation can sign off a review.
+"""
+import json
+import re
+import time
+
+
+def initialize(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS gate_commands (
+        client TEXT, token TEXT, request TEXT, board TEXT, revision INTEGER,
+        expires REAL, payload TEXT, status TEXT, PRIMARY KEY(client,token,request))""")
+
+
+def _shared(document, client):
+    return [b for b in document["data"].get("boards", [])
+            if b.get("control") == client and b.get("gates")]
+
+
+def _summary(board):
+    def describe(g):
+        f = board["frames"][g["id"]]
+        run = f.get("run") or {}
+        return {"id": g["id"], "name": g["label"], "tool": g["kind"],
+                "review": g.get("review") or bool(board.get("finalReview") and g == board["gates"][-1]),
+                "picked": f.get("pick"), "approval": f.get("approvalId"),
+                "drafts": sum(c.get("kind") != "note" for c in f["cards"]),
+                "job": run.get("job"), "failed": bool(run.get("error"))}
+
+    flow = board.get("flow") or {}
+    return {"board": board["id"], "title": board["title"], "mode": board["mode"],
+            "gates": [describe(g) for g in board["gates"]],
+            "remaining": flow.get("path", []), "status": flow.get("reason") or board.get("runMessage")}
+
+
+def paired(db, document, client, token, body):
+    boards = _shared(document, client)
+    if body["op"] == "gates":
+        return {"revision": document["revision"], "boards": [_summary(b) for b in boards]}
+    board = next((b for b in boards if b["id"] == body.get("board")), None)
+    if not board:
+        raise ValueError("Enable this client in Gates on the open board first.")
+    request = body.get("request_id")
+    if not isinstance(request, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", request):
+        raise ValueError("Use a unique command ID of 1–80 letters, digits, underscores or dashes.")
+    payload = {k: body[k] for k in ("action", "gate", "through", "skip", "position", "review", "budget")
+               if k in body}
+    encoded = json.dumps(payload, sort_keys=True)
+    identity = client, token, request
+    old = db.execute("""SELECT board,payload,status,expires FROM gate_commands
+                        WHERE client=? AND token=? AND request=?""", identity).fetchone()
+    if old:
+        if old[:2] != (board["id"], encoded):
+            raise ValueError("Choose a new command ID for a different request.")
+        return {"status": "expired" if old[2] == "queued" and old[3] < time.time() else old[2]}
+    revision = body.get("revision")
+    if type(revision) is not int or document["revision"] != revision:
+        raise ValueError("Board changed. Call inspect_gates again.")
+    ids = [g["id"] for g in board["gates"]]
+    action = payload.get("action")
+    gate = payload.get("gate")
+    if action not in ("run", "move", "review") or gate not in ids:
+        raise ValueError("Choose run, move or review and an existing gate ID.")
+    if board.get("flow") or any(f.get("run") and not f["run"].get("error") for f in board["frames"].values()):
+        raise ValueError("This board is already running. Check the current job or review pause.")
+    if action == "run":
+        skip = payload.get("skip", [])
+        end = payload.get("through", gate)
+        budget = payload.get("budget", 1)
+        if end not in ids or ids.index(gate) > ids.index(end) or type(budget) is not int or not 1 <= budget <= len(ids):
+            raise ValueError("Check the run range and maximum job count.")
+        path = ids[ids.index(gate):ids.index(end)+1]
+        if not isinstance(skip, list) or any(id_ not in path for id_ in skip) or all(id_ in skip for id_ in path):
+            raise ValueError("Choose at least one enabled gate within this run.")
+    elif action == "move":
+        if type(payload.get("position")) is not int or not 1 <= payload["position"] <= len(ids):
+            raise ValueError("Position must be a one-based gate index.")
+    elif type(payload.get("review")) is not bool:
+        raise ValueError("Specify review as true or false.")
+    db.execute("INSERT INTO gate_commands VALUES (?,?,?,?,?,?,?,?)",
+               (*identity, board["id"], revision, time.time()+45, encoded, "queued"))
+    return {"status": "queued", "next": "Keep this board open. Check inspect_gates and list_jobs."}
+
+
+def receive(db, document, body):
+    """Claim once under the same writer lock. The editor must still save before dispatch."""
+    if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
+        return {}
+    board = next((b for b in document["data"].get("boards", []) if b.get("id") == body.get("board")), None)
+    if not board or not board.get("control"):
+        return {}
+    row = db.execute("""SELECT rowid,request,payload FROM gate_commands
+        WHERE client=? AND board=? AND revision=? AND expires>? AND status='queued'
+        ORDER BY rowid LIMIT 1""", (board["control"], board["id"], body["revision"], time.time())).fetchone()
+    if not row:
+        return {}
+    db.execute("UPDATE gate_commands SET status='delivered' WHERE rowid=?", (row[0],))
+    return {"request": row[1], "command": json.loads(row[2])}

@@ -1,0 +1,191 @@
+import assert from 'node:assert/strict';
+const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
+import {mountStoryboard} from '../web/storyboard.js';
+const {window,document}=parseHTML('<html><body><main id="root"></main></body></html>');
+globalThis.window=window; globalThis.document=document;globalThis.ResizeObserver=class{observe(){} disconnect(){}};window.matchMedia=()=>({matches:true});
+globalThis.CSS={escape:s=>s}; globalThis.requestAnimationFrame=f=>setTimeout(f,1);
+const proto=window.HTMLElement.prototype;
+Object.defineProperties(proto,{clientWidth:{get(){return 1280}},clientHeight:{get(){return 650}}});
+proto.getClientRects=()=>[{}];proto.setPointerCapture=()=>{};proto.getBoundingClientRect=()=>({left:0,top:0,width:1280,height:650});
+proto.showModal=proto.show=function(){this.open=true};proto.close=function(){this.open=false};
+globalThis.FormData=class{constructor(el){this.fields=[...el.querySelectorAll('[name]')].filter(e=>e.type!=='checkbox'||e.checked)}getAll(k){return this.fields.filter(e=>e.getAttribute('name')===k).map(e=>e.value||e.getAttribute('value')||'')}get(k){return this.getAll(k)[0]}has(k){return !!this.getAll(k).length}};
+import * as gates from '../web/gates.js';
+import {forkBranch} from '../web/branches.js';
+import {runAgent} from '../web/agents.js';
+for (const mode of Object.keys(gates.modes)) {
+  const b = gates.install({},gates.template(mode));
+  const copy = gates.copyTemplate(b,crypto.randomUUID);
+  assert.deepEqual(b.gates,copy.gates);
+  assert.ok(b.gates.every(g=>gates.library(mode).some(item=>item.kind===g.kind)));
+  assert.equal(b.gates.filter(g=>gates.pauseAt(b,g.id,{})).length,2);
+  assert.throws(()=>gates.range(b,b.stage,b.stage,[b.stage]),/skipped/);
+}
+assert.throws(()=>gates.instance('asset','blocking'));
+assert.throws(()=>gates.instance('vfx_layered','timing'));
+const b = gates.install({id:'b',recipe:'asset',title:'Crossing',control:'codex',brief:'Keep the entrance visible.'},gates.template('asset'));
+const concept = b.frames.concept;
+concept.cards = [{id:'art',kind:'draft',caption:'Tower',x:0,y:0,w:300,h:150,revisionId:'r1',
+  revisions:[{id:'r1',title:'Tower',url:'/storyboard-art/tower.jpg'}]},
+  {id:'private',kind:'note',caption:'Personal',text:'PRIVATE NOTE',private:true,x:450,y:0,w:300,h:160}];
+concept.pick='art';
+const state = {revision:1,data:{activeBoard:'b',boards:[b]}};
+const saved = ()=>state.data.boards[0];
+const requests=[],jobs=[];
+let command;
+globalThis.fetch=async(path,opt={})=>{
+  const response = obj=>({ok:true,json:async()=>structuredClone(obj)});
+  const body = opt.body ? JSON.parse(opt.body) : {};
+  if(path==='/api/workspace/boards'){
+    if(opt.method==='POST'){
+      assert.equal(body.revision,state.revision);
+      state.revision++;
+      state.data=body.data;
+    }
+    return response(state);
+  }
+  if(path==='/api/jobs/gate-command'){
+    const c=command;
+    command=null;
+    return response({command:c});
+  }
+  if(path==='/api/jobs' && opt.method==='POST'){
+    requests.push(body);
+    const job={...body,id:body.requestId,status:'ready',results:[{name:body.stage+'.obj',url:'/drafts/'+body.stage+'.obj'}]};
+    jobs.push(job);
+    return response(job);
+  }
+  if(path==='/api/connections')return response({clients:[{id:'codex',kind:'agent',connected:true,automatic:false}]});
+  if(path==='/api/jobs')return response({jobs});
+  if(path==='/api/catalogue'||path==='/api/workspace/library')return response({items:[],data:{}});
+  if(path==='/api/previews')return response({sources:{},previews:{},blender:false});
+  throw Error('Unexpected request '+path);
+};
+const root=document.querySelector('main');
+const wait=(ms=250)=>new Promise(resolve=>setTimeout(resolve,ms));
+const q=s=>{const el=root.querySelector(s);assert.ok(el,s);return el;};
+const click=(action,prefix='')=>q(prefix+' [data-sb-action="'+action+'"]').click();
+const submit=async()=>{
+  q('dialog form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));
+  await wait();
+  assert.ok(!root.querySelector('dialog .sb-error:not([hidden])'),root.querySelector('dialog .sb-error')?.textContent);
+};
+await mountStoryboard(root,{runAgent});
+q('[data-map-board="b"]').click();
+await wait();
+assert.equal(root.querySelectorAll('[data-sb-section]').length,7);
+
+click('gates');
+click('gate-copy','[data-gate=gameplay]');
+await wait();
+const other=saved().gates[3];
+assert.notEqual(other.id,'gameplay');
+click('gate-up','[data-gate="'+other.id+'"]');
+await wait();
+assert.equal(saved().gates[2].id,other.id);
+click('gate-remove','[data-gate="'+other.id+'"]');
+await wait();
+assert.equal(saved().frames[other.id],undefined);
+click('gate-restore','dialog');
+await wait();
+assert.ok(saved().frames[other.id]);
+click('gate-remove','[data-gate="'+other.id+'"]');
+click('gate-template','dialog');
+q('dialog input[name=title]').value='My bridge';
+await submit();
+assert.equal(state.data.templates[0].title,'My bridge');
+assert.equal(requests.length,0);
+command={action:'run',gate:'concept',through:'geometry',skip:['gameplay'],budget:2};
+for(let i=0;i<50 && !saved().flow?.reason?.includes('review');i++) await wait(100);
+assert.equal(requests.length,1,JSON.stringify(saved().flow));
+assert.equal(requests[0].stage,'whitebox');
+assert.equal(requests[0].launch,false);
+assert.ok(!requests[0].context.includes('PRIVATE NOTE'));
+assert.equal(saved().frames.concept.approvalId,null);
+assert.equal(saved().frames.concept.passed.revisionId,'r1');
+assert.equal(saved().frames.whitebox.cards.length,1);
+assert.ok(!forkBranch(state.data,'b','copy').boards[0].flow);
+click('approval','[data-sb-section=whitebox]');
+for(const input of root.querySelectorAll('dialog [name=check]')) input.checked=true;
+await submit();
+await wait(600);
+assert.deepEqual(requests.map(r=>r.stage),['whitebox','geometry']);
+assert.ok(requests[1].inputs.some(x=>x.url==='/drafts/whitebox.obj'));
+assert.equal(saved().frames.gameplay.cards.length,0);
+assert.ok(saved().frames.whitebox.approvalId);
+assert.equal(saved().frames.geometry.approvalId,null);
+assert.ok(saved().frames.geometry.passed);
+assert.equal(saved().flow,undefined);
+console.log('PASS mode libraries, isolated custom gates, template, paired run, skip, human stop, mesh pins and no automatic approval');
+
+// Gate tools, imports and menu actions must keep their identity after editing.
+assert.equal(gates.assessment('gameplay',1.8,1.2).passed,false);
+assert.equal(gates.assessment('gameplay',1.8,1.9).passed,true);
+assert.equal(gates.assessment('vfx_optimization',2,3).passed,false);
+assert.equal(gates.assessment('vfx_optimization',2,NaN),null);
+const animation=gates.install({id:'door'},gates.template('animation_layered'));
+assert.match(gates.clipRequest(animation,'blocking'),/MP4/);
+assert.equal(gates.clipRequest(animation,'anim_brief'),'');
+assert.ok(gates.clipCompatible('blocking','/drafts/open.mp4'));
+assert.ok(!gates.clipCompatible('timing','/drafts/mesh.glb'));
+const effect=gates.install({id:'glow'},gates.template('vfx_layered'));
+assert.match(gates.clipRequest(effect,'vfx_timing'),/VFX/);
+assert.equal(gates.clipRequest(effect,'vfx_optimization'),'');
+const asset=saved();
+const mesh = r=>r.url?.endsWith('.obj');
+assert.equal(gates.sources(asset,'materials',mesh)[0].stage,'geometry');
+assert.equal(gates.sources(asset,'materials',mesh,['geometry'])[0].stage,'whitebox');
+click('gates');
+click('gate-add','[data-gate="whitebox"]');
+const kind=q('dialog select[name=kind]');
+kind.querySelector('option[value=gameplay]').selected=true;
+kind.onchange();
+q('dialog [name=label]').value='Entrance visibility';
+q('dialog [name=question]').value='Is the door visible?';
+await submit();
+const added=saved().gates[2];
+assert.equal(added.kind,'gameplay');
+assert.equal(added.label,'Entrance visibility');
+assert.equal(saved().frames[added.id].question,'Is the door visible?');
+click('stage','[data-gate="'+added.id+'"]');
+await wait();
+click('use-model','[data-sb-section="'+added.id+'"]');
+await wait();
+const review=saved().frames[added.id].cards[0].revisions[0];
+assert.equal(review.url,'/drafts/whitebox.obj');
+assert.equal(review.dependencies[0].stage,'whitebox');
+assert.equal(requests.length,2);
+console.log('PASS custom gameplay panel, pinned review model, budget checks and mode-specific clip requests');
+
+// The run dialog can explicitly stop at an existing pick without sending work.
+click('gate-run');
+const choose=(name,value)=>{
+  const select=q('dialog select[name='+name+']');
+  for(const entry of select.querySelectorAll('option')) entry.removeAttribute('selected');
+  select.querySelector('option[value="'+value+'"]').selected=true;
+};
+choose('start','geometry');
+choose('end','geometry');
+choose('policy','none');
+choose('executor','paired');
+await submit();
+assert.equal(saved().flow,undefined);
+assert.equal(saved().runMessage,'Run complete · Geometry');
+assert.equal(requests.length,2);
+click('gates');
+click('stage','[data-gate=geometry]');
+const model=q('[data-sb-section=geometry] [data-sb-card]');
+for (const type of ['pointerdown','pointerup']) model.dispatchEvent(Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),
+  {clientX:125,clientY:100,pointerId:7,button:0,detail:1}));
+click('link-animation','[data-sb-section=geometry]');
+choose('recipe','animation_layered');
+q('dialog [name=name]').value='Door opening';
+await submit();
+const child=state.data.boards[1];
+assert.equal(child.mode,'animation_layered');
+assert.equal(child.parent.revisionId,saved().frames.geometry.passed.revisionId);
+assert.equal(child.parent.snapshot.url,'/drafts/geometry.obj');
+assert.equal(child.control,undefined);
+assert.equal(child.frames.gameplay,undefined);
+assert.equal(root.querySelectorAll('[data-sb-section]').length,6);
+assert.equal(requests.length,2);
+console.log('PASS explicit range on existing result and separate linked Animation board');

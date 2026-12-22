@@ -20,6 +20,7 @@ import threading
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
+import gate_control
 from connections import AGENTS, executable, model_name
 from progress import Progress
 from workspace import DRAFT_EXTENSIONS, DRAFT_FILENAME
@@ -117,6 +118,7 @@ class Jobs:
                 id TEXT PRIMARY KEY, board TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
                 requested TEXT NOT NULL, data TEXT NOT NULL
             )""")
+            gate_control.initialize(db)
             db.execute("CREATE INDEX IF NOT EXISTS jobs_next ON jobs(kind, status)")
         # Recover interrupted direct runs without replaying a provider request.
         with self._connect(write=True) as db:
@@ -704,6 +706,10 @@ class Jobs:
             return job.get("agent") == client and job.get("_pair") == signature and not job.get("launch")
 
         op = body.get("op")
+        if op in ("gates", "gate_command"):
+            document = self.workspace.load("boards")
+            with self._connect(write=op == "gate_command") as db:
+                return gate_control.paired(db, document, client, signature, body)
         with self._connect(write=op not in ("list", "read", "brief")) as db:
             if op == "list":
                 rows = db.execute("SELECT data FROM jobs WHERE status IN ('queued','working') ORDER BY rowid DESC")
@@ -731,6 +737,7 @@ class Jobs:
 
     def revoke(self, agent):
         with self._connect(write=True) as db:
+            db.execute("DELETE FROM gate_commands WHERE client=?", (agent,))
             for (raw,) in db.execute("SELECT data FROM jobs WHERE status IN ('queued','working')").fetchall():
                 job = json.loads(raw)
                 if job.get("agent") == agent:
@@ -815,6 +822,10 @@ class Jobs:
                 }
         if method == "POST" and not isinstance(body, dict):
             raise ValueError("Provide a job request object.")
+        if method == "POST" and parts[2:] == ["gate-command"]:
+            document = self.workspace.load("boards")
+            with self._connect(write=True) as db:
+                return gate_control.receive(db, document, body)
         if method == "POST" and len(parts) == 2:
             return self._create(body)
         if len(parts) < 3 or not JOB_ID.fullmatch(parts[2]):

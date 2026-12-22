@@ -1,3 +1,4 @@
+import {modes} from './gates.js';
 const COVER = { width: 1080, height: 116 };
 const ROW = COVER.height + 60;
 const NOTE = { width: 238, height: 184 };
@@ -65,21 +66,22 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
   let mode = 'select';
   let space = false;
   const recipe = (board) => recipes[board.recipe] || recipes.location;
-  const stage = (board) => stages[board.stage]?.label || 'Storyboard';
+  const gateLabel = (board,key) => board.gates?.find(g=>g.id===key)?.label || stages[key]?.label;
+  const stage = (board) => gateLabel(board,board.stage) || 'Storyboard';
   const label = (board) => board.title || 'Untitled storyboard';
   const button = (action, text, glyph, {compact = false, primary = false, pressed, disabled = false} = {}) =>
     `<button type="button" class="hm-btn${compact ? ' hm-btn-icon' : ''}${primary ? ' hm-primary' : ''}" data-map-action="${action}" title="${esc(text)}" aria-label="${esc(text)}"${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}${disabled ? ' disabled' : ''}>${icon(glyph)}${compact ? '' : `<span>${esc(text)}</span>`}</button>`;
 
   function coverMarkup(board, index) {
     const type = recipe(board);
-    const keys = type?.stages || [];
+    const keys = board.gates?.map(g=>g.id) || type?.stages || [];
     const progress = keys.map(key => {
       const frame = board.frames?.[key];
       const approval = frame?.approvals?.find(entry => entry.id === frame.approvalId);
       const state = approval ? stale(approval) ? 'stale' : 'approved' : 'pending';
       const current = key === board.stage;
       const status = state === 'stale' ? 'needs review' : state === 'approved' ? 'approved' : 'pending';
-      const title = esc(`${stages[key]?.label || key}, ${current ? 'current phase, ' : ''}${status}`);
+      const title = esc(`${gateLabel(board,key) || key}, ${current ? 'current phase, ' : ''}${status}`);
       return {title, markup: `<i class="hm-pip hm-pip-${state}${current ? ' is-current' : ''}" title="${title}"></i>`};
     });
     const accessibleProgress = progress.length ? `. ${progress.map(item => item.title).join('. ')}` : '';
@@ -91,7 +93,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
         </svg>
         <span class="hm-sheet">${sheet}</span>
         <span class="hm-plate">${coverPreview(board, keys, preview)}</span>
-        <span class="hm-name"><strong>${esc(label(board))}</strong><small>${board.walkthrough ? 'Full demo' : esc(type?.label || 'Storyboard')}</small></span>
+        <span class="hm-name"><strong>${esc(label(board))}</strong><small>${board.walkthrough ? 'Full demo' : esc(modes[board.mode] || type?.label || 'Storyboard')}</small></span>
         <span class="hm-stage">${esc(stage(board))}</span>
         <span class="hm-progress" aria-hidden="true">${progress.map(item => item.markup).join('')}</span>
         <span class="hm-open" aria-hidden="true">${icon('arrow', 23)}</span>

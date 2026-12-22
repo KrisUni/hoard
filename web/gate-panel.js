@@ -1,0 +1,142 @@
+import {modes,library,instance,emptyFrame,copyTemplate,customize,range} from './gates.js';
+
+export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,button,submit,esc,uid,run,reset}) {
+  const btn = (action,label,value,disabled=false) => button(action,label,'',{value,disabled,css:'sb-quiet'});
+  const check = (name,label,checked) => `<label class="sb-check"><input name="${name}" type="checkbox"${checked ? ' checked':''}>${esc(label)}</label>`;
+  const option = (value,label,selected) => `<option value="${esc(value)}"${selected ? ' selected':''}>${esc(label)}</option>`;
+  const busy = () => Object.values(b.frames).some(f => f.run && !f.run.error);
+  function mutate(fn) {
+    if (busy() || b.flow) throw Error('Finish or stop the run before changing gates.');
+    close();
+    edit(() => { fn(); reset(); });
+    list();
+  }
+  function move(id,index) {
+    mutate(() => {
+      const [gate] = b.gates.splice(b.gates.findIndex(g => g.id === id),1);
+      b.gates.splice(index,0,gate);
+    });
+  }
+  function list() {
+    if (!b.gates) {
+      modal({title:'Customize gates',description:'Keep the current order, cards and approvals. Unlock all sections and choose which ones need review.',
+        body:'<p>Opening a gate will only show its contents. Use Run when you want the agent to start work.</p>',
+        footer:submit('Customize this board'),onSubmit:() => mutate(() => customize(b,stages,legacy))});
+      return;
+    }
+    const locked = busy() || !!b.flow;
+    const rows = b.gates.map((g,i) => `<div class="sb-gate-row" data-gate="${esc(g.id)}" draggable="${!locked}">
+      <span class="sb-gate-index">${i+1}</span>${btn('stage',g.label,g.id)}
+      <span class="sb-stat">${g.review || (b.finalReview && i === b.gates.length-1) ? 'Review' : ''}</span>
+      ${btn('gate-up','↑',g.id,locked || !i)}${btn('gate-down','↓',g.id,locked || i===b.gates.length-1)}
+      ${btn('gate-edit','Edit',g.id,locked)}${btn('gate-copy','Duplicate',g.id,locked)}
+      ${btn('gate-remove','Remove',g.id,locked || b.gates.length===1)}
+      ${btn('gate-add','+ Gate',g.id,locked)}</div>`).join('');
+    const removed = (b.removedGates || []).map(({gate}) => btn('gate-restore','Restore '+gate.label,gate.id,locked)).join('');
+    modal({title:modes[b.mode]+' gates',css:'sb-wide',description:locked ? 'Stop the run to edit the sequence.' : 'Drag to reorder. Click a name to inspect its work. + Gate inserts below that row.',
+      body:`<div>${rows}</div>${removed ? '<details><summary>Removed gates</summary>'+removed+'</details>':''}
+        ${btn('gate-final',b.finalReview ? 'Final review · On' : 'Final review · Off','',locked)}
+        <label>Client control via MCP<select name="client" ${locked?'disabled':''}>
+        ${[['','Off'],['claude','Claude Code'],['codex','Codex'],['antigravity','Antigravity']].map(([key,name]) => option(key,name,b.control===key)).join('')}</select>
+        <span class="sb-fieldhint">The selected paired client can see gate names and status, change the sequence and request jobs for itself while this board is open. Jobs share board context and input files. Private notes stay private.</span></label>`,
+      footer:btn('gate-template','Save as template')+btn('gate-add','+ Add gate','',locked)+btn('gate-run','Run…',b.stage,locked)+submit('Done'),
+      onSubmit:close});
+    const client = dialog.querySelector('[name=client]');
+    client.onchange = () => {
+      if (!locked) edit(()=>{ b.control = client.value; },'Client control updated');
+    };
+    let source;
+    for (const row of dialog.querySelectorAll('[data-gate]')) {
+      row.ondragstart = e => { source = row.dataset.gate; e.dataTransfer.setData('text/plain',source); };
+      row.ondragover = e => {if (source) e.preventDefault();};
+      row.ondrop = e => {e.preventDefault(); if(source && !locked) move(source,b.gates.findIndex(g=>g.id===row.dataset.gate));};
+    }
+  }
+
+  function configure(gate, after) {
+    const tools = library(b.mode);
+    const base = gate || instance(b.mode,tools[0].kind,'g_'+uid());
+    modal({title:gate ? 'Edit gate' : 'Add gate',description:'Choose the closest toolset, then customize the question and checks.',
+      body:`${gate ? '' : '<label>Toolset<select name="kind">'+tools.map(d=>option(d.kind,d.label)).join('')+'</select></label>'}
+        <label>Name<input name="label" type="text" maxlength="60" required value="${esc(base.label)}"></label>
+        <label>Design question<input type="text" name="question" maxlength="180" required value="${esc(base.question)}"></label>
+        <label>Agent instructions<textarea name="instructions" maxlength="1500">${esc(base.instructions || '')}</textarea></label>
+        <label>Review checks · one per line<textarea name="checks" maxlength="1000">${esc(base.checks.join('\n'))}</textarea></label>
+        ${check('review','Pause here for my review',base.review)}`,footer:btn('gates','Back')+submit(gate?'Save gate':'Add gate'),
+      onSubmit(v) {
+        const item = {...base,kind:gate?.kind || v.get('kind'),label:v.get('label').trim(),question:v.get('question').trim(),
+          checks:v.get('checks').split('\n').map(s=>s.trim()).filter(Boolean),instructions:v.get('instructions').trim(),review:v.has('review')};
+        if (!item.label || !item.question) throw Error('Name the gate and enter a question.');
+        mutate(() => {
+          if (gate) { Object.assign(gate,item); b.frames[gate.id].question = item.question; }
+          else insert(item,after);
+        });
+      }});
+    const select = dialog.querySelector('[name=kind]');
+    if (select) select.onchange = () => {
+      const item = tools.find(t=>t.kind===select.value);
+      for (const field of ['label','question','checks']) dialog.querySelector('[name='+field+']').value =
+        field === 'checks' ? item.checks.join('\n') : item[field];
+    };
+  }
+  function insert(item,after) {
+    const index = after ? b.gates.findIndex(g=>g.id===after)+1 : b.gates.length;
+    b.gates.splice(index,0,item);
+    b.frames[item.id] = emptyFrame(item);
+  }
+  function plan(start) {
+    const options = id => b.gates.map(g=>option(g.id,g.label,g.id===id)).join('');
+    modal({title:'Run gates',description:'Use the current pick where available. Review tools and missing inputs can pause the run.',
+      body:`<div class="sb-inline"><label>Start<select name="start">${options(start)}</select></label>
+        <label>Through<select name="end">${options(b.gates.at(-1).id)}</select></label></div>
+        <label>Executor<select name="executor"><option value="">Automatic CLI</option>
+          <option value="claude">Claude Code CLI</option><option value="codex">Codex CLI</option><option value="antigravity">Antigravity CLI</option>
+          ${b.control ? option('paired','Wait for '+b.control+' via MCP',true) : ''}</select></label>
+        <label>Pause for review<select name="policy"><option value="default">Use gate settings</option>
+          <option value="every">Every gate</option><option value="none">Continue without approval</option></select></label>
+        <label>Maximum new jobs<input name="budget" type="number" min="0" max="${b.gates.length}" value="${b.gates.length}" required></label>
+        <details><summary>Skip for this run</summary>${b.gates.map(g=>check('skip_'+g.id,g.label,false)).join('')}</details>`,
+      footer:submit('Start run'),onSubmit(v) {
+        const skip = b.gates.filter(g=>v.has('skip_'+g.id)).map(g=>g.id);
+        const path = range(b,v.get('start'),v.get('end'),skip);
+        const executor = v.get('executor');
+        run({path,skip,policy:v.get('policy'),budget:Number(v.get('budget')),client:executor==='paired' ? b.control : executor,paired:executor==='paired'});
+      }});
+  }
+  return (action,id) => {
+    const i = b.gates?.findIndex(g=>g.id===id);
+    const gate = b.gates?.[i];
+    switch(action) {
+      case 'gates': return list();
+      case 'gate-add': return configure(null,id);
+      case 'gate-edit': return configure(gate);
+      case 'gate-up': return move(id,i-1);
+      case 'gate-down': return move(id,i+1);
+      case 'gate-copy': return mutate(()=>insert({...structuredClone(gate),id:'g_'+uid(),label:gate.label+' copy'},id));
+      case 'gate-final': return mutate(()=>{b.finalReview = !b.finalReview;});
+      case 'gate-remove': return mutate(()=>{
+        const links = (b.links || []).filter(l=>l.from.stage===id || l.to.stage===id);
+        (b.removedGates ||= []).push({gate,frame:b.frames[id],index:i,links});
+        b.links = (b.links || []).filter(l=>!links.includes(l));
+        b.gates.splice(i,1);
+        delete b.frames[id];
+        if (b.stage===id) b.stage = b.gates[Math.min(i,b.gates.length-1)].id;
+      });
+      case 'gate-restore': return mutate(()=>{
+        const [item] = b.removedGates.splice(b.removedGates.findIndex(r=>r.gate.id===id),1);
+        b.gates.splice(item.index,0,item.gate);
+        b.frames[id] = item.frame;
+        (b.links ||= []).push(...item.links.filter(l=>b.frames[l.from.stage] && b.frames[l.to.stage]));
+      });
+      case 'gate-template': return modal({title:'Save as template',description:'Copies this mode, order, instructions and review settings. Project work stays here.',
+        body:'<label>Name<input name="title" type="text" maxlength="80" required autofocus></label>',footer:submit('Save template'),
+        onSubmit(v) {
+          const title = v.get('title').trim();
+          if (!title) throw Error('Enter a template name.');
+          close();
+          edit(()=>{(data.templates ||= []).push({...copyTemplate(b,uid),id:uid(),title});},'Template saved');
+        }});
+      case 'gate-run': return plan(id || b.stage);
+    }
+  };
+}

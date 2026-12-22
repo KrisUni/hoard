@@ -27,6 +27,18 @@ TOOLS = {
 }
 REQUIRED = {"read_input": ["index"], "submit_result": ["name", "data"]}
 PAIRED_TOOLS = {
+    "inspect_gates": ("gates", "Inspect status and IDs on boards shared with this client. No private notes.", {}),
+    "gate_command": ("gate_command", "Request a run for this client, move a gate or change its review setting "
+                     "on the open board. Use only on user direction. A run defaults to one gate and one job. "
+                     "Use list_jobs to claim work. The designer approves in Hoard.", {
+        "board": {"type": "string"}, "revision": {"type": "integer"},
+        "request_id": {"type": "string", "description": "Unique request ID. Reuse for retries."},
+        "action": {"type": "string", "enum": ["run", "move", "review"]},
+        "gate": {"type": "string", "description": "Gate ID from inspect_gates."},
+        "through": {"type": "string"}, "skip": {"type": "array", "items": {"type": "string"}},
+        "budget": {"type": "integer", "minimum": 1},
+        "position": {"type": "integer", "minimum": 1}, "review": {"type": "boolean"},
+    }),
     "check_connection": ("hello", "Check whether this client is connected to its local Hoard workspace.", {}),
     "list_jobs": ("list", "List jobs assigned to this client and find their job IDs.", {}),
     **{
@@ -38,6 +50,7 @@ PAIRED_TOOLS = {
     },
 }
 PAIRED_REQUIRED = {name: ["job_id", *REQUIRED.get(name, [])] for name in TOOLS}
+PAIRED_REQUIRED["gate_command"] = ["board", "revision", "request_id", "action", "gate"]
 
 
 class RPCError(Exception):

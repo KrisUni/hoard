@@ -1,3 +1,5 @@
+import * as gates from './gates.js';
+import {gatePanel} from './gate-panel.js';
 import {demoProjects, populateExample} from './demo.js';
 import { forkBranch } from './branches.js';
 import { arrowObject, endpoint, startArrow } from './arrows.js';
@@ -101,7 +103,7 @@ const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 const filename = (value) => String(value || '').split('/').pop();
 const stripExtension = (value) => filename(value).replace(/\.[^.]+$/, '');
 const trim = (value) => String(value || '').trim();
-const stageKeys = (board) => (RECIPES[board.recipe] || RECIPES.location).stages;
+const stageKeys = (board) => board.gates?.map(g => g.id) || (RECIPES[board.recipe] || RECIPES.location).stages;
 const activeRevision = (card) => card?.revisions?.find((revision) => revision.id === card.revisionId) || card?.revisions?.at(-1);
 const activeApproval = (frame) => frame?.approvals?.find((approval) => approval.id === frame.approvalId);
 const defaultFrame = (stage) => ({ question: STAGES[stage].question, cards: [], pick: null, evidence: {}, approvals: [], approvalId: null });
@@ -238,7 +240,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   const board = () => data.boards.find((b) => b.id === data.activeBoard) || data.boards[0];
   const frame = () => board().frames[board().stage];
-  const info = () => STAGES[board().stage];
+  const detailsFor = (id, target = board()) => gates.definition(target,id,STAGES);
+  const isMesh = revision => !!modelURL(liveRevision(revision)) || MODEL_FILE.test(revision?.url || '');
+  const inputsFor = (id, target = board()) => gates.sources(target,id,isMesh,target.flow?.skip);
+  const labelsFor = target => Object.fromEntries(stageKeys(target).map(id => [id,detailsFor(id,target).label]));
+  const info = () => detailsFor(board().stage);
   const currentCards = () => frame().cards;
   const named = (id) => currentCards().find((card) => card.id === id);
   const candidates = () => currentCards().filter((card) => card.kind !== 'note');
@@ -270,6 +276,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const depBoard = data.boards.find((item) => item.id === dependency.boardId);
       if (!depBoard) return true;
       if (dependency.cardOnly) {
+        const passed = depBoard.frames[dependency.stage]?.passed;
+        if (passed?.cardId === dependency.cardId) {
+          const result = gates.output(depBoard, dependency.stage);
+          return result?.revisionId !== dependency.revisionId || stale(passed,seen);
+        }
         return parentRevision(dependency)?.id !== dependency.revisionId;
       }
       const accepted = activeApproval(depBoard.frames[dependency.stage]);
@@ -278,6 +289,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   function locked(stage, target = board()) {
+    if (target.gates) return false;
     const stages = stageKeys(target);
     const index = stages.indexOf(stage);
     const preceding = target.frames[stages[index - 1]];
@@ -413,8 +425,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     to.push(duplicate(data));
     const layout = data.map;
     // A running step is not a board edit: undo neither forgets it nor brings back a finished one.
+    const flows = new Map(data.boards.map(b=>[b.id,b.flow]));
     const runs = new Map(phases().map(({ target, stage, phase }) => [`${target.id}/${stage}`, phase.run]));
     data = from.pop();
+    for (const b of data.boards) {
+      const flow = flows.get(b.id);
+      if (flow && flow.path.every(id=>b.frames[id]) && (!flow.paired || b.control===flow.client)) b.flow = flow;
+      else delete b.flow;
+    }
     for (const { target, stage, phase } of phases()) {
       phase.run = runs.get(`${target.id}/${stage}`);
       if (!phase.run) delete phase.run;
@@ -545,11 +563,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function usageLabel() {
     const reported = boardJobs().filter(job => job.tokens);
     if (!reported.length) return 'Tokens';
-    return `Tokens · ${reported.reduce((count, job) => count + tokenCount(job.tokens), 0).toLocaleString()}`;
+    return `Tokens · ${reported.reduce((count, job) => count + tokenCount(job.tokens), 0).toLocaleString()}${reported.length < boardJobs().length ? ' (partial)' : ''}`;
   }
   function updateUsage(jobs) {
     if (!Array.isArray(jobs)) return;
-    usageJobs = new Map(jobs.filter(job => job.launch || job.tokens).map(({ id, board, stage, model, agent, status, created, tokens }) =>
+    usageJobs = new Map(jobs.filter(job => job.launch || job.agent || job.tokens).map(({ id, board, stage, model, agent, status, created, tokens }) =>
       [id, { board, stage, model, agent, status, created, tokens }]));
     const label = host.querySelector('[data-sb-action="tokens"] span');
     if (label) label.textContent = usageLabel();
@@ -558,13 +576,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
   function usageMarkup() {
     const jobs = boardJobs();
-    if (!jobs.length) return '<p>No direct agent jobs recorded for this board yet.</p>';
+    if (!jobs.length) return '<p>No agent jobs recorded for this board yet.</p>';
     const reported = jobs.filter(job => job.tokens);
     const count = reported.reduce((total, job) => total + tokenCount(job.tokens), 0);
-    const summary = reported.length ? `${count.toLocaleString()} tokens · ${reported.length} of ${jobs.length} runs reported usage` : 'No token counts reported yet';
+    const summary = reported.length ? `${count.toLocaleString()} tokens${reported.length < jobs.length ? ' (partial)' : ''} · ${reported.length} of ${jobs.length} runs reported usage` : 'No token counts reported yet';
     return `<h3>${summary}</h3><p>Includes cache reads and writes. Running totals can change. Runs without reported counts are excluded.</p>
       ${jobs.map(({stage, model, agent, status, created, tokens}) => {
-        const name = [STAGES[stage]?.label || stage, agent, model, dateLabel(created), status].filter(Boolean).join(' · ');
+        const name = [detailsFor(stage)?.label || board().removedGates?.find(item=>item.gate.id===stage)?.gate.label || stage, agent, model, dateLabel(created), status].filter(Boolean).join(' · ');
         const pending = status === 'queued' || status === 'working';
         return `<div class="sb-usage-row"><span>${esc(name)}</span>
           <strong>${tokens ? esc(tokenLabel(tokens)) : pending ? 'Waiting for usage' : 'Usage unavailable'}</strong>
@@ -581,7 +599,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function runBar(stage) {
     const run = board().frames[stage]?.run;
     if (!run) return '';
-    const name = STAGES[stage].label;
+    const name = detailsFor(stage).label;
     const label = [run.agentName, run.card ? `Revising ${name}` : name].filter(Boolean).join(' · ');
     const action = { value: stage, css: 'sb-quiet' };
     return `<div class="sb-run-bar${run.error ? ' is-error' : ''}" data-run-stage="${esc(stage)}">
@@ -593,13 +611,227 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     </div>`;
   }
 
+  function flowBar() {
+    const target = board(), flow = target.flow;
+    if (!flow) return target.runMessage ? `<div class="sb-run-bar"><span role="status">${esc(target.runMessage)}</span>${button('clear-run','Dismiss','close')}</div>` : '';
+    const stage = flow.path[0];
+    const next = flow.path.find(id=>gates.pauseAt(target,id,flow)) || flow.path.at(-1);
+    const text = [flow.reason || 'Running', 'Next stop · '+detailsFor(next).label,
+      flow.client && (flow.client+(flow.paired?' · MCP':' · CLI')),flow.budget+' jobs left'].filter(Boolean).join(' · ');
+    return `<div class="sb-run-bar">${button('stage',detailsFor(stage).label,'down',{value:stage})}
+      <span role="status">${esc(text)}</span>${frameRunning(target.frames[stage]) ? '' : button('flow-resume','Continue')}
+      ${button('flow-stop','Stop run','close')}</div>`;
+  }
+  const frameRunning = f => f?.run && !f.run.error;
+  function missingInput(stage,card) {
+    const target = board();
+    if (!target.gates) return '';
+    if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) return 'Review the linked source first.';
+    const refs = inputsFor(stage);
+    if (refs.some(item=>stale(item.result) || assetChanged(item.revision) || liveRevision(item.revision).asset?.offline))
+      return 'An input changed or is offline. Review it before continuing.';
+    const source = activeRevision(card) || refs[0]?.revision;
+    const kind = detailsFor(stage).kind;
+    if (kind === 'whitebox' && !source) return 'Choose a concept or import a blockout before starting Whitebox.';
+    if (['geometry','materials','texturing'].includes(kind) && !isMesh(source) && !(kind==='geometry' && source && drawable(source)))
+      return 'Choose a compatible model in an earlier gate or import one here.';
+    return '';
+  }
+  function sourceKey(stage,target) {
+    const ids = [...inputsFor(stage,target).map(x=>x.stage),stage];
+    return JSON.stringify([target.brief, inputsFor(stage,target).map(x=>x.pin), ids.map(id=>{
+      const f = target.frames[id];
+      return [f?.approvalId,f?.question,f?.pick,f?.cards.map(c=>[c.id,c.revisionId,c.private ? null : c.text]),f?.links];
+    }),target.links]);
+  }
+  function pauseFlow(target,reason) {
+    if (!target.flow) return;
+    target.flow.reason = reason;
+    enqueueSave();
+    render();
+  }
+  function stopFlow(target,message) {
+    delete target.flow;
+    target.runMessage = message;
+  }
+  function startFlow(options) {
+    const b = board();
+    if (b.flow || Object.values(b.frames).some(frameRunning)) throw Error('A job is already running on this board.');
+    closeDialog();
+    delete b.runMessage;
+    b.flow = {...options,id:uid()};
+    advance(b);
+  }
+  function finishGate(target) {
+    const done = target.flow.path.shift();
+    if (target.flow.path.length) return advance(target);
+    stopFlow(target,'Run complete · '+detailsFor(done,target).label);
+    enqueueSave();
+    render();
+  }
+  function useModel() {
+    const stage = activeStage();
+    const ref = inheritedReference(stage);
+    if (!ref || !isMesh(ref.revision)) throw Error('Choose a model from an earlier gate first.');
+    const revision = duplicate(ref.revision);
+    delete revision.snapshot;
+    delete revision.jobId;
+    createCandidates([{...revision,title:ref.title,kind:info().label+' review',dependencies:dependencies()}]);
+    const f = frame();
+    const card = f.cards.at(-1);
+    if (revision.spatial3d) activeRevision(card).spatial3d = revision.spatial3d;
+    f.pick = card.id;
+    enqueueSave();
+    render();
+    return card;
+  }
+  function advance(target) {
+    const flow = target.flow;
+    if (!flow) return;
+    if (target !== board() || mapActive || dialog.open || gesture) return pauseFlow(target,'Ready to continue');
+    const stage = flow.path[0], f = target.frames[stage];
+    if (frameRunning(f)) return;
+    delete flow.reason;
+    activate(stage);
+    if (f.run?.error) return pauseFlow(target,'Job failed. Retry or stop the run.');
+    const action = info().action;
+    const drafts = candidates();
+    let card = pickedCard() || (drafts.length === 1 ? drafts[0] : null);
+    if (!card && drafts.length) return pauseFlow(target,'Choose one draft');
+    if (!card && action === 'review') {
+      const ref = inheritedReference(stage);
+      if (!ref || !isMesh(ref.revision)) return pauseFlow(target,'Import a model to review');
+      if (missingInput(stage)) return pauseFlow(target,missingInput(stage));
+      card = useModel();
+    }
+    if (!card) {
+      const pairedClip = flow.paired && gates.clipRequest(target,stage) && inputsFor(stage).length;
+      if (!runsStep(stage) && !pairedClip) return pauseFlow(target,'Add a reference or a draft');
+      const reason = missingInput(stage);
+      if (reason) return pauseFlow(target,reason);
+      if (!flow.budget) return pauseFlow(target,'Job limit reached. Stop and start another run to change the limit.');
+      if (flow.paired) flow.reason = 'Assigned to '+flow.client;
+      void makeStep(stage);
+      return;
+    }
+    f.pick = card.id;
+    const revision = activeRevision(card);
+    const approved = activeApproval(f);
+    if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId)
+      return pauseFlow(target,'Review the changed parent reference');
+    const current = approved && !stale(approved) && approved.revisionId===revision.id && approved.cardId===card.id;
+    if (current) { delete f.passed; return finishGate(target); }
+    if (approved && stale(approved)) return pauseFlow(target,'Approved inputs changed. Review the draft.');
+    if (revision.earlier || stale(revision) || assetChanged(revision) || liveRevision(revision).asset?.offline)
+      return pauseFlow(target,'Source changed. Review the draft.');
+    if (target.mode==='asset' && action==='generate' && !isMesh(revision))
+      return pauseFlow(target,'Import a compatible mesh or approve this evidence manually.');
+    if (revision.assessment?.passed === false) return pauseFlow(target,revision.assessment.summary);
+    const needsEvidence = gates.measurements[info().kind] ? !revision.assessment?.passed :
+      info().kind === 'lighting' ? !revision.lighting : action === 'review' && !revision.spatial3d;
+    if (gates.pauseAt(target,stage,flow) || needsEvidence)
+      return pauseFlow(target,action==='review' ? 'Inspect the model and record evidence' : 'Waiting for your review');
+    f.passed = {automatic:true, cardId:card.id, revisionId:revision.id, dependencies:dependencies()};
+    finishGate(target);
+  }
+
+  function recordMeasurement(card) {
+    const kind = info().kind;
+    const spec = gates.measurements[kind];
+    const revision = activeRevision(card);
+    const field = key=>`<label>${spec[key]} (${spec.unit})<input type="number" step="any" min="0" required name="${key}" value="${esc(revision.assessment?.[key] ?? '')}"></label>`;
+    modal({title:spec.title,description:'Use values measured in 3D Focus or a profiling capture. Blank values are unverified.',
+      body:field('target')+field('value')+'<output data-verdict>Unverified</output>',
+      footer:submitButton('Save evidence'),
+      onSubmit(values) {
+        const result = gates.assessment(kind,Number(values.get('target')),Number(values.get('value')));
+        if (!result) throw Error('Enter a positive target and a non-negative measurement.');
+        closeDialog();
+        edit(()=>{
+          const updated = {...personRevision(revision),assessment:result};
+          card.revisions.push(updated);
+          card.revisionId = updated.id;
+          frame().pick = card.id;
+        },result.summary);
+        if (!result.passed && board().flow) pauseFlow(board(),result.summary);
+      }});
+    const form = dialog.querySelector('form');
+    const show = ()=>{
+      const result = gates.assessment(kind,form.elements.target.valueAsNumber,form.elements.value.valueAsNumber);
+      dialog.querySelector('[data-verdict]').textContent = result?.summary || 'Unverified';
+    };
+    form.addEventListener('input',show);
+    show();
+  }
+
+  function linkedBoards(card,stage) {
+    const children = data.boards.filter(b=>b.parent?.boardId===board().id && b.parent.stage===stage && b.parent.cardId===card.id);
+    return children.map(child=>{
+      const gate = child.gates?.at(-1)?.id || child.stage;
+      const result = gates.output(child,gate);
+      const status = child.parent.revisionId !== card.revisionId ? 'Source changed' :
+        child.flow ? 'In progress' : result ? 'Result ready' : 'Draft';
+      const source = card.revisions.findIndex(r=>r.id===child.parent.revisionId)+1;
+      const label = child.title+' · '+(gates.modes[child.mode] || 'Board')+' · v'+source+' · '+status;
+      return button('open-board',label,'arrow',{value:child.id,css:'sb-quiet'});
+    }).join('');
+  }
+
+
+  function clipCues(card) {
+    const rev = activeRevision(card);
+    const cues = duplicate(rev.cues || []);
+    modal({title:'Playback and cues',description:'Loop a clip and mark contacts, impacts or effect triggers.',
+      body:`<video class="sb-cue-clip" src="${esc(safeURL(rev.url))}" controls loop playsinline></video>
+        <div class="sb-inline"><label>Speed<select name="speed"><option>1</option><option>0.5</option><option>0.25</option><option>2</option></select></label>
+        <label>Cue<input type="text" name="label" maxlength="80"></label><button type="button" class="sb-btn" data-mark>Mark time</button></div><div data-cues></div>`,
+      footer:submitButton('Save revision'),onSubmit() {
+        closeDialog();
+        edit(()=>{
+          const updated = {...personRevision(rev),cues};
+          card.revisions.push(updated);
+          card.revisionId = updated.id;
+        },'Saved clip markers');
+      }});
+    const video = dialog.querySelector('video');
+    const label = dialog.querySelector('[name=label]');
+    const list = dialog.querySelector('[data-cues]');
+    function paint() {
+      list.replaceChildren();
+      cues.forEach((cue,i)=>{
+        const jump = document.createElement('button'), remove = document.createElement('button');
+        jump.type = remove.type = 'button';
+        jump.className = remove.className = 'sb-btn';
+        jump.textContent = cue.time+' s · '+cue.label;
+        remove.textContent = 'Remove';
+        jump.onclick = ()=>{video.currentTime=cue.time;video.pause();};
+        remove.onclick = ()=>{cues.splice(i,1);paint();};
+        const row = document.createElement('div');
+        row.append(jump,remove);
+        list.append(row);
+      });
+    }
+    dialog.querySelector('[name=speed]').onchange = e=>{video.playbackRate=Number(e.target.value);};
+    dialog.querySelector('[data-mark]').onclick = ()=>{
+      if (!label.value.trim()) return label.focus();
+      cues.push({time:Number(video.currentTime.toFixed(3)),label:label.value.trim()});
+      cues.sort((a,b)=>a.time-b.time);
+      label.value='';
+      paint();
+    };
+    paint();
+  }
+
+
   function menuBar() {
     const compact = { css: 'sb-quiet', compact: true };
     return `<header class="sb-command" aria-label="Storyboard tools"><div class="sb-actions">
       ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !undos.length })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !redos.length })}
-      ${button('overview', 'History', 'history', { ...compact, pressed: overview })}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button>
+      ${button('overview', 'History', 'history', { ...compact, pressed: overview })}
+      ${gates.modeFor(board().recipe) ? button('gates','Gates','list',compact) : ''}
+      ${board().gates && !board().flow ? button('gate-run','Run…','sparkle',compact) : ''}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button>
       </div><div class="sb-actions">${button('tokens', usageLabel(), '', { css:'sb-quiet', title:'View token usage for this board' })}<span class="sb-status" role="status"></span>
-      ${button('map', 'Fold to map', 'map', {css:'sb-quiet sb-map-back'})}</div></header>${stageKeys(board()).map(runBar).join('')}`;
+      ${button('map', 'Fold to map', 'map', {css:'sb-quiet sb-map-back'})}</div></header>${flowBar()}${stageKeys(board()).map(runBar).join('')}`;
   }
 
   function cardMarkup(card, stage) {
@@ -664,6 +896,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function inheritedReference(stage = activeStage()) {
     const target = board();
+    if (target.gates) return inputsFor(stage,target)[0];
     const parent = target.parent;
     if (parent && stage === stageKeys(target)[0]) {
       const shot = data.boards.find((b) => b.id === parent.boardId)?.frames[parent.stage];
@@ -676,7 +909,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     return accepted ? { title: accepted.snapshot.caption, revision: accepted.snapshot.revision, boardId: target.id, stage: prev } : null;
   }
 
-  const runsStep = (stage) => typeof runAgent === 'function' && canMake(stage);
+  const runsStep = (stage) => !!stage && typeof runAgent === 'function' && (board().gates ? detailsFor(stage)?.action === 'generate' : canMake(stage));
   const stepEmpty = (stage) => !board().frames[stage].cards.some((card) => card.kind !== 'note');
 
   // The person's choice for each step, kept in this browser. By default Hoard parts make the quick whitebox,
@@ -705,6 +938,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const { progress, status } = live.get(run.job) || {};
     if (!answering) return 'Hoard is not answering. Check that it is running.';
     // Every run is queued for a moment. Hoard makes one at a time, so a longer wait means another is running.
+    if (status === 'queued' && run.paired) return 'Waiting for the paired client to claim this job';
     if (status === 'queued' && Date.now() - Date.parse(run.started) > 5000) return 'Waiting for another run to finish';
     if (status === 'queued') return 'Queued';
     if (status === 'ready') return 'Updating preview';
@@ -744,11 +978,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function stepMarkup(stage) {
     const { run } = board().frames[stage];
-    const label = STAGES[stage].label.toLowerCase();
+    const label = detailsFor(stage).label.toLowerCase();
     const working = run && !run.error;
     const by = run?.agentName ? ` · ${run.agentName}` : '';
     const copy = working ? 'This can take several minutes. You can keep working on the board.'
-      : run ? run.error : 'From the approved work, notes and arrows on this board. Uses your Claude usage.';
+      : run ? run.error : 'Uses the selected inputs, shared notes and arrows. This starts an agent job.';
     return `<div class="sb-dropzone is-step"><div class="sb-empty"><div class="sb-empty-icon">${working ? '<span class="sb-spinner"></span>' : icon('sparkle', 23)}</div><h2${working ? ' role="status"' : ''}>${working ? `Making ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} was not made` : `Make the ${esc(label)}`}</h2><p>${esc(copy)}</p>${working ? `<div class="sb-live" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</div>` : buildChoice(stage)}<div class="sb-inline">${working ? button('cancel-step', 'Cancel', 'close', { value: stage })
       : button(run ? 'retry-step' : 'open-step', run ? 'Retry' : `Make ${label}`, 'sparkle', { css: 'sb-primary', value: stage }) + button('upload', 'Use my own file', 'upload', { css: 'sb-quiet' })}</div></div></div>`;
   }
@@ -757,9 +991,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (board().frames[stage].cards.length) return '';
     if (stage === 'review') return `<div class="sb-dropzone"><div class="sb-empty"><div class="sb-empty-icon">${icon('check', 23)}</div><h2>Review draft handoff</h2><p>Inspect the saved decisions and export the review manifest.</p>${button('review', 'Open review', 'arrow', { css: 'sb-primary' })}</div></div>`;
     if (runsStep(stage)) return stepMarkup(stage);
-    const title = STAGES[stage].empty;
+    const title = detailsFor(stage).empty;
     const copy = stage === 'concept' ? 'Drop a library asset or attach a local image to start exploring.' : 'Drop a file or select a draft from the library.';
-    return `<div class="sb-dropzone"><div class="sb-empty"><div class="sb-empty-icon">${icon(stage === 'concept' ? 'image' : 'cube', 23)}</div><h2>${esc(title)}</h2><p>${esc(copy)}</p><div class="sb-inline">${button('upload', STAGES[stage].add, 'upload', { css: 'sb-primary' })}${button('agent', 'Ask agent', 'sparkle')}</div></div></div>`;
+    return `<div class="sb-dropzone"><div class="sb-empty"><div class="sb-empty-icon">${icon(stage === 'concept' ? 'image' : 'cube', 23)}</div><h2>${esc(title)}</h2><p>${esc(copy)}</p><div class="sb-inline">${button('upload', detailsFor(stage).add, 'upload', { css: 'sb-primary' })}${button('agent', 'Ask agent', 'sparkle')}</div></div></div>`;
   }
 
   function zoomMarkup() {
@@ -777,15 +1011,21 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const newPick = selected.length === 1 && selected[0].kind !== 'note' && selected[0].id !== source.pick ? selected[0] : null;
     const count = source.cards.filter(card => card.kind !== 'note').length;
     const noun = stage === 'concept' ? 'concept' : 'draft';
-    const label = runsStep(next) && !stepEmpty(next) ? `Approve & open ${STAGES[next].label.toLowerCase()}`
+    const label = runsStep(next) && !stepEmpty(next) ? `Approve & open ${detailsFor(next).label.toLowerCase()}`
       : stage === 'concept' && next === 'whitebox' ? 'Open whitebox'
-      : runsStep(next) ? `Approve & generate ${STAGES[next].label.toLowerCase()}` : STAGES[stage].accept;
+      : runsStep(next) ? `Approve & generate ${detailsFor(next).label.toLowerCase()}` : detailsFor(stage).accept;
     const approved = activeApproval(source);
     const current = approved && !stale(approved) && approved.revisionId === revision?.id && approved.cardId === source.pick;
     const olderPinned = approved && !current;
-    const hasMissing = !!revision && STAGES[stage].checks.some((check) => !source.evidence[revision.id]?.[check]);
+    const hasMissing = !!revision && detailsFor(stage).checks.some((check) => !source.evidence[revision.id]?.[check]);
     let progress = stage === 'review' ? button('review', 'Open review', 'arrow', { css: 'sb-primary' }) : '';
-    if (current) progress = next ? button(runsStep(next) && stepEmpty(next) ? 'open-step' : 'stage', `Open ${STAGES[next].label.toLowerCase()}`, 'down', { css: 'sb-primary', value: next }) : '<span class="sb-chip sb-mint">Approved</span>';
+    if (target.gates && count && stage !== 'review') {
+      const queued = target.flow?.path[0] === stage;
+      progress = revision && (!current || queued)
+        ? button('approval',queued ? 'Approve & continue' : detailsFor(stage).accept,'check',{css:'sb-primary'})
+        : current ? '<span class="sb-chip sb-mint">Approved</span>' : '<span class="sb-progress-reason">Choose a card to continue.</span>';
+    }
+    else if (current) progress = next ? button(runsStep(next) && stepEmpty(next) ? 'open-step' : 'stage', `Open ${detailsFor(next).label.toLowerCase()}`, 'down', { css: 'sb-primary', value: next }) : '<span class="sb-chip sb-mint">Approved</span>';
     else if (count && stage !== 'review') {
       progress = revision ? button('approval', label, 'down', { css: 'sb-primary' }) : '<span class="sb-progress-reason">Choose a card to continue.</span>';
       if (olderPinned) progress = `<span class="sb-progress-reason">${stale(approved) ? 'Approved inputs changed.' : 'Earlier approval is pinned.'}</span>${progress}`;
@@ -798,6 +1038,16 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const single = selected.length === 1 ? selected[0] : null;
     const compact = {css:'sb-quiet', compact:true};
     const tools = [];
+    if (single && single.kind !== 'note' && target.gates) {
+      tools.push(linkedBoards(single,stage));
+      if (target.mode === 'asset' && isMesh(activeRevision(single))) {
+        tools.push(button('link-animation','Animation','plus',{...compact,value:single.id}),
+          button('link-effect','VFX','plus',{...compact,value:single.id}));
+      }
+      if (target.mode === 'animation_layered') tools.push(button('link-effect','VFX','plus',{...compact,value:single.id}));
+      if (matchMedia(activeRevision(single)?.url || '',/\.(mp4|webm)$/i))
+        tools.push(button('clip-cues','Cues','film',{...compact,value:single.id}));
+    }
     if (!listMode && single && drawable(liveRevision(activeRevision(single)))) tools.push(button('draw','Draw','pen',{...compact,value:single.id}));
     if (single) tools.push(button('card',single.kind === 'note' ? 'Note settings' : 'Details','dots',{...compact,value:single.id}));
     if (!listMode && selected.length > 1) tools.push(button('group','Frame','group',compact));
@@ -813,14 +1063,21 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (approved && !current && stage !== 'review') {
       tools.push(button('history','Approved version','history',compact));
     }
+    const metric = gates.measurements[detailsFor(stage).kind];
+    if (metric && (single || chosen)?.kind !== 'note' && (single || chosen)) {
+      const item = single || chosen;
+      const result = activeRevision(item)?.assessment;
+      tools.push(button('measure-gate',result?.summary || metric.title+' · Unverified','',
+        {value:item.id,css:result?.passed===false?'sb-warning':'sb-quiet'}));
+    }
     const blocked = stage !== 'review' && count && !newPick && earlierBlocker(stage);
-    if (blocked) progress = button('stage',`Review ${STAGES[blocked].label}`,'history',{value:blocked,css:'sb-warning'});
+    if (blocked) progress = button('stage',`Review ${detailsFor(blocked).label}`,'history',{value:blocked,css:'sb-warning'});
     if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) {
       progress = button('review-parent','Review parent reference','history',{css:'sb-warning'});
     }
     if (runsStep(stage) && !count && source.cards.length && !source.run) {
       // Notes remain on the canvas after removing the last draft.
-      progress = button('open-step', `Make ${STAGES[stage].label.toLowerCase()}`, 'sparkle', { value: stage, css: 'sb-primary' });
+      progress = button('open-step', `Make ${detailsFor(stage).label.toLowerCase()}`, 'sparkle', { value: stage, css: 'sb-primary' });
     }
     if (runsStep(stage) && count) {
       const { run } = source;
@@ -831,6 +1088,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   function earlierBlocker(stage, target = board()) {
+    if (target.gates) return inputsFor(stage,target).find(item => item.boardId===target.id && stale(item.result))?.stage;
     const keys = stageKeys(target);
     return keys.slice(0, keys.includes(stage) ? keys.indexOf(stage) : keys.length).find(key => {
       const decision = activeApproval(target.frames[key]);
@@ -840,12 +1098,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function stageMarkup(stage) {
     const source = board().frames[stage];
-    const details = STAGES[stage];
+    const details = detailsFor(stage);
     const accepted = activeApproval(source);
     const draftChanged = accepted && (source.pick !== accepted.cardId ||
       source.cards.find(card => card.id === source.pick)?.revisionId !== accepted.revisionId);
     const approvedLabel = accepted?.id === 'example-'+stage ? 'Demo approval' : 'Approved';
-    const status = accepted ? (stale(accepted) ? 'Needs review' : draftChanged ? 'Approval pinned · Draft changed' : approvedLabel) : '';
+    const status = source.passed ? (stale(source.passed) || !gates.output(board(),stage) ? 'Needs review' : 'Used without approval') : accepted ? (stale(accepted) ? 'Needs review' : draftChanged ? 'Approval pinned · Draft changed' : approvedLabel) : '';
     const layout = phaseLayout.get(stage);
     const folded = layout.folded;
     const ref = inheritedReference(stage);
@@ -856,9 +1114,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       ['captures', 'Unreal', captures(stage).length],
       ['plans', 'Plans', plans(stage).filter(job => ['waiting', 'applying', 'failed', 'stopped', 'partial'].includes(planState(job))).length],
     ].map(([kind, label, count]) => count ? button(`overview-${kind}`, `${label} · ${count}`, '', { compact: true, value: stage, css: 'sb-overview-work' }) : '').join('');
-    const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${inbox}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
+    const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${board().gates ? button('gate-add','Add gate','plus',{css:'sb-quiet',iconOnly:true,value:stage,title:'Insert a gate below'}) : ''}${inbox}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
     return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" data-sheet-height="${layout.bottom - layout.top}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
-      <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${blenderButton(stage)}${captureButton(stage)}${applyButton(stage)}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${runsStep(stage) ? '' : button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
+      <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${blenderButton(stage)}${captureButton(stage)}${applyButton(stage)}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${details.action === 'review' && ref && isMesh(ref.revision) ? button('use-model','Use model','cube',{compact:true}) : ''}
+      ${runsStep(stage) ? '' : button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
       ${folded ? '' : `<div class="sb-phase-content">${lanes(source)}${shapesMarkup({...source, cards: shownCards(source)}, stage, {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined})}${shownCards(source).map(card => cardMarkup(card, stage)).join('')}</div>`}</section>`;
   }
 
@@ -1048,7 +1307,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       return `<li class="sb-blender-send sb-plan" data-job="${esc(job.id)}" data-state="${esc(state)}"><div><strong>${esc(TOOLS[job.plan.tool])} · ${esc(stepsText(job))}</strong><p>${esc(planLine(job))}</p>${job.plan.target ? `<p>${esc(job.plan.target.project)} · ${esc(job.plan.target.level)}</p>` : ''}<p>Staged ${esc(new Date(job.created).toLocaleString())}</p>${skipped.length ? `<ul class="sb-capture-findings">${skipped.map((line) => `<li data-status="check">${esc(line)}</li>`).join('')}</ul>` : ''}</div><div class="sb-actions">${actions}</div></li>`;
     }).join('');
     const steps = reviewSteps(owner, stageKeys(owner));
-    const choices = steps.map((step) => `<label class="sb-check"><input type="checkbox" name="step" value="${esc(`${step.stage}|${step.card}|${step.revision}`)}"${step.stage === stage && step.current ? ' checked' : ''}> ${esc(STAGES[step.stage]?.label || step.stage)} · ${esc(step.cardName)} v${step.version} · ${step.count} change${step.count === 1 ? '' : 's'}${step.approved ? ' · approved' : ''}</label>`).join('');
+    const choices = steps.map((step) => `<label class="sb-check"><input type="checkbox" name="step" value="${esc(`${step.stage}|${step.card}|${step.revision}`)}"${step.stage === stage && step.current ? ' checked' : ''}> ${esc(detailsFor(step.stage)?.label || step.stage)} · ${esc(step.cardName)} v${step.version} · ${step.count} change${step.count === 1 ? '' : 's'}${step.approved ? ' · approved' : ''}</label>`).join('');
     const destinations = new Map();
     modal({ title: 'Apply in Blender or Unreal', id: 'apply', css: 'sb-blender',
       description: 'A plan applies saved 3D reviews in order, only when someone presses Apply in the tool after a dry run. Blender runs the plan as one undoable operation. Unreal creates an undo entry per step. Restore covers the plan. Hoard never saves the file or level, and nothing is approved.',
@@ -1132,7 +1391,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function overviewMarkup() {
     const target = board();
     const cards = historyMarkup({board:target, stages:stageKeys(target),
-      labels:Object.fromEntries(Object.entries(STAGES).map(([k,v])=>[k,v.label])),
+      labels:labelsFor(target),
       locked, stale, preview, esc});
     const children = data.boards.filter((item) => item.parent?.boardId === target.id);
     return `<section class="sb-overview"><div class="sb-overview-header"><div><h1>${esc(target.title)}</h1><p>${esc(RECIPES[target.recipe]?.label || 'Storyboard')}</p></div><div class="sb-inline">${button('fork','Duplicate branch','branch')}${button('stage', 'Open current stage', 'arrow', { css: 'sb-primary', value: target.stage })}</div></div>${cards}<div class="sb-brief"><div class="sb-inline"><strong>Board brief</strong>${button('brief', 'Edit brief', '', { css: 'sb-quiet' })}</div><p>${esc(target.brief || 'Add references, requirements and constraints for this board.')}</p></div>${children.length ? `<div class="sb-related"><strong>Child storyboards</strong><div class="sb-inline">${children.map((child) => button('open-board', child.title, 'arrow', { value: child.id })).join('')}</div></div>` : ''}${target.parent ? `<div class="sb-related"><strong>Parent storyboard</strong><div class="sb-inline">${button('open-board', data.boards.find((b) => b.id === target.parent.boardId)?.title || 'Open parent', 'arrow', { value: target.parent.boardId })}</div></div>` : ''}</section>`;
@@ -1587,6 +1846,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     edit(() => {
       frame().cards = currentCards().filter((card) => !ids.has(card.id));
       if (ids.has(frame().pick)) frame().pick = null;
+      if (ids.has(frame().passed?.cardId)) delete frame().passed;
       if (ids.has(activeApproval(frame())?.cardId)) frame().approvalId = null;
       pruneShapes(frame());
       prunePhaseLinks(board(), activeStage(), ids);
@@ -1662,17 +1922,24 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     alert.hidden = false;
   }
 
-  function openNewBoard(parentCard = null) {
+  function openNewBoard(parentCard = null, preferred = 'asset') {
     const parentBoard = board();
     const parent = parentCard ? { boardId: parentBoard.id, stage: activeStage(), cardId: parentCard.id,
       revisionId: parentCard.revisionId, snapshot: duplicate(activeRevision(parentCard)) } : null;
-    const recipes = Object.entries(RECIPES).map(([key, value]) => `<option value="${key}">${esc(value.label)}</option>`).join('');
+    const templates = data.templates || [];
+    const recipes = Object.entries(gates.modes).map(([key,label]) =>
+      `<optgroup label="${label}"><option value="${key}"${key===preferred?' selected':''}>${label}</option>` +
+      (key==='asset' ? '<option value="prop">Asset Build · Static prop</option>' : '') +
+      templates.filter(t=>t.mode===key).map(t=>`<option value="${esc(t.id)}">${esc(t.title)}</option>`).join('') + '</optgroup>').join('');
     modal({ title: parent ? 'Open as storyboard' : 'New storyboard', description: parent ? 'The new board inherits the selected reference and this board’s brief.' : 'Choose the production steps for this work.',
-      body: `<label>Name<input name="name" type="text" required maxlength="100" value="${esc(parentCard?.caption || '')}" autofocus></label><label>Recipe<select name="recipe">${recipes}</select></label><label>Board brief<textarea name="brief" maxlength="4000">${esc(parent ? parentBoard.brief : '')}</textarea></label>`, footer: submitButton('Create storyboard'),
+      body: `<label>Name<input name="name" type="text" required maxlength="100" value="${esc(parentCard?.caption || '')}" autofocus></label><label>Mode and template<select name="recipe">${recipes}</select></label><label>Board brief<textarea name="brief" maxlength="4000">${esc(parent ? parentBoard.brief : '')}</textarea></label>`, footer: submitButton('Create storyboard'),
       onSubmit(values) {
         const title = trim(values.get('name'));
         if (!title) throw new Error('Enter a board name.');
-        const record = boardRecord(title, values.get('recipe'), trim(values.get('brief')), parent);
+        const key = values.get('recipe') || 'asset';
+        const custom = templates.find(t=>t.id===key);
+        const setup = custom ? gates.copyTemplate(custom,uid) : gates.template(key);
+        const record = gates.install({id:uid(),title,recipe:setup.mode,brief:trim(values.get('brief')),parent},setup);
         closeDialog();
         edit(() => {
           leaveMap();
@@ -1765,7 +2032,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         const question = trim(values.get('question'));
         if (!question) throw new Error('Enter a stage question.');
         closeDialog();
-        edit(() => { target.question = question; }, 'Stage question updated');
+        edit(() => {
+          target.question = question;
+          if (board().gates) board().gates.find(g=>g.id===activeStage()).question = question;
+        }, 'Stage question updated');
       },
     });
   }
@@ -1943,7 +2213,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const kept = (a) => a.cardId === cardId && a.revisionId === revisionId && a.snapshot?.revision?.id === revisionId;
     const approval = approvalId ? frame().approvals.find((a) => a.id === approvalId && kept(a)) : [...frame().approvals].reverse().find(kept);
     const onCard = !approvalId && card.revisions.find((r) => r.id === revisionId);
-    const revision = onCard || approval?.snapshot.revision;
+    const revision = onCard || approval?.snapshot?.revision;
     if (!revision) return null;
     return { card, approvalId: onCard ? '' : approval.id, revision: onCard ? revision : { ...revision, snapshot: true, approvalId: approval.id } };
   }
@@ -1954,7 +2224,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (!revision?.asset) return revision;
     const approvals = (phase?.approvals || []).filter((a) => a.cardId === card.id && a.revisionId === revision.id && a.snapshot?.revision);
     const approval = (approvalId && approvals.find((a) => a.id === approvalId)) || approvals.at(-1);
-    const kept = approval?.snapshot.revision;
+    const kept = approval?.snapshot?.revision;
     const retained = safeURL(kept?.url) && kept.url !== revision.url ? kept.url : '';
     const still = safeURL(kept?.preview) || (retained && /\.(jpe?g|png|gif|webp)$/i.test(retained) ? retained : '');
     if (retained || still) return { ...revision, ...(retained && { url: retained }), ...(still && { preview: still }), retained: true, asset: { ...revision.asset, thumb: false } };
@@ -2015,6 +2285,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function dependencies() {
     const target = board();
     const stage = activeStage();
+    if (target.gates) return inputsFor(stage,target).map(item=>item.pin);
     const prior = stageKeys(target).slice(0, stageKeys(target).indexOf(stage));
     const pins = prior.flatMap((id) => {
       const accepted = activeApproval(target.frames[id]);
@@ -2034,7 +2305,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const verifiedHashes = new Map();
 
   function approvalAssetChanged(approval) {
-    const rev = approval?.snapshot.revision;
+    const rev = approval?.snapshot?.revision;
     return !!(rev?.asset && verifiedHashes.has(rev.asset.uid) && rev.sha256 !== verifiedHashes.get(rev.asset.uid)) || assetChanged(rev);
   }
 
@@ -2046,9 +2317,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const revision = pickedRevision();
     if (!selected || !revision) return;
     if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) return reviewParent();
+    if (revision.assessment?.passed === false) throw Error(revision.assessment.summary+'. Update the measurement before approval.');
+    if (frameRunning(frame())) throw Error('Wait for the current job before approving.');
     const currentFrame = frame();
     const pins = dependencies();
-    const next = stageKeys(target)[stageKeys(target).indexOf(stage) + 1];
+    const continuing = target.flow?.path[0] === stage;
+    const next = target.gates ? null : stageKeys(target)[stageKeys(target).indexOf(stage) + 1];
     const previous = activeApproval(currentFrame);
     const changedInputs = previous && stale(previous);
     const key = JSON.stringify(pins.map(pin => [pin.stage, pin.cardId, pin.revisionId]));
@@ -2057,15 +2331,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const downstream = stageKeys(target).slice(stageKeys(target).indexOf(stage) + 1)
       .filter(id => activeApproval(target.frames[id]));
     const impact = downstream.length && previous && (previous.cardId !== selected.id || previous.revisionId !== revision.id)
-      ? `<p class="sb-warning">Changing this choice keeps your existing drafts. Review ${esc(downstream.map(id => STAGES[id].label).join(', '))} again before handoff.</p>` : '';
+      ? `<p class="sb-warning">Changing this choice keeps your existing drafts. Review ${esc(downstream.map(id => detailsFor(id).label).join(', '))} again before handoff.</p>` : '';
     const unresolved = pins.filter((dep) => {
       if (dep.cardOnly) return false;
       return stale(activeApproval(target.frames[dep.stage]));
     });
-    const canGenerate = runsStep(next);
+    const canGenerate = !target.gates && runsStep(next);
     const busy = canGenerate && target.frames[next].run && !target.frames[next].run.error;
     const newTake = canGenerate && !busy && !stepEmpty(next);
-    const nextLabel = next && STAGES[next].label.toLowerCase();
+    const nextLabel = next && detailsFor(next).label.toLowerCase();
     let handoff = '';
     if (busy) {
       handoff = `<p>A ${esc(nextLabel)} job is already running. Approval will keep that job and its original inputs. Use Redo afterwards to generate from this approval.</p>`;
@@ -2073,17 +2347,17 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       handoff = `<p>Generate a new ${esc(nextLabel)} from this approval using your connected agent. Existing drafts stay on the board. Choose Approve only to skip generation.</p>${buildChoice(next)}`;
     } else if (canGenerate) {
       handoff = `<label class="sb-check"><input type="checkbox" name="makeStep" value="1" checked><span>Generate the ${esc(nextLabel)} now using your connected agent</span></label>${buildChoice(next)}`;
-    } else if (next && typeof openAgent === 'function') {
-      handoff = `<label class="sb-check"><input type="checkbox" name="handoffAgent" value="1" checked><span>Open Ask agent for ${esc(STAGES[next].label)} after approval</span></label>`;
+    } else if (!target.gates && next && typeof openAgent === 'function') {
+      handoff = `<label class="sb-check"><input type="checkbox" name="handoffAgent" value="1" checked><span>Open Ask agent for ${esc(detailsFor(next).label)} after approval</span></label>`;
     }
     const approveButton = newTake
       ? `<button type="submit" class="sb-btn sb-primary" value="generate">Approve &amp; generate ${esc(nextLabel)}</button><button type="submit" class="sb-btn" value="only">Approve only</button>`
-      : submitButton(stage === 'concept' && next === 'whitebox' ? 'Approve and open whitebox' : stageInfo.accept);
+      : submitButton(continuing ? 'Approve & continue' : stage === 'concept' && next === 'whitebox' ? 'Approve and open whitebox' : stageInfo.accept);
     const previewOnly = target.sample && stage === 'whitebox' && revision.url === '/storyboard-art/whitebox.jpg';
     let captured;
     const checks = stageInfo.checks.map((check) => `<label class="sb-check"><input type="checkbox" name="check" value="${esc(check)}"${checkValues[check] ? ' checked' : ''}><span>${esc(check)}</span></label>`).join('');
     modal({ title: stageInfo.accept, description: `${selected.caption} · v${selected.revisions.indexOf(revision) + 1}`,
-      body: `${impact}${checks}${previewOnly ? '<p>This blockout illustrates the layout. Record measured checks against your own working blockout.</p>' : ''}${unresolved.length ? `<p>Review the earlier ${esc(unresolved.map((dep) => STAGES[dep.stage].label.toLowerCase()).join(', '))} decision first.</p>` : ''}<label>${stage === 'concept' ? 'What should stay?' : 'Decision notes and measured evidence'}<textarea name="rationale" maxlength="4000" placeholder="${stage === 'concept' ? 'Keep the doorway visible from the first step.' : 'Record the capture, dimensions and entry points.'}"></textarea></label>${next ? `<p>Approval saves this revision and opens ${esc(STAGES[next].label)}.</p>${handoff}` : '<p>Approval saves this revision to the storyboard.</p>'}${revision.asset ? '<p>Hoard will fingerprint the source. When copying is available, a retained snapshot keeps the approved file accessible.</p>' : ''}`,
+      body: `${impact}${gates.measurements[stageInfo.kind] ? '<p>'+esc(revision.assessment?.summary || 'Measurement unverified · No measured result recorded.')+'</p>' : ''}${checks}${previewOnly ? '<p>This blockout illustrates the layout. Record measured checks against your own working blockout.</p>' : ''}${unresolved.length ? `<p>Review the earlier ${esc(unresolved.map((dep) => detailsFor(dep.stage).label.toLowerCase()).join(', '))} decision first.</p>` : ''}<label>${stage === 'concept' ? 'What should stay?' : 'Decision notes and measured evidence'}<textarea name="rationale" maxlength="4000" placeholder="${stage === 'concept' ? 'Keep the doorway visible from the first step.' : 'Record the capture, dimensions and entry points.'}"></textarea></label>${next ? `<p>Approval saves this revision and opens ${esc(detailsFor(next).label)}.</p>${handoff}` : '<p>Approval saves this revision to the storyboard.</p>'}${revision.asset ? '<p>Hoard will fingerprint the source. When copying is available, a retained snapshot keeps the approved file accessible.</p>' : ''}`,
       footer: `${stageInfo.checks.length ? button('save-checks', 'Save checks') : ''}${approveButton}`,
       id: 'approval',
       async onSubmit(values, form, submit) {
@@ -2124,6 +2398,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
           (currentFrame.checkInputs ??= {})[revision.id] = key;
           currentFrame.approvals.push(approval);
           currentFrame.approvalId = approval.id;
+          delete currentFrame.passed;
           if (next) {
             target.stage = next;
             target.frames[next].collapsed = false;
@@ -2135,7 +2410,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         if (next && values.get('handoffAgent') === '1' && typeof openAgent === 'function') {
           openAgentForStage();
         }
-        if (generate) void makeStep(next);
+        if (continuing && target.flow?.path[0]===stage) finishGate(target);
+        else if (generate) void makeStep(next);
       },
     });
     // Nothing to check, so opening the next step is one click. A problem keeps the dialog open and explains it.
@@ -2173,6 +2449,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const restored = { ...duplicate(source), id: uid(), restoredFrom: id, created: stamp() };
       frame().approvals.push(restored);
       frame().approvalId = restored.id;
+      delete frame().passed;
       let card = named(restored.cardId);
       if (!card) {
         card = makeCard(restored.snapshot.revision, placement());
@@ -2216,7 +2493,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function openReview() {
     const reviewed = handoff();
-    const entries = reviewed.decisions.map((record) => `<div class="sb-history-item">${preview(record.snapshot.revision)}<div class="sb-history-copy"><strong>${esc(STAGES[record.stage].label)} · ${esc(record.snapshot.caption)}</strong><span>${esc(record.status)}${record.snapshot.revision.sha256 ? ' · Fingerprinted' : ''}${record.snapshot.revision.referenceOnly ? ' · Fingerprint only' : ''}</span>${record.rationale ? `<span>${esc(record.rationale)}</span>` : ''}</div>${button('stage', 'Open', 'arrow', { value: record.stage })}</div>`).join('');
+    const entries = reviewed.decisions.map((record) => `<div class="sb-history-item">${preview(record.snapshot.revision)}<div class="sb-history-copy"><strong>${esc(detailsFor(record.stage).label)} · ${esc(record.snapshot.caption)}</strong><span>${esc(record.status)}${record.snapshot.revision.sha256 ? ' · Fingerprinted' : ''}${record.snapshot.revision.referenceOnly ? ' · Fingerprint only' : ''}</span>${record.rationale ? `<span>${esc(record.rationale)}</span>` : ''}</div>${button('stage', 'Open', 'arrow', { value: record.stage })}</div>`).join('');
     modal({ title: 'Review handoff', description: 'The manifest records the storyboard’s decisions and linked evidence.',
       body: `${entries || '<p>Approve a stage to include it in the handoff.</p>'}<p>Review status · ${esc(reviewed.status)}</p>`, footer: `${button('request-changes', 'Request changes')}${button('keep-draft', 'Keep as draft')}${button('download-review', 'Download review JSON', 'download', { css: 'sb-primary' })}` });
   }
@@ -2229,6 +2506,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   function openAgentForStage(focusedCard) {
+    if (frameRunning(frame())) return announce('A job is already running on this gate.');
     if (typeof openAgent !== 'function') { announce('Agent connection is unavailable'); return; }
     openAgent(agentBrief(focusedCard));
   }
@@ -2243,12 +2521,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const target = board();
     const shared = [...inputs];
     const add = (name, revision) => {
-      for (const [label, url] of [[name, safeURL(revision?.url)], [`${name} · view`, safeURL(mediaURL(liveRevision(revision)))]]) {
+      for (const [label, url] of [[name, safeURL(revision?.url) || modelURL(liveRevision(revision))], [`${name} · view`, safeURL(mediaURL(liveRevision(revision)))]]) {
         if (url && shared.length < 8 && !shared.some((input) => input.url === url)) shared.push({ name: label, url });
       }
     };
+    const upstream = target.gates ? inputsFor(stage,target) : null;
+    if (upstream) for (const item of upstream) add(item.title,item.revision);
     for (const key of stageKeys(target).slice(0, stageKeys(target).indexOf(stage))) {
-      const phase = target.frames[key], accepted = activeApproval(phase);
+      if (upstream && !upstream.some(item=>item.boardId===target.id && item.stage===key)) continue;
+      const phase = target.frames[key], accepted = upstream ? upstream.find(item=>item.boardId===target.id && item.stage===key).result : activeApproval(phase);
       if (!accepted) continue;
       add(accepted.snapshot.caption, accepted.snapshot.revision);
       for (const { from, to } of phase.links || []) {
@@ -2266,8 +2547,16 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const boardId = board().id;
     const { run: previous } = board().frames[stage];
     if (activeStage() !== stage) return;
-    if (previous && !previous.error) { announce(`${STAGES[stage].label} already has a job in progress`); return; }
+    if (previous && !previous.error) { announce(`${detailsFor(stage).label} already has a job in progress`); return; }
+    const gate = board().gates?.find(g=>g.id===stage);
+    const flow = board().flow;
+    if (flow && flow.path[0] !== stage) { announce('Stop the current gate run first.'); return; }
+    if (flow && !flow.budget) return pauseFlow(board(),'Job limit reached. Stop and start another run to change the limit.');
+    const reason = missingInput(stage,card);
+    if (reason) { if (flow) pauseFlow(board(),reason); else announce(reason); return; }
+    const clipTask = flow?.paired && gates.clipRequest(board(),stage);
     const brief = agentBrief(card, !card);
+    if (flow) flow.budget--;
     brief.inputs = stepInputs(stage, brief.inputs);
     const started = stamp();
     const id = crypto.randomUUID().replaceAll('-', '');
@@ -2278,14 +2567,17 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     };
     starting.add(started);
     const lighting = (card ? activeRevision(card) : inheritedReference(stage)?.revision)?.lighting;
-    board().frames[stage].run = { started, job: id, ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) };
+    board().frames[stage].run = { started, job: id,
+      ...(gate && {sourceKey:sourceKey(stage,board()), paired:flow?.paired || false,flowId:flow?.id}), ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) };
     enqueueSave();
     render();
     try {
       // The run is saved first, so a board that cannot be saved never starts a paid run.
       await persisted();
       if (!update({})) return;
-      const job = await runAgent(brief, stepRequest(stage, { revise: !!card, note }), id, buildWith(stage));
+      const request = clipTask ||
+        stepRequest(gate?.kind || stage,{revise:!!card,note});
+      const job = await runAgent(brief, request, id, buildWith(stage), {client:flow?.client,paired:flow?.paired});
       // Cancelled while it was starting: stop the job too.
       const agentName = [job.agentName, job.model, job.buildWith && 'Blender'].filter(Boolean).join(' · ');
       if (!update({ agentName })) await cancelJob(id);
@@ -2304,6 +2596,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const cancelJob = (id) => fetch(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   async function cancelStep(stage) {
     const phase = board().frames[stage];
+    if (board().flow) stopFlow(board(),'Run cancelled');
     const id = phase.run?.job;
     delete phase.run;
     enqueueSave();
@@ -2321,7 +2614,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (stage !== activeStage()) activate(stage);
     const card = pickedCard();
     if (!card) return;
-    modal({ title: `Revise ${STAGES[stage].label.toLowerCase()}`, description: 'Starts from this version with your notes and 3D edits. The current version stays in the card’s history.',
+    modal({ title: `Revise ${detailsFor(stage).label.toLowerCase()}`, description: 'Starts from this version with your notes and 3D edits. The current version stays in the card’s history.',
       body: '<label>What should change? (optional)<textarea name="note" maxlength="2000" autofocus placeholder="Widen the deck to 4 m. Keep the towers."></textarea></label>' + buildChoice(stage),
       footer: submitButton('Revise'),
       onSubmit(values) {
@@ -2350,13 +2643,24 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       if (phase?.run?.job !== job.id) return;
       const card = phase.cards.find((entry) => entry.id === phase.run.card);
       // A person changed the card meanwhile: their version stays in front and this one joins its history.
-      const earlier = !!card && activeRevision(card)?.id !== job.route?.revision;
+      const target = data.boards.find(b=>b.id===boardId);
+      const run = phase.run;
+      const changed = run.sourceKey && run.sourceKey !== sourceKey(stage,target);
+      const earlier = !!changed || (!!card && activeRevision(card)?.id !== job.route?.revision);
       delete phase.run;
       createCandidates(drafts.map((draft) => ({ ...draft, earlier })), { toBoard: data.boards.find((entry) => entry.id === boardId), toStage: stage, revisionCardId: card?.id });
       const added = phase.cards.find((entry) => entry.revisions?.some((revision) => revision.jobId === job.id));
-      if (added && !phase.pick) { phase.pick = added.id; enqueueSave(); render(); }
-      if (earlier) announce('You changed this card, so the revision was added to its history', true);
-      else if (added && board().id === boardId) announce(card ? `Revision ready · ${card.caption}` : `${STAGES[stage].label} ready · ${added.caption}`, true);
+      if (added && !earlier && !phase.pick) { phase.pick = added.id; enqueueSave(); render(); }
+      if (run.flowId && target.flow?.id===run.flowId && added) {
+        if (earlier || drafts.length > 1 || phase.cards.filter(c=>c.kind!=='note').length > 1)
+          pauseFlow(target,earlier ? 'Inputs changed. Review the earlier result.' : 'Choose one alternative to continue.');
+        else if (target.mode==='asset' && !isMesh(activeRevision(added))) pauseFlow(target,'A model is required. Review this result.');
+        else if (target.mode!=='asset' && !gates.clipCompatible(detailsFor(stage,target).kind,activeRevision(added).url))
+          pauseFlow(target,'Unexpected file type. Review the returned draft.');
+        else advance(target);
+      }
+      if (earlier) announce('The inputs changed. The previous result remains available for review.', true);
+      else if (added && board().id === boardId) announce(card ? `Revision ready · ${card.caption}` : `${detailsFor(stage).label} ready · ${added.caption}`, true);
     } finally {
       adding.delete(job.id);
     }
@@ -2457,10 +2761,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       if (c.kind !== 'note') return `Card "${c.caption}"`;
       return visibleNotes.get(stageKey)?.has(c.id) ? `Note "${c.caption}: ${c.text}"` : 'Note (not shared with this job)';
     };
-    const boardSummary = stageKeys(target).map((s) => {
+    const boardSummary = stageKeys(target).filter(s=>!target.flow?.skip.includes(s)).map((s) => {
       const f = target.frames[s];
       if (!f) return '';
-      const label = STAGES[s]?.label || s;
+      const label = detailsFor(s)?.label || s;
       const accepted = activeApproval(f);
       const drafts = (f.cards || []).filter((c) => c.kind !== 'note').map((c) => {
         const rev = activeRevision(c);
@@ -2477,9 +2781,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         frames.length && `  Frames: ${frames.join('; ')}`,
         links.length && `  Arrows: ${links.join('; ')}`].filter(Boolean).join('\n');
     }).filter(Boolean).join('\n');
-    const crossArrows = (target.links || []).map((l) =>
-      `${STAGES[l.from.stage]?.label || l.from.stage} ${objectLabel(l.from.stage, l.from.cardId)} -> ${STAGES[l.to.stage]?.label || l.to.stage} ${objectLabel(l.to.stage, l.to.cardId)}`);
+    const crossArrows = (target.links || []).filter(l=>!target.flow?.skip.some(id=>id===l.from.stage || id===l.to.stage)).map((l) =>
+      `${detailsFor(l.from.stage)?.label || l.from.stage} ${objectLabel(l.from.stage, l.from.cardId)} -> ${detailsFor(l.to.stage)?.label || l.to.stage} ${objectLabel(l.to.stage, l.to.cardId)}`);
     let context = [target.brief, frame().question,
+      target.gates?.find(g=>g.id===stage)?.instructions,
+      target.gates && `Mode: ${gates.modes[target.mode]} · Gate: ${info().label}`,
+      target.gates && inputsFor(stage).map(item=>[item.result?.rationale,item.revision.assessment?.summary,item.revision.notes,item.revision.cues?.map(c=>c.time+' s · '+c.label).join('\n')].filter(Boolean).join('\n')).filter(Boolean).join('\n'),
       related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`,
       selected && branchOf(frame(), selected) && `Direction: alternative ${laneLabel(frame(), selected)} of this phase (main direction: ${mainName(frame())}). Work on this alternative only.`,
       laneShared.length && `${laneName ? `Notes for ${laneName}` : 'Notes'}:\n${laneShared.map((note) => `- ${note.caption}: ${note.text}`).join('\n')}`,
@@ -2494,7 +2801,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const inputs = [];
     for (const [name, entry] of [[related?.title, related?.revision], [selected?.caption, revision]]) {
       if (!name || !entry) continue;
-      const url = safeURL(entry.url) || safeURL(mediaURL(liveRevision(entry)));
+      const url = safeURL(entry.url) || modelURL(liveRevision(entry)) || safeURL(mediaURL(liveRevision(entry)));
       if (!inputs.some((input) => input.url === url) && url) inputs.push({ name, url });
     }
     if (spatial && !inputs.some(input => input.url === spatial.url)) inputs.push({name:spatial.name, url:spatial.url});
@@ -2606,7 +2913,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (!entry?.snapshot) return announce('This older decision has no snapshot.');
     const checks = Object.entries(entry.checks || {}).map(([label, passed]) =>
       `<p>${passed ? '✓' : '–'} ${esc(label)}</p>`).join('');
-    modal({title:entry.snapshot.caption, description:`${STAGES[stage].label} · ${dateLabel(entry.created)}${stale(entry) ? ' · Needs review' : ''}`,
+    modal({title:entry.snapshot.caption, description:`${detailsFor(stage).label} · ${dateLabel(entry.created)}${stale(entry) ? ' · Needs review' : ''}`,
       body:`${preview(entry.snapshot.revision,{height:280, controls:true})}${checks}<p>${esc(entry.rationale)}</p>`,
       footer:button('stage','Open stage','arrow',{value:stage,css:'sb-primary'}) });
   }
@@ -2701,7 +3008,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function focusTargets(owner, stage, card, shownRevision = activeRevision(card)) {
     const others = [], phases = [];
     const stages = stageKeys(owner);
-    const label = (key) => STAGES[key]?.label || key;
+    const label = (key) => detailsFor(key,owner)?.label || key;
     const entry = (key, item, revision, group, text) => focusEntry(owner, key, item, revision, group, text);
     // The same object in the other lanes of this phase comes first (1.19.3): one pick for A/B between lanes.
     const related = new Set(relatedCards(owner.frames[stage], card));
@@ -2784,19 +3091,21 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     try {
       module.openFocus3d(readOnlyFocus(readOnly, {
         root, url, title: card.caption, compareWith: compareId,
-        subtitle: `${STAGES[stage]?.label || stage}${lane} · ${revisionLabel(owner, stage, card, revision)}${readOnly ? ' · read only' : ''}`,
+        initialTool: ({gameplay:'measure',lighting:'lighting',collision:'section'})[detailsFor(stage,owner).kind] || 'select',
+        subtitle: `${detailsFor(stage)?.label || stage}${lane} · ${revisionLabel(owner, stage, card, revision)}${readOnly ? ' · read only' : ''}`,
         cameras: duplicate(owner.cameras || []), others, phases, unrealCameras, captures: capturesByCamera(owner),
         // A capture is an image: it goes to the In-engine QA (game) phase (to the card already holding captures from this camera,
         // or a new one), not onto this 3D card. Hoard still checks this card's asset in the level.
         async onCapture({ camera }) {
           if (board() !== owner) throw new Error('This board is no longer open.');
           // In game when that phase is open on the board; otherwise a new card beside this one.
-          const target = owner.frames.game && !locked('game', owner) ? 'game' : stage;
+          const integration = owner.gates?.find(g=>['integration','vfx_integration','anim_integration'].includes(g.kind));
+          const target = integration?.id || (owner.frames.game && !locked('game', owner) ? 'game' : stage);
           const existing = target === 'game' ? owner.frames.game.cards.find((entry) => entry.kind !== 'note' && activeRevision(entry)?.unreal?.camera === camera.id) : null;
           const live = owner.frames[stage]?.cards.includes(card);
           const result = await requestCapture({ stage: target, card: existing?.id || '', cameras: [camera.id],
             resolution: [1920, 1080], source: live ? { stage, card: card.id } : null });
-          const where = `${existing?.caption || 'a new card'} in ${STAGES[target].label}`;
+          const where = `${existing?.caption || 'a new card'} in ${detailsFor(target).label}`;
           return result.paired ? `${result.message} It comes back to ${where} as a draft.` : `${result.message} Pair the Unreal editor script in Connections first.`;
         },
         onCameras(list) {
@@ -2836,6 +3145,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
           }
           if (edited || relit) next.preview = still;
           if (lighting) next.lighting = duplicate(lighting); else delete next.lighting;
+          delete next.assessment;
           delete next.spatial3d;
           const review = spatial && normalizeSpatial3d({ ...spatial, camera, ...(view && { view }) });
           if (review) next.spatial3d = review;
@@ -2948,7 +3258,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function impactContext(extra = {}) {
     const target = board();
     return { board: target, boards: data.boards, stage: activeStage(), stages: stageKeys(target),
-      labels: Object.fromEntries(Object.entries(STAGES).map(([key, entry]) => [key, entry.label])),
+      labels: labelsFor(target),
       // An agent draft made from earlier approvals that have since changed needs review before it reaches Main.
       inputsChanged: (card) => { const pins = activeRevision(card)?.dependencies; return Array.isArray(pins) && pins.length > 0 && stale({ dependencies: pins, snapshot: { revision: null } }); },
       ...extra };
@@ -3186,7 +3496,22 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     }
     if (action === 'load') { await load(); return; }
     if (!data) return;
-    if (action === 'map') goToMap();
+    if (action === 'gates' || action.startsWith('gate-')) {
+      gatePanel({board:board(),data,stages:stageKeys(board()),legacy:STAGES,dialog,modal,close:closeDialog,edit,button,submit:submitButton,esc,uid,
+        reset:()=>{selection.clear();selectedByStage.clear();resetTools();},run:startFlow})(action,value);
+    }
+    else if (action === 'clear-run') {delete board().runMessage;enqueueSave();render();}
+    else if (action === 'flow-stop') {
+      const stage = board().flow.path[0];
+      if (board().frames[stage].run) await cancelStep(stage);
+      else {stopFlow(board(),'Run stopped');enqueueSave();render();}
+    }
+    else if (action === 'flow-resume') advance(board());
+    else if (action === 'use-model') useModel();
+    else if (action === 'measure-gate') recordMeasurement(named(value));
+    else if (action === 'clip-cues') clipCues(named(value));
+    else if (action === 'link-animation' || action === 'link-effect') openNewBoard(named(value),action==='link-animation'?'animation_layered':'vfx_layered');
+    else if (action === 'map') goToMap();
     else if (action === 'focus3d') void openFocus3d(named(value));
     else if (action === 'stage') { closeDialog(); activate(value); }
     else if (action === 'open-step') {
@@ -3737,6 +4062,40 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (blenderFound) render();
   }).catch(() => {});
   void watchRuns();
+  // The editor is the single writer for both UI and MCP. A command never
+  // launches a second CLI, and a competing editor must win the save first.
+  let polling = false;
+  function canReceive() {
+    return root.isConnected && data && !mapActive && !overview && !gesture && !dialog.open &&
+      board().control && !board().flow && !Object.values(board().frames).some(frameRunning) &&
+      !saving && !pendingSave && !saveError && !unsaved();
+  }
+  async function pollGateCommands() {
+    if (polling || !canReceive()) return;
+    polling = true;
+    const target = board(), revision = serverRevision;
+    try {
+      const response = await fetch('/api/jobs/gate-command',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({revision,board:target.id})});
+      if (!response.ok) return;
+      const {command:c} = await response.json();
+      if (!c) return;
+      if (!canReceive() || target!==board() || revision!==serverRevision)
+        return announce('Board changed. Request the client action again.');
+      const index = target.gates.findIndex(g=>g.id===c.gate);
+      if (index < 0) return;
+      if (c.action==='run') {
+        const path = gates.range(target,c.gate,c.through || c.gate,c.skip);
+        startFlow({path,skip:c.skip || [],budget:c.budget || 1,paired:true,client:target.control,policy:'default'});
+      } else edit(()=>{
+        if (c.action==='move') target.gates.splice(c.position-1,0,target.gates.splice(index,1)[0]);
+        else if (c.action==='review') target.gates[index].review=c.review;
+      },'Gates updated by '+target.control);
+    } catch (error) {
+      if (canReceive()) announce(error.message || 'Client control is unavailable.');
+    } finally { polling = false; }
+  }
+  setInterval(pollGateCommands,2000)?.unref?.();
   void refreshAssets();
   void refreshBlenderSends();
   // unref: under Node (tests) the poll must not keep the process alive; browsers return a number and skip it.
