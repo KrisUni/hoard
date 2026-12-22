@@ -430,16 +430,18 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(out)
         if path.startswith(UI_PREFIX):
             path = "/" + path[len(UI_PREFIX):]
-        if path not in STATIC:
+        relative = STATIC.get(path, path.lstrip("/"))
+        file = WEB / relative
+        if (file.suffix not in {".js", ".css", ".jpg", ".html"} or not file.is_file()
+                or not file.resolve().is_relative_to(WEB.resolve()) or ".." in Path(relative).parts):
             return self.send_error(404)
-        file = WEB / STATIC[path]
         if file.suffix in UI_TYPES:
             content = file.read_bytes()
             if file.suffix == ".html":
                 content = content.replace(b"/__ui__/", UI_PREFIX.encode())
             # Ignore conditional requests from older installs, including same-mtime ZIPs.
             return self.send_bytes(content, UI_TYPES[file.suffix])
-        self.path = "/" + STATIC[path]
+        self.path = "/" + relative
         return super().do_GET()
 
     def asset_post(self, parts, body):

@@ -30,6 +30,14 @@ TOOLS = {
 }
 REQUIRED = {"read_input": ["index"], "submit_result": ["name", "data"]}
 PAIRED_TOOLS = {
+    "submit_draft": ("file", "Attach a local file from the project or the job output directory. 100 MiB maximum.", {
+        "job_id": {"type":"string"}, "path":{"type":"string"}}),
+    "review_draft": ("review", "Check a GLB before submission. Inspect returned views with get_picture, correct and repeat within the brief budget.", {
+        "job_id":{"type":"string"}, "path":{"type":"string"},
+        "tokens_used":{"type":"integer","minimum":0,"description":"Cumulative reported review tokens for this job."}}),
+    "get_picture": ("picture", "See a pinned reference by index or the latest rendered draft by view.", {
+        "job_id":{"type":"string"}, "index":{"type":"integer","minimum":0},
+        "view":{"type":"string","enum":["thumb","front","side","top"]}}),
     "inspect_gates": ("gates", "Inspect status and IDs on boards shared with this client. No private notes.", {}),
     "gate_command": ("gate_command", "Request a run for this client, move a gate or change its review setting "
                      "on the open board. Use only on user direction. A run defaults to one gate and one job. "
@@ -53,6 +61,7 @@ PAIRED_TOOLS = {
     },
 }
 PAIRED_REQUIRED = {name: ["job_id", *REQUIRED.get(name, [])] for name in TOOLS}
+PAIRED_REQUIRED.update(submit_draft=["job_id","path"], review_draft=["job_id","path"], get_picture=["job_id"])
 PAIRED_REQUIRED["gate_command"] = ["board", "revision", "request_id", "action", "gate"]
 
 
@@ -138,6 +147,8 @@ class Bridge:
                 raise RPCError(-32602, "Invalid tool arguments.")
             try:
                 result = self.call(operation, args)
+                if operation == "picture":
+                    return {"content": [result]}
                 return {"content": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}]}
             except ValueError as error:
                 return {"isError": True, "content": [{"type": "text", "text": str(error)}]}
@@ -193,6 +204,8 @@ class PairedBridge(Bridge):
         return super().initialize(params)
 
     def call(self, operation, arguments, *, timeout=30):
+        if operation == "review":
+            timeout = 120
         client, token, port = self.read_config()
         if client != self.client or token != self.token:
             raise ValueError("The Hoard pairing changed. Restart the client to load the new connection.")

@@ -97,12 +97,16 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
         <label>Pause for review<select name="policy"><option value="default">Use gate settings</option>
           <option value="every">Every gate</option><option value="none">Continue without approval</option></select></label>
         <label>Maximum new jobs<input name="budget" type="number" min="0" max="${b.gates.length}" value="${b.gates.length}" required></label>
+        ${b.control ? `<details><summary>Paired GLB review</summary>
+          <label>Maximum reviews per job<input name="reviews" type="number" min="0" max="5" value="2"></label>
+          <label>Reported review tokens per job (0 for unlimited)<input name="reviewTokens" type="number" min="0" max="1000000" value="0"></label>
+          <small>Uses the agent’s reported usage. This does not cap provider billing.</small></details>` : ''}
         <details><summary>Skip for this run</summary>${b.gates.map(g=>check('skip_'+g.id,g.label,false)).join('')}</details>`,
       footer:submit('Start run'),onSubmit(v) {
         const skip = b.gates.filter(g=>v.has('skip_'+g.id)).map(g=>g.id);
         const path = range(b,v.get('start'),v.get('end'),skip);
         const executor = v.get('executor');
-        run({path,skip,policy:v.get('policy'),budget:Number(v.get('budget')),client:executor==='paired' ? b.control : executor,paired:executor==='paired'});
+        run({path,skip,maxReviews:Number(v.get('reviews') ?? 2),reviewTokenBudget:Number(v.get('reviewTokens')),policy:v.get('policy'),budget:Number(v.get('budget')),client:executor==='paired' ? b.control : executor,paired:executor==='paired'});
       }});
   }
   return (action,id) => {

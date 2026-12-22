@@ -944,6 +944,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (status === 'queued' && Date.now() - Date.parse(run.started) > 5000) return 'Waiting for another run to finish';
     if (status === 'queued') return 'Queued';
     if (status === 'ready') return 'Updating preview';
+    if (run.paired && live.get(run.job)?.reviewStatus) return live.get(run.job).reviewStatus;
     if (!progress) return status === 'working' ? 'Working' : 'Starting';
     return progress.idle < 30 ? 'Working' : `No activity for ${progress.idle} s`;
   }
@@ -2581,7 +2582,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       if (!update({})) return;
       const request = clipTask ||
         stepRequest(gate?.kind || stage,{revise:!!card,note});
-      const job = await runAgent(brief, request, id, buildWith(stage), {client:flow?.client,paired:flow?.paired});
+      const job = await runAgent(brief, request, id, buildWith(stage), {client:flow?.client,paired:flow?.paired,maxReviews:flow?.maxReviews,reviewTokenBudget:flow?.reviewTokenBudget});
       // Cancelled while it was starting: stop the job too.
       const agentName = [job.agentName, job.model, job.buildWith && 'Blender'].filter(Boolean).join(' · ');
       if (!update({ agentName })) await cancelJob(id);
@@ -2680,7 +2681,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     for (const { target, stage, phase } of jobs && !gesture ? open() : []) {
       const job = jobs.find((entry) => entry.id === phase.run.job);
       if (job?.status === 'queued' || job?.status === 'working') {
-        live.set(job.id, Object.assign(live.get(job.id) || {}, { progress: job.progress, status: job.status }));
+        live.set(job.id, Object.assign(live.get(job.id) || {}, { progress: job.progress, status: job.status, reviewStatus:job.reviewStatus }));
         if (job.progress?.model) void shootModel(job.id, job.progress.model);
         continue;
       }
