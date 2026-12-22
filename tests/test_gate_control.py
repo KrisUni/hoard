@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_bridge import PairedBridge
 from config import Config
 from registry import _Boards
+from gate_control import check_move
 import server
 
 
@@ -42,6 +43,13 @@ class GateControlTest(unittest.TestCase):
         rev = ws.save("boards",ws.load("boards")["revision"],{"boards":[self.board]},reconcile=True)["revision"]
         self.request = dict(board="test", revision=rev, request_id="first", action="run", gate="whitebox",
                             through="geometry", skip=["gameplay"], budget=2)
+
+    def test_concept_stays_first(self):
+        gates = [{"id": k, "kind": k, "label": k} for k in ("concept", "palette", "geometry")]
+        for index, destination in ((2, 0), (0, 1)):
+            with self.assertRaisesRegex(ValueError, "stays first"):
+                check_move(gates, index, destination)
+        check_move(gates, 2, 1)
 
     def test_scoped_delivery(self):
         snapshot = self.codex.call("gates", {})

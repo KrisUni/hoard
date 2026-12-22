@@ -118,7 +118,7 @@ body {font:14px/1.5 Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",
 .light .sb-viewport {background-image:radial-gradient(circle,#b8c8c0 1px, transparent 1.2px)}
 .light .sb-viewport .sb-work::before {background:radial-gradient(circle,#b8c8c0 1px,transparent 1.2px) center / 22px 22px,var(--bg)}
 .light .sb-phase-heading, .light .sb-divider .sb-footer > .sb-actions:not(:empty) {background:var(--bg)}
-.light .sb-work .sb-divider::before {border-color:var(--line2)}
+.light .sb-work .sb-divider::before, .light .sb-field-end .sb-field-line:not(:hover)::before {border-color:var(--line2)}
 .light .sb-viewport .sb-card:not(.sb-note), .light .sb-nav, .light .sb-empty {background:var(--card)}
 .light .sb-caption .sb-option, .light .sb-group-header {background:var(--panel2)}
 .light .sb-viewport .sb-step-status {color:var(--accent)}

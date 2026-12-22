@@ -123,5 +123,8 @@ def check_lock(document, board_id, stage):
 
 def check_move(gates, index, destination):
     lo, hi = sorted((index, destination))
+    # The same rule as startsWithConcept in web/gates.js.
+    if lo == 0 and gates[0].get("kind") in ("concept", "anim_brief", "vfx_concept"):
+        raise ValueError(f'{gates[0]["label"]} stays first.')
     if any(g.get("locked") for g in gates[lo:hi+1]):
         raise ValueError("Only the designer can move a gate across a lock.")

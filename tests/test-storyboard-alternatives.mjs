@@ -86,14 +86,17 @@ assert.ok(q(`[data-sb-card="${copy.id}"]`).classList.contains('is-alternative'))
 assert.equal(q(`[data-sb-card="${copy.id}"] .sb-option.is-branch`).textContent,'A');
 assert.ok(q(`[data-sb-card="${copy.id}"]`).classList.contains('is-selected'),'the new alternative is selected');
 
-// 1.19.1: A gets its own shared note through the note dialog (pinned to A's copy, so it joins lane A).
+// 1.19.1: A gets its own shared note, written on the card. A's copy is selected, so the note joins lane A.
 dispatch(document,'keydown',{key:'n'});
 await wait();
-q('dialog [name=text]').value='Widen the deck';
-for(const o of root.querySelectorAll('dialog [name=pin] option'))o.toggleAttribute('selected',o.getAttribute('value')===copy.id);
+const writing=q('.sb-note.is-selected textarea');
+writing.value='Widen the deck';
+dispatch(writing,'input');
+await wait(400);
+q('.sb-work.is-active .sb-footer [data-sb-action="card"]').click();
+await wait();
 assert.ok(q('dialog [name=global]'),'a phase with alternatives offers global notes');
-q('dialog [name=global]').closest('label').remove();  // unchecked (this FormData stub reads every named field)
-await submit();
+q('dialog').close();
 const widen=concept().cards.find(c=>c.text==='Widen the deck');
 assert.equal(widen.branch,branch.id,'the note joins the lane of its card');
 assert.equal(widen.global,undefined);

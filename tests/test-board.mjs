@@ -180,8 +180,11 @@ await click('unlink-phase');
 assert.equal(root.querySelector('.sb-board-links [data-cross-phase]'),null);
 gesture(card('tower'));
 const loadImage = installFocusFixture(window,document,dispatch);
-await click('draw');
+assert.equal(root.querySelector('[data-sb-action=draw]'),null);
+gesture(card('tower'),0,0,{detail:2});  // a double-click opens Focus
+await wait();
 assert.equal(loadImage(1280,650),'/storyboard-art/tower.jpg');
+q('[data-focus-tool=draw]').click();
 assert.equal(q('.hf-stage').dataset.tool,'draw');
 gesture(q('.hf-stage'),80,40);
 q('.hoard-focus [data-focus-action=save]').click();await wait(190);
