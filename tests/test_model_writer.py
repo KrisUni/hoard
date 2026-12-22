@@ -25,7 +25,7 @@ class WriterTests(unittest.TestCase):
             from model_checks import inspect
             report = inspect(data)
             self.assertEqual(report["triangles"],2)
-            self.assertEqual(report["images"],[(1,1)])
+            self.assertEqual(report["images"],[[1,1]])
             self.assertEqual(report["openEdges"],4)
             self.assertTrue(report["uv"] and report["weighted"] and report["textured"])
             self.assertIn("error",inspect(data[:-1]))

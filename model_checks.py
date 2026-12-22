@@ -141,5 +141,5 @@ def _inspect(data):
                 named=all(names) and len(set(names))==len(names),names=[n[:120] for n in names[:500]],
                 openEdges=boundaries,winding=winding,uv=uv,uvOutside=outside,stackedFaces=overlaps,
                 materials=materials,materialCount=len(doc.get("materials",[])),textured=textured,
-                images=list(sizes.values())[:100],textureBytes=sum(w*h*4 for w,h in sizes.values()),
+                images=[list(size) for size in list(sizes.values())[:100]],textureBytes=sum(w*h*4 for w,h in sizes.values()),
                 weighted=weighted,bones=sorted(bones)[:500])

@@ -40,6 +40,17 @@ export function openConnections() {
         <p hidden>Workspace <span></span></p>
         <button type="button" class="connections-refresh">Refresh</button>
       </div>
+      <details>
+        <summary>Move this workspace</summary>
+        <p class="connections-description">Wait for Saved and stop active runs. The ZIP includes saved boards, history and retained drafts. External source files and pairings stay here. Only open copies you trust.</p>
+        <div class="connections-actions">
+          <button type="button" data-export>Take with me</button>
+          <button type="button" data-restore>Bring back</button>
+          <input type="file" accept=".zip" data-archive hidden>
+        </div>
+        <p role="status" data-transfer></p>
+        <input aria-label="Open copied workspace from Hoard folder" data-launch readonly hidden>
+      </details>
       <p class="connections-notice" role="status">Loading connections…</p>
       <section aria-labelledby="connections-agents" hidden>
         <h3 id="connections-agents">Agent clients</h3>
@@ -62,6 +73,41 @@ export function openConnections() {
   const cards = new Map();
   let busy = false;
   let version = 0;
+
+  const picker = dialog.querySelector('[data-archive]');
+  const message = dialog.querySelector('[data-transfer]');
+  const launch = dialog.querySelector('[data-launch]');
+  const take = dialog.querySelector('[data-export]');
+  const restore = dialog.querySelector('[data-restore]');
+  take.onclick = () => transfer();
+  restore.onclick = () => picker.click();
+  picker.onchange = () => { if (picker.files[0]) transfer(picker.files[0]); };
+  async function transfer(file) {
+    take.disabled = restore.disabled = true;
+    launch.hidden = true;
+    message.textContent = file ? 'Verifying the copy…' : 'Packing saved work…';
+    try {
+      const response = await fetch('/api/transfer/'+(file?'restore':'export'),{method:'POST',body:file});
+      if (!response.ok) throw Error((await response.json()).error || 'Transfer failed.');
+      if (file) {
+        const result = await response.json();
+        message.textContent = (result.diverged ? 'The saved boards or library differ. Both copies were kept. ' :
+          result.identical ? 'The board and library match. ' : 'Your saved copy is unchanged. ') +
+          'Restored to '+result.workspace+'. Run this from the Hoard folder to open it.';
+        launch.hidden = false;
+        launch.value = "python3 -I start_vertical.py --workspace '" + result.workspace.replaceAll("'", "'\\''") + "'";
+        launch.onclick = () => launch.select();
+      } else {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(await response.blob());
+        link.download = 'Hoard-'+new Date().toISOString().slice(0,10)+'.zip';
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+        message.textContent = 'Copy ready. Use Bring back on the other computer.';
+      }
+    } catch (error) { message.textContent = error.message; }
+    finally { take.disabled = restore.disabled = false; picker.value = ''; }
+  }
 
   function updateCard(client) {
     let card = cards.get(client.id);

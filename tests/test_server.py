@@ -73,6 +73,18 @@ class ServerIntegrationTest(unittest.TestCase):
         self.assertEqual(status, expected, raw)
         return json.loads(raw)
 
+    def test_portable_buttons(self):
+        status, archive = self.request("/api/transfer/export", raw=b"")
+        self.assertEqual(status,200,archive[:120])
+        self.assertTrue(archive.startswith(b"PK"))
+        status, raw = self.request("/api/transfer/restore", raw=archive)
+        self.assertEqual(status,200,raw)
+        restored = Path(json.loads(raw)["workspace"])
+        self.assertNotEqual(restored,self.workspace)
+        self.assertTrue((restored/"workspace.sqlite3").is_file())
+        self.assertFalse((restored/"connections").exists())
+        self.assertEqual(self.request("/api/transfer/restore",raw=b"invalid")[0],400)
+
     def test_vertical_ui_bypasses_cached_files(self):
         headers = {"If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT"}
         prefix = server.UI_PREFIX

@@ -26,7 +26,7 @@ import tempfile
 import zipfile
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
-from workspace import DRAFT_EXTENSIONS, DRAFT_FILENAME, Workspace
+from workspace import DATA_EXTENSIONS, DRAFT_EXTENSIONS, DRAFT_FILENAME, Workspace
 
 DATABASE = "workspace.sqlite3"
 MANIFEST = "manifest.json"
@@ -51,7 +51,7 @@ def _workspace_digests(path):
         digests = set()
         for filename, digest in db.execute("SELECT filename, digest FROM drafts"):
             match = DRAFT_FILENAME.fullmatch(filename)
-            if not match or match[1] != digest or match[2] not in DRAFT_EXTENSIONS:
+            if not match or match[1] != digest or match[2] not in DRAFT_EXTENSIONS | DATA_EXTENSIONS:
                 raise ValueError("The archived workspace has an invalid draft reference.")
             digests.add(digest)
     return digests
@@ -99,7 +99,82 @@ def _retained_paths(root):
                 yield path
 
 
-def export_workspace(root, archive):
+
+# Portable copies are snapshots of saved work. Routing and pending actions are machine-local.
+TRANSFER_LIMIT = 512 * 1024**2
+
+
+def _identity(db):
+    payload = [(key,json.loads(data)) for key,data in db.execute(
+        "SELECT key,data FROM documents WHERE key IN ('boards','library') ORDER BY key")]
+    for key,doc in payload:
+        if key == "boards":
+            for board in doc.get("boards",[]):
+                board.pop("control",None)
+                board.pop("flow",None)
+    return hashlib.sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()
+
+
+def _prepare_copy(path, jobs=False):
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("PRAGMA secure_delete=ON")
+        if jobs:
+            db.execute("DELETE FROM gate_commands")
+            for key,raw in db.execute("SELECT id,data FROM jobs").fetchall():
+                job = json.loads(raw)
+                if job["status"] not in ("ready","failed","cancelled"):
+                    raise ValueError("Finish or cancel outstanding jobs before taking a copy.")
+                job.update(bridgeKey=None,_worker=None,_pair=None)
+                db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), key))
+        else:
+            db.execute("CREATE TABLE IF NOT EXISTS transfer_history (digest TEXT PRIMARY KEY)")
+            db.execute("INSERT OR IGNORE INTO transfer_history VALUES (?)",(_identity(db),))
+            row = db.execute("SELECT data FROM documents WHERE key='boards'").fetchone()
+            if row:
+                document = json.loads(row[0])
+                for board in document.get("boards",[]):
+                    if board.get("flow"):
+                        raise ValueError("Stop the gate run before taking a copy.")
+                    board.pop("control",None)
+                db.execute("UPDATE documents SET data=? WHERE key='boards'",(json.dumps(document),))
+        db.commit()
+        db.execute("VACUUM")
+
+
+def bring_back(root, archive):
+    from uuid import uuid4
+    root, archive = Path(root), Path(archive)
+    try:
+        with ZipFile(archive) as bundle:
+            entries = bundle.infolist()
+            if len(entries)>50000 or sum(item.file_size for item in entries)>2*1024**3:
+                raise ValueError("Use the offline restore command for workspaces above 2 GiB.")
+            if bundle.getinfo(MANIFEST).file_size>8*1024**2:
+                raise ValueError("This transfer manifest is too large.")
+        with tempfile.TemporaryDirectory(dir=root.parent) as temp:
+            path = Path(temp)/"copy"
+            restore_workspace(path,archive)
+            with closing(_database(root/DATABASE)) as current, closing(_database(path/DATABASE)) as incoming:
+                incoming.execute("PRAGMA trusted_schema=OFF")
+                if not incoming.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='transfer_history'").fetchone():
+                    raise ValueError("Use a ZIP created with Take with me.")
+                old,new = _identity(current),_identity(incoming)
+                history = {d for d, in incoming.execute("SELECT digest FROM transfer_history")}
+                if new not in history:
+                    raise ValueError("The transferred board has changed since export.")
+                row = incoming.execute("SELECT data FROM documents WHERE key='boards'").fetchone()
+                if row and any(b.get("control") or b.get("flow") for b in json.loads(row[0]).get("boards",[])):
+                    raise ValueError("Transferred boards cannot include active runs or pairings.")
+            destination = root.parent / ("Hoard-copy-"+uuid4().hex[:12])
+            destination.mkdir()
+            os.replace(path,destination)
+            return dict(workspace=str(destination),diverged=old not in history,identical=old==new)
+    except (BadZipFile, KeyError) as error:
+        raise ValueError("Choose a valid Hoard transfer ZIP.") from error
+
+
+
+def export_workspace(root, archive, *, portable=False):
     root, archive = Path(root), Path(archive)
     database = root / DATABASE
     if not database.is_file() or database.is_symlink() or (root / "drafts").is_symlink():
@@ -111,6 +186,8 @@ def export_workspace(root, archive):
         staging = Path(temporary)
         snapshot = staging / DATABASE
         _snapshot(database, snapshot)
+        if portable:
+            _prepare_copy(snapshot)
         draft_files = [root / "drafts" / digest for digest in sorted(_workspace_digests(snapshot))]
         output = staging / "backup.zip"
         entries = {}
@@ -123,11 +200,15 @@ def export_workspace(root, archive):
                 if name.startswith("jobs/") and path.suffix in (".sqlite3", ".sqlite", ".db"):
                     job_snapshot = staging / "job-snapshot.sqlite3"
                     _snapshot(path, job_snapshot)
+                    if portable and name == "jobs/jobs.sqlite3":
+                        _prepare_copy(job_snapshot, jobs=True)
                     path = job_snapshot
                 with path.open("rb") as source, bundle.open(name, "w", force_zip64=True) as target:
                     entries[name] = _copy_hash(source, target)
                 if name.startswith("drafts/") and entries[name]["sha256"] != path.name:
                     raise ValueError(f"Draft content does not match its stored hash: {name}")
+            if portable and (len(entries)>=50000 or sum(item["bytes"] for item in entries.values())>2*1024**3-8*1024**2):
+                raise ValueError("Use the offline backup command for larger workspaces.")
             bundle.writestr(MANIFEST, json.dumps({"version": 1, "files": entries}, sort_keys=True))
         os.link(output, archive)
     return {"archive": str(archive), "files": len(entries)}
