@@ -627,6 +627,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const target = board();
     if (!target.gates) return '';
     if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) return 'Review the linked source first.';
+    const lock = gates.blockedBy(target,stage,stale);
+    if (lock) return 'Approve the current '+lock.label+' revision first. This gate is locked.';
     const refs = inputsFor(stage);
     if (refs.some(item=>stale(item.result) || assetChanged(item.revision) || liveRevision(item.revision).asset?.offline))
       return 'An input changed or is offline. Review it before continuing.';
@@ -1114,7 +1116,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       ['captures', 'Unreal', captures(stage).length],
       ['plans', 'Plans', plans(stage).filter(job => ['waiting', 'applying', 'failed', 'stopped', 'partial'].includes(planState(job))).length],
     ].map(([kind, label, count]) => count ? button(`overview-${kind}`, `${label} · ${count}`, '', { compact: true, value: stage, css: 'sb-overview-work' }) : '').join('');
-    const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${board().gates ? button('gate-add','Add gate','plus',{css:'sb-quiet',iconOnly:true,value:stage,title:'Insert a gate below'}) : ''}${inbox}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
+    const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${board().gates?.find(g=>g.id===stage)?.locked ? button('gate-lock','Unlock '+details.label,'lock',{value:stage,iconOnly:true,css:'sb-quiet'}) : ''}${board().gates ? button('gate-add','Add gate','plus',{css:'sb-quiet',iconOnly:true,value:stage,title:'Insert a gate below'}) : ''}${inbox}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
     return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" data-sheet-height="${layout.bottom - layout.top}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
       <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${blenderButton(stage)}${captureButton(stage)}${applyButton(stage)}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${details.action === 'review' && ref && isMesh(ref.revision) ? button('use-model','Use model','cube',{compact:true}) : ''}
       ${runsStep(stage) ? '' : button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
@@ -2506,6 +2508,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   function openAgentForStage(focusedCard) {
+    const lock = gates.blockedBy(board(),activeStage(),stale);
+    if (lock) return announce('Approve '+lock.label+' before starting another job.');
     if (frameRunning(frame())) return announce('A job is already running on this gate.');
     if (typeof openAgent !== 'function') { announce('Agent connection is unavailable'); return; }
     openAgent(agentBrief(focusedCard));

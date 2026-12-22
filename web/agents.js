@@ -1,3 +1,4 @@
+import {confirmAction} from './confirm.js';
 import {tokenLabel, tokenDetails} from './usage.js';
 import {openConnections} from './connections.js';
 import {spatialFileNames, spatialFiles, spatialInstructions} from './spatial.js';
@@ -626,7 +627,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
     if (event.target.matches('.agent-comparison[open]')) showComparison(event.target);
   }, true);
 
-  jobsView.addEventListener('click', (event) => {
+  jobsView.addEventListener('click', async (event) => {
     const control = event.target.closest('button[data-action]');
     if (!control || busy) return;
     const job = rendered.get(control.closest('[data-job]').dataset.job).job;
@@ -651,7 +652,7 @@ export function openAgent({stage, board, revision = '', context = '', inputs = [
       return;
     }
     if (action === 'retry' && job.launch &&
-        !window.confirm('Retrying runs the CLI again and may use provider credits. Run again?')) return;
+        !await confirmAction(dialog,'Retrying runs the CLI again and may use provider credits.','Run again')) return;
     act(async () => {
       if (action === 'add') {
         const index = Number(control.dataset.result);

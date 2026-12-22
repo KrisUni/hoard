@@ -23,7 +23,7 @@ def _summary(board):
     def describe(g):
         f = board["frames"][g["id"]]
         run = f.get("run") or {}
-        return {"id": g["id"], "name": g["label"], "tool": g["kind"],
+        return {"id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],
                 "review": g.get("review") or bool(board.get("finalReview") and g == board["gates"][-1]),
                 "picked": f.get("pick"), "approval": f.get("approvalId"),
                 "drafts": sum(c.get("kind") != "note" for c in f["cards"]),
@@ -74,9 +74,11 @@ def paired(db, document, client, token, body):
         path = ids[ids.index(gate):ids.index(end)+1]
         if not isinstance(skip, list) or any(id_ not in path for id_ in skip) or all(id_ in skip for id_ in path):
             raise ValueError("Choose at least one enabled gate within this run.")
+        check_lock(document, board["id"], next(i for i in path if i not in skip))
     elif action == "move":
         if type(payload.get("position")) is not int or not 1 <= payload["position"] <= len(ids):
             raise ValueError("Position must be a one-based gate index.")
+        check_move(board["gates"], ids.index(gate), payload["position"]-1)
     elif type(payload.get("review")) is not bool:
         raise ValueError("Specify review as true or false.")
     db.execute("INSERT INTO gate_commands VALUES (?,?,?,?,?,?,?,?)",
@@ -98,3 +100,28 @@ def receive(db, document, body):
         return {}
     db.execute("UPDATE gate_commands SET status='delivered' WHERE rowid=?", (row[0],))
     return {"request": row[1], "command": json.loads(row[2])}
+
+def check_lock(document, board_id, stage):
+    """Guard dispatch and claim, including retries that outlive a gate edit."""
+    from registry import _Boards, _active_approval, _current_revision
+    boards = _Boards(document["data"])
+    board = boards.boards.get(board_id, {})
+    if not board.get("gates"):
+        return
+    for gate in board["gates"]:
+        if gate["id"] == stage:
+            return
+        if gate.get("locked"):
+            frame = board["frames"][gate["id"]]
+            approval = _active_approval(frame)
+            card = boards.card(board_id, gate["id"], frame.get("pick"))
+            if (not approval or approval.get("cardId") != frame.get("pick") or
+                    approval.get("revisionId") != _current_revision(card) or boards.stale(approval)):
+                raise ValueError(f'Approve the current {gate["label"]} revision first. This gate is locked.')
+    raise ValueError("This gate is no longer on the board.")
+
+
+def check_move(gates, index, destination):
+    lo, hi = sorted((index, destination))
+    if any(g.get("locked") for g in gates[lo:hi+1]):
+        raise ValueError("Only the designer can move a gate across a lock.")

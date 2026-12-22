@@ -121,7 +121,7 @@ export function range(board, start, end, skip = []) {
 }
 export function pauseAt(board, id, flow) {
   const gate = board.gates.find(g => g.id === id);
-  return flow.policy === 'every' || (flow.policy !== 'none' && (gate.review ||
+  return gate.locked || flow.policy === 'every' || (flow.policy !== 'none' && (gate.review ||
     (board.finalReview && id === board.gates.at(-1).id)));
 }
 
@@ -202,4 +202,16 @@ export function clipCompatible(kind,url) {
   if (kind === 'rig') return /\.glb$/i.test(url);
   return /\.(webm|mp4)$/i.test(url) ||
     (['key_poses','shape','vfx_color'].includes(kind) && /\.(png|jpe?g|webp)$/i.test(url));
+}
+
+export function blockedBy(board,id,stale) {
+  for (const gate of board.gates || []) {
+    if (gate.id===id) break;
+    if (!gate.locked) continue;
+    const f=board.frames[gate.id];
+    const decision=f.approvals.find(a=>a.id===f.approvalId);
+    const card=f.cards.find(c=>c.id===f.pick);
+    if (!decision || !card || decision.cardId!==card.id || decision.revisionId!==card.revisionId || stale(decision))
+      return gate;
+  }
 }

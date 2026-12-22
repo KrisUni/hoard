@@ -27,6 +27,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
     const locked = busy() || !!b.flow;
     const rows = b.gates.map((g,i) => `<div class="sb-gate-row" data-gate="${esc(g.id)}" draggable="${!locked}">
       <span class="sb-gate-index">${i+1}</span>${btn('stage',g.label,g.id)}
+      ${button('gate-lock',g.locked?'Unlock':'Lock','lock',{value:g.id,disabled:locked,iconOnly:true,pressed:!!g.locked,css:g.locked?'sb-primary':'sb-quiet'})}
       <span class="sb-stat">${g.review || (b.finalReview && i === b.gates.length-1) ? 'Review' : ''}</span>
       ${btn('gate-up','↑',g.id,locked || !i)}${btn('gate-down','↓',g.id,locked || i===b.gates.length-1)}
       ${btn('gate-edit','Edit',g.id,locked)}${btn('gate-copy','Duplicate',g.id,locked)}
@@ -62,10 +63,11 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
         <label>Design question<input type="text" name="question" maxlength="180" required value="${esc(base.question)}"></label>
         <label>Agent instructions<textarea name="instructions" maxlength="1500">${esc(base.instructions || '')}</textarea></label>
         <label>Review checks · one per line<textarea name="checks" maxlength="1000">${esc(base.checks.join('\n'))}</textarea></label>
-        ${check('review','Pause here for my review',base.review)}`,footer:btn('gates','Back')+submit(gate?'Save gate':'Add gate'),
+        ${check('review','Pause here for my review',base.review)}
+        ${check('locked','Lock later agent jobs until I approve this gate',base.locked)}`,footer:btn('gates','Back')+submit(gate?'Save gate':'Add gate'),
       onSubmit(v) {
         const item = {...base,kind:gate?.kind || v.get('kind'),label:v.get('label').trim(),question:v.get('question').trim(),
-          checks:v.get('checks').split('\n').map(s=>s.trim()).filter(Boolean),instructions:v.get('instructions').trim(),review:v.has('review')};
+          checks:v.get('checks').split('\n').map(s=>s.trim()).filter(Boolean),instructions:v.get('instructions').trim(),review:v.has('review'),locked:v.has('locked')};
         if (!item.label || !item.question) throw Error('Name the gate and enter a question.');
         mutate(() => {
           if (gate) { Object.assign(gate,item); b.frames[gate.id].question = item.question; }
@@ -109,6 +111,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
     switch(action) {
       case 'gates': return list();
       case 'gate-add': return configure(null,id);
+      case 'gate-lock': return mutate(()=>{gate.locked = !gate.locked;});
       case 'gate-edit': return configure(gate);
       case 'gate-up': return move(id,i-1);
       case 'gate-down': return move(id,i+1);

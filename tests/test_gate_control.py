@@ -79,3 +79,27 @@ class GateControlTest(unittest.TestCase):
         self.assertFalse(boards.stale({"dependencies":[pin]}))
         frame["passed"]["dependencies"].append(dict(pin,stage="missing"))
         self.assertTrue(boards.stale({"dependencies":[pin]}))
+
+    def test_lock_blocks_dispatch_skip_and_crossing_in_both_directions(self):
+        ws = self.state.workspace
+        self.board["gates"][0]["locked"] = True
+        def save():
+            version = ws.save("boards",ws.load("boards")["revision"],{"boards":[self.board]},reconcile=True)
+            self.request["revision"] = version["revision"]
+        save()
+        request = dict(board="test",stage="geometry",kind="manual",requestId="1"*32,request="Make the mesh")
+        with self.assertRaisesRegex(ValueError,"locked"):
+            self.state.jobs.handle("POST","/api/jobs",request)
+        for args in (dict(skip=["whitebox"]),dict(action="move",gate="whitebox",position=4),
+                     dict(action="move",gate="geometry",position=1)):
+            with self.assertRaises(ValueError):
+                self.codex.call("gate_command",{**self.request,**args})
+        f = self.board["frames"]["whitebox"]
+        f.update(pick="p",approvalId="ok",approvals=[dict(id="ok",cardId="p",revisionId="r")])
+        f["cards"].append(dict(id="p",revisionId="r",revisions=[{"id":"r"}]))
+        save()
+        self.assertEqual(self.state.jobs.handle("POST","/api/jobs",request)["status"],"queued")
+        f["cards"][-1].update(revisionId="s",revisions=[{"id":"r"},{"id":"s"}])
+        save()
+        with self.assertRaisesRegex(ValueError,"locked"):
+            self.state.jobs.handle("POST","/api/jobs",dict(request,requestId="2"*32))
