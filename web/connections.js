@@ -74,6 +74,8 @@ export function openConnections() {
         <div class="connections-actions">
           <button type="button" data-action="connect" class="connections-primary">Connect MCP</button>
           <button type="button" data-action="manual">Manual setup</button>
+          <button type="button" data-action="share">Use shared connector</button>
+          <button type="button" data-action="remove-legacy">Remove old entry</button>
           <button type="button" data-action="config">Configure</button>
           <button type="button" data-action="test">Test</button>
           <button type="button" data-action="disconnect" class="connections-danger">Disconnect</button>
@@ -118,6 +120,8 @@ export function openConnections() {
     card.buttons.get('connect').hidden = !unpaired;
     card.buttons.get('manual').hidden = !unpaired || !client.automatic;
     card.buttons.get('config').hidden = !agent || !client.connected;
+    card.buttons.get('share').hidden = !agent || !client.connected || client.shared;
+    card.buttons.get('remove-legacy').hidden = !client.legacy || !client.automatic;
     card.buttons.get('disconnect').hidden = !agent || !client.connected;
     card.form.hidden = !agent || !client.connected;
     const pairs = client.kind === 'engine';
@@ -203,15 +207,17 @@ export function openConnections() {
     }
 
     const client = card.client;
-    const server = client.serverName || 'Hoard';
+    const server = client.connected ? client.serverName : 'hoard';
     const automatic = action === 'connect' && client.automatic;
     const model = card.model.value.trim();
     const confirmation = {
       connect: automatic
-        ? `Use the ${client.name} CLI to add the “${server}” MCP server to your user configuration and pair it with Hoard?`
+        ? `Use the ${client.name} CLI to add the “${server}” MCP server to your user configuration and allow the shared connector to start this project on request?`
         : `Create a Hoard pairing for ${client.name} and show the configuration to install manually?`,
       manual: `Create a Hoard pairing for ${client.name} and show the configuration to install manually?`,
-      disconnect: client.managed
+      share: 'Add this project to the shared hoard connector? The client can start Hoard when requested. Existing entries stay installed.',
+      'remove-legacy': 'Remove the old project entry from this client? The shared hoard entry stays installed.',
+      disconnect: client.shared ? 'Revoke access to this project and cancel its jobs? Other projects keep their pairing.' : client.managed
         ? `Revoke the ${client.name} pairing and remove the “${server}” entry from your user configuration? This also revokes its active job grants.`
         : `Revoke the ${client.name} pairing and revoke its active job grants? Remove any manually installed MCP entry in the client’s settings.`,
       pair: client.id === 'unreal'
@@ -226,7 +232,7 @@ export function openConnections() {
     if (confirmation && !await confirmAction(dialog,confirmation,'Continue')) return;
 
     const endpoint = action === 'manual' ? 'connect' : action;
-    const body = endpoint === 'connect' ? {automatic} : endpoint === 'save' ? {model} : {};
+    const body = endpoint === 'connect' ? {automatic,shared:true} : endpoint === 'save' ? {model} : {};
     const controls = [...dialog.querySelectorAll('button:not(.connections-close), input')];
     const focused = document.activeElement;
     busy = true;

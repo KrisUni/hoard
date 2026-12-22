@@ -574,7 +574,7 @@ def build_server(cfg, port=8765, workspace=None, watch=True):
         pass
     ProjectHandler.cfg, ProjectHandler.lib, ProjectHandler.state = cfg, state.lib, state
     httpd = ThreadingHTTPServer(("127.0.0.1", port), ProjectHandler)
-    state.connections = Connections(root, httpd.server_port, state.jobs)
+    state.connections = Connections(root, httpd.server_port, state.jobs, cfg)
     state.jobs.connections = state.connections
     state.blender = BlenderLink(state)
     state.unreal = UnrealLink(state)

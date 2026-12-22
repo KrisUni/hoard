@@ -1,6 +1,9 @@
 """MCP stdio bridge for paired workspaces and isolated one-job clients."""
 
 import argparse
+import subprocess
+import time
+import hmac
 import http.client
 import json
 import re
@@ -141,6 +144,10 @@ class Bridge:
         raise RPCError(-32601, "Method not found.")
 
 
+class Offline(ValueError):
+    """No server accepted the connection."""
+
+
 class PairedBridge(Bridge):
     tools = PAIRED_TOOLS
     required = PAIRED_REQUIRED
@@ -156,6 +163,7 @@ class PairedBridge(Bridge):
         self.config_path = Path(path)
         if not self.config_path.is_absolute():
             raise ValueError("The Hoard connection file path must be absolute.")
+        self.signed = False
         self.client, self.token, _ = self.read_config()
         self.worker = secrets.token_urlsafe(24)
 
@@ -166,6 +174,9 @@ class PairedBridge(Bridge):
             raise ValueError("The Hoard connection file is unavailable or invalid.") from None
         if not isinstance(config, dict):
             raise ValueError("The Hoard connection file must contain an object.")
+        if self.signed and not config.get("signed"):
+            raise ValueError("The Hoard pairing changed. Restart the client.")
+        self.signed = bool(config.get("signed"))
         client, token, endpoint = (config.get(field) for field in ("client", "token", "endpoint"))
         if client not in ("codex", "claude", "antigravity") or not isinstance(token, str) or not token:
             raise ValueError("The Hoard connection file must contain a supported client and token.")
@@ -185,7 +196,13 @@ class PairedBridge(Bridge):
         client, token, port = self.read_config()
         if client != self.client or token != self.token:
             raise ValueError("The Hoard pairing changed. Restart the client to load the new connection.")
-        request = json.dumps({**arguments, "op": operation, "token": self.token, "worker": self.worker})
+        body = {**arguments, "op": operation, "worker": self.worker}
+        if self.signed:
+            body.update(nonce=secrets.token_hex(16), timestamp=int(time.time()))
+            body["signature"] = hmac.digest(token.encode(), json.dumps(body, sort_keys=True).encode(), "sha256").hex()
+        else:
+            body["token"] = self.token
+        request = json.dumps(body)
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
         try:
             connection.request("POST", f"/api/connections/{client}/bridge", request,
@@ -200,11 +217,131 @@ class PairedBridge(Bridge):
             if response.status != 200:
                 error = payload.get("error")
                 raise ValueError(error if isinstance(error, str) else "Hoard rejected the connection request.")
+            if self.signed:
+                proof = payload.pop("_proof", "")
+                expected = hmac.digest(token.encode(), ("response:" + body["nonce"] + json.dumps(payload, sort_keys=True)).encode(), "sha256").hex()
+                if not isinstance(proof,str) or not hmac.compare_digest(expected,proof):
+                    raise ValueError("The project server did not verify its identity.")
             return payload
+        except ConnectionRefusedError:
+            raise Offline("The local Hoard server is unavailable.") from None
         except (OSError, http.client.HTTPException):
             raise ValueError("The local Hoard server is unavailable.") from None
         finally:
             connection.close()
+
+
+class ProjectBridge(Bridge):
+    """The registered command is independent of the currently selected project."""
+    server_name = "hoard"
+    tools = {**PAIRED_TOOLS,
+             "list_projects": ("projects", "Find projects explicitly paired with this client.", {}),
+             "select_project": ("select", "Choose a paired project by ID for this session.",
+                                {"project": {"type": "string"}})}
+    required = {**PAIRED_REQUIRED, "select_project": ["project"]}
+    instructions = ("List projects if the selection is ambiguous. Check list_jobs for queued briefs. "
+                    + PairedBridge.instructions)
+
+    def __init__(self, directory):
+        self.directory = Path(directory).resolve()
+        self.selected = None
+        self.sessions = {}
+
+    def projects(self):
+        projects = {}
+        for file in self.directory.glob("*.json"):
+            try:
+                entry = json.loads(file.read_text())
+                if (not file.is_symlink() and Path(entry["config"]).is_file()
+                        and entry["client"] == self.directory.name):
+                    projects[file.stem] = entry
+            except (OSError, KeyError, ValueError, TypeError):
+                continue
+        return projects
+
+    def choose(self, projects):
+        if self.selected:
+            if self.selected not in projects:
+                raise ValueError("This project is no longer paired. Use list_projects.")
+            return self.selected
+        matches = [key for key, entry in projects.items() if Path.cwd().is_relative_to(entry["source"])]
+        if len(matches) == 1:
+            return matches[0]
+        if len(projects) == 1:
+            return next(iter(projects))
+        raise ValueError("Choose a project with list_projects and select_project first.")
+
+    def call(self, operation, arguments):
+        projects = self.projects()
+        if operation == "projects":
+            return {"projects":[{"project":key,"name":value["name"],"selected":key==self.selected}
+                                for key,value in projects.items()]}
+        if operation == "select":
+            key = arguments.get("project")
+            if not isinstance(key, str) or key not in projects:
+                raise ValueError("Choose an ID from list_projects.")
+            self.selected = key
+            return {"project": key, "name":projects[key]["name"]}
+        key = self.choose(projects)
+        entry = projects[key]
+        if key not in self.sessions:
+            self.sessions[key] = PairedBridge(entry["config"])
+        bridge = self.sessions[key]
+        if bridge.client != self.directory.name or not bridge.signed:
+            raise ValueError("Re-pair this project using the shared connector.")
+        try:
+            bridge.call("hello", {}, timeout=2)
+        except Offline:
+            self.start(entry, bridge)
+        if operation == "hello":
+            return {**bridge.call("hello",{}),"project":key,"queued":len(bridge.call("list",{})["jobs"])}
+        return bridge.call(operation, arguments)
+
+    @staticmethod
+    def start(entry, bridge):
+        # Only the locally installed server and saved launch settings, never tool arguments.
+        root = Path(entry["config"]).parent.parent
+        script = Path(entry["server"])
+        if not (root / "workspace.sqlite3").is_file() or script.name != "server.py" or not script.is_file():
+            raise ValueError("Open the original project in Hoard to reconnect it.")
+        args = [sys.executable, "-I", str(script), "--port", "0", "--open", "--workspace", str(root)]
+        if entry.get("demo"):
+            args.append("--demo")
+        elif entry.get("toml"):
+            args.extend(["--config",entry["toml"]])
+        else:
+            args.append(entry["source"])
+        guard = Path(entry["config"]).parent / ".launching"
+        if guard.exists() and time.time()-guard.stat().st_mtime > 90:
+            guard.unlink(missing_ok=True)
+        owner = False
+        process = None
+        try:
+            try:
+                guard.touch(exist_ok=False)
+                owner = True
+            except FileExistsError:
+                pass
+            if owner:
+                process = subprocess.Popen(args, cwd=script.parent, stdin=subprocess.DEVNULL,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                           start_new_session=True)
+            for _ in range(150):
+                time.sleep(.2)
+                if process and process.poll() is not None:
+                    break
+                try:
+                    bridge.call("hello", {}, timeout=1)
+                    return
+                except Offline:
+                    pass
+        except OSError as exc:
+            raise ValueError("Could not start the installed Hoard server.") from exc
+        finally:
+            if owner:
+                guard.unlink(missing_ok=True)
+        raise ValueError("Hoard did not answer yet. Open the project and retry.")
+
 
 
 def exchange(bridge, line):
@@ -229,9 +366,12 @@ def main():
     parser.add_argument("--job")
     parser.add_argument("--key")
     parser.add_argument("--connection")
+    parser.add_argument("--projects")
     args = parser.parse_args()
     try:
-        if args.connection is not None:
+        if args.projects:
+            bridge = ProjectBridge(args.projects)
+        elif args.connection is not None:
             if any(value is not None for value in (args.endpoint, args.job, args.key)):
                 parser.error("--connection cannot be combined with --endpoint, --job, or --key")
             bridge = PairedBridge(args.connection)
