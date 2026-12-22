@@ -635,7 +635,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const source = activeRevision(card) || refs[0]?.revision;
     const kind = detailsFor(stage).kind;
     if (kind === 'whitebox' && !source) return 'Choose a concept or import a blockout before starting Whitebox.';
-    if (['geometry','materials','texturing'].includes(kind) && !isMesh(source) && !(kind==='geometry' && source && drawable(source)))
+    if (['geometry','materials','texturing','uv','skinning','variants','sculpt'].includes(kind) && !isMesh(source) && !(kind==='geometry' && source && drawable(source)))
       return 'Choose a compatible model in an earlier gate or import one here.';
     return '';
   }
@@ -653,8 +653,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     render();
   }
   function stopFlow(target,message) {
+    const waiting = target.flow?.waiting || [];
     delete target.flow;
-    target.runMessage = message;
+    target.runMessage = [message,...waiting].join(' · ');
   }
   function startFlow(options) {
     const b = board();
@@ -697,6 +698,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     activate(stage);
     if (f.run?.error) return pauseFlow(target,'Job failed. Retry or stop the run.');
     const action = info().action;
+    const wait = waitingFor(stage);
+    if (wait && !activeApproval(f) && !candidates().length) {
+      if (target.gates.find(g=>g.id===stage).locked) return pauseFlow(target,wait);
+      (flow.waiting ??= []).push(info().label+' · '+wait);
+      (flow.skip ??= []).push(stage);
+      return finishGate(target);
+    }
     const drafts = candidates();
     let card = pickedCard() || (drafts.length === 1 ? drafts[0] : null);
     if (!card && drafts.length) return pauseFlow(target,'Choose one draft');
@@ -917,7 +925,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   // The person's choice for each step, kept in this browser. By default Hoard parts make the quick whitebox,
   // and Blender polishes those same parts in the later steps once Hoard finds it.
   const BUILD_KEY = 'hoardBuildWith';
-  let blenderFound = false;
+  let blenderFound = false, unrealLive = false;
+  function waitingFor(stage) {
+    if (!board().gates) return '';
+    return gates.waitingFor(detailsFor(stage).kind,blenderFound,unrealLive);
+  }
   function buildWith(stage) {
     let choice = null;
     try { choice = localStorage.getItem(`${BUILD_KEY}.${stage}`); } catch { /* Uses the default. */ }
@@ -1118,7 +1130,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const draftChanged = accepted && (source.pick !== accepted.cardId ||
       source.cards.find(card => card.id === source.pick)?.revisionId !== accepted.revisionId);
     const approvedLabel = accepted?.id === 'example-'+stage ? 'Demo approval' : 'Approved';
-    const status = source.passed ? (stale(source.passed) || !gates.output(board(),stage) ? 'Needs review' : 'Used without approval') : accepted ? (stale(accepted) ? 'Needs review' : draftChanged ? 'Approval pinned · Draft changed' : approvedLabel) : '';
+    const status = source.passed ? (stale(source.passed) || !gates.output(board(),stage) ? 'Needs review' : 'Used without approval') : accepted ? (stale(accepted) ? 'Needs review' : draftChanged ? 'Approval pinned · Draft changed' : approvedLabel) : source.cards.some(c=>c.kind!=='note') ? '' : waitingFor(stage);
     const layout = phaseLayout.get(stage);
     const folded = layout.folded;
     const ref = inheritedReference(stage);
@@ -1155,14 +1167,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     try {
       const response = await fetch('/api/jobs', { cache: 'no-store' });
       if (!response.ok) return;
-      const all = (await response.json()).jobs || [];
+      const {jobs:all = [],tools} = await response.json();
       if (request !== refreshNumber) return;
       updateUsage(all);
+      if (tools) { unrealLive = !!tools.unreal; blenderFound = !!tools.blender; }
       blenderJobs = all.filter((job) => job.kind === 'extension');
       captureJobs = all.filter((job) => job.kind === 'capture');
       applyJobs = all.filter((job) => job.kind === 'apply');
     } catch { return; }
-    const key = JSON.stringify([...blenderJobs, ...captureJobs, ...applyJobs].map((job) => [job.id, job.dismissed, job.status, job.partialRestore, !!job.restored]));
+    const key = [unrealLive,blenderFound].join('-')+JSON.stringify([...blenderJobs, ...captureJobs, ...applyJobs].map((job) => [job.id, job.dismissed, job.status, job.partialRestore, !!job.restored]));
     if (key !== blenderKey) {
       blenderKey = key;
       refreshDeferred = true;
@@ -1944,7 +1957,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const templates = data.templates || [];
     const recipes = Object.entries(gates.modes).map(([key,label]) =>
       `<optgroup label="${label}"><option value="${key}"${key===preferred?' selected':''}>${label}</option>` +
-      (key==='asset' ? '<option value="prop">Asset Build · Static prop</option>' : '') +
+      (key==='asset' ? '<option value="prop">Asset Build · Static prop</option><option value="character">Asset Build · Character</option>' : '') +
       templates.filter(t=>t.mode===key).map(t=>`<option value="${esc(t.id)}">${esc(t.title)}</option>`).join('') + '</optgroup>').join('');
     modal({ title: parent ? 'Open as storyboard' : 'New storyboard', description: parent ? 'The new board inherits the selected reference and this board’s brief.' : 'Choose the production steps for this work.',
       body: `<label>Name<input name="name" type="text" required maxlength="100" value="${esc(parentCard?.caption || '')}" autofocus></label><label>Mode and template<select name="recipe">${recipes}</select></label><label>Board brief<textarea name="brief" maxlength="4000">${esc(parent ? parentBoard.brief : '')}</textarea></label>`, footer: submitButton('Create storyboard'),
@@ -2569,7 +2582,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const flow = board().flow;
     if (flow && flow.path[0] !== stage) { announce('Stop the current gate run first.'); return; }
     if (flow && !flow.budget) return pauseFlow(board(),'Job limit reached. Stop and start another run to change the limit.');
-    const reason = missingInput(stage,card);
+    const reason = waitingFor(stage) || missingInput(stage,card);
     if (reason) { if (flow) pauseFlow(board(),reason); else announce(reason); return; }
     const clipTask = flow?.paired && gates.clipRequest(board(),stage);
     const brief = agentBrief(card, !card);
@@ -4076,7 +4089,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   void fetch('/api/jobs', { cache: 'no-store' }).then((response) => response.json()).then(({ tools, jobs }) => {
     updateUsage(jobs);
     blenderFound = !!tools?.blender;
-    if (blenderFound) render();
+    unrealLive = !!tools?.unreal;
+    if (blenderFound || unrealLive) render();
   }).catch(() => {});
   void watchRuns();
   // The editor is the single writer for both UI and MCP. A command never

@@ -5,6 +5,7 @@ export const modes = {
 
 export const presets = {
   asset: ['concept', 'whitebox', 'gameplay', 'geometry', 'materials', 'texturing', 'lighting'],
+  character: ['concept','style_sheet','whitebox','geometry','uv','materials','texturing','skinning','lighting'],
   prop: ['concept', 'geometry', 'materials', 'texturing'],
   animation_layered: ['anim_brief', 'key_poses', 'blocking', 'timing', 'refinement', 'anim_gameplay'],
   vfx_layered: ['vfx_concept', 'shape', 'motion', 'vfx_timing', 'vfx_color', 'vfx_shaders', 'vfx_optimization'],
@@ -15,9 +16,16 @@ export const presets = {
 const catalog = {
   asset: [
     ['concept','Concept','Which visual references and constraints should guide the build?','Visual direction chosen'],
+    ['style_sheet','Style sheet','Which palette, materials and orthographic views define this asset?','Palette and views agreed'],
+    ['modular_kit','Modular kit','Do the pieces join cleanly at the chosen grid size?','Grid and seams checked','review'],
+    ['sculpt','High-poly sculpt','Which sculpted details need to survive baking?','Forms and detail checked','generate'],
     ['whitebox','Whitebox','Do the layout, silhouette and proportions work at player scale?','Scale and proportions checked','generate'],
     ['gameplay','Gameplay','Can the player traverse the route, see the target and interact?','Clearance, sightlines and interaction checked','review'],
     ['geometry','Geometry','Does the detailed mesh preserve the layout and modular seams?','Topology, UVs and pivot checked','generate'],
+    ['uv','UVs & baking','Do the UV islands fit the intended texture layout?','Seams and required bakes checked','generate'],
+    ['skinning','Skinning','Do joints, armour and cloth deform properly in test poses?','Bones and deformations reviewed','generate'],
+    ['sockets','Sockets & parts','Do grip points, hit areas and detachable parts align?','Attachments checked','review'],
+    ['variants','Variants & damage','Which details change between variants?','Variants compared','generate'],
     ['materials','Materials','How should each surface respond to light?','Surface zones and material parameters checked','generate'],
     ['texturing','Texturing','Do the maps read correctly at gameplay distance?','Maps, seams and tiling checked','generate'],
     ['lighting','Lighting','Do the lights and reflections guide the eye?','Preview lighting and reflections compared','review'],
@@ -27,6 +35,10 @@ const catalog = {
   ],
   animation_layered: [
     ['anim_brief','Reference','What action, duration and gameplay cues matter?','Action and target duration chosen'],
+    ['moveset','Moveset','Which attacks can follow each move?','Move list and follow-ups verified'],
+    ['fairness','Fairness','Can players read the wind-up, hit and recovery windows?','Warning, contact and recovery reviewed'],
+    ['transitions','Transitions','Do blends preserve foot contact and momentum?','Transitions verified'],
+    ['cloth','Cloth & secondary parts','Do capes and chains clear the body?','Clipping checked'],
     ['rig','Rig setup','Are the joints, pivots and bindings ready?','Skeleton or rigid bindings verified'],
     ['key_poses','Key poses','Do anticipation, contact and recovery read in silhouette?','Key silhouettes checked'],
     ['blocking','Blocking','Does the stepped action communicate intent?','Sequence and weight checked'],
@@ -38,6 +50,8 @@ const catalog = {
   ],
   vfx_layered: [
     ['vfx_concept','Concept','What event should the player recognize?','Signal, duration and scale chosen'],
+    ['readability','Combat readability','Can the player see the warning during overlapping effects?','Warning visible in combat'],
+    ['variations','Variations','Are light, heavy and phase changes distinguishable?','Variants compared'],
     ['shape','Shape','Does the silhouette read in grayscale?','Emitter bounds and shape checked'],
     ['motion','Motion','Do spread, velocity and trails guide the eye?','Direction and motion checked'],
     ['vfx_timing','Timing','Do the burst, impact and decay match the trigger?','Trigger and lifetime checked'],
@@ -50,7 +64,10 @@ const catalog = {
 };
 const definitions = new Map();
 export function library(mode) {
-  if (!definitions.has(mode)) definitions.set(mode,[...catalog[mode], ['evidence','Evidence','What needs to be verified?','Evidence reviewed']]
+  if (!definitions.has(mode)) definitions.set(mode,[...catalog[mode],
+    ['sound_cue','Sound cue','What is heard and on which frame?','Cue and sync reviewed'],
+    ['in_game','In-game look','How does it read in a gameplay capture?','Real play distance and lighting reviewed'],
+    ['evidence','Evidence','What needs to be verified?','Evidence reviewed']]
     .map(([kind,label,question,check,action = 'import']) => ({
       kind, label, question, action, checks:[check], accept:'Approve ' + label.toLowerCase(),
       add: kind === 'concept' ? 'Add reference' : 'Add draft', empty:'Add ' + label.toLowerCase(),
@@ -72,9 +89,9 @@ export function instance(mode, kind, id = kind) {
   return {id, kind, label, question, checks, review:false};
 }
 export function template(key) {
-  const mode = key === 'prop' ? 'asset' : key;
+  const mode = ['prop','character'].includes(key) ? 'asset' : key;
   const gates = presets[key].map(kind => instance(mode, kind));
-  const stop = {asset:'whitebox', prop:'geometry', animation_layered:'blocking', vfx_layered:'vfx_timing'}[key];
+  const stop = {character:'geometry',asset:'whitebox', prop:'geometry', animation_layered:'blocking', vfx_layered:'vfx_timing'}[key];
   gates.find(g => g.kind === stop).review = true;
   return { mode, gates, finalReview:true };
 }
@@ -164,10 +181,11 @@ export function sources(board, id, isMesh, skipped = []) {
   }
   const kind = board.gates[index]?.kind;
   const direction = candidates.find(c => c.kind === 'concept');
+  const style = candidates.find(c => c.kind === 'style_sheet');
   const mesh = candidates.find(c => isMesh(c.revision));
   const primary = board.mode !== 'asset' ? candidates[0] :
     kind === 'whitebox' ? direction || candidates[0] : mesh || candidates[0];
-  return [...new Set([primary,direction,board.parent && candidates.at(-1)].filter(Boolean))];
+  return [...new Set([primary,direction,style,board.parent && candidates.at(-1)].filter(Boolean))];
 }
 
 
@@ -191,7 +209,7 @@ export function assessment(kind, target, value) {
 export function clipRequest(board, id) {
   const gate = board.gates.find(g=>g.id===id);
   if (!gate || board.mode === 'asset' ||
-      ['anim_brief','vfx_concept','anim_integration','vfx_integration','evidence','vfx_optimization'].includes(gate.kind)) return '';
+      ['anim_brief','vfx_concept','anim_integration','vfx_integration','in_game','sound_cue','evidence','vfx_optimization'].includes(gate.kind)) return '';
   const deliverable = gate.kind === 'rig' ? 'a rigged GLB' :
     ['key_poses','shape','vfx_color'].includes(gate.kind) ? 'a pose or preview sheet as PNG, or a playback clip' :
     'an MP4 or WebM playback clip';
@@ -214,4 +232,11 @@ export function blockedBy(board,id,stale) {
     if (!decision || !card || decision.cardId!==card.id || decision.revisionId!==card.revisionId || stale(decision))
       return gate;
   }
+}
+
+export function waitingFor(kind,blender,unreal) {
+  if (kind === 'sculpt' && !blender) return 'Waiting for Blender';
+  if (['integration','anim_integration','vfx_integration','in_game'].includes(kind) && !unreal)
+    return 'Waiting for Unreal';
+  return '';
 }

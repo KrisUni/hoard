@@ -930,7 +930,8 @@ class Jobs:
                 rows = db.execute("SELECT data FROM jobs ORDER BY rowid DESC")
                 return {
                     "jobs": [self._public(json.loads(row[0])) for row in rows],
-                    "tools": {**self.tools, "blender": bool(self.blender)},
+                    "tools": {**self.tools, "blender": bool(self.blender),
+                              "unreal":bool(self.connections and self.connections.extension_live("unreal"))},
                     "bridge": {"command": sys.executable, "script": str(Path(__file__).with_name("agent_bridge.py"))},
                 }
         if method == "POST" and not isinstance(body, dict):

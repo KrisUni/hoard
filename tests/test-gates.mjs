@@ -21,6 +21,18 @@ for (const mode of Object.keys(gates.modes)) {
   assert.throws(()=>gates.range(b,b.stage,b.stage,[b.stage]),/skipped/);
 }
 assert.throws(()=>gates.instance('asset','blocking'));
+const character = gates.template('character');
+assert.equal(character.mode,'asset');
+assert.ok(character.gates.some(g=>g.kind==='skinning'));
+assert.ok(!gates.template('prop').gates.some(g=>g.kind==='skinning'));
+assert.equal(gates.waitingFor('sculpt',false,false),'Waiting for Blender');
+assert.equal(gates.waitingFor('in_game',true,false),'Waiting for Unreal');
+assert.equal(gates.waitingFor('uv',false,false),'');
+assert.equal(gates.waitingFor('integration',false,true),'');
+for (const [mode,kind] of [['asset','uv'],['animation_layered','fairness'],['vfx_layered','readability']]) {
+  for (const candidate of Object.keys(gates.modes))
+    assert.equal(gates.library(candidate).some(g=>g.kind===kind),candidate===mode);
+}
 assert.throws(()=>gates.instance('vfx_layered','timing'));
 const b = gates.install({id:'b',recipe:'asset',title:'Crossing',control:'codex',brief:'Keep the entrance visible.'},gates.template('asset'));
 const concept = b.frames.concept;
