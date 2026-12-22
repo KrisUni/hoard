@@ -137,7 +137,7 @@ export async function runAgent({stage, board, revision = '', context = '', input
   const payload = {board, stage, revision, kind: 'manual', dependencies, request, route, context, inputs: [...inputs],
     maxVariants: 1, agent: client.id, model: paired ? '' : client.model || (client.id === 'claude' ? STEP_MODEL : ''), launch: !paired, requestId,
     ...(paired && {maxReviews, reviewTokenBudget}),
-    ...(!paired && buildWith && client.id === 'claude' && {buildWith})};
+    ...(!paired && buildWith && (client.id === 'claude' || buildWith === 'python') && {buildWith})};
   const sourceURL = imageURL(spatial?.url);
   const names = sourceURL && spatial.markup ? spatialFileNames(spatial.markup) : [];
   if (names.length) {

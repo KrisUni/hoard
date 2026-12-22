@@ -921,11 +921,23 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function buildWith(stage) {
     let choice = null;
     try { choice = localStorage.getItem(`${BUILD_KEY}.${stage}`); } catch { /* Uses the default. */ }
-    return blenderFound && (choice || (stage === 'whitebox' ? 'hoard' : 'blender')) === 'blender' ? 'blender' : '';
+    if (choice === 'hoard') return '';
+    if (choice === 'python') return 'python';
+    if (!choice && (detailsFor(stage)?.kind || stage) === 'whitebox') return '';
+    return blenderFound ? 'blender' : 'python';
   }
-  const buildChoice = (stage) => `<label class="sb-build">Build with<select data-sb-build="${stage}"><option value="blender"${buildWith(stage) ? ' selected' : ''}${blenderFound ? '' : ' disabled'}>Blender${blenderFound ? '' : ' (not found)'}</option><option value="hoard"${buildWith(stage) ? '' : ' selected'}>Hoard parts, no Blender</option></select></label>`;
+  function buildChoice(stage) {
+    const value = buildWith(stage);
+    return `<label class="sb-build">Build with<select data-sb-build="${stage}">
+      <option value="blender"${value==='blender' ? ' selected' : ''}${blenderFound ? '' : ' disabled'}>Blender${blenderFound ? '' : ' (not found)'}</option>
+      <option value="python"${value==='python' ? ' selected' : ''}>Python script</option>
+      <option value="hoard"${!value ? ' selected' : ''}>Hoard parts</option></select>
+      <small data-build-notice${value==='python' ? '' : ' hidden'}>The agent runs local code with your account’s permissions.</small></label>`;
+  }
   function chooseBuild(event) {
     if (!event.target.matches?.('[data-sb-build]')) return;
+    const warning = event.target.parentElement.querySelector('[data-build-notice]');
+    if (warning) warning.hidden = event.target.value !== 'python';
     try { localStorage.setItem(`${BUILD_KEY}.${event.target.dataset.sbBuild}`, event.target.value); } catch { /* Uses the default. */ }
   }
 
@@ -2584,7 +2596,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         stepRequest(gate?.kind || stage,{revise:!!card,note});
       const job = await runAgent(brief, request, id, buildWith(stage), {client:flow?.client,paired:flow?.paired,maxReviews:flow?.maxReviews,reviewTokenBudget:flow?.reviewTokenBudget});
       // Cancelled while it was starting: stop the job too.
-      const agentName = [job.agentName, job.model, job.buildWith && 'Blender'].filter(Boolean).join(' · ');
+      const agentName = [job.agentName, job.model, job.buildWith === 'python' ? 'Python script' : job.buildWith && 'Blender'].filter(Boolean).join(' · ');
       if (!update({ agentName })) await cancelJob(id);
     } catch (error) {
       // The job may exist even though its answer was lost; then keep waiting for it.

@@ -375,7 +375,9 @@ class Jobs:
                 if type(value) is not int or not 0 <= value <= maximum:
                     raise ValueError("Invalid review limit.")
                 payload[field] = value
-        if route.get("buildWith"):
+        if route.get("buildWith") == "python" and launch:
+            payload["buildWith"] = "python"
+        elif route.get("buildWith"):
             if route["buildWith"] != "blender" or agent != "claude" or not launch:
                 raise ValueError("Only a direct Claude Code run can build with Blender.")
             if not self.blender:

@@ -98,8 +98,10 @@ def _shape(part, name):
     raise ValueError(f"{name}: unknown shape {str(kind)[:40]!r}.")
 
 
-def _flat(vertices, faces):
-    """Triangles with one normal per face, so blockouts read as crisp planes."""
+def _flat(vertices, faces, shape=None):
+    """Smooth curved sides, retaining flat end caps and crisp planar faces."""
+    if shape in ("sphere","cylinder","cone"):
+        scale = [max(abs(v[i]) for v in vertices) for i in range(3)]
     positions, normals = [], []
     for face in faces:
         a = vertices[face[0]]
@@ -112,7 +114,15 @@ def _flat(vertices, faces):
                 continue
             # glTF is Y-up: (x, y, z) becomes (x, z, -y).
             positions += [(p[0], p[2], -p[1]) for p in (a, b, c)]
-            normals += [(normal[0] / length, normal[2] / length, -normal[1] / length)] * 3
+            for point in (a,b,c):
+                x,y,z = normal
+                if shape == "sphere":
+                    x,y,z = [point[i] / scale[i]**2 for i in range(3)]
+                elif shape in ("cylinder","cone") and (x or y) and (point[0] or point[1]):
+                    x,y = point[0]/scale[0]**2, point[1]/scale[1]**2
+                    z = .5/scale[2] if shape == "cone" else 0
+                size = math.hypot(x,y,z)
+                normals.append((x/size,z/size,-y/size))
     return positions, normals
 
 
@@ -135,7 +145,7 @@ def build_glb(document):
         if not name or len(name) > 120 or name in names:
             raise ValueError(f"Every part needs its own name of up to 120 characters ({name[:40] or 'missing'}).")
         names.add(name)
-        positions, normals = _flat(*_shape(part, name))
+        positions, normals = _flat(*_shape(part, name), part.get("shape"))
         total += len(positions)
         if not positions or total > MAX_VERTICES * 3:
             raise ValueError(f"{name}: no visible faces." if not positions else "The parts file has too many faces.")
