@@ -297,11 +297,22 @@ class _Boards:
             return f"{letter} · {name}"[:MAX_TEXT] if letter else name[:MAX_TEXT]
         return ((_text(frame.get("mainName")) or "").strip() or "Main")[:MAX_TEXT]
 
+    def approval(self, board_id, stage, card_id):
+        """The approval that speaks for one card. With gates each card keeps its own, whichever path is lit
+        (decisionOn in web/paths.js); classic boards have one per phase."""
+        frame = self.frame(board_id, stage)
+        active = _active_approval(frame)
+        if active and active.get("cardId") == card_id:
+            return active
+        if not (self.boards.get(board_id) or {}).get("gates") or not self.card(board_id, stage, card_id):
+            return None
+        return next((a for a in reversed((frame or {}).get("approvals") or [])
+                     if isinstance(a, dict) and a.get("cardId") == card_id), None)
+
     def preference(self, board_id, stage, card_id):
         """How strongly a placement speaks for its asset within one phase: approved, picked, main direction."""
         frame = self.frame(board_id, stage) or {}
-        approval = _active_approval(frame)
-        return (bool(approval and approval.get("cardId") == card_id), frame.get("pick") == card_id,
+        return (bool(self.approval(board_id, stage, card_id)), frame.get("pick") == card_id,
                 self.lane(board_id, stage, card_id) is None)
 
     def alternative_depth(self, board_id, stage, card):
@@ -328,8 +339,8 @@ class _Boards:
             board = self.boards.get(board["forkedFrom"])
 
     def parent_revision(self, pin):
-        accepted = _active_approval(self.frame(pin.get("boardId"), pin.get("stage")))
-        if accepted and accepted.get("cardId") == pin.get("cardId"):
+        accepted = self.approval(pin.get("boardId"), pin.get("stage"), pin.get("cardId"))
+        if accepted:
             snapshot = accepted.get("snapshot") or {}
             return (snapshot.get("revision") or {}).get("id")
         card = self.card(pin.get("boardId"), pin.get("stage"), pin.get("cardId"))
@@ -357,8 +368,8 @@ class _Boards:
                 if self.parent_revision(pin) != pin.get("revisionId"):
                     return True
                 continue
-            accepted = _active_approval(self.frame(pin["boardId"], pin.get("stage")))
-            if (not accepted or accepted.get("cardId") != pin.get("cardId")
+            accepted = self.approval(pin["boardId"], pin.get("stage"), pin.get("cardId"))
+            if (not accepted
                     or accepted.get("revisionId") != pin.get("revisionId") or self.stale(accepted, seen)):
                 return True
         return False
@@ -426,9 +437,9 @@ def _protected(db, boards):
         cards = [{k: v for k, v in card.items() if k not in ("x", "y", "w", "h")}
                  for card in frame.get("cards", []) if isinstance(card, dict) and card.get("id") == key[2]]
         approvals = [a for a in frame.get("approvals") or [] if isinstance(a, dict) and a.get("cardId") == key[2]]
-        active = _active_approval(frame)
-        result[(row["asset_id"], *key)] = (cards, approvals, active if active in approvals else None,
-                                            boards.preference(*key), boards.boards[key[0]].get("parent"))
+        # Lighting another path moves the pick, which is not a change to the asset. Classic boards have no paths.
+        view = (None, None) if (boards.boards.get(key[0]) or {}).get("gates") else (boards.approval(*key), boards.preference(*key))
+        result[(row["asset_id"], *key)] = (cards, approvals, *view, boards.boards[key[0]].get("parent"))
     return result
 
 
@@ -582,11 +593,11 @@ class Registry:
     def _states(db, boards, current, bound):
         for key, card in current.items():
             board_id, stage, card_id = key
-            approval = _active_approval(boards.frame(board_id, stage))
+            approval = boards.approval(board_id, stage, card_id)
             current_revision = _current_revision(card)
             approved = None
             status = "draft"
-            if approval and approval.get("cardId") == card_id:
+            if approval:
                 approved = approval.get("revisionId")
                 if boards.stale(approval):
                     status = "needs_review"
@@ -651,8 +662,8 @@ class Registry:
         deps = set()
         for key, card in current.items():
             asset = bound[key]
-            approval = _active_approval(boards.frame(key[0], key[1]))
-            if approval and approval.get("cardId") == key[2]:
+            approval = boards.approval(*key)
+            if approval:
                 deps.update((asset, target(pin), "approval_input") for pin in approval.get("dependencies") or [])
             for revision in card["revisions"]:
                 if isinstance(revision, dict):

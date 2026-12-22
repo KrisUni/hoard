@@ -192,7 +192,7 @@ export function shapesMarkup(frame, stage, { selectedLink, cardSizes } = {}) {
   return `<div class="sb-shapes" data-shapes-stage="${escapeHTML(stage)}">${groups}${arrows}</div>`;
 }
 
-export function phaseLinksMarkup(links = [], stages, selectedLink) {
+export function phaseLinksMarkup(links = [], stages, selectedLink, strings = '') {
   const boxes = new Map(), captions = new Map();
   for (const [stage, { cards, groups, y }] of stages) {
     const local = new Map();
@@ -211,6 +211,6 @@ export function phaseLinksMarkup(links = [], stages, selectedLink) {
   const endpoints = links.map(link => ({
     id: link.id, from: endpointKey(link.from), to: endpointKey(link.to),
   }));
-  return `<div class="sb-board-links">${endpoints.map(link => linkMarkup(link, boxes, captions,
+  return `<div class="sb-board-links">${strings || ''}${endpoints.map(link => linkMarkup(link, boxes, captions,
     endpoints.some(other => other.from === link.to && other.to === link.from), selectedLink === link.id, true)).join('')}</div>`;
 }
