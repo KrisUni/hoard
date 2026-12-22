@@ -21,6 +21,36 @@ for (const mode of Object.keys(gates.modes)) {
   assert.throws(()=>gates.range(b,b.stage,b.stage,[b.stage]),/skipped/);
 }
 assert.throws(()=>gates.instance('asset','blocking'));
+assert.match(gates.modelFacts({triangles:2,materialCount:1,textureBytes:1048576}),/^2 triangles · 1 materials · 1\.0 MiB/);
+assert.equal(gates.modelFacts({error:'Could not verify this GLB.'}),'');
+for (const key of Object.keys(gates.presets)) {
+  const b = gates.template(key), order = gates.library(b.mode).map(d=>d.kind);
+  const all = order.filter(kind=>b.gates.some(g=>g.kind===kind));
+  assert.deepEqual(b.gates.map(g=>g.kind),all,'Templates follow the working order');
+  for (const {kind} of gates.unused(b)) b.gates.splice(gates.unused(b).find(d=>d.kind===kind).at,0,gates.instance(b.mode,kind));
+  assert.deepEqual(b.gates.map(g=>g.kind),order,'Every unused gate lands in its place');
+  assert.deepEqual(gates.unused(b),[]);
+}
+for (const mode of Object.keys(gates.modes)) for (const {kind} of gates.library(mode)) {
+  const gate = gates.instance(mode,kind), prompt = gates.promptFor(gate);
+  assert.ok(prompt?.length > 100 && prompt.length <= 1500,kind);
+  gates.setPrompt(gate,' My own words. ');
+  assert.equal(gates.promptFor(gate),'My own words.');
+  gates.setPrompt(gate,prompt);
+  assert.equal(gate.instructions,'','An unchanged default keeps following the default');
+}
+const character = gates.template('character');
+assert.equal(character.mode,'asset');
+assert.ok(character.gates.some(g=>g.kind==='skinning'));
+assert.ok(!gates.template('prop').gates.some(g=>g.kind==='skinning'));
+assert.equal(gates.waitingFor('sculpt',false,false),'Waiting for Blender');
+assert.equal(gates.waitingFor('in_game',true,false),'Waiting for Unreal');
+assert.equal(gates.waitingFor('uv',false,false),'');
+assert.equal(gates.waitingFor('integration',false,true),'');
+for (const [mode,kind] of [['asset','uv'],['animation_layered','fairness'],['vfx_layered','readability']]) {
+  for (const candidate of Object.keys(gates.modes))
+    assert.equal(gates.library(candidate).some(g=>g.kind===kind),candidate===mode);
+}
 assert.throws(()=>gates.instance('vfx_layered','timing'));
 const b = gates.install({id:'b',recipe:'asset',title:'Crossing',control:'codex',brief:'Keep the entrance visible.'},gates.template('asset'));
 const concept = b.frames.concept;
@@ -140,12 +170,12 @@ const kind=q('dialog select[name=kind]');
 kind.querySelector('option[value=gameplay]').selected=true;
 kind.onchange();
 q('dialog [name=label]').value='Entrance visibility';
-q('dialog [name=question]').value='Is the door visible?';
+q('dialog [name=prompt]').value='Is the door visible?';
 await submit();
 const added=saved().gates[2];
 assert.equal(added.kind,'gameplay');
 assert.equal(added.label,'Entrance visibility');
-assert.equal(saved().frames[added.id].question,'Is the door visible?');
+assert.equal(added.instructions,'Is the door visible?');
 click('stage','[data-gate="'+added.id+'"]');
 await wait();
 click('use-model','[data-sb-section="'+added.id+'"]');

@@ -9,6 +9,7 @@ import json
 import subprocess
 import sys
 import tomllib
+import tempfile
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -17,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))    # python3 -I leaves the script's folder off the path
 sys.dont_write_bytecode = True   # no __pycache__ next to the scripts
 from localdata import prepare
+import workspace_backup
 from workspace import Workspace, Conflict
 from registry import AssetLocked, Registry, STAGES, STATUSES, TYPES, added_merges
 from previews import Previews, blender_path
@@ -430,16 +432,18 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(out)
         if path.startswith(UI_PREFIX):
             path = "/" + path[len(UI_PREFIX):]
-        if path not in STATIC:
+        relative = STATIC.get(path, path.lstrip("/"))
+        file = WEB / relative
+        if (file.suffix not in {".js", ".css", ".jpg", ".html"} or not file.is_file()
+                or not file.resolve().is_relative_to(WEB.resolve()) or ".." in Path(relative).parts):
             return self.send_error(404)
-        file = WEB / STATIC[path]
         if file.suffix in UI_TYPES:
             content = file.read_bytes()
             if file.suffix == ".html":
                 content = content.replace(b"/__ui__/", UI_PREFIX.encode())
             # Ignore conditional requests from older installs, including same-mtime ZIPs.
             return self.send_bytes(content, UI_TYPES[file.suffix])
-        self.path = "/" + STATIC[path]
+        self.path = "/" + relative
         return super().do_GET()
 
     def asset_post(self, parts, body):
@@ -463,9 +467,35 @@ class Handler(SimpleHTTPRequestHandler):
         if url.path in ("/api/delete", "/api/actions"):
             return self.send_json({"error":"Original files are read-only. Use Archive or a collection."}, 403)
         length = int(self.headers.get("Content-Length", 0))
-        limit = 100 if url.path == "/api/upload" else 32
+        limit = {"/api/upload":100,"/api/transfer/restore":workspace_backup.TRANSFER_LIMIT//1024**2}.get(url.path,32)
         if length < 0 or length > limit * 1024**2:
             return self.send_json({"error": f"Maximum request is {limit} MiB"}, 413)
+        if url.path in ("/api/transfer/export","/api/transfer/restore"):
+            root = self.state.workspace.root.resolve()
+            with tempfile.TemporaryDirectory() as temp:
+                archive = Path(temp)/"hoard.zip"
+                if url.path.endswith("/export"):
+                    workspace_backup.export_workspace(root,archive,portable=True)
+                    size = archive.stat().st_size
+                    if size > workspace_backup.TRANSFER_LIMIT:
+                        raise ValueError("Use offline backup for ZIP files over 512 MiB.")
+                    self.send_response(200)
+                    self.send_header("Content-Type","application/zip")
+                    self.send_header("Cache-Control","no-store")
+                    self.send_header("Content-Disposition",'attachment; filename="Hoard.zip"')
+                    self.send_header("Content-Length",str(size))
+                    self.end_headers()
+                    with archive.open("rb") as stream:
+                        shutil.copyfileobj(stream,self.wfile)
+                    return
+                with archive.open("wb") as stream:
+                    while length:
+                        block = self.rfile.read(min(length,1024**2))
+                        if not block:
+                            raise ValueError("Incomplete transfer.")
+                        stream.write(block)
+                        length -= len(block)
+                return self.send_json(workspace_backup.bring_back(root,archive))
         raw = self.rfile.read(length)
         if length != len(raw):
             raise ValueError("Incomplete upload")
@@ -574,7 +604,7 @@ def build_server(cfg, port=8765, workspace=None, watch=True):
         pass
     ProjectHandler.cfg, ProjectHandler.lib, ProjectHandler.state = cfg, state.lib, state
     httpd = ThreadingHTTPServer(("127.0.0.1", port), ProjectHandler)
-    state.connections = Connections(root, httpd.server_port, state.jobs)
+    state.connections = Connections(root, httpd.server_port, state.jobs, cfg)
     state.jobs.connections = state.connections
     state.blender = BlenderLink(state)
     state.unreal = UnrealLink(state)

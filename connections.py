@@ -51,7 +51,10 @@ def write_private(path, content):
 
 
 class Connections:
-    def __init__(self, root, port, jobs):
+    def __init__(self, root, port, jobs, cfg=None):
+        self.cfg = cfg
+        self.nonces = {}
+        self.shared = Path(os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share").resolve() / "hoard/connectors"
         self.directory = Path(root).resolve() / "connections"
         self.directory.mkdir(mode=0o700, exist_ok=True)
         if self.directory.is_symlink():
@@ -68,8 +71,69 @@ class Connections:
         write_private(self.script, SCRIPT.read_bytes())
         for client in AGENTS:
             record = self._load(client)
+            if record and record.get("shared") and cfg:
+                self._publish(client)
             if record and record.get("endpoint") != self.endpoint:
                 self._save(client, record)
+
+    def _index(self, client):
+        return self.shared / client / (self.name + ".json")
+
+    def _publish(self, client):
+        index = self._index(client)
+        index.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+        if self.shared.is_symlink() or index.parent.is_symlink():
+            raise ValueError("Choose a private connector directory.")
+        write_private(self.shared / "agent_bridge.py", SCRIPT.read_bytes())
+        cfg = self.cfg
+        write_private(index, json.dumps({
+            "name": cfg.name, "config":str(self._path(client)), "client":client,
+            "server":str(SCRIPT.with_name("server.py")), "source":str(cfg.base.resolve()),
+            "toml":str(cfg.path) if cfg.path else None,
+            "demo": cfg.base.resolve() == SCRIPT.parent / "web/storyboard-art",
+        }).encode())
+
+    def _shared_args(self, client):
+        return [sys.executable, "-I", str(self.shared / "agent_bridge.py"), "--projects", str(self.shared / client)]
+
+    def _share(self, client, record, automatic):
+        self._publish(client)
+        marker = self._index(client).parent / ".registered"
+        try:
+            if automatic and not marker.exists():
+                self._register(client, shared=True)
+                write_private(marker, b"hoard")
+            record.update(shared=True, signed=True, managed=automatic)
+            self._save(client, record)
+        except Exception:
+            self._index(client).unlink(missing_ok=True)
+            raise
+        return {} if automatic else {"config": self._config(client)}
+
+    def _signed_call(self, client, body):
+        # New connectors authenticate each request without sending their pairing key.
+        body = dict(body)
+        record = self._load(client)
+        if not record or not record.get("signed"):
+            raise ValueError("Pair this workspace again.")
+        key = record["token"]
+        signature = body.pop("signature", None)
+        nonce = body.get("nonce")
+        expected = hmac.digest(key.encode(), json.dumps(body, sort_keys=True).encode(), "sha256").hex()
+        now = time.time()
+        if (not isinstance(signature,str) or not hmac.compare_digest(signature, expected)
+                or not isinstance(nonce,str) or not re.fullmatch("[a-f0-9]{32}", nonce)
+                or type(body.get("timestamp")) is not int or abs(now-body["timestamp"]) > 60):
+            raise ValueError("Invalid connector request.")
+        with self.lock:
+            self.nonces = {n:t for n,t in self.nonces.items() if t > now-125}
+            if nonce in self.nonces:
+                raise ValueError("Request already received.")
+            self.nonces[nonce] = now
+        result = self._bridge(client, {**body,"token":key})
+        encoded = ("response:" + nonce + json.dumps(result, sort_keys=True)).encode()
+        return {**result, "_proof":hmac.digest(key.encode(), encoded, "sha256").hex()}
+
 
     def _path(self, client):
         if client not in AGENTS:
@@ -121,13 +185,15 @@ class Connections:
         return [sys.executable, "-I", str(self.script), "--connection", str(path)]
 
     def _config(self, client):
-        command, *args = self._args(self._path(client))
+        shared = self._load(client).get("shared")
+        name = "hoard" if shared else self.name
+        command, *args = self._shared_args(client) if shared else self._args(self._path(client))
         if client == "codex":
-            return (f"[mcp_servers.{self.name}]\ncommand = {json.dumps(command)}\n"
+            return (f"[mcp_servers.{name}]\ncommand = {json.dumps(command)}\n"
                     f"args = {json.dumps(args)}\n")
-        return json.dumps({"mcpServers": {self.name: {"command": command, "args": args}}}, indent=2)
+        return json.dumps({"mcpServers": {name: {"command": command, "args": args}}}, indent=2)
 
-    def _register(self, client, remove=False):
+    def _register(self, client, remove=False, shared=False):
         binary = executable(client)
         if not binary:
             raise ValueError("The client CLI is unavailable. Use manual setup.")
@@ -136,9 +202,9 @@ class Connections:
             command += ["--scope", "user"]
             if not remove:
                 command += ["--transport", "stdio"]
-        command += [self.name]
+        command += ["hoard" if shared else self.name]
         if not remove:
-            command += ["--", *self._args(self._path(client))]
+            command += ["--", *(self._shared_args(client) if shared else self._args(self._path(client)))]
         try:
             subprocess.run(command, cwd=self.directory, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True, timeout=20)
@@ -182,7 +248,8 @@ class Connections:
                 "detected":detected, "connected":bool(record), "live":live,
                 "automatic":agent and bool(exe), "managed":bool(record and record.get("managed")),
                 "model":record.get("model", "") if record else "", "detail":detail,
-                "serverName":self.name if agent else ""}
+                "shared":bool(record and record.get("shared")), "legacy":bool(record and record.get("legacy")),
+                "serverName":("hoard" if record and record.get("shared") else self.name) if agent else ""}
 
     def summary(self):
         return {"clients":[self.describe(c) for c in CLIENTS], "workspace":str(self.directory.parent)}
@@ -274,6 +341,8 @@ class Connections:
         if client not in CLIENTS or not isinstance(body, dict):
             raise ValueError("Unknown client or invalid request.")
         if action == "bridge":
+            if "signature" in body:
+                return self._signed_call(client,body)
             return self._bridge(client, body)
         if action == "test":
             return {"message":self._test(client), "client":self.describe(client)}
@@ -290,7 +359,14 @@ class Connections:
                     raise ValueError("Choose automatic or manual setup.")
                 self._save(client, {"token":secrets.token_urlsafe(32), "managed":automatic,
                                     "model":model_name(body.get("model", ""))})
-                if automatic:
+                if body.get("shared") is True:
+                    try:
+                        extra = self._share(client,self._load(client),automatic)
+                    except Exception:
+                        self._path(client).unlink(missing_ok=True)
+                        raise
+                    message = "Project paired with hoard. Restart the client and call list_projects."
+                elif automatic:
                     try:
                         self._register(client)
                     except Exception:
@@ -302,12 +378,24 @@ class Connections:
                     message = "Pairing created. Add this entry to your client’s MCP settings once."
             elif not record:
                 raise ValueError("Pair this client first.")
+            elif action == "share" and not record.get("shared"):
+                record["legacy"] = True
+                extra = self._share(client,record,bool(record.get("managed")))
+                message = "Added to hoard. Your old entry is still installed."
+            elif action == "remove-legacy" and record.get("legacy"):
+                self._register(client,remove=True)
+                record.pop("legacy")
+                self._save(client,record)
+                message = "Removed the old per-project entry."
             elif action == "disconnect":
                 self._path(client).unlink()
                 self.seen.pop(client, None)
                 self.jobs.revoke(client)
                 message = f"Access revoked. Remove {self.name} from your client’s settings."
-                if record["managed"]:
+                if record.get("shared"):
+                    self._index(client).unlink(missing_ok=True)
+                    message = "Project unpaired. The shared connector stays installed."
+                elif record["managed"]:
                     try:
                         self._register(client, remove=True)
                         message = "Disconnected and removed the managed MCP server."

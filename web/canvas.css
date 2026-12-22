@@ -74,23 +74,10 @@
 .sb-framehead {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: flex-start;
   gap: 4px 12px;
   margin-top: 6px;
-}
-.sb-framehead h1 {
-  flex: 1 1 195px;
-  min-width: 0;
-  margin: 0;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-  font-size: clamp(18px, 2vw, 29px);
-  line-height: 1.16;
-  letter-spacing: -.035em;
 }
 .sb-framehead .sb-actions { flex-wrap: wrap; }
 .sb-framehead .sb-btn { min-height: 32px; }
@@ -179,8 +166,6 @@
   .sb-footer .sb-actions { flex-wrap: nowrap; }
   .sb-phase-heading { gap: 6px; }
   .sb-step-status { font-size: 11px; }
-  .sb-framehead h1 { flex-basis: 180px; font-size: 19px; }
-  .sb-viewport.is-midzoom .sb-framehead h1,
   .sb-viewport.is-distant .sb-step-status,
   .sb-viewport.is-distant .sb-fold-caption { display: none; }
   .sb-help { display: none; }

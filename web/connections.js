@@ -40,6 +40,17 @@ export function openConnections() {
         <p hidden>Workspace <span></span></p>
         <button type="button" class="connections-refresh">Refresh</button>
       </div>
+      <details>
+        <summary>Move this workspace</summary>
+        <p class="connections-description">Wait for Saved and stop active runs. The ZIP includes saved boards, history and retained drafts. External source files and pairings stay here. Only open copies you trust.</p>
+        <div class="connections-actions">
+          <button type="button" data-export>Take with me</button>
+          <button type="button" data-restore>Bring back</button>
+          <input type="file" accept=".zip" data-archive hidden>
+        </div>
+        <p role="status" data-transfer></p>
+        <input aria-label="Open copied workspace from Hoard folder" data-launch readonly hidden>
+      </details>
       <p class="connections-notice" role="status">Loading connections…</p>
       <section aria-labelledby="connections-agents" hidden>
         <h3 id="connections-agents">Agent clients</h3>
@@ -63,6 +74,41 @@ export function openConnections() {
   let busy = false;
   let version = 0;
 
+  const picker = dialog.querySelector('[data-archive]');
+  const message = dialog.querySelector('[data-transfer]');
+  const launch = dialog.querySelector('[data-launch]');
+  const take = dialog.querySelector('[data-export]');
+  const restore = dialog.querySelector('[data-restore]');
+  take.onclick = () => transfer();
+  restore.onclick = () => picker.click();
+  picker.onchange = () => { if (picker.files[0]) transfer(picker.files[0]); };
+  async function transfer(file) {
+    take.disabled = restore.disabled = true;
+    launch.hidden = true;
+    message.textContent = file ? 'Verifying the copy…' : 'Packing saved work…';
+    try {
+      const response = await fetch('/api/transfer/'+(file?'restore':'export'),{method:'POST',body:file});
+      if (!response.ok) throw Error((await response.json()).error || 'Transfer failed.');
+      if (file) {
+        const result = await response.json();
+        message.textContent = (result.diverged ? 'The saved boards or library differ. Both copies were kept. ' :
+          result.identical ? 'The board and library match. ' : 'Your saved copy is unchanged. ') +
+          'Restored to '+result.workspace+'. Run this from the Hoard folder to open it.';
+        launch.hidden = false;
+        launch.value = "python3 -I start_vertical.py --workspace '" + result.workspace.replaceAll("'", "'\\''") + "'";
+        launch.onclick = () => launch.select();
+      } else {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(await response.blob());
+        link.download = 'Hoard-'+new Date().toISOString().slice(0,10)+'.zip';
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+        message.textContent = 'Copy ready. Use Bring back on the other computer.';
+      }
+    } catch (error) { message.textContent = error.message; }
+    finally { take.disabled = restore.disabled = false; picker.value = ''; }
+  }
+
   function updateCard(client) {
     let card = cards.get(client.id);
     if (!card) {
@@ -74,6 +120,8 @@ export function openConnections() {
         <div class="connections-actions">
           <button type="button" data-action="connect" class="connections-primary">Connect MCP</button>
           <button type="button" data-action="manual">Manual setup</button>
+          <button type="button" data-action="share">Use shared connector</button>
+          <button type="button" data-action="remove-legacy">Remove old entry</button>
           <button type="button" data-action="config">Configure</button>
           <button type="button" data-action="test">Test</button>
           <button type="button" data-action="disconnect" class="connections-danger">Disconnect</button>
@@ -118,6 +166,8 @@ export function openConnections() {
     card.buttons.get('connect').hidden = !unpaired;
     card.buttons.get('manual').hidden = !unpaired || !client.automatic;
     card.buttons.get('config').hidden = !agent || !client.connected;
+    card.buttons.get('share').hidden = !agent || !client.connected || client.shared;
+    card.buttons.get('remove-legacy').hidden = !client.legacy || !client.automatic;
     card.buttons.get('disconnect').hidden = !agent || !client.connected;
     card.form.hidden = !agent || !client.connected;
     const pairs = client.kind === 'engine';
@@ -203,15 +253,17 @@ export function openConnections() {
     }
 
     const client = card.client;
-    const server = client.serverName || 'Hoard';
+    const server = client.connected ? client.serverName : 'hoard';
     const automatic = action === 'connect' && client.automatic;
     const model = card.model.value.trim();
     const confirmation = {
       connect: automatic
-        ? `Use the ${client.name} CLI to add the “${server}” MCP server to your user configuration and pair it with Hoard?`
+        ? `Use the ${client.name} CLI to add the “${server}” MCP server to your user configuration and allow the shared connector to start this project on request?`
         : `Create a Hoard pairing for ${client.name} and show the configuration to install manually?`,
       manual: `Create a Hoard pairing for ${client.name} and show the configuration to install manually?`,
-      disconnect: client.managed
+      share: 'Add this project to the shared hoard connector? The client can start Hoard when requested. Existing entries stay installed.',
+      'remove-legacy': 'Remove the old project entry from this client? The shared hoard entry stays installed.',
+      disconnect: client.shared ? 'Revoke access to this project and cancel its jobs? Other projects keep their pairing.' : client.managed
         ? `Revoke the ${client.name} pairing and remove the “${server}” entry from your user configuration? This also revokes its active job grants.`
         : `Revoke the ${client.name} pairing and revoke its active job grants? Remove any manually installed MCP entry in the client’s settings.`,
       pair: client.id === 'unreal'
@@ -226,7 +278,7 @@ export function openConnections() {
     if (confirmation && !await confirmAction(dialog,confirmation,'Continue')) return;
 
     const endpoint = action === 'manual' ? 'connect' : action;
-    const body = endpoint === 'connect' ? {automatic} : endpoint === 'save' ? {model} : {};
+    const body = endpoint === 'connect' ? {automatic,shared:true} : endpoint === 'save' ? {model} : {};
     const controls = [...dialog.querySelectorAll('button:not(.connections-close), input')];
     const focused = document.activeElement;
     busy = true;

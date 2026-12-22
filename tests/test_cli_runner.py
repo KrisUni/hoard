@@ -256,6 +256,19 @@ class LocalAgentRunnerTest(unittest.TestCase):
         drafts = cli_runner.run_client(client, {**self.job, "agent": "claude"}, [], lambda: False, None, str(blender))
         self.assertEqual(drafts, [("deck.glb", b"glTF-model")])
 
+    def test_python_model(self):
+        client = self.fixture("""
+            import subprocess, sys
+            from pathlib import Path
+            assert "model_writer.py" in sys.stdin.read()
+            assert "--allowedTools=Bash(./python-model)" in sys.argv
+            Path("build.py").write_text("from model_writer import Model; m=Model(); m.mesh('Tile',[(0,0,0),(1,0,0),(0,1,0)],[(0,1,2)]); m.save('output/tile.glb')")
+            subprocess.run(["./python-model"], check=True)
+        """)
+        drafts = cli_runner.run_client(client, {**self.job,"agent":"claude","buildWith":"python"}, [], lambda: False)
+        self.assertEqual(drafts[0][0], "tile.glb")
+        self.assertEqual(drafts[0][1][:4], b"glTF")
+
     def test_timeout(self):
         client = self.fixture("""
             import time

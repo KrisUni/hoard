@@ -15,4 +15,5 @@ assert.doesNotMatch(stepRequest('whitebox'), /Revise|Change this/);
 const revise = stepRequest('whitebox', {revise: true, note: 'Widen the deck.'});
 assert.match(revise, /keep their edits/);
 assert.ok(revise.endsWith('Change this: Widen the deck.'));
+assert.ok(stepRequest('g_1', {prompt: 'My own words.'}) === 'My own words.');
 console.log('Step request checks passed.');

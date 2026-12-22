@@ -20,13 +20,14 @@ import threading
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
+import draft_review
 import gate_control
 from connections import AGENTS, executable, model_name
 from progress import Progress
 from workspace import DRAFT_EXTENSIONS, DRAFT_FILENAME
 
 MIB = 1024 * 1024
-MAX_INPUT = 16 * MIB
+MAX_INPUT = draft_review.LIMIT
 MAX_RESULT = 16 * MIB
 MAX_CHUNK = 256 * 1024
 MAX_JOB_REFERENCES = 8
@@ -212,6 +213,13 @@ class Jobs:
             brief["route"] = job["route"]
         if job.get("agent"):
             brief.update(agent=job["agent"], model=job.get("model", ""))
+        if job.get("agent") and not job.get("launch"):
+            directory = self.root.parent / "agent-output" / job["id"]
+            directory.mkdir(parents=True, exist_ok=True)
+            brief["outputDirectory"] = str(directory)
+            brief["review"] = dict(limit=job.get("maxReviews",2), used=job.get("reviewCount",0),
+                tokenBudget=job.get("reviewTokenBudget",0), blender=bool(self.blender),
+                instructions="Use get_picture for references. Review GLB with review_draft, inspect views, compare with the brief, correct within budget, then submit_draft. Never approve.")
         brief["destination"] = "Hoard job drafts"
         return brief
 
@@ -275,7 +283,7 @@ class Jobs:
             digest = filename.split(".", 1)[0]
             size = file.stat().st_size
             if size > MAX_INPUT:
-                return {"sha256": digest, "bytes": size, "unavailable": "This file exceeds the 16 MiB sharing limit."}
+                return {"sha256": digest, "bytes": size, "unavailable": "This file exceeds the 100 MiB sharing limit."}
             if not file.resolve().is_relative_to(self.workspace.root.resolve()):
                 raise ValueError("The draft is outside the workspace.")
             record = {"sha256": digest, "bytes": size, "draft": filename}
@@ -294,7 +302,7 @@ class Jobs:
                     record["mediaType"] = _image_type(data)
                 return record
             if data:
-                return {"bytes": len(data), "unavailable": "This file exceeds the 16 MiB sharing limit."}
+                return {"bytes": len(data), "unavailable": "This file exceeds the 100 MiB sharing limit."}
         if path.path.startswith(INPUT_ROUTES):
             return {"unavailable": "The shared file is unavailable."}
         raise ValueError("Shared inputs must use Hoard's local asset routes.")
@@ -361,7 +369,15 @@ class Jobs:
             fingerprint = self.connections.route(agent, launch)
             model = route.get("model", self.connections.describe(agent)["model"])
             payload.update(agent=agent, launch=launch, model=model_name(model), _pair=fingerprint)
-        if route.get("buildWith"):
+        if agent and not launch:
+            for field, default, maximum in (("maxReviews", 2, 5), ("reviewTokenBudget", 0, 1000000)):
+                value = route.get(field, default)
+                if type(value) is not int or not 0 <= value <= maximum:
+                    raise ValueError("Invalid review limit.")
+                payload[field] = value
+        if route.get("buildWith") == "python" and launch:
+            payload["buildWith"] = "python"
+        elif route.get("buildWith"):
             if route["buildWith"] != "blender" or agent != "claude" or not launch:
                 raise ValueError("Only a direct Claude Code run can build with Blender.")
             if not self.blender:
@@ -650,14 +666,23 @@ class Jobs:
             raise ValueError("Result data must be valid base64.") from None
         if not content or len(content) > MAX_RESULT:
             raise ValueError("A draft result must be nonempty and at most 16 MiB.")
+        return self._attach(db, job, name, content)
+
+    def _attach(self, db, job, name, content):
         digest = _digest(content)
         prior = next((result for result in job["results"] if result["sha256"] == digest and result["name"] == name), None)
         if prior:
             return prior
         if job["status"] in {"ready", "failed"} or len(job["results"]) >= job["maxVariants"]:
             raise ValueError("This job has reached its result limit. Start a new brief to add another alternative.")
+        review = job.get("_review")
+        if review and name.lower().endswith(".glb"):
+            if review["sha256"] != digest or (review["views"] and not review["inspected"]):
+                raise ValueError("Review this exact GLB and inspect a rendered view before submitting.")
         result = {**self.workspace.upload(name, content), "earlier": job["status"] == "cancelled",
                   "created": _stamp()}
+        if review and review["sha256"] == digest:
+            result["review"] = job.pop("_review")
         self._record(db, job, result)
         return result
 
@@ -702,12 +727,100 @@ class Jobs:
             return self._brief(job)
         raise ValueError("Unknown job bridge operation.")
 
+    def _exchange_file(self, body, permitted):
+        op, job_id = body["op"], body.get("job_id")
+        if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
+            raise ValueError("Choose an assigned job ID.")
+
+        def claimed(db):
+            job = self._get(db, job_id)
+            if (not permitted(job) or job["status"] != "working" or not job.get("_worker")
+                    or job["_worker"] != body.get("worker")):
+                raise ValueError("Claim the active job with this client session first.")
+            return job
+
+        with self._connect(write=True) as db:
+            job = claimed(db)
+            if op == "picture":
+                if "index" in body and "view" not in body:
+                    index = body["index"]
+                    if type(index) is not int or not 0 <= index < len(job["inputs"]):
+                        raise ValueError("Choose a shared input index.")
+                    item = job["inputs"][index]
+                    if item.get("unavailable") or not item.get("sha256"):
+                        raise ValueError("Reference unavailable.")
+                    path = (self.workspace.draft(item["draft"]) if item.get("draft") else
+                            self.root / job["inputOrigin"] / "inputs" / str(index))
+                    data = path.read_bytes()
+                    if _digest(data) != item["sha256"]:
+                        raise ValueError("Reference changed.")
+                    return draft_review.picture(data)
+                review, view = job.get("_review"), body.get("view")
+                if not review or view not in draft_review.VIEWS or view not in review["views"] or "index" in body:
+                    raise ValueError("Choose a rendered view or a shared image index.")
+                image = draft_review.picture(self.workspace.draft(review["views"][view]).read_bytes())
+                if view not in review["inspected"]:
+                    review["inspected"].append(view)
+                job["reviewStatus"] = f"Inspecting {view} · review {job['reviewCount']}"
+                self._save(db, job)
+                return image
+            if op == "review":
+                self._check_budget(job, body)
+
+        # Rendering and large file reads must leave cancellation and polling responsive.
+        name, data = draft_review.candidate(body.get("path"), getattr(self.connections.cfg, "base", self.root.parent), self.root.parent, job_id)
+        if op == "file":
+            with self._connect(write=True) as db:
+                return self._attach(db, claimed(db), name, data)
+        if not name.lower().endswith(".glb"):
+            raise ValueError("Review requires a GLB.")
+        with self._connect(write=True) as db:
+            job = claimed(db)
+            self._check_budget(job, body)
+            count = job.get("reviewCount", 0) + 1
+            job.setdefault("maxReviews", 2)
+            job.update(reviewCount=count, reviewTokens=body.get("tokens_used", job.get("reviewTokens", 0)),
+                       reviewStatus=f"Checking draft · review {count} of {job['maxReviews']}")
+            self._save(db, job)
+        try:
+            from model_checks import inspect
+            review = draft_review.render(data, self.blender, self.workspace)
+            review["modelStats"] = inspect(data)
+        except (ValueError, RecursionError, TypeError) as exc:
+            with self._connect(write=True) as db:
+                job = claimed(db)
+                if job["reviewCount"] == count:
+                    job["reviewStatus"] = "Review failed · waiting for the agent"
+                    self._save(db, job)
+            raise ValueError(f"Could not review the model. {exc}") from exc
+        with self._connect(write=True) as db:
+            job = claimed(db)
+            if job["reviewCount"] != count:
+                raise ValueError("A newer review has started.")
+            job.update(_review=review, reviewStatus=review.get("message", "Views ready · waiting for the agent"))
+            self._save(db, job)
+            return {**review, "views":list(review["views"]), "remaining":job["maxReviews"] - count}
+
+    @staticmethod
+    def _check_budget(job, body):
+        if job.get("reviewCount", 0) >= job.get("maxReviews", 2):
+            raise ValueError("Review limit reached.")
+        limit = job.get("reviewTokenBudget", 0)
+        used = body.get("tokens_used", None if limit else job.get("reviewTokens", 0))
+        if type(used) is not int or not job.get("reviewTokens", 0) <= used <= 10**9:
+            raise ValueError("Report cumulative tokens_used for this job.")
+        if limit and used >= limit:
+            raise ValueError("Review token budget reached.")
+
+
     def paired(self, client, signature, body):
         """Check assignment inside the same transaction used to claim/write."""
         def permitted(job):
             return job.get("agent") == client and job.get("_pair") == signature and not job.get("launch")
 
         op = body.get("op")
+        if op in ("review", "picture", "file"):
+            return self._exchange_file(body, permitted)
         if op in ("gates", "gate_command"):
             document = self.workspace.load("boards")
             with self._connect(write=op == "gate_command") as db:
@@ -790,7 +903,7 @@ class Jobs:
                     if current["status"] != "working" or self._stop.is_set():
                         return
                     for name, raw in results:
-                        self._submit(db, current, {"name":name, "data":base64.b64encode(raw).decode()})
+                        self._attach(db, current, name, raw)
                     self._finish(db, current)
         except Exception as exc:
             with self._connect(write=True) as db:
@@ -819,7 +932,8 @@ class Jobs:
                 rows = db.execute("SELECT data FROM jobs ORDER BY rowid DESC")
                 return {
                     "jobs": [self._public(json.loads(row[0])) for row in rows],
-                    "tools": {**self.tools, "blender": bool(self.blender)},
+                    "tools": {**self.tools, "blender": bool(self.blender),
+                              "unreal":bool(self.connections and self.connections.extension_live("unreal"))},
                     "bridge": {"command": sys.executable, "script": str(Path(__file__).with_name("agent_bridge.py"))},
                 }
         if method == "POST" and not isinstance(body, dict):
