@@ -104,3 +104,16 @@
 .sb-arrow-preview path { fill:none; stroke:currentColor; stroke-width:2.5; stroke-dasharray:6 4; }
 .sb-arrow-preview polygon { fill:currentColor; }
 .sb-arrow-preview.has-target path { stroke-dasharray:none; }
+
+/* Version paths: behind the cards, with the lit path on top. */
+.sb-strings { position: absolute; left: 0; top: 0; z-index: -1; overflow: visible; pointer-events: none; color: #8fa79c; }
+.sb-strings path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-dasharray: 2 6; vector-effect: non-scaling-stroke; }
+.sb-strings .is-lit { color: var(--sb-mint); }
+.sb-strings .is-lit path { stroke-width: 2.5; stroke-dasharray: none; }
+.sb-strings .is-lit .sb-string-glow { stroke-width: 11; opacity: .16; }
+.sb-strings .is-lit .sb-string-flow { stroke: #fff; stroke-dasharray: 2 26; animation: sb-string-flow 1.6s linear infinite; }
+.sb-strings circle { fill: currentColor; }
+.sb-card.is-off-path:not(.is-selected, :hover, :focus-visible) { opacity: .5; }
+.light .sb-strings .is-lit { color: #2f7d5b; }
+@keyframes sb-string-flow { to { stroke-dashoffset: -28; } }
+@media (prefers-reduced-motion: reduce) { .sb-strings .sb-string-flow { animation: none; } }
