@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from gate_control import check_lock
 from registry import AssetLocked, MIGRATIONS, Registry
 from workspace import Workspace
 
@@ -359,6 +360,34 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(self.workspace.load("boards")["data"], data)
         self.registry.set_dependency(gate, {"asset": bridge}, remove=True)
         self.assertEqual(len(self.registry.get(stone)["impact"]), 1)
+
+    def test_each_path_keeps_its_approval_and_lighting_another_is_not_a_change(self):
+        def pin(stage, cid):
+            return {"boardId": "b", "stage": stage, "cardId": cid, "revisionId": cid + "-1"}
+        frames = {"concept": [card("a", revision("a-1")), card("z", revision("z-1"))],
+                  "whitebox": [card("w1", revision("w1-1")), card("w2", revision("w2-1"))]}
+        data = {"boards": [board("b", frames, gates=[{"id": k, "kind": k, "label": k} for k in frames])]}
+        concept, whitebox = (data["boards"][0]["frames"][k] for k in frames)
+        approve(concept, "a", "a-1")
+        approve(whitebox, "w1", "w1-1", dependencies=[pin("concept", "a")])
+        whitebox["pick"] = "w1"
+        self.save(data)
+        first = self.asset_for("b", "whitebox", "w1")["id"]
+        self.registry.set_lock(first, {"locked": True})
+        concept.update(pick="z", approvalId=None)
+        whitebox.update(pick="w2", approvalId=None)
+        self.save(data)
+        self.assertEqual(self.registry.get(first)["status"], "approved")
+        # A queued job is judged by the path it was started from, not the one that is lit now.
+        data["boards"][0]["gates"][1]["locked"] = True
+        data["boards"][0]["gates"].append({"id": "geometry", "kind": "geometry", "label": "geometry"})
+        check_lock({"data": data}, "b", "geometry", [pin("whitebox", "w1")])
+        with self.assertRaises(ValueError):
+            check_lock({"data": data}, "b", "geometry")
+        # Changing the input of that path still asks for a review of it.
+        concept["approvals"].append(dict(concept["approvals"][0], id="later", revisionId="a-2"))
+        self.save(data)
+        self.assertEqual(self.registry.get(first)["status"], "needs_review")
 
     def test_lock_survives_restart_and_guards_all_placements_in_one_transaction(self):
         bridge = card("bridge", revision("v1"))

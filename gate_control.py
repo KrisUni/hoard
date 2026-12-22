@@ -101,21 +101,24 @@ def receive(db, document, body):
     db.execute("UPDATE gate_commands SET status='delivered' WHERE rowid=?", (row[0],))
     return {"request": row[1], "command": json.loads(row[2])}
 
-def check_lock(document, board_id, stage):
-    """Guard dispatch and claim, including retries that outlive a gate edit."""
-    from registry import _Boards, _active_approval, _current_revision
+def check_lock(document, board_id, stage, pins=()):
+    """Guard dispatch and claim, including retries that outlive a gate edit.
+
+    The cards a job pinned decide, so lighting another path while it waits does not refuse it."""
+    from registry import _Boards, _current_revision
     boards = _Boards(document["data"])
     board = boards.boards.get(board_id, {})
     if not board.get("gates"):
         return
+    pinned = {pin.get("stage"): pin.get("cardId") for pin in pins or () if pin.get("boardId") == board_id}
     for gate in board["gates"]:
         if gate["id"] == stage:
             return
         if gate.get("locked"):
-            frame = board["frames"][gate["id"]]
-            approval = _active_approval(frame)
-            card = boards.card(board_id, gate["id"], frame.get("pick"))
-            if (not approval or approval.get("cardId") != frame.get("pick") or
+            card_id = pinned.get(gate["id"]) or board["frames"][gate["id"]].get("pick")
+            approval = boards.approval(board_id, gate["id"], card_id)
+            card = boards.card(board_id, gate["id"], card_id)
+            if (not approval or
                     approval.get("revisionId") != _current_revision(card) or boards.stale(approval)):
                 raise ValueError(f'Approve the current {gate["label"]} revision first. This gate is locked.')
     raise ValueError("This gate is no longer on the board.")
