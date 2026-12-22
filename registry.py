@@ -208,7 +208,7 @@ STAGE_ORDER = {stage: i for stages in RECIPE_STAGES.values() for i, stage in enu
 def _lead(rows, boards):
     """The placement that speaks for an asset among rows on one board (rows in creation order)."""
     return max(enumerate(rows), key=lambda item: (
-        STAGE_ORDER.get(item[1]["stage"], -1),
+        boards.order(item[1]["board_id"], item[1]["stage"]),
         *boards.preference(item[1]["board_id"], item[1]["stage"], item[1]["card_id"]), -item[0]))[1]
 
 
@@ -241,6 +241,16 @@ class _Boards:
     def __init__(self, data):
         boards = data.get("boards") if isinstance(data, dict) else None
         self.boards = {b["id"]: b for b in boards or [] if isinstance(b, dict) and _text(b.get("id"))}
+
+    def label(self, board_id, stage):
+        gates = self.boards.get(board_id, {}).get("gates") or []
+        return next((g.get("label") for g in gates if g.get("id") == stage), STAGES.get(stage))
+
+    def order(self, board_id, stage):
+        gates = self.boards.get(board_id, {}).get("gates")
+        if gates:
+            return next((i for i, g in enumerate(gates) if g.get("id") == stage), -1)
+        return STAGE_ORDER.get(stage, -1)
 
     def frame(self, board_id, stage):
         board = self.boards.get(board_id)
@@ -337,6 +347,13 @@ class _Boards:
             if pin.get("boardId") not in self.boards:
                 return True
             if pin.get("cardOnly"):
+                source = self.frame(pin["boardId"], pin.get("stage")) or {}
+                passed = source.get("passed") or {}
+                if passed.get("cardId") == pin.get("cardId"):
+                    card = self.card(pin["boardId"], pin.get("stage"), pin.get("cardId"))
+                    if (_current_revision(card) != pin.get("revisionId") or self.stale(passed, seen)):
+                        return True
+                    continue
                 if self.parent_revision(pin) != pin.get("revisionId"):
                     return True
                 continue
@@ -691,7 +708,7 @@ class Registry:
         return {
             "id": row["id"], "name": row["name"], "type": row["type"], "status": row["status"],
             "locked": bool(db.execute("SELECT 1 FROM hoard_asset_locks WHERE asset_id = ?", (row["id"],)).fetchone()),
-            "phase": row["phase"], "phaseLabel": STAGES.get(row["phase"]),
+            "phase": row["phase"], "phaseLabel": boards.label(row["active_board"], row["phase"]) if boards else STAGES.get(row["phase"]),
             "currentRevision": numbers.get(row["current_revision"]),
             "approvedRevision": numbers.get(row["approved_revision"]),
             "revisions": len(numbers), "placements": placements, "representations": roles,
@@ -720,7 +737,7 @@ class Registry:
             result = self._summary(db, row, titles, boards)
             result["placements"] = [{
                 "board": r["board_id"], "boardTitle": titles.get(r["board_id"]), "stage": r["stage"],
-                "stageLabel": STAGES.get(r["stage"]), "card": r["card_id"], "status": r["status"],
+                "stageLabel": boards.label(r["board_id"], r["stage"]), "card": r["card_id"], "status": r["status"],
                 "branch": boards.lane_name(r["board_id"], r["stage"], r["card_id"]),
                 "currentRevision": numbers.get(r["current_revision"]),
                 "approvedRevision": numbers.get(r["approved_revision"]),
