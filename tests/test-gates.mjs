@@ -39,6 +39,11 @@ for (const mode of Object.keys(gates.modes)) for (const {kind} of gates.library(
   gates.setPrompt(gate,prompt);
   assert.equal(gate.instructions,'','An unchanged default keeps following the default');
 }
+const asset = kind => gates.library('asset').find(d=>d.kind===kind);
+assert.equal(asset('collision').verb,'Make');
+assert.ok(asset('collision').makesModel);
+assert.equal(asset('lighting').verb,'Check');
+assert.ok(!asset('lighting').makesModel);
 const character = gates.template('character');
 assert.equal(character.mode,'asset');
 assert.ok(character.gates.some(g=>g.kind==='skinning'));
