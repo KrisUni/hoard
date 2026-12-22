@@ -96,9 +96,7 @@
 .sb-empty p { margin: 8px 0 17px; color: var(--sb-dim); font-size: 13px; }
 .sb-empty .sb-inline { justify-content: center; flex-wrap: wrap; }
 .sb-build { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 0 14px; color: var(--sb-dim); font-size: 12px; }
-.sb-empty .sb-build select, .sb-empty .sb-prompt { pointer-events: auto; }
-.sb-empty .sb-prompt { display: block; margin: 0 0 14px; color: var(--sb-dim); font-size: 12px; text-align: left; }
-.sb-empty .sb-prompt textarea { display: block; width: 100%; margin: 6px 0; padding: 9px 10px; color: var(--sb-text); background: var(--sb-panel); border: 1px solid var(--sb-line); border-radius: 7px; line-height: 1.4; resize: none; }
+.sb-empty .sb-build select { pointer-events: auto; }
 .sb-spinner { width: 26px; height: 26px; border: 3px solid var(--sb-line); border-top-color: var(--sb-mint); border-radius: 50%; animation: sb-spin .9s linear infinite; }
 .sb-empty:has(.sb-live-state.is-stopped) .sb-spinner { animation-play-state: paused; }
 @keyframes sb-spin { to { transform: rotate(1turn); } }

@@ -274,6 +274,8 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
            "Use only the Python standard library. Save a finished, self-contained GLB in output/. "
            "Preserve input mesh names, UVs and existing edits. Check dimensions and revise before returning. "
            if python_model else BLENDER_GUIDE if blender else parts.GUIDE)
+        + (" If the request asks for a picture or a clip, save that in output/ instead of a GLB."
+           if python_model or blender else "")
         # Claude Code cannot ask for permission here. Without this it writes scripts that it may not run.
         + (" Shell commands are not available. Work the numbers out yourself and write the draft file directly."
            if agent == "claude" and not blender and not python_model else "")

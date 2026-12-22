@@ -64,6 +64,11 @@ const catalog = {
     ['vfx_integration','Engine integration','In-engine trigger verified'],
   ],
 };
+// These look at finished work. All other gates make something.
+const CHECKS = new Set(['gameplay','lighting','fairness','readability','vfx_optimization','in_game','evidence',
+  'integration','anim_integration','vfx_integration']);
+// Generated gates return a model, and so do these.
+const MODELS = new Set(['modular_kit','sockets','collision','optimization','rig']);
 const definitions = new Map();
 export function library(mode) {
   if (!definitions.has(mode)) definitions.set(mode,[...catalog[mode],
@@ -71,7 +76,7 @@ export function library(mode) {
     ['in_game','In-game look','Real play distance and lighting reviewed'],
     ['evidence','Evidence','Evidence reviewed']]
     .map(([kind,label,check,action = 'import']) => ({
-      kind, label, action, checks:[check], accept:'Approve ' + label.toLowerCase(),
+      kind, label, action, verb: CHECKS.has(kind) ? 'Check' : 'Make', makesModel: action === 'generate' || MODELS.has(kind), checks:[check], accept:'Approve ' + label.toLowerCase(),
       add: kind === 'concept' ? 'Add reference' : 'Add draft', empty:'Add ' + label.toLowerCase(),
     })));
   return definitions.get(mode);
