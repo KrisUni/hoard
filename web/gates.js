@@ -6,9 +6,9 @@ export const modes = {
 };
 
 export const presets = {
-  asset: ['concept', 'whitebox', 'gameplay', 'geometry', 'materials', 'texturing', 'lighting'],
-  character: ['concept','style_sheet','whitebox','geometry','uv','materials','texturing','skinning','lighting'],
-  prop: ['concept', 'geometry', 'materials', 'texturing'],
+  asset: ['concept', 'palette', 'whitebox', 'gameplay', 'geometry', 'materials', 'texturing', 'lighting'],
+  character: ['concept','palette','style_sheet','whitebox','geometry','uv','materials','texturing','skinning','lighting'],
+  prop: ['concept', 'palette', 'geometry', 'materials', 'texturing'],
   animation_layered: ['anim_brief', 'key_poses', 'blocking', 'timing', 'refinement', 'anim_gameplay'],
   vfx_layered: ['vfx_concept', 'shape', 'motion', 'vfx_timing', 'vfx_color', 'vfx_shaders', 'vfx_optimization'],
 };
@@ -18,6 +18,7 @@ export const presets = {
 const catalog = {
   asset: [
     ['concept','Concept','Visual direction chosen'],
+    ['palette','Color palette','Colors and what each is for agreed'],
     ['style_sheet','Style sheet','Palette and views agreed'],
     ['whitebox','Whitebox','Scale and proportions checked','generate'],
     ['gameplay','Gameplay','Clearance, sightlines and interaction checked','review'],
@@ -93,7 +94,28 @@ export function instance(mode, kind, id = kind) {
   const entry = library(mode).find(item => item.kind === kind);
   if (!entry) throw Error('Choose a gate in this mode.');
   const {label,checks} = entry;
-  return {id, kind, label, checks, review:false};
+  return {id, kind, label, checks, review:kind === 'palette'};  // choosing colors is the artist's call
+}
+// The board starts from its concept, so that gate keeps the first place.
+export const startsWithConcept = board => ['concept','anim_brief','vfx_concept'].includes(board.gates?.[0]?.kind);
+export function assertIdle(board) {
+  if (board.flow || Object.values(board.frames).some(f => f.run && !f.run.error)) throw Error('Finish or stop the run before changing gates.');
+}
+export function moveGate(board, id, index) {
+  const from = board.gates.findIndex(g => g.id === id);
+  if (startsWithConcept(board) && (from === 0 || index === 0)) throw Error(board.gates[0].label + ' stays first.');
+  const [gate] = board.gates.splice(from,1);
+  board.gates.splice(index,0,gate);
+}
+// The gate leaves with its cards, approvals and arrows, so it can be restored later.
+export function removeGate(board, id) {
+  const index = board.gates.findIndex(g => g.id === id);
+  const links = (board.links || []).filter(l => l.from.stage === id || l.to.stage === id);
+  (board.removedGates ||= []).push({gate:board.gates[index],frame:board.frames[id],index,links});
+  board.links = (board.links || []).filter(l => !links.includes(l));
+  board.gates.splice(index,1);
+  delete board.frames[id];
+  if (board.stage === id) board.stage = board.gates[Math.min(index,board.gates.length-1)].id;
 }
 // Gates of this mode that the board does not use, each with the place it would take.
 export function unused(board) {
@@ -173,6 +195,9 @@ export function output(board, id) {
   return revision && card.revisionId === revision.id ? {...pass,snapshot:{revision,caption:card.caption}} : null;
 }
 
+// Only these use the palette, so changing a color never sends finished geometry back to review.
+const COLORED = new Set(['style_sheet','materials','texturing','variants']);
+
 // Resolve the newest compatible source plus the original direction. Only
 // these sources become pins. A skipped gate cannot leak a prior result.
 export function sources(board, id, isMesh, skipped = []) {
@@ -203,10 +228,12 @@ export function sources(board, id, isMesh, skipped = []) {
   const kind = board.gates[index]?.kind;
   const direction = candidates.find(c => c.kind === 'concept');
   const style = candidates.find(c => c.kind === 'style_sheet');
+  const palette = COLORED.has(kind) && candidates.find(c => c.kind === 'palette');
   const mesh = candidates.find(c => isMesh(c.revision));
-  const primary = board.mode !== 'asset' ? candidates[0] :
-    kind === 'whitebox' ? direction || candidates[0] : mesh || candidates[0];
-  return [...new Set([primary,direction,style,board.parent && candidates.at(-1)].filter(Boolean))];
+  const latest = candidates.find(c => c.kind !== 'palette');  // colors are never the thing to build from
+  const primary = board.mode !== 'asset' ? latest :
+    kind === 'whitebox' ? direction || latest : mesh || latest;
+  return [...new Set([primary,direction,style,palette,board.parent && candidates.at(-1)].filter(Boolean))];
 }
 
 
