@@ -298,7 +298,11 @@ class Workspace:
                     temporary.unlink(missing_ok=True)
         with self._connect(write=True) as db:
             db.execute("INSERT OR IGNORE INTO drafts VALUES (?, ?)", (filename, digest))
-        return {"url": f"/drafts/{filename}", "sha256": digest, "name": name}
+        result = {"url": f"/drafts/{filename}", "sha256": digest, "name": name}
+        if ext == "glb":
+            from model_checks import inspect
+            result["modelStats"] = inspect(data)
+        return result
 
     def draft(self, filename):
         """Resolve a registered download name to its immutable local blob path."""

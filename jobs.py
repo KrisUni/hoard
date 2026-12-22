@@ -783,7 +783,9 @@ class Jobs:
                        reviewStatus=f"Checking draft · review {count} of {job['maxReviews']}")
             self._save(db, job)
         try:
+            from model_checks import inspect
             review = draft_review.render(data, self.blender, self.workspace)
+            review["modelStats"] = inspect(data)
         except (ValueError, RecursionError, TypeError) as exc:
             with self._connect(write=True) as db:
                 job = claimed(db)

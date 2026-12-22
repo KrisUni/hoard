@@ -63,11 +63,19 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
         <label>Design question<input type="text" name="question" maxlength="180" required value="${esc(base.question)}"></label>
         <label>Agent instructions<textarea name="instructions" maxlength="1500">${esc(base.instructions || '')}</textarea></label>
         <label>Review checks · one per line<textarea name="checks" maxlength="1000">${esc(base.checks.join('\n'))}</textarea></label>
+        ${b.mode==='asset' ? `<details><summary>Model checks</summary>
+          ${check('openSurfaces','Geometry · Allow intentional openings',base.openSurfaces)}
+          ${check('tiled','UVs · Allow tiling outside 0–1',base.tiled)}
+          ${check('stacked','UVs · Allow stacked triangles',base.stacked)}
+          <label>Texturing · Maximum image side in pixels<input type="number" name="maxTexture" min="1" max="65536" placeholder="No limit" value="${Number(base.maxTexture)||''}"></label>
+          </details>` : ''}
         ${check('review','Pause here for my review',base.review)}
         ${check('locked','Lock later agent jobs until I approve this gate',base.locked)}`,footer:btn('gates','Back')+submit(gate?'Save gate':'Add gate'),
       onSubmit(v) {
         const item = {...base,kind:gate?.kind || v.get('kind'),label:v.get('label').trim(),question:v.get('question').trim(),
           checks:v.get('checks').split('\n').map(s=>s.trim()).filter(Boolean),instructions:v.get('instructions').trim(),review:v.has('review'),locked:v.has('locked')};
+        if (b.mode==='asset') Object.assign(item,{openSurfaces:v.has('openSurfaces'),tiled:v.has('tiled'),
+          stacked:v.has('stacked'),maxTexture:Number(v.get('maxTexture'))||0});
         if (!item.label || !item.question) throw Error('Name the gate and enter a question.');
         mutate(() => {
           if (gate) { Object.assign(gate,item); b.frames[gate.id].question = item.question; }

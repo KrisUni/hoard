@@ -240,3 +240,42 @@ export function waitingFor(kind,blender,unreal) {
     return 'Waiting for Unreal';
   return '';
 }
+
+// Gate policy is evaluated on the immutable revision, including after a gate edit.
+export function checkModel(gate,stats,prior) {
+  if (!gate || !stats) return null;
+  const {kind} = gate;
+  if (!['whitebox','geometry','uv','materials','texturing','skinning','optimization','collision'].includes(kind)) return null;
+  if (stats.error) return {passed:false,summary:stats.error};
+  const problems = [];
+  if (['whitebox','geometry'].includes(kind) && !stats.named) problems.push('Missing or duplicate part names');
+  if (kind==='whitebox' && !stats.names.some(n=>/1[.,]8\s*m/i.test(n))) problems.push('Missing 1.8 m scale figure');
+  else if (kind==='whitebox' && (!stats.scaleHeight || Math.abs(stats.scaleHeight-1.8)>.05))
+    problems.push('Check the height of the 1.8 m figure');
+  if (kind==='geometry') {
+    if (stats.openEdges && !gate.openSurfaces) problems.push(stats.openEdges+' open edges');
+    if (stats.winding) problems.push('Check winding or non-manifold edges');
+    if (prior?.names?.some(n=>!stats.names.includes(n))) problems.push('Part names changed');
+  }
+  if (kind==='uv' || kind==='texturing') {
+    if (!stats.uv) problems.push('Missing UVs');
+    if (stats.uvOutside && !gate.tiled) problems.push('UVs outside 0–1');
+    if (stats.stackedFaces && !gate.stacked) problems.push('Stacked UV triangles');
+  }
+  if (kind==='materials' || kind==='texturing') {
+    if (!stats.materials) problems.push('Unassigned surfaces');
+    if (prior?.geometry && prior.geometry!==stats.geometry) problems.push('Geometry changed');
+  }
+  if (kind==='texturing') {
+    if (!stats.textured || !stats.images.length) problems.push('Missing bound textures');
+    if (gate.maxTexture && stats.images.some(size=>Math.max(...size)>gate.maxTexture)) problems.push('Texture too large');
+  }
+  if (kind==='skinning') {
+    if (!stats.weighted) problems.push('Incomplete skin weights');
+    if (!stats.bones.length || stats.bones.includes('')) problems.push('Missing bone names');
+    if (prior?.bones?.some(n=>!stats.bones.includes(n))) problems.push('Rig names changed');
+  }
+  const metrics = stats.triangles.toLocaleString()+' triangles · '+stats.materialCount+' materials · '+
+    (stats.textureBytes/1048576).toFixed(1)+' MiB base textures';
+  return {passed:!problems.length,summary:[...problems,metrics].join(' · ')};
+}

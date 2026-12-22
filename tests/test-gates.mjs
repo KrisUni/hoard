@@ -21,6 +21,11 @@ for (const mode of Object.keys(gates.modes)) {
   assert.throws(()=>gates.range(b,b.stage,b.stage,[b.stage]),/skipped/);
 }
 assert.throws(()=>gates.instance('asset','blocking'));
+const sampleModel = {triangles:2,materialCount:1,textureBytes:4,images:[],materials:true,uv:false,textured:false,openEdges:3,named:true};
+assert.match(gates.checkModel({kind:'texturing'},sampleModel).summary,/Missing UVs.*Missing bound textures/);
+assert.equal(gates.checkModel({kind:'geometry'},sampleModel).passed,false);
+assert.equal(gates.checkModel({kind:'geometry',openSurfaces:true},sampleModel).passed,true);
+assert.equal(gates.checkModel({kind:'texturing'},{...sampleModel,uv:true,textured:true,images:[[256,256]]}).passed,true);
 const character = gates.template('character');
 assert.equal(character.mode,'asset');
 assert.ok(character.gates.some(g=>g.kind==='skinning'));

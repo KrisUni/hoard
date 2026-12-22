@@ -623,6 +623,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       ${button('flow-stop','Stop run','close')}</div>`;
   }
   const frameRunning = f => f?.run && !f.run.error;
+  function modelCheck(stage,revision) {
+    if (!revision?.modelStats || !board().gates) return null;
+    return gates.checkModel(board().gates.find(g=>g.id===stage),revision.modelStats,
+      inputsFor(stage).find(item=>item.revision?.modelStats)?.revision.modelStats);
+  }
   function missingInput(stage,card) {
     const target = board();
     if (!target.gates) return '';
@@ -634,6 +639,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       return 'An input changed or is offline. Review it before continuing.';
     const source = activeRevision(card) || refs[0]?.revision;
     const kind = detailsFor(stage).kind;
+    if (kind==='texturing' && source?.modelStats?.uv===false &&
+        target.gates.slice(0,target.gates.findIndex(g=>g.id===stage)).some(g=>g.kind==='uv' && g.locked))
+      return 'UVs are missing. Add UVs before running Texturing or unlock the UV gate.';
     if (kind === 'whitebox' && !source) return 'Choose a concept or import a blockout before starting Whitebox.';
     if (['geometry','materials','texturing','uv','skinning','variants','sculpt'].includes(kind) && !isMesh(source) && !(kind==='geometry' && source && drawable(source)))
       return 'Choose a compatible model in an earlier gate or import one here.';
@@ -736,6 +744,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       return pauseFlow(target,'Source changed. Review the draft.');
     if (target.mode==='asset' && action==='generate' && !isMesh(revision))
       return pauseFlow(target,'Import a compatible mesh or approve this evidence manually.');
+    const report = modelCheck(stage,revision);
+    if (report?.passed===false) return pauseFlow(target,report.summary);
     if (revision.assessment?.passed === false) return pauseFlow(target,revision.assessment.summary);
     const needsEvidence = gates.measurements[info().kind] ? !revision.assessment?.passed :
       info().kind === 'lighting' ? !revision.lighting : action === 'review' && !revision.spatial3d;
@@ -749,7 +759,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const kind = info().kind;
     const spec = gates.measurements[kind];
     const revision = activeRevision(card);
-    const field = key=>`<label>${spec[key]} (${spec.unit})<input type="number" step="any" min="0" required name="${key}" value="${esc(revision.assessment?.[key] ?? '')}"></label>`;
+    const field = key=>`<label>${spec[key]} (${spec.unit})<input type="number" step="any" min="0" required name="${key}" value="${esc(revision.assessment?.[key] ?? (kind==='optimization' && key==='value' ? revision.modelStats?.triangles : '') ?? '')}"></label>`;
     modal({title:spec.title,description:'Use values measured in 3D Focus or a profiling capture. Blank values are unverified.',
       body:field('target')+field('value')+'<output data-verdict>Unverified</output>',
       footer:submitButton('Save evidence'),
@@ -864,8 +874,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const activity = !run ? '' : run.error
       ? `<div class="sb-revising is-error" role="alert" title="${esc(run.error)}"><strong>Revision failed</strong><span>${esc(run.error)}</span></div>`
       : `<div class="sb-revising" role="status"><i class="sb-spinner" aria-hidden="true"></i><strong>Revising</strong><span data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run, true)}</span></div>`;
+    const report = modelCheck(stage,revision);
+    const checkChip = report ? `<span title="${esc(report.summary)}" class="sb-chip ${report.passed?'sb-mint':'sb-amber'}">${report.passed?'Passed':esc(report.summary.split(' · ')[0])}</span>` : '';
+    const engineNote = board().gates && ['integration','anim_integration','vfx_integration','in_game','optimization','collision'].includes(detailsFor(stage).kind) && !revision.unreal
+      ? '<span class="sb-chip sb-amber">Not checked in Unreal</span>' : '';
     const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
-    return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}${activity}<div class="sb-overlays">${chip}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? `<button type="button" class="sb-chip sb-3d" data-sb-action="focus3d" data-sb-value="${esc(card.id)}" title="Inspect parts in 3D Focus">3D · Parts</button>` : ''}</div><div class="sb-caption">
+    return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}${activity}<div class="sb-overlays">${chip}${checkChip}${engineNote}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? `<button type="button" class="sb-chip sb-3d" data-sb-action="focus3d" data-sb-value="${esc(card.id)}" title="Inspect parts in 3D Focus">3D · Parts</button>` : ''}</div><div class="sb-caption">
       ${branchOf(source, card) ? `<span class="sb-option is-branch" title="${esc(laneLabel(source, card))}">${esc(branchOf(source, card).letter)}</span>` : card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div></div>${resize}${arrowHandle}</article>`;
   }
 
@@ -1134,6 +1148,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const layout = phaseLayout.get(stage);
     const folded = layout.folded;
     const ref = inheritedReference(stage);
+    const uvWarning = details.kind==='texturing' && ref?.revision?.modelStats?.uv===false ? '<span class="sb-chip sb-amber">Missing UVs</span>' : '';
     const reference = ref ? `<button type="button" class="sb-lock" data-sb-action="inherited" title="Open inherited reference: ${esc(ref.title)}">${preview(ref.revision, { label: ref.title })}<span class="sb-lock-label">${esc(ref.title)}</span>${icon('lock', 12)}</button>` : '';
     const title = accepted ? `<button type="button" class="sb-btn sb-quiet sb-fold-title" data-sb-action="fold" data-sb-value="${stage}" aria-expanded="${!folded}" title="${folded ? 'Expand' : 'Collapse'} ${esc(details.label)}">${icon(folded ? 'chevron' : 'down', 14)}${esc(details.label)}</button>` : `<span class="sb-phase-label">${esc(details.label)}</span>`;
     const inbox = [
@@ -1143,7 +1158,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     ].map(([kind, label, count]) => count ? button(`overview-${kind}`, `${label} · ${count}`, '', { compact: true, value: stage, css: 'sb-overview-work' }) : '').join('');
     const crease = `<div class="sb-divider"><div class="sb-phase-heading">${title}${board().gates?.find(g=>g.id===stage)?.locked ? button('gate-lock','Unlock '+details.label,'lock',{value:stage,iconOnly:true,css:'sb-quiet'}) : ''}${board().gates ? button('gate-add','Add gate','plus',{css:'sb-quiet',iconOnly:true,value:stage,title:'Insert a gate below'}) : ''}${inbox}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
     return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" data-sheet-height="${layout.bottom - layout.top}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
-      <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${reference}${blenderButton(stage)}${captureButton(stage)}${applyButton(stage)}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${details.action === 'review' && ref && isMesh(ref.revision) ? button('use-model','Use model','cube',{compact:true}) : ''}
+      <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><h1>${esc(source.question)}</h1><div class="sb-actions">${uvWarning}${reference}${blenderButton(stage)}${captureButton(stage)}${applyButton(stage)}${button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true })}${details.action === 'review' && ref && isMesh(ref.revision) ? button('use-model','Use model','cube',{compact:true}) : ''}
       ${runsStep(stage) ? '' : button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
       ${folded ? '' : `<div class="sb-phase-content">${lanes(source)}${shapesMarkup({...source, cards: shownCards(source)}, stage, {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined})}${shownCards(source).map(card => cardMarkup(card, stage)).join('')}</div>`}</section>`;
   }
@@ -1793,6 +1808,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function draftRevision(input, defaults = {}) {
     return { id: uid(), title: input.title || stripExtension(input.name) || defaults.title || 'Untitled draft',
       kind: input.kind || defaults.kind || 'Manual draft', created: stamp(),
+      ...(input.modelStats && {modelStats:input.modelStats}), ...(input.review && {review:input.review}),
       ...(input.lighting && { lighting: duplicate(input.lighting) }),
       ...(input.url && { url: input.url }), ...(input.preview && { preview: input.preview }),
       ...(input.previews && { previews: input.previews }), ...(input.sha256 && { sha256: input.sha256 }),
@@ -2345,7 +2361,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const revision = pickedRevision();
     if (!selected || !revision) return;
     if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) return reviewParent();
-    if (revision.assessment?.passed === false) throw Error(revision.assessment.summary+'. Update the measurement before approval.');
+    const report = modelCheck(stage,revision);
+    const failures = [report,revision.assessment].filter(item=>item?.passed===false).map(item=>item.summary);
+    const override = failures.length ? `<label class="sb-check"><input type="checkbox" name="override" required>Approve despite failed checks · ${esc(failures.join(' · '))}</label>` : '';
     if (frameRunning(frame())) throw Error('Wait for the current job before approving.');
     const currentFrame = frame();
     const pins = dependencies();
@@ -2385,13 +2403,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     let captured;
     const checks = stageInfo.checks.map((check) => `<label class="sb-check"><input type="checkbox" name="check" value="${esc(check)}"${checkValues[check] ? ' checked' : ''}><span>${esc(check)}</span></label>`).join('');
     modal({ title: stageInfo.accept, description: `${selected.caption} · v${selected.revisions.indexOf(revision) + 1}`,
-      body: `${impact}${gates.measurements[stageInfo.kind] ? '<p>'+esc(revision.assessment?.summary || 'Measurement unverified · No measured result recorded.')+'</p>' : ''}${checks}${previewOnly ? '<p>This blockout illustrates the layout. Record measured checks against your own working blockout.</p>' : ''}${unresolved.length ? `<p>Review the earlier ${esc(unresolved.map((dep) => detailsFor(dep.stage).label.toLowerCase()).join(', '))} decision first.</p>` : ''}<label>${stage === 'concept' ? 'What should stay?' : 'Decision notes and measured evidence'}<textarea name="rationale" maxlength="4000" placeholder="${stage === 'concept' ? 'Keep the doorway visible from the first step.' : 'Record the capture, dimensions and entry points.'}"></textarea></label>${next ? `<p>Approval saves this revision and opens ${esc(detailsFor(next).label)}.</p>${handoff}` : '<p>Approval saves this revision to the storyboard.</p>'}${revision.asset ? '<p>Hoard will fingerprint the source. When copying is available, a retained snapshot keeps the approved file accessible.</p>' : ''}`,
+      body: `${impact}${override}${report?.passed?'<p>'+esc(report.summary)+'</p>':''}${gates.measurements[stageInfo.kind] ? '<p>'+esc(revision.assessment?.summary || 'Measurement unverified · No measured result recorded.')+'</p>' : ''}${checks}${previewOnly ? '<p>This blockout illustrates the layout. Record measured checks against your own working blockout.</p>' : ''}${unresolved.length ? `<p>Review the earlier ${esc(unresolved.map((dep) => detailsFor(dep.stage).label.toLowerCase()).join(', '))} decision first.</p>` : ''}<label>${stage === 'concept' ? 'What should stay?' : 'Decision notes and measured evidence'}<textarea name="rationale" maxlength="4000" placeholder="${stage === 'concept' ? 'Keep the doorway visible from the first step.' : 'Record the capture, dimensions and entry points.'}"></textarea></label>${next ? `<p>Approval saves this revision and opens ${esc(detailsFor(next).label)}.</p>${handoff}` : '<p>Approval saves this revision to the storyboard.</p>'}${revision.asset ? '<p>Hoard will fingerprint the source. When copying is available, a retained snapshot keeps the approved file accessible.</p>' : ''}`,
       footer: `${stageInfo.checks.length ? button('save-checks', 'Save checks') : ''}${approveButton}`,
       id: 'approval',
       async onSubmit(values, form, submit) {
         const generate = canGenerate && !busy && (newTake ? submit?.getAttribute('value') === 'generate' : values.get('makeStep') === '1');
         const selectedChecks = new Set(values.getAll('check'));
         if (unresolved.length || earlierBlocker(stage,target)) throw new Error('Review the earlier stage before approving this revision.');
+        if (failures.length && !values.has('override')) throw Error('Confirm the failed checks to override them.');
         if (stageInfo.checks.some((check) => !selectedChecks.has(check))) throw new Error('Complete all required checks before approving.');
         if (liveRevision(revision).asset?.offline) throw new Error('Reconnect the source before approving this revision.');
         if (assetChanged(revision)) throw new Error('Add the changed source as a new revision before approving.');
@@ -2417,7 +2436,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         const rationale = trim(values.get('rationale'));
         const frozen = duplicate({ ...revision, ...(captured || {}), asset: revision.asset });
         const notes = laneNotes(currentFrame, laneOf(currentFrame, selected), revision.id);
-        const approval = { id: uid(), cardId: selected.id, revisionId: revision.id, rationale, checks,
+        const approval = { id: uid(), cardId: selected.id, revisionId: revision.id, rationale, checks, ...(failures.length && {overriddenChecks:failures}),
           dependencies: pins, created: stamp(), snapshot: { caption: selected.caption, revision: frozen,
             brief: target.brief, notes: duplicate(notes) } };
         closeDialog();
@@ -2443,7 +2462,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       },
     });
     // Nothing to check, so opening the next step is one click. A problem keeps the dialog open and explains it.
-    if (!stageInfo.checks.length && !impact && canGenerate && !busy && !newTake) dialog.querySelector('form').requestSubmit();
+    if (!failures.length && !stageInfo.checks.length && !impact && canGenerate && !busy && !newTake) dialog.querySelector('form').requestSubmit();
   }
 
   function saveChecks() {
@@ -3171,7 +3190,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
           next.parent = source.id;
           if (edited) {
             for (const key of ['asset', 'previews', 'markup', 'blender', 'unreal']) delete next[key];
-            Object.assign(next, { url: edited.url, sha256: edited.sha256 });
+            delete next.review;
+            Object.assign(next, { url: edited.url, sha256: edited.sha256, modelStats:edited.modelStats });
           }
           if (edited || relit) next.preview = still;
           if (lighting) next.lighting = duplicate(lighting); else delete next.lighting;

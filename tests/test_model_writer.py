@@ -22,6 +22,13 @@ class WriterTests(unittest.TestCase):
     def test_textured_skinned_panel(self):
         with tempfile.TemporaryDirectory() as root:
             data = panel(Path(root)/"banner.glb")
+            from model_checks import inspect
+            report = inspect(data)
+            self.assertEqual(report["triangles"],2)
+            self.assertEqual(report["images"],[(1,1)])
+            self.assertEqual(report["openEdges"],4)
+            self.assertTrue(report["uv"] and report["weighted"] and report["textured"])
+            self.assertIn("error",inspect(data[:-1]))
             doc = document(data)
             self.assertEqual(doc["skins"][0]["joints"],[0,1])
             self.assertIn(PIXEL,data)
