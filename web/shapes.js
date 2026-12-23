@@ -5,7 +5,7 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({
 const cardIDs = frame => new Set(frame.cards.map(card => card.id));
 // User cards have generated IDs. A reserved prefix lets frames participate in
 // existing local and cross-phase arrows without rewriting old board files.
-const frameKey = id => '@frame/' + id;
+export const frameKey = id => '@frame/' + id;
 const hasObject = (frame, id) => frame?.cards.some(card => card.id === id) ||
   frame?.groups?.some(group => frameKey(group.id) === id);
 
@@ -17,7 +17,7 @@ export const arrowHandle = `<button type="button" class="sb-arrow-handle" data-a
 const existingIDs = (ids, available) => [...new Set(ids)].filter(id => available.has(id));
 const close = '<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m3 3 6 6M9 3 3 9"/></svg>';
 
-function nextID(records, type) {
+export function nextID(records, type) {
   const taken = new Set(records.map(record => record.id));
   let index = 1;
   while (taken.has(`${type}-${index}`)) index++;

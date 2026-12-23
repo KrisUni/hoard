@@ -7,9 +7,9 @@
 // mergeImpact() lists what depends on a set of cards; merging, card removal and lane discard share it.
 
 import { MAIN, branchById, laneOf, laneCards, lanePlacement, pruneBranches, objectOf, mainName } from './alternatives.js';
+import { activeApproval } from './revisions.js';
 import { versionOf } from './timeline.js';
 
-const activeApproval = (frame) => (frame?.approvals || []).find((a) => a.id === frame.approvalId) || null;
 const drafts = (cards) => cards.filter((card) => card.kind !== 'note');
 const caption = (card) => card?.caption || 'Untitled';
 const pinnedNotes = (frame, id) => (frame.cards || []).filter((card) => card.kind === 'note' && card.pin?.cardId === id);

@@ -6,9 +6,9 @@
 
 import { branchOf, laneLabel, laneOf, MAIN, objectOf } from './alternatives.js';
 import { appliedText } from './blender.js';
+import { activeApproval } from './revisions.js';
 import { captureText } from './unreal.js';
 
-const activeApproval = (frame) => (frame?.approvals || []).find((approval) => approval.id === frame.approvalId) || null;
 const revisionsOf = (card) => (Array.isArray(card?.revisions) ? card.revisions : []).filter((r) => r && r.id);
 const findCard = (frame, id) => (frame?.cards || []).find((card) => card.id === id && card.kind !== 'note') || null;
 
