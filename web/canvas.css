@@ -137,6 +137,8 @@
 .sb-viewport.is-distant .sb-framehead,
 .sb-viewport.is-distant .sb-divider .sb-footer > .sb-actions:first-child,
 .sb-viewport.is-distant .sb-progress-reason,
+/* The run bar above the board says this too. Here it would cover the strings and the gate's own buttons. */
+.sb-viewport.is-distant .sb-progress :is(.sb-run-agent, .sb-live-line),
 .sb-viewport.is-distant .sb-dropzone { display: none; }
 .sb-viewport.is-distant:not(.is-miniature) .sb-dropzone.is-step { display: flex; padding: 4px; }
 /* The panel keeps its screen size while its field shrinks, so zoomed out it is only a row of buttons. */

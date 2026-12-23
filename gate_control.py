@@ -44,18 +44,22 @@ def stages(board):
         for key in board.get("frames", {})]
 
 
-def _summary(board, db, worker):
+def _summary(board, db, worker, progress):
     gates = stages(board)
     active = {stage: job for stage, job in db.execute("""
         SELECT json_extract(data, '$.stage'), id FROM jobs
         WHERE board=? AND status IN ('queued','working') AND json_extract(data, '$._serverRun')=1
     """, (board["id"],))}
 
-    def visible_job(job_id):
-        if not job_id:
+    def visible_run(job_id):
+        """What a run is doing, also one this client cannot claim. A targeted run stays with its bridge."""
+        row = job_id and db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
+        job = json.loads(row[0]) if row else {}
+        if not job or job.get("_targetWorker") not in (None, worker):
             return None
-        row = db.execute("SELECT json_extract(data, '$._targetWorker') FROM jobs WHERE id=?", (job_id,)).fetchone()
-        return job_id if row and row[0] in (None, worker) else None
+        live = progress.get(job_id)
+        return {**{k: job.get(k) for k in ("id", "status", "agent", "request", "message", "updated")},
+                "startedByHoard": bool(job.get("launch")), "activity": live.public()["lines"] if live else []}
 
     def describe(g):
         f = board["frames"][g["id"]]
@@ -75,12 +79,13 @@ def _summary(board, db, worker):
                                   ("weighted", "bones", "clips", "parts")}
             cards.append(entry)
         revision = next((c["revision_id"] for c in cards if c["id"] == f.get("pick")), None)
+        visible = visible_run(run.get("job") or active.get(g["id"]))
         return {"id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],
                 "review": g.get("review") or bool(board.get("finalReview") and g == gates[-1]),
                 "picked": f.get("pick"), "approval": f.get("approvalId"),
                 "drafts": len(cards), "cards": cards, "revision_id": revision,
                 "busy": g["id"] in active or bool(run and not run.get("error")),
-                "job": visible_job(run.get("job") or active.get(g["id"])), "failed": bool(run.get("error"))}
+                "job": visible and visible["id"], "run": visible, "failed": bool(run.get("error"))}
 
     flow = board.get("flow") or {}
     parent = board.get("parent") or {}
@@ -145,11 +150,11 @@ def _check_alternate(board, payload):
             raise ValueError("Choose a card and its current revision. Inspect the gates again.")
 
 
-def paired(db, document, client, token, body, dispatch):
+def paired(db, document, client, token, body, dispatch, progress):
     boards = shared_boards(document)
     worker = body.get("worker")
     if body["op"] == "gates":
-        return {"revision": document["revision"], "boards": [_summary(b, db, worker) for b in boards]}
+        return {"revision": document["revision"], "boards": [_summary(b, db, worker, progress) for b in boards]}
     if not isinstance(worker, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{20,128}", worker):
         raise ValueError("A bridge session is required.")
     request = body.get("request_id")

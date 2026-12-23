@@ -11,6 +11,7 @@ from agent_bridge import PairedBridge
 from config import Config
 from registry import _Boards
 from gate_control import check_move
+from progress import Progress
 import server
 
 
@@ -239,6 +240,29 @@ class GateControlTest(unittest.TestCase):
         self.assertFalse(self.codex.call("list", {})["jobs"])
         with self.assertRaises(ValueError):
             self.codex.call("claim", {"job_id": retry["id"]})
+
+    def test_shared_board_shows_a_run_hoard_started_but_does_not_hand_it_over(self):
+        job_id = "4" * 32
+        self.state.jobs.handle("POST", "/api/jobs", dict(requestId=job_id, board="test", stage="whitebox", agent="claude",
+                                                         context="private context", request="Turn the sword around"))
+        with self.state.jobs._connect(write=True) as db:  # as if launched from the board, without starting a CLI
+            db.execute("UPDATE jobs SET data=json_set(data, '$.launch', json('true'), '$.status', 'working')")
+        progress = self.state.jobs._progress[job_id] = Progress()
+        progress.say("Saving the model")
+        self.board["frames"]["whitebox"]["run"] = {"job": job_id}
+        self.save_board()
+        snapshot = self.codex.call("gates", {})
+        run = snapshot["boards"][0]["gates"][0]["run"]
+        self.assertEqual((run["id"], run["status"], run["agent"], run["request"], run["startedByHoard"]),
+                         (job_id, "working", "claude", "Turn the sword around", True))
+        self.assertEqual(run["activity"][0]["text"], "Saving the model")
+        self.assertNotIn("private context", json.dumps(snapshot))
+        for client in (self.codex, self.claude):
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                client.call("claim", {"job_id": job_id})
+        self.board["control"] = ""
+        self.save_board()
+        self.assertFalse(self.codex.call("gates", {})["boards"])
 
     def test_directed_run_checks_revision_on_request_dispatch_and_claim(self):
         frame = self.board["frames"]["whitebox"]
