@@ -1055,6 +1055,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
   function select(object, toggle = false) {
     if (gizmo.dragging) return;
+    stopWalk();
     const next = new Set(toggle ? selection : []);
     if (object) {
       if (next.has(object)) next.delete(object);
@@ -2251,9 +2252,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   lightingPanel.addEventListener('input', lightInput);
   lightingPanel.addEventListener('change', lightInput);
 
+  function stopWalk() { if (playing) { playing = false; syncMoving(); } }
   function setTool(next) {
     if (!TOOLS.some(([key]) => key === next) || (next === 'bones' && query('[data-f3-tool="bones"]').hidden)) return;
     cancelSketch();
+    if (next !== 'bones') stopWalk();
     const bonesChanged = (tool === 'bones') !== (next === 'bones');
     tool = next;
     labelLight();
@@ -2661,7 +2664,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     refreshLighting();
     updatePartPanel();
     baseline = signature();
-    if (initialTool === 'bones') setTool('bones');
+    // A walk opens moving, until work on the model starts. A rig without one opens on its bones.
+    if (source.animations.length && ['select', 'bones'].includes(initialTool) && !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+      playing = true;
+      syncMoving();
+    } else if (initialTool === 'bones') setTool('bones');
     renderObjects();
     rebuildOverlays();
     updateSection();
