@@ -1,0 +1,198 @@
+"""Single-gate requests from paired chats. No provider launch and no browser required."""
+import json
+from pathlib import Path
+from uuid import uuid4
+
+import gate_control
+from registry import _Boards
+from workspace import Conflict
+
+
+DEFAULTS = json.loads(Path(__file__).with_name("workflow_defaults.json").read_text(encoding="utf-8"))
+
+
+def source(document, board_id, stage, card_id, revision_id):
+    board = next((b for b in gate_control.shared_boards(document) if b["id"] == board_id), None)
+    if not board or stage not in board.get("frames", {}):
+        raise ValueError("Source board or gate is unavailable.")
+    card = next((c for c in board["frames"][stage]["cards"]
+                 if c.get("id") == card_id and c.get("kind") != "note"), None)
+    if not card or not revision_id or card.get("revisionId") != revision_id:
+        raise ValueError("Source changed. Inspect the gates again.")
+    revision = next((r for r in card["revisions"] if r["id"] == revision_id), None)
+    if not revision or revision.get("earlier") or _Boards(document["data"]).stale(revision):
+        raise ValueError("Review the changed source first.")
+    return board, card, revision
+
+
+def ensure_workflow(workspace, body):
+    """Reuse a linked board for the exact parent version. Never retarget an existing board."""
+    mode = body.get("mode")
+    if not isinstance(mode, str) or mode not in DEFAULTS["templates"]:
+        raise ValueError("Choose animation_layered or vfx_layered.")
+    fields = ("board", "stage", "card", "revision_id")
+    if any(not isinstance(body.get(key), str) or not body[key] for key in fields):
+        raise ValueError("Choose a saved board, gate, card and revision.")
+    pin = dict(boardId=body["board"], stage=body["stage"], cardId=body["card"], revisionId=body["revision_id"])
+    for _ in range(3):
+        document = workspace.load("boards")
+        parent, card, revision = source(document, body["board"], body["stage"], body["card"], body["revision_id"])
+        matches = [b for b in gate_control.shared_boards(document) if b.get("mode") == mode
+                   and all((b.get("parent") or {}).get(k) == v for k, v in pin.items())]
+        if len(matches) > 1:
+            raise ValueError("Several linked boards match. Choose one from inspect_gates.")
+        if matches:
+            return dict(board=matches[0]["id"], revision=document["revision"], created=False)
+        if body.get("revision") != document["revision"]:
+            raise ValueError("Board changed. Inspect the gates again.")
+        setup = DEFAULTS["templates"][mode]
+        title = card.get("caption") or parent["title"]
+        frames = {g["id"]: dict(cards=[], pick=None, evidence={}, approvals=[], approvalId=None)
+                  for g in setup["gates"]}
+        child = dict(**setup, id=str(uuid4()), title=title[:80] + (" · Animation" if mode == "animation_layered" else " · VFX"),
+                     recipe=mode, brief=parent.get("brief", ""), parent=dict(pin, snapshot=revision),
+                     stage=setup["gates"][0]["id"], frames=frames)
+        document["data"]["boards"].append(child)
+        try:
+            saved = workspace.save("boards", document["revision"], document["data"], reconcile=True)
+            return dict(board=child["id"], revision=saved["revision"], created=True)
+        except Conflict:
+            continue
+    raise ValueError("Board changed. Inspect the gates again.")
+
+
+def upstream(board, stage):
+    """Use the current accepted or picked path, including the linked source."""
+    gates = gate_control.stages(board)
+    index = next(i for i, g in enumerate(gates) if g["id"] == stage)
+    choices = []
+    for gate in reversed(gates[:index]):
+        frame = board["frames"][gate["id"]]
+        approved = next((a for a in frame.get("approvals", []) if a["id"] == frame.get("approvalId")), None)
+        decision = frame.get("passed") or approved
+        pick = decision["cardId"] if decision else frame.get("pick")
+        card = next((c for c in frame["cards"] if c.get("id") == pick and c.get("kind") != "note"), None)
+        if not card:
+            continue
+        pin = dict(boardId=board["id"], stage=gate["id"], cardId=pick,
+                   revisionId=decision["revisionId"] if decision else card["revisionId"])
+        if not decision or decision.get("automatic"):
+            pin["cardOnly"] = True
+        rev = next((r for r in card["revisions"] if r["id"] == pin["revisionId"]), {})
+        if not decision and (rev.get("earlier") or (rev.get("assessment") or {}).get("passed") is False):
+            continue
+        choices.append((gate["kind"], pin, rev))
+    if board.get("parent"):
+        parent = board["parent"]
+        pin = {k: parent[k] for k in ("boardId", "stage", "cardId", "revisionId")}
+        choices.append((None, dict(pin, cardOnly=True), parent.get("snapshot") or {}))
+
+    # Match web/gates.js sources. A palette is a reference, never a base model.
+    def first(kind):
+        return next((pin for key, pin, _ in choices if key == kind), None)
+
+    kind = gates[index]["kind"]
+    direction = first("concept")
+    primary = next((pin for key, pin, _ in choices if key != "palette"), None)
+    if board.get("mode") == "asset":
+        mesh = next((pin for _, pin, rev in choices if str(rev.get("url", "")).lower().endswith(
+            (".glb", ".obj", ".fbx", ".blend"))), None)
+        primary = (direction if kind == "whitebox" else mesh) or primary
+    palette = first("palette") if kind in ("style_sheet", "materials", "texturing", "variants") else None
+    selected = []
+    for pin in (primary, direction, first("style_sheet"), palette, first(None)):
+        if pin and pin not in selected:
+            selected.append(pin)
+    return selected
+
+
+def brief(workspace, document, board, command):
+    stage = command["gate"]
+    gate = next(g for g in gate_control.stages(board) if g["id"] == stage)
+    prompt = gate.get("instructions") or DEFAULTS["prompts"].get(gate["kind"]) or gate["label"]
+    note = command.get("note", "").strip()
+    context = [board["title"], board.get("brief", ""), gate["label"]]
+    inputs, pins, reviews, route = [], [], [], {}
+    revision_id = command.get("revision_id") or f"stage:{board['id']}:{stage}"
+
+    def include(pin, direct=False):
+        owner, card, rev = source(document, pin["boardId"], pin["stage"], pin["cardId"], pin["revisionId"])
+        if direct:
+            route.update(card=card["id"], revision=rev["id"], cardName=card.get("caption", ""),
+                         lane=card.get("branch") or "@main")
+        elif pin not in pins:
+            pins.append(pin)
+        label = card.get("caption") or rev.get("title") or "Reference"
+        context.append(f"{owner['title']} / {pin['stage']} / {label}")
+        url = rev.get("url") or (rev.get("asset") or {}).get("url")
+        if url and not any(i["url"] == url for i in inputs):
+            inputs.append(dict(name=label[:240], url=url))
+        detail = {k:rev[k] for k in ("notes", "time", "cues", "markup", "spatial3d", "lighting") if k in rev}
+        if detail:
+            reviews.append(dict(source=pin, **detail))
+
+    if command.get("card"):
+        include(dict(boardId=board["id"], stage=stage, cardId=command["card"], revisionId=revision_id), True)
+    for pin in upstream(board, stage):
+        include(pin)
+    for ref in command.get("references", []):
+        include(dict(boardId=ref["board"], stage=ref["stage"], cardId=ref["card"],
+                     revisionId=ref["revision_id"], cardOnly=True))
+    for item in board["frames"][stage]["cards"]:
+        pin = item.get("pin") or {}
+        if item.get("kind") != "note" or item.get("private") or pin.get("from"):
+            continue
+        if pin and (pin.get("cardId") != route.get("card") or pin.get("revisionId") != revision_id):
+            continue
+        if not pin and not item.get("global") and (item.get("branch") or "@main") != route.get("lane", "@main"):
+            continue
+        context.append(item.get("text", ""))
+        if item.get("id"):
+            route.setdefault("globalNotes" if item.get("global") else "notes", []).append(item["id"])
+    if reviews:
+        attachment = workspace.upload("reviews.json", json.dumps({"reviews": reviews}).encode())
+        inputs.append(dict(name="Saved review annotations", url=attachment["url"], role="spatial-data"))
+    if board.get("mode") == "animation_layered":
+        context.append("Keep the pinned rig and bone names. For a playable animation return an animated GLB. "
+                       "Use MP4 or WebM for a requested playback preview.")
+    return dict(board=board["id"], stage=stage, revision=revision_id, route=route, dependencies=pins,
+                inputs=inputs, context="\n".join(context), request=prompt + ("\n\nChange this: " + note if note else ""))
+
+
+def attach(workspace, job, result):
+    """Append once with optimistic concurrency. Preserve every existing pick and approval."""
+    for _ in range(3):
+        doc = workspace.load("boards")
+        board = next((b for b in gate_control.shared_boards(doc) if b["id"] == job["board"]), None)
+        if not board or job["stage"] not in board["frames"]:
+            raise ValueError("The destination is unavailable. Restore the board before resubmitting.")
+        frame = board["frames"][job["stage"]]
+        cards = frame["cards"]
+        for card in cards:
+            if any(r.get("jobId") == job["id"] for r in card.get("revisions", [])):
+                return card
+        title = Path(result["name"]).stem
+        revision = dict(result, id=str(uuid4()), jobId=job["id"], title=title, kind="Agent draft",
+                        dependencies=job["dependencies"], sourceRevision=job["revision"])
+        try:
+            gate_control.check_target(doc, job)
+            gate_control.check_lock(doc, board["id"], job["stage"], job["dependencies"])
+        except ValueError:
+            revision["earlier"] = True
+        lane = job["route"].get("lane")
+        siblings = [c for c in cards if (c.get("branch") or "@main") == (lane or "@main")]
+        x = min((c.get("x", 0) for c in siblings), default=0)
+        y = max((c.get("y", 0) + c.get("h", 220) + 30 for c in siblings), default=0)
+        card = dict(id=str(uuid4()), kind="draft", caption=title, revisionId=revision["id"],
+                    revisions=[revision], x=x, y=y, w=320, h=220)
+        if job["route"].get("card"):
+            card["alternativeOf"] = job["route"]["card"]
+        if lane and any(b["id"] == lane for b in frame.get("branches", [])):
+            card["branch"] = lane
+        cards.append(card)
+        try:
+            workspace.save("boards", doc["revision"], doc["data"], reconcile=True)
+            return card
+        except Conflict:
+            continue
+    raise ValueError("Board busy. Submit this draft again.")

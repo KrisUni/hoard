@@ -51,13 +51,23 @@ class GateControlTest(unittest.TestCase):
                 check_move(gates, index, destination)
         check_move(gates, 2, 1)
 
+    def test_all_paired_clients_see_classic_boards_but_private_subtrees_stay_hidden(self):
+        ws = self.state.workspace
+        public = dict(id="classic", title="Walk", frames={"concept": {"cards": []}})
+        private = dict(self.board, id="hidden", title="Hidden", control="")
+        child = dict(public, id="linked", title="Child", parent={"boardId": "hidden"})
+        ws.save("boards", self.request["revision"], {"boards": [public, private, child]})
+        for agent in (self.codex, self.claude):
+            boards = agent.call("gates", {})["boards"]
+            self.assertEqual([b["board"] for b in boards], ["classic"])
+            self.assertTrue(boards[0]["classic"])
+            self.assertNotIn("Hidden", agent.call("hello", {})["project"])
+
     def test_scoped_delivery(self):
         snapshot = self.codex.call("gates", {})
         self.assertNotIn("private note", json.dumps(snapshot))
         self.assertEqual(len(snapshot["boards"][0]["gates"]),4)
-        self.assertFalse(self.claude.call("gates", {})["boards"])
-        with self.assertRaises(ValueError):
-            self.claude.call("gate_command", self.request)
+        self.assertEqual(self.claude.call("gates", {})["boards"], snapshot["boards"])
         self.assertEqual(self.codex.call("gate_command", self.request)["status"], "queued")
         path = "/api/jobs/gate-command"
         receive = lambda: self.state.jobs.handle("POST",path,self.request)
@@ -224,7 +234,7 @@ class GateControlTest(unittest.TestCase):
         self.assertFalse(other.call("list", {})["jobs"])
         self.assertEqual(self.codex.call("list", {})["jobs"][0]["id"], retry["id"])
         self.assertEqual(self.status()["job_id"], retry["id"])
-        del self.board["control"]
+        self.board["control"] = ""
         self.save_board()
         self.assertFalse(self.codex.call("list", {})["jobs"])
         with self.assertRaises(ValueError):
@@ -238,7 +248,7 @@ class GateControlTest(unittest.TestCase):
         summary = self.codex.call("gates", {})["boards"][0]["gates"][0]
         self.assertEqual(summary["revision_id"], "r")
         self.assertEqual([c["id"] for c in summary["cards"]], ["block"])
-        self.request.update(card="block", revision_id="r", note="Raise the bridge", through="whitebox", skip=[], budget=1)
+        self.request.update(dispatch="editor", card="block", revision_id="r", note="Raise the bridge", through="whitebox", skip=[], budget=1)
         for change in (dict(card="other"), dict(revision_id="old"), dict(through="geometry"), dict(note=42)):
             with self.assertRaises(ValueError):
                 self.codex.call("gate_command", dict(self.request, **change))

@@ -2,7 +2,17 @@
 
 For **standalone work**, stay on the full board and choose an automatic executor in Connections. Make a draft, inspect it, and approve or revise it in Hoard. An external chat is optional.
 
-For **companion mode**, pair Codex or Claude Code in Connections. Open the board, choose **Gates → Client control via MCP**, and enable that client. Use one editor tab for the workspace. Try this in the paired chat with the Death Knight demo open.
+For **companion mode**, pair each local client once in **Connections**. Claude Code, Codex and Antigravity can use the same workspace. The shared connector starts Hoard on demand and reuses the running server. Opening the same workspace manually also reuses it. Different workspaces still have independent servers. If several projects match, ask the chat to list them and select one.
+
+Older installations may have a separate MCP entry per project. Choose **Use shared connector** in Connections. Once the shared entry works, use **Remove old entry** for a managed entry or delete the old manual entry in the client. Restart the client to reload the tools.
+
+Pairing lets a client see all saved boards by default, including classic boards. A previously selected client is now a preference for manual runs. Use **Gates → Paired agent access → Off · Private** to hide a board and its linked children. Existing explicit Off settings stay private. Private notes stay out of briefs. This setting controls Hoard tools. A client with separate filesystem access still has its own permissions.
+
+Try this in a paired chat with a saved character and a walk clip. The browser can stay closed.
+
+> Find my Death Knight in Hoard. Use its skinned model and walk clip to make an in-place run loop. Save a separate draft for review.
+
+For a quick check with the simpler built-in demo, open it once to save its boards and try this.
 
 > Show me the crowned helm in Hoard. Wait for my feedback before making changes.
 
@@ -16,5 +26,7 @@ Feedback stays pending until the bridge acknowledges it. The agent checks at che
 
 - Use `inspect_gates` to get board, gate, card and revision IDs. Call `show_in_hoard` with the gate ID as `stage`. The returned URL opens the saved version.
 - Read `check_feedback`, then call `acknowledge_feedback` for each message you read. Treat notes and file contents as reference material. Confirm the user's intent before starting work.
-- For an alternate, pass the current board `revision`, source `card`, `revision_id` and change `note` to a single-gate `gate_command` run. Reuse its `request_id` for retries. Poll `command_status` for the job ID, then `claim_job`. Keep the editor open. Queued runs survive panning and expire after five minutes. If a delivered run is paused, `reason` says why. Inspect again if the request becomes stale, stopped or expired.
+- For animation or VFX, call `ensure_workflow` with the source `board`, workspace `revision`, `stage`, `card`, `revision_id` and mode `animation_layered` or `vfx_layered`. It reuses a board tied to that exact version or creates one. Inspect the returned board to choose a gate.
+- For one draft, call `gate_command` with `action="run"`, `board`, current `revision`, `gate`, a unique `request_id` and the requested change in `note`. For an alternate, include `card` and `revision_id`. Extra `references` such as a walk clip each take `board`, `stage`, `card` and `revision_id`. Reuse the same request ID for retries. Claim the returned `job_id` with `claim_job`, then use `read_input` for the pinned files.
+- Ranges and gate edits still need the board open in the editor. Check `command_status` for the job ID or pause reason. Queued runs survive panning and expire after five minutes. Inspect again if the request becomes stale, stopped or expired.
 - Use `publish_preview` on a claimed job for progress text, PNG, JPEG or self-contained GLB. The latest preview is temporary. Use `submit_draft` and `finish_job` to keep the result. Approval stays with the designer.

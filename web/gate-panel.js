@@ -29,11 +29,23 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
     b.gates.splice(unused(b).find(d=>d.kind===kind).at,0,gate);
     b.frames[gate.id] = emptyFrame(gate);
   }
+  function access() {
+    return `<label>Paired agent access<select name="client" ${busy() || b.flow ? 'disabled' : ''}>
+      ${[['all','All paired agents'],['','Off · Private'],['claude','All · Prefer Claude Code'],['codex','All · Prefer Codex'],['antigravity','All · Prefer Antigravity']].map(([key,name]) => option(key,name,(b.control ?? 'all')===key)).join('')}</select>
+      <span class="sb-fieldhint">Workspace agents can see cards and request drafts. A preference only sets the default for manual runs. Off also hides linked boards. Private notes stay private.</span></label>`;
+  }
+  function bindAccess() {
+    const client = dialog.querySelector('[name=client]');
+    client.onchange = () => {
+      if (!busy() && !b.flow) edit(()=>{ b.control = client.value; },'Agent access updated');
+    };
+  }
   function list() {
     if (!b.gates) {
       modal({title:'Customize gates',description:'Keep the current order, cards and approvals. Unlock all sections and choose which ones need review.',
-        body:'<p>Opening a gate will only show its contents. Use Run when you want the agent to start work.</p>',
+        body:access()+'<p>Opening a gate will only show its contents. Use Run when you want the agent to start work.</p>',
         footer:submit('Customize this board'),onSubmit:() => mutate(() => customize(b,stages,legacy))});
+      bindAccess();
       return;
     }
     const locked = busy() || !!b.flow;
@@ -55,15 +67,10 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
       body:`<div>${rows}</div>${removed ? '<details><summary>Removed gates</summary>'+removed+'</details>':''}
         ${rest.length ? btn('gate-use-all','Add all '+rest.length+' unused gates','',locked) : ''}
         ${btn('gate-final',b.finalReview ? 'Final review · On' : 'Final review · Off','',locked)}
-        <label>Client control via MCP<select name="client" ${locked?'disabled':''}>
-        ${[['','Off'],['claude','Claude Code'],['codex','Codex'],['antigravity','Antigravity']].map(([key,name]) => option(key,name,b.control===key)).join('')}</select>
-        <span class="sb-fieldhint">The selected paired client can see gate names, card captions, version IDs and status, present cards, change the sequence and request jobs for itself while this board is open. Jobs share board context and input files. Private notes stay private.</span></label>`,
+        ${access()}`,
       footer:btn('gate-template','Save as template')+btn('gate-add','+ Add gate','',locked)+btn('gate-run','Run…',b.stage,locked)+submit('Done'),
       onSubmit:close});
-    const client = dialog.querySelector('[name=client]');
-    client.onchange = () => {
-      if (!locked) edit(()=>{ b.control = client.value; },'Client control updated');
-    };
+    bindAccess();
     let source;
     for (const row of dialog.querySelectorAll('[data-gate]')) {
       row.ondragstart = e => { source = row.dataset.gate; e.dataTransfer.setData('text/plain',source); };
@@ -113,11 +120,11 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
         <label>Through<select name="end">${options(b.gates.at(-1).id)}</select></label></div>
         <label>Executor<select name="executor"><option value="">Automatic CLI</option>
           <option value="claude">Claude Code CLI</option><option value="codex">Codex CLI</option><option value="antigravity">Antigravity CLI</option>
-          ${b.control ? option('paired','Wait for '+b.control+' via MCP',true) : ''}</select></label>
+          ${b.control && b.control !== 'all' ? option('paired','Wait for '+b.control+' via MCP',true) : ''}</select></label>
         <label>Pause for review<select name="policy"><option value="default">Use gate settings</option>
           <option value="every">Every gate</option><option value="none">Continue without approval</option></select></label>
         <label>Maximum new jobs<input name="budget" type="number" min="0" max="${b.gates.length}" value="${b.gates.length}" required></label>
-        ${b.control ? `<details><summary>Paired GLB review</summary>
+        ${b.control && b.control !== 'all' ? `<details><summary>Paired GLB review</summary>
           <label>Maximum reviews per job<input name="reviews" type="number" min="0" max="5" value="2"></label>
           <label>Reported review tokens per job (0 for unlimited)<input name="reviewTokens" type="number" min="0" max="1000000" value="0"></label>
           <small>Uses the agent’s reported usage. This does not cap provider billing.</small></details>` : ''}

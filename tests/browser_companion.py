@@ -21,10 +21,7 @@ def exercise(page, state):
     other = PairedBridge(connections._path("codex"))
     page.goto(connections.endpoint + "/?tab=board&demo=1")
     page.locator('[data-map-board="demo-knight"]').click()
-    page.locator('[data-sb-action="gates"]').click()
-    with page.expect_response(lambda r: r.url.endswith("/api/workspace/boards")
-                              and r.request.method == "POST" and '"control":"codex"' in r.request.post_data):
-        page.locator('dialog select[name="client"]').select_option("codex")
+    page.wait_for_function("async () => (await (await fetch('/api/workspace/boards')).json()).revision > 0")
     target = dict(board="demo-knight", stage="geometry", card="crown", revision="crown-1")
     page.set_viewport_size({"width": 390, "height": 800})
     page.goto(agent.call("show_in_hoard", target)["url"])
@@ -46,8 +43,7 @@ def exercise(page, state):
     command = dict(board=message["board"], gate=message["stage"], revision=gates["revision"],
                    card=message["card"], revision_id=message["revision_id"], request_id="first",
                    action="run", note=message["text"])
-    with page.expect_response(lambda r: r.url.endswith("/api/jobs") and r.request.method == "POST"):
-        assert agent.call("gate_command", command)["status"] == "queued"
+    assert agent.call("gate_command", command)["status"] == "started"
     status = agent.call("command_status", {"request_id": "first"})
     job = dict(job_id=status["job_id"])
     assert not other.call("list", {})["jobs"]
@@ -67,6 +63,18 @@ def exercise(page, state):
     assert phase["approvalId"] == "example-crown" and phase["pick"] == "crown"
     response = feedback("Shorten horns")
     assert response["job_id"] == job["job_id"] and response["card"] != "crown"
+    # The companion can also follow a linked board that did not exist when the tab opened.
+    child = agent.call("ensure_workflow", dict(board="demo-knight", stage="geometry", card="crown",
+                       revision_id="crown-1", mode="animation_layered", revision=agent.call("gates", {})["revision"]))
+    started = agent.call("gate_command", dict(board=child["board"], gate="blocking", revision=child["revision"],
+                         request_id="block", action="run", note="Block the run"))
+    job = dict(job_id=started["job_id"])
+    brief = agent.call("claim", job)
+    block = Path(brief["outputDirectory"]) / "run-block.glb"
+    block.write_bytes(draft.read_bytes())
+    agent.call("file", dict(job, path=str(block)))
+    agent.call("finish", job)
+    page.locator(".cp-title h2").filter(has_text="run-block").wait_for()
     page.locator("[data-full]").click()
     page.wait_for_selector("#companionBtn")
 

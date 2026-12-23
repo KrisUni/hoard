@@ -14,6 +14,7 @@ import threading
 import time
 
 from companion import Companion
+from gate_control import shared_boards
 from previews import blender_path
 
 AGENTS = {"codex": ("Codex", "codex"), "claude": ("Claude Code", "claude"),
@@ -80,7 +81,7 @@ class Connections:
 
     def _about(self):
         """How an agent tells this Hoard from another one. Several can share a project name, so its boards are named too."""
-        boards = self.jobs.workspace.load("boards")["data"].get("boards", [])
+        boards = shared_boards(self.jobs.workspace.load("boards"))
         titles = ", ".join(str(board.get("title", ""))[:60] for board in boards[:5])
         return ": ".join(filter(None, [self.cfg.name if self.cfg else "Hoard", titles]))
 

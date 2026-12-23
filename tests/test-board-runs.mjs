@@ -91,6 +91,8 @@ click('pick');
 click('approval');
 assert.ok(q('dialog button[value="only"]'));
 await submit('generate');
+// The approved board must finish its debounced save before the agent can start.
+for (let i=0; i<100 && calls.length===0; i++) await wait(30);
 assert.equal(calls.length,1);
 assert.ok(calls[0].dependencies.some(pin=>pin.cardId===alternate.id));
 assert.equal(calls[0].stage,'whitebox');

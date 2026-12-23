@@ -121,6 +121,11 @@ window.hoardArchive = async ids => {
   } catch (e) { warn(e); }
 };
 setInterval(async () => {
+  if (active !== 'board' || !board || document.hidden || document.body.classList.contains('is-companion')) return;
+  try { await (await board).syncBoards(); }
+  catch { /* Retry after a local server restart. */ }
+}, 2000);
+setInterval(async () => {
   if (active !== 'collections' || !catalogue || document.hidden) return;
   try {
     const version = (await get('/api/version')).lib.split('-')[0];

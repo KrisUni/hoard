@@ -258,9 +258,9 @@ export function openConnections() {
     const model = card.model.value.trim();
     const confirmation = {
       connect: automatic
-        ? `Use the ${client.name} CLI to add the “${server}” MCP server to your user configuration and allow the shared connector to start this project on request?`
-        : `Create a Hoard pairing for ${client.name} and show the configuration to install manually?`,
-      manual: `Create a Hoard pairing for ${client.name} and show the configuration to install manually?`,
+        ? `Use the ${client.name} CLI to add the “${server}” MCP server to your user configuration and allow it to open this project and work on all non-private boards?`
+        : `Allow ${client.name} to open this project and work on all non-private boards? Copy the configuration into your client to finish pairing.`,
+      manual: `Allow ${client.name} to open this project and work on all non-private boards? Copy the configuration into your client to finish pairing.`,
       share: 'Add this project to the shared hoard connector? The client can start Hoard when requested. Existing entries stay installed.',
       'remove-legacy': 'Remove the old project entry from this client? The shared hoard entry stays installed.',
       disconnect: client.shared ? 'Revoke access to this project and cancel its jobs? Other projects keep their pairing.' : client.managed

@@ -137,7 +137,8 @@ def _prepare_copy(path, jobs=False):
                 for board in document.get("boards",[]):
                     if board.get("flow"):
                         raise ValueError("Stop the gate run before taking a copy.")
-                    board.pop("control",None)
+                    if board.get("control"):
+                        board.pop("control", None)
                 db.execute("UPDATE documents SET data=? WHERE key='boards'",(json.dumps(document),))
         db.commit()
         db.execute("VACUUM")

@@ -1,6 +1,9 @@
 """Exercise multi-project routing with isolated local client configuration."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import threading
@@ -37,6 +40,45 @@ class ConnectorTests(unittest.TestCase):
         self.addCleanup(close)
         return state.connections,close
 
+    def test_manual_launch_reuses_live_workspace_without_republishing_endpoints(self):
+        instance, _ = self.serve("knight")
+        for client in ("codex", "claude"):
+            instance.handle(client, "connect", {"automatic": False, "shared": True})
+        command = [sys.executable, "-I", str(Path(__file__).resolve().parents[1] / "server.py"),
+                   str(self.root / "knight"), "--workspace", str(self.root / "knight-db"), "--port", "0"]
+        result = subprocess.run(command, timeout=10, capture_output=True, text=True, check=True)
+        self.assertIn(instance.endpoint + "/?tab=board", result.stdout)
+        for client in ("codex", "claude"):
+            self.assertEqual(instance._load(client)["endpoint"], instance.endpoint)
+            bridge = ProjectBridge(instance.shared / client)
+            self.assertEqual(bridge.call("hello", {})["project"], instance.name)
+
+    def test_concurrent_cold_start_uses_one_server(self):
+        instance, close = self.serve("cold")
+        clients = ("codex", "claude")
+        for client in clients:
+            instance.handle(client, "connect", {"automatic": False, "shared": True})
+        close()
+        bridges = [ProjectBridge(instance.shared / client) for client in clients]
+        launch = subprocess.Popen
+        processes = []
+
+        def start(*args, **kwargs):
+            child = launch(*args, **kwargs)
+            processes.append(child)
+            return child
+
+        try:
+            with patch("agent_bridge.subprocess.Popen", side_effect=start), ThreadPoolExecutor(2) as pool:
+                results = list(pool.map(lambda bridge: bridge.call("hello", {}), bridges))
+            self.assertEqual([r["project"] for r in results], [instance.name] * 2)
+            self.assertEqual(len(processes), 1)
+            self.assertEqual(instance._load("codex")["endpoint"], instance._load("claude")["endpoint"])
+        finally:
+            for process in processes:
+                process.terminate()
+                process.wait(timeout=10)
+
     def test_multiple_projects_and_restart(self):
         a,close = self.serve("bridge")
         b,_ = self.serve("tower")
@@ -60,6 +102,7 @@ class ConnectorTests(unittest.TestCase):
         with patch("agent_bridge.subprocess.Popen",side_effect=lambda *a,**kw:self.serve("bridge") and None) as launch:
             self.assertEqual(bridge.call("hello",{})["queued"],0)
             self.assertIn("--workspace",launch.call_args.args[0])
+            self.assertNotIn("--open", launch.call_args.args[0])
         b.handle("codex","disconnect",{})
         self.assertEqual(len(bridge.projects()),1)
 

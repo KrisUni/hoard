@@ -206,6 +206,8 @@ assert.match(gates.clipRequest(animation,'blocking'),/MP4/);
 assert.equal(gates.clipRequest(animation,'anim_brief'),'');
 assert.ok(gates.clipCompatible('blocking','/drafts/open.mp4'));
 assert.ok(!gates.clipCompatible('timing','/drafts/mesh.glb'));
+assert.ok(gates.clipCompatible('timing','/drafts/run.glb',{clips:['Run']}));
+assert.ok(!gates.clipCompatible('vfx_timing','/drafts/run.glb',{clips:['Run']}));
 const effect=gates.install({id:'glow'},gates.template('vfx_layered'));
 assert.match(gates.clipRequest(effect,'vfx_timing'),/VFX/);
 assert.equal(gates.clipRequest(effect,'vfx_optimization'),'');

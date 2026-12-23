@@ -2,7 +2,7 @@
 
 import base64
 import binascii
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -21,6 +21,7 @@ from urllib.parse import unquote, urlsplit
 
 import draft_review
 import gate_control
+import server_runs
 from connections import AGENTS, executable, model_name
 from progress import Progress
 from workspace import DRAFT_EXTENSIONS, DRAFT_FILENAME
@@ -225,6 +226,8 @@ class Jobs:
             brief["review"] = dict(limit=job.get("maxReviews",2), used=job.get("reviewCount",0),
                 tokenBudget=job.get("reviewTokenBudget",0), blender=bool(self.blender),
                 instructions="Use get_picture for references. Review GLB with review_draft, inspect views, compare with the brief, correct within budget, then submit_draft. Never approve.")
+        if job.get("presentation"):
+            brief["presentation"] = job["presentation"]
         brief["destination"] = "Hoard job drafts"
         return brief
 
@@ -351,7 +354,12 @@ class Jobs:
             "kind": method, "settings": settings, "dependencies": pins, "route": _route(body.get("route")),
         }
 
-    def _create(self, body, parent=None):
+    def _dispatch(self, db, document, board, command, client, handle):
+        payload = server_runs.brief(self.workspace, document, board, command)
+        payload.update(agent=client, commandHandle=handle, requestId=secrets.token_hex(16), model="")
+        return self._create(payload, transaction=db, board_revision=document["revision"])
+
+    def _create(self, body, parent=None, *, transaction=None, board_revision=None):
         request_id = body.get("requestId")
         if not isinstance(request_id, str) or not JOB_ID.fullmatch(request_id):
             raise ValueError("A 32-character request ID is required.")
@@ -359,6 +367,10 @@ class Jobs:
             key: parent[key] for key in ("stage", "board", "revision", "context", "request", "maxVariants", "kind", "settings")
         }
         document = self.workspace.load("boards")
+        if board_revision is not None and document["revision"] != board_revision:
+            raise ValueError("Board changed. Inspect the gates again.")
+        if transaction is not None or (parent and parent.get("_serverRun")):
+            payload["_serverRun"] = True
         gate_control.check_lock(document, payload["board"], payload["stage"],
                                 (parent or payload).get("dependencies"))
         if parent and parent.get("route"):
@@ -374,7 +386,7 @@ class Jobs:
             if not isinstance(agent, str) or agent not in AGENTS or payload["kind"] != "manual" or self.connections is None:
                 raise ValueError("Invalid job destination.")
             fingerprint = self.connections.route(agent, launch)
-            model = route.get("model", self.connections.describe(agent)["model"])
+            model = route["model"] if "model" in route else self.connections.describe(agent)["model"]
             payload.update(agent=agent, launch=launch, model=model_name(model), _pair=fingerprint)
         if agent and not launch:
             for field, default, maximum in (("maxReviews", 2, 5), ("reviewTokenBudget", 0, 1000000)):
@@ -403,13 +415,18 @@ class Jobs:
         if handle:
             identity.append(handle)
         fingerprint = _digest(json.dumps(identity, sort_keys=True).encode())
-        with self._connect(write=True) as db:
+        # Server-dispatched commands and their jobs must commit together.
+        with (nullcontext(transaction) if transaction is not None else self._connect(write=True)) as db:
             row = db.execute("SELECT data FROM jobs WHERE id = ?", (request_id,)).fetchone()
             if row:
                 previous = json.loads(row[0])
                 if previous["_fingerprint"] != fingerprint:
                     raise ValueError("This request ID already belongs to a different brief.")
                 return self._public(previous)
+            if db.execute("""SELECT 1 FROM jobs WHERE board=? AND status IN ('queued','working')
+                          AND (json_extract(data,'$._serverRun') = 1 OR ?) AND kind='manual'""",
+                          (payload["board"], bool(payload.get("_serverRun")))).fetchone():
+                raise ValueError("This board is already running. Finish or cancel the current job first.")
             if handle:
                 gate_control.bind_run(db, document, handle, payload, request_id)
             if parent:
@@ -426,6 +443,9 @@ class Jobs:
                     shutil.rmtree(self.root / request_id, ignore_errors=True)
                     raise
                 input_origin = request_id
+                if payload.get("_serverRun") and any(item.get("unavailable") for item in snapshots):
+                    shutil.rmtree(self.root / request_id, ignore_errors=True)
+                    raise ValueError("A pinned file is unavailable. Reconnect its source before running.")
             now = _stamp()
             job = {
                 **payload, "id": request_id, "status": "queued", "created": now, "updated": now,
@@ -711,6 +731,13 @@ class Jobs:
         return result
 
     def _record(self, db, job, result):
+        if job.get("_serverRun") and job["status"] == "working":
+            card = server_runs.attach(self.workspace, job, result)
+            job["presentation"] = dict(board=job["board"], stage=job["stage"], card=card["id"],
+                                       revision=card["revisionId"], job=job["id"])
+            if not card["revisions"][0].get("earlier"):
+                self.connections.companion._publish((job["agent"], job["_pair"], job["_worker"]),
+                                                    target=job["presentation"])
         job["results"].append(result)
         if len(job["results"]) >= job["maxVariants"] and job["status"] != "cancelled":
             self._state(db, job, "ready")
@@ -843,10 +870,16 @@ class Jobs:
         if job.get("agent") != client or job.get("_pair") != signature or job.get("launch"):
             return False
         worker = job.get("_targetWorker")
-        if not worker:
-            return True
-        return worker == body.get("worker") and any(
-            b["id"] == job["board"] for b in gate_control._shared(self.workspace.load("boards"), client))
+        if worker and worker != body.get("worker"):
+            return False
+        document = self.workspace.load("boards")
+        visible = {b["id"] for b in gate_control.shared_boards(document)}
+        required = {job["board"], *(p["boardId"] for p in job.get("dependencies", []))}
+        if worker:
+            return required <= visible
+        # Older manually assigned briefs may exist independently of any saved board.
+        private = {b["id"] for b in document["data"].get("boards", [])} - visible
+        return not required.intersection(private)
 
     def paired(self, client, signature, body):
         """Check assignment inside the same transaction used to claim/write."""
@@ -856,9 +889,11 @@ class Jobs:
         op = body.get("op")
         if op in ("review", "picture", "file"):
             return self._exchange_file(body, permitted)
+        if op == "ensure_workflow":
+            return server_runs.ensure_workflow(self.workspace, body)
         if op in ("gates", "gate_command", "command_status"):
             with self._connect(write=op != "gates") as db:
-                return gate_control.paired(db, self.workspace.load("boards"), client, signature, body)
+                return gate_control.paired(db, self.workspace.load("boards"), client, signature, body, self._dispatch)
         with self._connect(write=op not in ("list", "read", "brief")) as db:
             if op == "list":
                 rows = db.execute("SELECT data FROM jobs WHERE status IN ('queued','working') ORDER BY rowid DESC")
