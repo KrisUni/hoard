@@ -5,6 +5,7 @@ import {gatePanel} from './gate-panel.js';
 import {demoProjects, populateExample} from './demo.js';
 import { forkBranch } from './branches.js';
 import { arrowObject, endpoint, startArrow } from './arrows.js';
+import { createRunMonitor } from './run-monitor.js';
 import { openWatch, paintWatch } from './watch.js';
 import { decisionOn, fitsPath, followPath, offPath, stringsMarkup } from './paths.js';
 import { dragVertically, nearestLine } from './fields.js';
@@ -2752,8 +2753,20 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   const phases = () => data.boards.flatMap((target) => Object.entries(target.frames).map(([stage, phase]) => ({ target, stage, phase })));
   const phaseOf = (boardId, stage) => data.boards.find((entry) => entry.id === boardId)?.frames[stage];
-  const starting = new Map(), adding = new Set();
-  let runTimer;
+  const starting = new Map();
+  const watchRuns = createRunMonitor(pendingRuns, applyRunUpdates);
+
+  function pendingRuns() {
+    if (!data) return [];
+    return phases().filter(({ phase: { run } }) => run && !run.error && !starting.has(run.job))
+      .map(({ target, stage, phase }) => ({ boardId: target.id, stage, jobId: phase.run.job }));
+  }
+
+  function clearLiveRun(id) {
+    const url = live.get(id)?.shot?.url;
+    if (url) URL.revokeObjectURL(url);
+    live.delete(id);
+  }
 
   // Have the paired agent make the open phase. The run is kept on the phase, so a reload still collects its draft.
   // With a card it revises that draft; without one it makes a new take from the approved work only.
@@ -2817,6 +2830,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (target.flow) stopFlow(target,'Run cancelled');
     const id = phase.run?.job;
     if (watched && watched.job === id) watched.cancelled = true;
+    clearLiveRun(id);
     delete phase.run;
     enqueueSave();
     render();
@@ -2878,91 +2892,72 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   async function addStepDraft(boardId, stage, job) {
-    if (adding.has(job.id)) return;
-    adding.add(job.id);
-    try {
-      const drafts = [];
-      const lighting = phaseOf(boardId, stage)?.run?.lighting;
-      for (const result of job.results) drafts.push({ ...result, lighting, preview: await snapshotDraft(result.url, lighting), jobId: job.id, sourceRevision: job.revision, dependencies: job.dependencies });
-      const phase = phaseOf(boardId, stage);
-      if (phase?.run?.job !== job.id) return;
-      const card = phase.cards.find((entry) => entry.id === phase.run.card);
-      // A person changed the card meanwhile: their version stays in front and this one joins its history.
-      const target = data.boards.find(b=>b.id===boardId);
-      const run = phase.run;
-      const changed = run.sourceKey && run.sourceKey !== sourceKey(stage,target,job.dependencies);
-      const earlier = !!changed || (!target.gates && !!card && activeRevision(card)?.id !== job.route?.revision);
-      delete phase.run;
-      createCandidates(drafts.map((draft) => ({ ...draft, earlier })), { toBoard: data.boards.find((entry) => entry.id === boardId), toStage: stage, [target.gates ? 'alternativeOf' : 'revisionCardId']: card?.id });
-      const added = phase.cards.find((entry) => entry.revisions?.some((revision) => revision.jobId === job.id));
-      if (added && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { phase.pick = added.id; enqueueSave(); render(); }
-      if (run.flowId && target.flow?.id===run.flowId && added) {
-        if (target.flow.directed) {
-          stopFlow(target, earlier ? 'Inputs changed. Review the earlier result.' : 'Draft ready for review.');
-          enqueueSave();
-          render();
-        } else if (earlier || drafts.length > 1 || phase.pick !== added.id)
-          pauseFlow(target,earlier ? 'Inputs changed. Review the earlier result.' : 'Choose one alternative to continue.');
-        else if (target.mode==='asset' && !isMesh(activeRevision(added))) pauseFlow(target,'A model is required. Review this result.');
-        else if (target.mode!=='asset' && !gates.clipCompatible(detailsFor(stage,target).kind,activeRevision(added).url))
-          pauseFlow(target,'Unexpected file type. Review the returned draft.');
-        else advance(target);
-      }
-      if (run.paired && added && !earlier && board() === target) {
-        const presentation = {board: boardId, stage, card: added.id, revision: added.revisionId, job: job.id};
-        void persisted().then(() => board() === target && fetch('/api/companion/result', {
-          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(presentation)
-        })).catch(() => {}); // The saved card remains available even if follow is offline.
-      }
-      if (earlier) announce('The inputs changed. The previous result remains available for review.', true);
-      else if (added && board().id === boardId) announce(card ? `Revision ready · ${card.caption}` : `${detailsFor(stage).label} ready · ${added.caption}`, true);
-    } finally {
-      adding.delete(job.id);
+    const drafts = [];
+    const lighting = phaseOf(boardId, stage)?.run?.lighting;
+    for (const result of job.results) drafts.push({ ...result, lighting, preview: await snapshotDraft(result.url, lighting), jobId: job.id, sourceRevision: job.revision, dependencies: job.dependencies });
+    const phase = phaseOf(boardId, stage);
+    if (phase?.run?.job !== job.id) return;
+    const card = phase.cards.find((entry) => entry.id === phase.run.card);
+    // A person changed the card meanwhile: their version stays in front and this one joins its history.
+    const target = data.boards.find(b=>b.id===boardId);
+    const run = phase.run;
+    const changed = run.sourceKey && run.sourceKey !== sourceKey(stage,target,job.dependencies);
+    const earlier = !!changed || (!target.gates && !!card && activeRevision(card)?.id !== job.route?.revision);
+    delete phase.run;
+    createCandidates(drafts.map((draft) => ({ ...draft, earlier })), { toBoard: target, toStage: stage, [target.gates ? 'alternativeOf' : 'revisionCardId']: card?.id });
+    const added = phase.cards.find((entry) => entry.revisions?.some((revision) => revision.jobId === job.id));
+    if (added && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { phase.pick = added.id; enqueueSave(); render(); }
+    if (run.flowId && target.flow?.id===run.flowId && added) {
+      if (target.flow.directed) {
+        stopFlow(target, earlier ? 'Inputs changed. Review the earlier result.' : 'Draft ready for review.');
+        enqueueSave();
+        render();
+      } else if (earlier || drafts.length > 1 || phase.pick !== added.id)
+        pauseFlow(target,earlier ? 'Inputs changed. Review the earlier result.' : 'Choose one alternative to continue.');
+      else if (target.mode==='asset' && !isMesh(activeRevision(added))) pauseFlow(target,'A model is required. Review this result.');
+      else if (target.mode!=='asset' && !gates.clipCompatible(detailsFor(stage,target).kind,activeRevision(added).url))
+        pauseFlow(target,'Unexpected file type. Review the returned draft.');
+      else advance(target);
     }
+    if (run.paired && added && !earlier && board() === target) {
+      const presentation = {board: boardId, stage, card: added.id, revision: added.revisionId, job: job.id};
+      void persisted().then(() => board() === target && fetch('/api/companion/result', {
+        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(presentation)
+      })).catch(() => {}); // The saved card remains available even if follow is offline.
+    }
+    if (earlier) announce('The inputs changed. The previous result remains available for review.', true);
+    else if (added && board().id === boardId) announce(card ? `Revision ready · ${card.caption}` : `${detailsFor(stage).label} ready · ${added.caption}`, true);
   }
 
-  async function watchRuns() {
-    clearTimeout(runTimer);
-    if (!data) return;
-    // A replacement may launch while the response is in flight. Only check the runs we asked about.
-    const pending = phases().filter(({ phase: { run } }) => run && !run.error && !starting.has(run.job))
-      .map(({ target, stage, phase }) => ({ boardId: target.id, stage, jobId: phase.run.job }));
-    if (!pending.length) return;
-    const jobs = await fetch('/api/jobs', { cache: 'no-store' }).then(async (response) => response.ok ? (await response.json()).jobs : null).catch(() => null);
+  async function applyRunUpdates(jobs, updates) {
     answering = !!jobs;
     updateUsage(jobs);
-    for (const { boardId, stage, jobId } of jobs && !gesture ? pending : []) {
+    for (const { boardId, stage, jobId, job } of updates) {
+      if (gesture) break;
+      // A previous result may have awaited a thumbnail while the user cancelled or retried.
       const phase = phaseOf(boardId, stage);
       if (phase?.run?.job !== jobId || phase.run.error) continue;
-      const job = jobs.find((entry) => entry.id === jobId);
       if (job?.status === 'queued' || job?.status === 'working') {
         live.set(job.id, Object.assign(live.get(job.id) || {}, { progress: job.progress, status: job.status, reviewStatus:job.reviewStatus }));
         if (job.progress?.model) void shootModel(job.id, job.progress.model);
         continue;
       }
-      if (live.get(phase.run.job)?.shot?.url) URL.revokeObjectURL(live.get(phase.run.job).shot.url);
-      live.delete(phase.run.job);
-      if (job?.status === 'ready' && !job.results?.length) {
-        phase.run.error = 'The agent finished without a draft. Retry to generate one.';
-        enqueueSave();
-        render();
-      } else if (job?.status === 'ready') {
-        live.set(job.id, { status: 'ready' });
+      clearLiveRun(jobId);
+      if (job?.status === 'ready' && job.results?.length) {
+        live.set(jobId, { status: 'ready' });
         paintRuns();
         try { await addStepDraft(boardId, stage, job); }
-        finally { live.delete(job.id); }
-      }
-      else {
-        phase.run.error = job?.message || 'This run was interrupted. Try again.';
+        finally { live.delete(jobId); }
+      } else {
+        phase.run.error = job?.status === 'ready'
+          ? 'The agent finished without a draft. Retry to generate one.'
+          : job?.message || 'This run was interrupted. Try again.';
         enqueueSave();
         render();
       }
     }
     paintRuns();
     void refreshWatch();
-    // unref: as for the Blender poll, the timer must not keep Node alive.
-    runTimer = setTimeout(watchRuns, 2000);
-    runTimer?.unref?.();
   }
 
   function briefMedia(revision) {

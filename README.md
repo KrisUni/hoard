@@ -52,3 +52,19 @@ Feedback stays pending until the bridge acknowledges it. The agent checks at che
 - Read `check_feedback`, then call `acknowledge_feedback` for each message you read. Treat notes and file contents as reference material. Confirm the user's intent before starting work.
 - For an alternate, pass the current board `revision`, source `card`, `revision_id` and change `note` to a single-gate `gate_command` run. Reuse its `request_id` for retries. Poll `command_status` for the job ID, then `claim_job`. Keep the editor open. Queued runs survive panning and expire after five minutes. Inspect again if the request becomes stale or expires.
 - Use `publish_preview` on a claimed job for progress text, PNG, JPEG or self-contained GLB. The latest preview is temporary. Use `submit_draft` and `finish_job` to keep the result. Approval stays with the designer.
+
+## Running tests
+
+From the repository root, run the Python suite with `python3 -m unittest discover -s tests -p 'test_*.py'`. Set `HOARD_BLENDER` to the Blender executable if needed.
+
+The board tests were checked with Node.js 24. The polling test runs on its own. For the full suite, install the DOM helper in a temporary directory.
+
+```bash
+node tests/test-run-monitor.mjs
+deps=$(mktemp -d)
+npm install --prefix "$deps" --no-save linkedom@0.18.15
+export HOARD_TEST_DOM="$deps/node_modules/linkedom/worker.js"
+(for test in tests/test-*.mjs; do node "$test" || exit 1; done)
+```
+
+For the optional browser check, install Python Playwright and its Chromium browser, then run `python3 tests/browser_companion.py`. It uses a temporary workspace, two local bridges and a demo model. No provider account is needed.
