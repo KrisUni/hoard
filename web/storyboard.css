@@ -292,15 +292,15 @@ div.sb-warning p { margin: 4px 0; }
 .sb-capture-cameras legend { margin-bottom: 6px; font-size: 12px; opacity: .75; }
 @media (max-width: 560px) { .sb-capture-image { width: 100%; } }
 
-/* Keep progress next to the draft even when the stage header is off screen. */
-.sb-revising {
-  position: absolute; inset: auto 10px 56px; display: flex; align-items: center; gap: 7px;
-  padding: 8px 10px; background: #101b1af2; color: var(--sb-mint); border: 1px solid #547767;
-  border-radius: 7px; font-size: 12px; pointer-events: none;
+/* A running card shows only a circle over its picture. The bars above the board carry the words. */
+.sb-revising { position: absolute; inset: 0 0 56px; display: grid; place-items: center; pointer-events: none; }
+.sb-revising .sb-spinner { width: 46px; height: 46px; border: 5px solid #101b1ad9; border-top-color: var(--sb-mint); }
+.sb-revising.is-error {
+  inset: auto 10px 56px; display: flex; gap: 7px; padding: 8px 10px; background: #101b1af2; color: #ffabae;
+  border: 1px solid #9a5c5e; border-radius: 7px; font-size: 12px; pointer-events: auto;
 }
-.sb-revising > span { min-width: 0; color: var(--sb-text); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sb-revising.is-error { color: #ffabae; border-color: #9a5c5e; pointer-events: auto; }
-.sb-revising .sb-spinner, .sb-stat .sb-spinner { flex: 0 0 15px; width: 15px; height: 15px; border-width: 2px; }
+.sb-revising.is-error > span { min-width: 0; color: var(--sb-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-stat .sb-spinner { flex: 0 0 15px; width: 15px; height: 15px; border-width: 2px; }
 
 /* Job feedback stays at screen scale while the canvas moves. */
 .sb-run-bar {
