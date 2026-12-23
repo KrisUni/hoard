@@ -195,6 +195,9 @@ function modelURL(revision) {
   return url && /\.glb$/i.test(url.split(/[?#]/)[0]) ? url : '';
 }
 
+// A clip can be played, and a rig can be bent.
+const moves = ({modelStats:stats}) => !!(stats?.clips?.length || stats?.bones?.length);
+
 function drawable(revision) {
   const url = safeURL(mediaURL(revision));
   return url.startsWith('/thumb/') || matchMedia(url, /\.(jpe?g|png|gif|webp)$/i);
@@ -689,7 +692,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const source = (makesModel(stage) && activeRevision(card)) || refs[0]?.revision;
     const kind = detailsFor(stage).kind;
     if (kind === 'whitebox' && !source) return 'Choose a concept or import a blockout before starting Whitebox.';
-    if (['geometry','materials','texturing','uv','skinning','variants','sculpt','modular_kit','sockets','collision','optimization','gameplay','lighting'].includes(kind) && !isMesh(source) && !(kind==='geometry' && source && drawable(source)))
+    if (['geometry','materials','texturing','uv','skinning','animation','variants','sculpt','modular_kit','sockets','collision','optimization','gameplay','lighting'].includes(kind) && !isMesh(source) && !(kind==='geometry' && source && drawable(source)))
       return 'Choose a compatible model in an earlier gate or import one here.';
     return '';
   }
@@ -938,7 +941,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const missing = gates.missingParts(board(), revision, source);
     const missingNote = missing.length ? `<span class="sb-chip sb-amber sb-missing" title="${esc(`In the model this was made from, but missing or renamed here: ${missing.join(', ')}`)}">${missing.length > 1 ? `${missing.length} parts missing` : `Missing: ${esc(missing[0])}`}</span>` : '';
     const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
-    return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}${activity}<div class="sb-overlays">${chip}${engineNote}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? `<button type="button" class="sb-chip sb-3d" data-sb-action="focus3d" data-sb-value="${esc(card.id)}" title="Inspect parts in 3D Focus">3D · Parts</button>` : ''}${missingNote}</div><div class="sb-caption">
+    return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}${activity}<div class="sb-overlays">${chip}${engineNote}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? `${moves(revision) ? `<button type="button" class="sb-chip sb-3d" data-sb-action="play-card" data-sb-value="${esc(card.id)}" title="Play the movement, or bend the bones of a rig, on this card">Play</button>` : ''}<button type="button" class="sb-chip sb-3d" data-sb-action="focus3d" data-sb-value="${esc(card.id)}" title="Inspect parts in 3D Focus">3D · Parts</button>` : ''}${missingNote}</div><div class="sb-caption">
       ${branchOf(source, card) ? `<span class="sb-option is-branch" title="${esc(laneLabel(source, card))}">${esc(branchOf(source, card).letter)}</span>` : card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div></div>${promptSticker(card, revision)}${resize}${arrowHandle}</article>`;
   }
 
@@ -1105,6 +1108,41 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       await refreshWatch();
       return true;
     } catch (error) { announce(error.message || 'The message was not sent.'); }
+  }
+  // One card at a time shows its model moving. A redraw replaces the cards, so the picture is put back on its card.
+  let playing = null;
+  function placePlaying() {
+    if (!playing) return;
+    const card = mapActive ? null : host.querySelector(`[data-sb-card="${CSS.escape(playing.card)}"]`);
+    const current = Object.values(board().frames).flatMap((source) => source.cards).find((entry) => entry.id === playing.card);
+    if (!card || current?.revisionId !== playing.revision) return stopPlaying();
+    card.querySelector('.sb-preview').append(playing.canvas);
+    card.querySelector('[data-sb-action="play-card"]').textContent = 'Stop';
+  }
+  function stopPlaying() {
+    playing?.stop?.();
+    playing?.canvas.remove();
+    const chip = playing && host.querySelector(`[data-sb-action="play-card"][data-sb-value="${CSS.escape(playing.card)}"]`);
+    if (chip) chip.textContent = 'Play';
+    playing = null;
+  }
+  async function playCard(card) {
+    const again = playing?.card === card.id;
+    stopPlaying();
+    if (again) return;
+    const revision = activeRevision(card);
+    const mine = playing = { card: card.id, revision: revision.id, canvas: document.createElement('canvas') };
+    placePlaying();
+    try {
+      const { playModel } = await loadLive3d();
+      const stop = await playModel(modelURL(liveRevision(revision)), mine.canvas, revision.lighting);
+      if (playing === mine) mine.stop = stop;
+      else stop();
+    } catch (error) {
+      if (playing !== mine) return;
+      stopPlaying();
+      announce(error.message || 'This model could not be played.');
+    }
   }
   async function shootModel(id, version) {
     const entry = live.get(id);
@@ -1620,7 +1658,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function render(reveal) {
     finishFold(host);
     cancelArrow();
-    if (mapActive) { renderMap(); return; }
+    if (mapActive) { stopPlaying(); renderMap(); return; }
     if (!data) return;
     const old = viewport();
     const same = old?.dataset.board === board().id;
@@ -1634,6 +1672,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     phaseLayout = layoutPhases(stages);
     host.innerHTML = menuBar() + (overview ? overviewMarkup() : canvasMarkup(stages));
     updateSave();
+    placePlaying();
     if (overview) return;
     markActive();
     let usedLegacy = false;
@@ -3293,7 +3332,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     try {
       module.openFocus3d(readOnlyFocus(readOnly, {
         root, url, title: card.caption, compareWith: compareId,
-        initialTool: ({gameplay:'measure',lighting:'lighting',collision:'section'})[detailsFor(stage,owner).kind] || 'select',
+        initialTool: ({skinning:'bones',gameplay:'measure',lighting:'lighting',collision:'section'})[detailsFor(stage,owner).kind] || 'select',
         subtitle: `${detailsFor(stage)?.label || stage}${lane} · ${revisionLabel(owner, stage, card, revision)}${readOnly ? ' · read only' : ''}`,
         cameras: duplicate(owner.cameras || []), others, phases, unrealCameras, captures: capturesByCamera(owner),
         // A capture is an image: it goes to the In-engine QA (game) phase (to the card already holding captures from this camera,
@@ -3732,6 +3771,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       render();
     }
     else if (action === 'focus3d') void openFocus3d(named(value));
+    else if (action === 'play-card') void playCard(named(value));
     else if (action === 'stage') { closeDialog(); activate(value); }
     else if (action === 'open-step') {
       closeDialog();
@@ -3930,7 +3970,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       grip.style.translate = `0 ${(y - start) * view.z}px`;
       area.querySelectorAll('.sb-phase-chrome').forEach((chrome, index) => chrome.classList.toggle('is-drop-line', to !== from && index === line));
     }});
-    return {begin: () => gates.assertIdle(board()), move: drag.move, finish(commit) {
+    return {begin: () => gates.assertNoFlow(board()), move: drag.move, finish(commit) {
       drag.stop();
       node.classList.remove('is-moving-gate');
       grip.style.translate = '';

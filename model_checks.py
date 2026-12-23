@@ -142,4 +142,5 @@ def _inspect(data):
                 openEdges=boundaries,winding=winding,uv=uv,uvOutside=outside,stackedFaces=overlaps,
                 materials=materials,materialCount=len(doc.get("materials",[])),textured=textured,
                 images=[list(size) for size in list(sizes.values())[:100]],textureBytes=sum(w*h*4 for w,h in sizes.values()),
-                weighted=weighted,bones=sorted(bones)[:500])
+                weighted=weighted,bones=sorted(bones)[:500],
+                clips=[clip.get("name","")[:120] for clip in doc.get("animations",[])[:100]])

@@ -20,7 +20,7 @@ const q = (selector) => {
 };
 
 const digest = 'a'.repeat(64);
-const model = {id:'m1',title:'Bridge whitebox',url:`/drafts/${digest}.glb`,kind:'Whitebox',jobId:'job-agent-1'};
+const model = {id:'m1',modelStats:{clips:['Open']},title:'Bridge whitebox',url:`/drafts/${digest}.glb`,kind:'Whitebox',jobId:'job-agent-1'};
 const image = {id:'i1',title:'Bridge sketch',url:'/storyboard-art/tower.jpg',kind:'Concept art'};
 const frame = () => ({question:'Bridge?',cards:[],pick:null,evidence:{},approvals:[],approvalId:null});
 const frames = Object.fromEntries(['concept','whitebox','build','surface','game','review'].map(k=>[k,frame()]));
@@ -56,9 +56,10 @@ globalThis.fetch = async (url,options={})=>{
 
 const root = q('main');
 let focusOptions = null, focusLoads = 0;
-const agentCalls = [];
+const agentCalls = [], plays = [];
 await mountStoryboard(root,{openAgent(options){ agentCalls.push(options); },
-  loadLive3d: async () => ({modelSnapshot:async url => new Blob([url])}),
+  loadLive3d: async () => ({modelSnapshot:async url => new Blob([url]),
+    playModel:async (url,canvas) => { plays.push(url); return () => plays.push('stop'); }}),
   loadFocus3d: async () => { focusLoads++; return {openFocus3d: options => { focusOptions = options; return {}; }}; }});
 await wait();
 q('[data-map-action="in"]').click();
@@ -74,6 +75,28 @@ assert.equal(document.querySelector('[data-sb-card] .sb-caption button'), null, 
 const doubleClick = target => {
   for(const type of ['pointerdown','pointerup']) event(target,type,{clientX:100,clientY:100,pointerId:7,button:0,detail:2});
 };
+// A model with movement plays on its own card, stays there when the board is redrawn, and stops on request.
+const play = id => card(id).querySelector('[data-sb-action="play-card"]');
+assert.equal(play('build'), null, 'a model without movement has no Play');
+play('block').click();
+await wait();
+assert.deepEqual(plays, [model.url]);
+const drawn = card('block');
+for(const type of ['pointerdown','pointerup']) event(card('sketch'),type,{clientX:500,clientY:100,pointerId:7,button:0,detail:1});
+await wait();
+assert.notEqual(card('block'), drawn, 'selecting another card redrew the board');
+assert.ok(card('block').querySelector('.sb-preview canvas'));
+assert.equal(play('block').textContent, 'Stop');
+for(const type of ['pointerdown','pointerup']) event(card('build'),type,{clientX:500,clientY:500,pointerId:7,button:0,detail:1});
+await wait();
+assert.ok(card('build').classList.contains('is-selected'));
+assert.ok(card('block').querySelector('canvas'), 'work in another gate does not stop it');
+play('block').click();
+await wait(400); // outside the double-tap window
+assert.deepEqual(plays, [model.url, 'stop']);
+assert.equal(card('block').querySelector('canvas'), null);
+assert.equal(play('block').textContent, 'Play');
+
 // A single click only selects.
 for(const type of ['pointerdown','pointerup']) event(card('block'),type,{clientX:100,clientY:100,pointerId:7,button:0,detail:1});
 await wait();
@@ -194,7 +217,7 @@ await focusOptions.onSave({spatial:review, camera:shot, image:null});
 await wait(250);
 await assert.rejects(stale.onSave({spatial:review, camera:shot, image:null}), /active draft changed/);
 // The Parts button opens the active model. The edited GLB and updated still travel together.
-card('block').querySelector('.sb-chip.sb-3d').click();
+card('block').querySelector('[data-sb-action="focus3d"]').click();
 await wait(20);
 const parent = block().revisionId;
 await focusOptions.onSave({changes, spatial:null});
@@ -217,7 +240,7 @@ await focusOptions.onSave({changes:null,spatial:null,lighting});
 assert.deepEqual(block().revisions.at(-1).lighting, lighting);
 assert.equal(block().revisions.at(-1).url, model.url);
 assert.ok(block().revisions.at(-1).preview);
-card('block').querySelector('.sb-chip.sb-3d').click();
+card('block').querySelector('[data-sb-action="focus3d"]').click();
 await wait(20);
 assert.deepEqual(focusOptions.lighting, lighting);
 await focusOptions.onSave({changes:null,spatial:null,lighting:null});
