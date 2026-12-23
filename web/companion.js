@@ -160,8 +160,7 @@ export function mountCompanion(editor) {
 
   async function poll() {
     if (panel.hidden || polling || document.hidden) return;
-    present();
-    if (!following) return;
+    if (!following) { present(); return; }
     polling = true;
     try {
       const res = await fetch('/api/companion?after=' + seq, {cache:'no-store'});
@@ -175,8 +174,10 @@ export function mountCompanion(editor) {
       if (state.seq !== seq) {
         seq = state.seq;
         pending = state;
-        present();
       }
+      // A server-side draft can arrive on a board this tab has never loaded.
+      if (pending?.target && !editor.companionBusy()) await editor.syncBoards?.();
+      if (following) present();
     } catch {
       if (panel.hidden || !following) return;
       status.dataset.offline = '1';

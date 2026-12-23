@@ -285,7 +285,8 @@ export function clipRequest(board, id) {
   return `${modes[board.mode]} · ${gate.label}. ${promptFor(gate)} Use the pinned inputs and event markers. Return ${deliverable}. Keep earlier work intact.`;
 }
 
-export function clipCompatible(kind,url) {
+export function clipCompatible(kind,url,stats) {
+  if (stats?.clips?.length && /\.glb$/i.test(url) && catalog.animation_layered.some(([key])=>key===kind)) return true;
   if (kind === 'rig') return /\.glb$/i.test(url);
   return /\.(webm|mp4)$/i.test(url) ||
     (['key_poses','shape','vfx_color'].includes(kind) && /\.(png|jpe?g|webp)$/i.test(url));

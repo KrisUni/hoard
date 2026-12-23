@@ -1,8 +1,5 @@
-"""Paired clients can request work only on an explicitly shared board.
-
-Only the open editor builds briefs and submits jobs. Commands expire rather
-than take effect on a future visit. No agent operation can sign off a review.
-A suggested gate waits on the board until the designer accepts or dismisses it.
+"""Single gates dispatch on the server. Interactive ranges and edits stay with the editor.
+Only a person can approve work. Queued editor commands expire if the board stays closed.
 """
 import hashlib
 import json
@@ -49,6 +46,11 @@ def stages(board):
 
 def _summary(board, db, worker):
     gates = stages(board)
+    active = {stage: job for stage, job in db.execute("""
+        SELECT json_extract(data, '$.stage'), id FROM jobs
+        WHERE board=? AND status IN ('queued','working') AND json_extract(data, '$._serverRun')=1
+    """, (board["id"],))}
+
     def visible_job(job_id):
         if not job_id:
             return None
@@ -58,17 +60,32 @@ def _summary(board, db, worker):
     def describe(g):
         f = board["frames"][g["id"]]
         run = f.get("run") or {}
-        cards = [{"id": c["id"], "revision_id": c.get("revisionId"), "caption": c.get("caption", "")}
-                 for c in f["cards"] if c.get("kind") != "note" and c.get("id")]
+        cards = []
+        for card in f["cards"]:
+            if card.get("kind") == "note" or not card.get("id"):
+                continue
+            rev = next((r for r in card.get("revisions", []) if r["id"] == card.get("revisionId")), {})
+            entry = dict(id=card["id"], revision_id=card.get("revisionId"), caption=card.get("caption", ""))
+            if rev.get("kind"):
+                entry["kind"] = rev["kind"]
+            if rev.get("url"):
+                entry["format"] = rev["url"].split("?")[0].rsplit(".", 1)[-1][:12]
+            if rev.get("modelStats"):
+                entry["model"] = {k:v for k,v in rev["modelStats"].items() if k in
+                                  ("weighted", "bones", "clips", "parts")}
+            cards.append(entry)
         revision = next((c["revision_id"] for c in cards if c["id"] == f.get("pick")), None)
         return {"id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],
                 "review": g.get("review") or bool(board.get("finalReview") and g == gates[-1]),
                 "picked": f.get("pick"), "approval": f.get("approvalId"),
                 "drafts": len(cards), "cards": cards, "revision_id": revision,
-                "job": visible_job(run.get("job")), "failed": bool(run.get("error"))}
+                "busy": g["id"] in active or bool(run and not run.get("error")),
+                "job": visible_job(run.get("job") or active.get(g["id"])), "failed": bool(run.get("error"))}
 
     flow = board.get("flow") or {}
-    return {"board": board["id"], "title": board["title"], "mode": board.get("mode") or board.get("recipe", "classic"),
+    parent = board.get("parent") or {}
+    return {"parent": {k: parent[k] for k in ("boardId","stage","cardId","revisionId") if k in parent},
+            "board": board["id"], "title": board["title"], "mode": board.get("mode") or board.get("recipe", "classic"),
             "classic": not bool(board.get("gates")), "gates": [describe(g) for g in gates],
             "suggested": [s["label"] for s in board.get("suggestedGates", [])],
             "remaining": flow.get("path", []), "status": flow.get("reason") or board.get("runMessage")}
@@ -128,7 +145,7 @@ def _check_alternate(board, payload):
             raise ValueError("Choose a card and its current revision. Inspect the gates again.")
 
 
-def paired(db, document, client, token, body):
+def paired(db, document, client, token, body, dispatch):
     boards = shared_boards(document)
     worker = body.get("worker")
     if body["op"] == "gates":
@@ -139,7 +156,7 @@ def paired(db, document, client, token, body):
     if not isinstance(request, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", request):
         raise ValueError("Use a unique command ID of 1–80 letters, digits, underscores or dashes.")
     payload = {k: body[k] for k in ("action", "gate", "through", "skip", "position", "review", "budget",
-                                    "name", "reason", "instructions", "card", "revision_id", "note")
+                                    "name", "reason", "instructions", "card", "revision_id", "note", "dispatch", "references")
                if k in body}
     encoded = json.dumps(payload, sort_keys=True)
     identity = client, token, request
@@ -201,15 +218,30 @@ def paired(db, document, client, token, body):
             raise ValueError("Three suggestions already wait for the designer. Let them decide first.")
     elif type(payload.get("review")) is not bool:
         raise ValueError("Specify review as true or false.")
+    if payload.get("dispatch", "server") not in ("server", "editor"):
+        raise ValueError("Choose server or editor dispatch.")
+    direct = action == "run" and end == gate and payload.get("dispatch") != "editor"
+    if not direct and (not board.get("gates") or "references" in payload):
+        raise ValueError("Use a single server gate for classic boards or extra references.")
+    if "references" in payload:
+        refs = payload["references"]
+        if not isinstance(refs, list) or len(refs) > 8 or any(
+                not isinstance(ref, dict) or not all(isinstance(ref.get(key), str) and ref[key]
+                for key in ("board", "stage", "card", "revision_id")) for ref in refs):
+            raise ValueError("Use up to eight pinned card references.")
     routing = {"worker": worker}
     if action == "run":
         routing.update(snapshot=_snapshot(document), stages=[s for s in path if s not in skip], jobs={})
+    handle = secrets.token_urlsafe(24)
     ttl = RUN_TTL if action == "run" else EDIT_TTL
     db.execute("""INSERT INTO gate_commands
                   (client,token,request,board,revision,expires,payload,status,handle,routing)
                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
-               (*identity, board["id"], revision, time.time()+ttl, encoded, "queued",
-                secrets.token_urlsafe(24), json.dumps(routing)))
+               (*identity, board["id"], revision, time.time()+ttl, encoded, "delivered" if direct else "queued",
+                handle, json.dumps(routing)))
+    if direct:
+        job = dispatch(db, document, board, payload, client, handle)
+        return {"status": "started", "job_id": job["id"]}
     return {"status": "queued", "next": f"Keep this board open. Check command_status within {ttl} seconds."}
 
 
@@ -270,8 +302,11 @@ def check_target(document, job):
     from registry import _Boards, _current_revision
     boards = _Boards(document["data"])
     board, stage = job["board"], job["stage"]
-    if not any(b["id"] == board for b in shared_boards(document)):
+    visible = {b["id"]: b for b in shared_boards(document)}
+    if board not in visible or any(p["boardId"] not in visible for p in job.get("dependencies", [])):
         raise ValueError("The board is no longer shared with this client.")
+    if not any(g["id"] == stage for g in stages(visible[board])):
+        raise ValueError("The requested gate no longer exists.")
     card = job.get("route", {}).get("card")
     if card and (_current_revision(boards.card(board, stage, card)) != job["revision"]
                  or job["route"].get("revision", job["revision"]) != job["revision"]):

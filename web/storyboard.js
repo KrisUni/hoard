@@ -464,6 +464,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         demo ? demoProjects(() => sampleData().boards[0], STAGES, result.demoModels) : sampleData();
       cameraBoard = null;
       committed = duplicate(data);
+      // A freshly paired demo must be discoverable before the first manual edit.
+      if (demo && result.demoModels && !serverRevision) {
+        committed = result.data;
+        enqueueSave();
+      }
       let recovered;
       try { recovered = JSON.parse(sessionStorage.getItem(recoveryKey)); } catch {}
       if (recovered?.revision === serverRevision && recovered.data?.boards?.length) {
@@ -2915,7 +2920,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       } else if (earlier || drafts.length > 1 || phase.pick !== added.id)
         pauseFlow(target,earlier ? 'Inputs changed. Review the earlier result.' : 'Choose one alternative to continue.');
       else if (target.mode==='asset' && !isMesh(activeRevision(added))) pauseFlow(target,'A model is required. Review this result.');
-      else if (target.mode!=='asset' && !gates.clipCompatible(detailsFor(stage,target).kind,activeRevision(added).url))
+      else if (target.mode!=='asset' && !gates.clipCompatible(detailsFor(stage,target).kind,activeRevision(added).url,activeRevision(added).modelStats))
         pauseFlow(target,'Unexpected file type. Review the returned draft.');
       else advance(target);
     }
@@ -4332,8 +4337,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (blenderFound || unrealLive || usageJobs.size) render();
   }).catch(() => {});
   void watchRuns();
-  // The editor is the single writer for both UI and MCP. A command never
-  // launches a second CLI, and a competing editor must win the save first.
+  // Interactive ranges and gate edits still use the editor. Single chat runs
+  // save independently, so refresh only a clean editor at a safe boundary.
   let polling = false;
   function canReceive() {
     return root.isConnected && data && !mapActive && !overview && !gesture && !dialog.open && !otherDialog() &&
@@ -4426,6 +4431,37 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       saving || pendingSave || saveError || unsaved();
   }
 
+  async function syncBoards() {
+    const changed = await fetch('/api/board-events', {cache:'no-store'});
+    if (!changed.ok) return;
+    const {revision, runs} = await changed.json();
+    const cancel = document.getElementById('agentRun');
+    if (cancel && data) {
+      const current = runs.find(r => r.board === board().id) || (runs.length === 1 && runs[0]);
+      cancel.hidden = !current;
+      if (current) {
+        const owner = data.boards.find(b => b.id === current.board);
+        cancel.textContent = 'Cancel ' + current.agent + ' · ' + (owner?.title || 'Agent job');
+        cancel.onclick = async () => {
+          if ((await cancelJob(current.job)).ok) cancel.hidden = true;
+        };
+      }
+    }
+    if (!revision || revision <= serverRevision || companionBusy()) return;
+    const response = await fetch(ENDPOINT, {cache:'no-store'});
+    if (!response.ok) return;
+    const latest = await response.json();
+    if (latest.revision <= serverRevision || companionBusy() || !latest.data?.boards?.length) return;
+    // Never replace a live editing object during job startup or a local gate run.
+    if (starting.size || data.boards.some(b => b.flow || Object.values(b.frames).some(frameRunning))) return;
+    data = latest.data;
+    committed = duplicate(data);
+    serverRevision = latest.revision;
+    undos.length = redos.length = 0;
+    focusBoard();
+    render();
+  }
+
   function inspectCompanion(link) {
     if (board().id !== link.board || activeStage() !== link.stage || mapActive || dialog.open || otherDialog()) return;
     const card = named(link.card);
@@ -4433,5 +4469,5 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (revision) return openFocus3d(card, { revision });
   }
 
-  return { addItem, goToMap, reveal, companionTarget, companionBusy, inspectCompanion, refresh() { if (visible() && !mapActive && !view) fitView(false); void refreshAssets(); } };
+  return { addItem, goToMap, reveal, syncBoards, companionTarget, companionBusy, inspectCompanion, refresh() { if (visible() && !mapActive && !view) fitView(false); void refreshAssets(); } };
 }

@@ -369,6 +369,14 @@ class Handler(SimpleHTTPRequestHandler):
             with self.state.lock:
                 sources = {**lib.labels, **{"anim:"+k:v["label"] for k,v in self.state.anim_sources.items()}}
                 return self.send_json({"items":self.state.items, "sources":sources})
+        if path == "/api/board-events":
+            with self.state.workspace._connect() as db:
+                row = db.execute("SELECT revision FROM documents WHERE key='boards'").fetchone()
+            with self.state.jobs._connect() as db:
+                runs = [dict(job=key, board=board, agent=agent, status=status) for key, board, agent, status
+                        in db.execute("""SELECT id,board,json_extract(data,'$.agent'),status FROM jobs
+                                        WHERE status IN ('queued','working') AND json_extract(data,'$._serverRun')=1""")]
+            return self.send_json(dict(revision=row[0] if row else 0, runs=runs))
         if path.startswith("/api/workspace/"):
             document = self.state.workspace.load(path[15:])
             if path == "/api/workspace/boards" and not document["revision"] and getattr(self.state, "demo_models", None):

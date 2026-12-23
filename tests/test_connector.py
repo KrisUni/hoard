@@ -1,4 +1,5 @@
 """Exercise multi-project routing with isolated local client configuration."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import subprocess
@@ -51,6 +52,32 @@ class ConnectorTests(unittest.TestCase):
             self.assertEqual(instance._load(client)["endpoint"], instance.endpoint)
             bridge = ProjectBridge(instance.shared / client)
             self.assertEqual(bridge.call("hello", {})["project"], instance.name)
+
+    def test_concurrent_cold_start_uses_one_server(self):
+        instance, close = self.serve("cold")
+        clients = ("codex", "claude")
+        for client in clients:
+            instance.handle(client, "connect", {"automatic": False, "shared": True})
+        close()
+        bridges = [ProjectBridge(instance.shared / client) for client in clients]
+        launch = subprocess.Popen
+        processes = []
+
+        def start(*args, **kwargs):
+            child = launch(*args, **kwargs)
+            processes.append(child)
+            return child
+
+        try:
+            with patch("agent_bridge.subprocess.Popen", side_effect=start), ThreadPoolExecutor(2) as pool:
+                results = list(pool.map(lambda bridge: bridge.call("hello", {}), bridges))
+            self.assertEqual([r["project"] for r in results], [instance.name] * 2)
+            self.assertEqual(len(processes), 1)
+            self.assertEqual(instance._load("codex")["endpoint"], instance._load("claude")["endpoint"])
+        finally:
+            for process in processes:
+                process.terminate()
+                process.wait(timeout=10)
 
     def test_multiple_projects_and_restart(self):
         a,close = self.serve("bridge")

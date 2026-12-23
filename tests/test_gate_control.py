@@ -248,7 +248,7 @@ class GateControlTest(unittest.TestCase):
         summary = self.codex.call("gates", {})["boards"][0]["gates"][0]
         self.assertEqual(summary["revision_id"], "r")
         self.assertEqual([c["id"] for c in summary["cards"]], ["block"])
-        self.request.update(card="block", revision_id="r", note="Raise the bridge", through="whitebox", skip=[], budget=1)
+        self.request.update(dispatch="editor", card="block", revision_id="r", note="Raise the bridge", through="whitebox", skip=[], budget=1)
         for change in (dict(card="other"), dict(revision_id="old"), dict(through="geometry"), dict(note=42)):
             with self.assertRaises(ValueError):
                 self.codex.call("gate_command", dict(self.request, **change))

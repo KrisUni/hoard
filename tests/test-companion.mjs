@@ -29,6 +29,7 @@ const next = {board:'b',stage:'concept',card:'second',revision:'b'};
 let state = {seq:3};
 globalThis.fetch = async (url,options={})=>{
   const result = value => ({ok:true,json:async()=>structuredClone(value)});
+  if(url==='/api/board-events') return result({revision:db.revision, runs:[]});
   if(url==='/api/workspace/boards'){
     if(options.method==='POST') db={revision:db.revision+1,data:JSON.parse(options.body).data};
     return result(db);

@@ -1,0 +1,113 @@
+"""Both clients use the real local API without an editor tab."""
+import base64
+import json
+from pathlib import Path
+import unittest
+
+import test_gate_control as gates
+import demo_knight
+
+
+class BrowserFreeTests(unittest.TestCase):
+    def setUp(self):
+        gates.GateControlTest.setUp(self)
+        self.ws = self.state.workspace
+        self.board.pop("control")
+        self.board["title"] = "Death Knight"
+        self.model = demo_knight.knight("frost", True)
+        frame = self.board["frames"]["geometry"]
+        for key, name, data in [("knight", "knight.glb", self.model), ("walk", "walk.mp4", b"walk")]:
+            revision = dict(self.ws.upload(name, data), id="r1", title=key)
+            frame["cards"].append(dict(id=key, caption=key, revisionId="r1", revisions=[revision]))
+        revision = self.ws.save("boards", self.request["revision"],
+                                dict(boards=[self.board], activeBoard="test"), reconcile=True)["revision"]
+        self.pin = dict(board="test", stage="geometry", card="knight", revision_id="r1")
+        self.create = dict(self.pin, revision=revision, mode="animation_layered")
+
+    def test_create_run_submit_and_review(self):
+        child = self.codex.call("ensure_workflow", self.create)
+        self.assertTrue(child["created"])
+        self.assertEqual(self.claude.call("ensure_workflow", self.create), dict(child, created=False))
+        cmd = dict(board=child["board"], revision=child["revision"], gate="blocking",
+                   action="run", request_id="run1", note="Make a run loop",
+                   references=[dict(self.pin, card="walk")])
+        started = self.claude.call("gate_command", cmd)
+        self.assertEqual(started["status"], "started")
+        self.assertEqual(self.claude.call("gate_command", cmd), started)
+        job = dict(job_id=started["job_id"])
+        self.assertFalse(self.codex.call("list", {})["jobs"])
+        with self.assertRaises(ValueError):
+            self.codex.call("claim", job)
+        with self.assertRaises(ValueError):
+            self.codex.call("gate_command", dict(cmd, request_id="race"))
+        brief = self.claude.call("claim", job)
+        self.assertIn("Make a run loop", brief["request"])
+        self.assertNotIn("private note", json.dumps(brief))
+        self.assertEqual(len(brief["inputs"]), 2)
+        for i, data in enumerate((self.model, b"walk")):
+            chunk = self.claude.call("read", dict(job, index=i))
+            self.assertEqual(base64.b64decode(chunk["data"]), data)
+        path = Path(brief["outputDirectory"]) / "run.glb"
+        path.write_bytes(self.model)
+        self.claude.call("file", dict(job, path=str(path)))
+        result = self.claude.call("finish", job)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(self.claude.call("finish", job), result)
+        data = self.ws.load("boards")["data"]
+        self.assertEqual(data["activeBoard"], "test")
+        frame = data["boards"][1]["frames"]["blocking"]
+        self.assertEqual(len(frame["cards"]), 1)
+        self.assertFalse(frame["approvals"])
+        self.assertFalse(frame["pick"])
+        card = frame["cards"][0]
+        self.assertEqual(card["id"], result["presentation"]["card"])
+        self.assertFalse(card["revisions"][0].get("earlier"))
+        self.state.connections.companion.editor("feedback", dict(result["presentation"], id="msg", text="Faster"))
+        self.assertFalse(self.codex.call("check_feedback", {})["feedback"])
+        self.assertEqual(self.claude.call("check_feedback", {})["feedback"][0]["text"], "Faster")
+
+    def test_reject_stale_and_private_sources(self):
+        with self.assertRaises(ValueError):
+            self.codex.call("ensure_workflow", dict(self.create, revision_id="old"))
+        child = self.codex.call("ensure_workflow", dict(self.create, mode="vfx_layered"))
+        doc = self.ws.load("boards")
+        doc["data"]["boards"][0]["control"] = ""
+        self.ws.save("boards", child["revision"], doc["data"], reconcile=True)
+        self.assertFalse(self.codex.call("gates", {})["boards"])
+        with self.assertRaises(ValueError):
+            self.codex.call("ensure_workflow", self.create)
+
+    def test_private_notes_and_sibling_directions_stay_out_of_brief(self):
+        doc = self.ws.load("boards")
+        frame = doc["data"]["boards"][0]["frames"]["geometry"]
+        frame["cards"].extend([
+            dict(id="public", kind="note", text="Use a heavy stride"),
+            dict(id="secret", kind="note", private=True, text="private note"),
+            dict(id="other", kind="note", branch="other", text="other direction")])
+        rev = self.ws.save("boards", doc["revision"], doc["data"], reconcile=True)["revision"]
+        started = self.codex.call("gate_command", dict(board="test", revision=rev, action="run", gate="geometry",
+                                  request_id="notes", card="knight", revision_id="r1"))
+        brief = self.codex.call("claim", dict(job_id=started["job_id"]))
+        self.assertIn("Use a heavy stride", brief["context"])
+        self.assertEqual(brief["route"]["notes"], ["public"])
+        self.assertNotIn("private note", json.dumps(brief))
+        self.assertNotIn("other direction", json.dumps(brief))
+
+    def test_classic_board_lock_and_input_change(self):
+        doc = self.ws.load("boards")
+        board = doc["data"]["boards"][0]
+        board["gates"][0]["locked"] = True
+        rev = self.ws.save("boards", doc["revision"], doc["data"], reconcile=True)["revision"]
+        cmd = dict(board="test", revision=rev, action="run", gate="geometry", request_id="alternate",
+                   card="knight", revision_id="r1")
+        with self.assertRaisesRegex(ValueError, "locked"):
+            self.codex.call("gate_command", cmd)
+        del board["gates"]
+        cmd["revision"] = self.ws.save("boards", rev, doc["data"], reconcile=True)["revision"]
+        job = dict(job_id=self.codex.call("gate_command", cmd)["job_id"])
+        card = board["frames"]["geometry"]["cards"][0]
+        card["revisions"].append(dict(card["revisions"][0], id="r2"))
+        card["revisionId"] = "r2"
+        self.ws.save("boards", cmd["revision"], doc["data"], reconcile=True)
+        with self.assertRaisesRegex(ValueError, "changed"):
+            self.codex.call("claim", job)
