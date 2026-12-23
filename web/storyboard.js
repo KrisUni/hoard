@@ -347,7 +347,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     for (const waiter of [...persistWaiters]) {
       if (!error && waiter.serial > savedSerial) continue;
       persistWaiters.splice(persistWaiters.indexOf(waiter), 1);
-      if (error) waiter.reject(new Error(`Not saved: ${error.message || 'Hoard could not save the board.'}`)); else waiter.resolve();
+      if (error) waiter.reject(Object.assign(new Error(`Not saved: ${error.message || 'Hoard could not save the board.'}`), { locked: error.locked })); else waiter.resolve();
     }
   }
 
@@ -542,25 +542,34 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         onSubmit() { closeDialog(); deleteBoard(id, true); } });
       return;
     }
+    const index = data.boards.indexOf(target);
     edit(() => {
       data.boards = data.boards.filter(item => item !== target);
       if (data.activeBoard === id) data.activeBoard = data.boards[0].id;
     }, `${target.title} deleted`);
-    undoIfLocked();
+    restoreIfLocked(saved => {
+      if (!saved.boards.some(item => item.id === id)) saved.boards.splice(index, 0, duplicate(target));
+    });
   }
 
-  // The server refuses to drop a locked asset. Bring the work back instead of leaving the save stuck.
-  function undoIfLocked() {
+  // The server refuses to drop a locked asset. Bring that work back instead of leaving the save stuck.
+  // The person may have edited since, so keep those edits and put the work back in their undo steps too.
+  function restoreIfLocked(restore) {
+    const removal = undos.at(-1);
     persisted().catch(error => {
-      if (!saveError?.locked) return;
-      reverse();
-      redos.pop();
+      const index = undos.indexOf(removal);
+      if (!error.locked || index < 0) return;
+      undos.splice(index, 1);
+      for (const saved of [data, ...undos.slice(index), ...redos]) restore(saved);
+      enqueueSave();
+      render();
       announce(error.message);
     });
   }
 
   function removeGate(id) {
     gates.assertIdle(board());
+    const boardId = board().id;
     const {label} = detailsFor(id);
     edit(() => {
       gates.removeGate(board(), id);
@@ -568,7 +577,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       selectedByStage.clear();
       resetTools();
     }, `${label} removed. Gates keeps its work`);
-    undoIfLocked();
+    restoreIfLocked(saved => {
+      const target = saved.boards.find(item => item.id === boardId);
+      if (target?.removedGates?.some(item => item.gate.id === id)) gates.restoreGate(target, id);
+    });
   }
 
   function goToMap() {
