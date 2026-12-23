@@ -846,7 +846,7 @@ class Jobs:
         if not worker:
             return True
         return worker == body.get("worker") and any(
-            b["id"] == job["board"] for b in gate_control._shared(self.workspace.load("boards"), client))
+            b["id"] == job["board"] for b in gate_control.shared_boards(self.workspace.load("boards")))
 
     def paired(self, client, signature, body):
         """Check assignment inside the same transaction used to claim/write."""

@@ -7,7 +7,7 @@ import time
 from urllib.parse import urlencode
 
 import draft_review
-from gate_control import _shared
+from gate_control import shared_boards
 
 
 def _resolve(board, body):
@@ -57,8 +57,8 @@ class Companion:
                 id TEXT PRIMARY KEY, client TEXT, pairing TEXT, worker TEXT,
                 board TEXT, job TEXT, payload TEXT, received INTEGER DEFAULT 0)""")
 
-    def _boards(self, client):
-        return {b["id"]: b for b in _shared(self.jobs.workspace.load("boards"), client)}
+    def _boards(self):
+        return {b["id"]: b for b in shared_boards(self.jobs.workspace.load("boards"))}
 
     def _publish(self, owner, *, target=None, progress=None, media=None):
         with self.lock:
@@ -76,7 +76,7 @@ class Companion:
             job = self.jobs._get(db, job_id)
         if (job["status"] != "working" or job.get("_worker") != worker
                 or not self.jobs._permitted(job, client, pairing, {"worker": worker})
-                or job["board"] not in self._boards(client)):
+                or job["board"] not in self._boards()):
             raise ValueError("Claim an active job on a shared board first.")
         return job
 
@@ -89,7 +89,7 @@ class Companion:
                         raise ValueError("Pairing changed.")
                     if self.progress:
                         self._working(self.owner, self.progress["job"])
-                    elif self.target["board"] not in self._boards(client):
+                    elif self.target["board"] not in self._boards():
                         raise ValueError("Board unshared.")
                 except ValueError:
                     self._publish(None)
@@ -123,7 +123,7 @@ class Companion:
                 self._working(owner, job["id"])
             progress = dict(job=job["id"], board=job["board"], stage=job["stage"], text=text, url=url)
             return {"seq": self._publish(owner, progress=progress, media=media)}
-        boards = self._boards(client)
+        boards = self._boards()
         if op == "show_in_hoard":
             if body["board"] not in boards:
                 raise ValueError("Choose a shared board.")
@@ -164,29 +164,32 @@ class Companion:
                         break
             return {"feedback": messages}
 
-    def _recipient(self, client, pairing, target, job_id, seq):
+    def _recipient(self, target, job_id, seq):
+        # A board can be open to multiple clients. Its preferred executor does
+        # not tell us who submitted a particular draft or presented a manual card.
         if job_id:
             with self.jobs._connect() as db:
                 job = self.jobs._get(db, job_id)
             if (job["board"] == target["board"] and job["stage"] == target["stage"]
-                    and job.get("_pair") == pairing and job.get("_worker") and not job.get("launch")):
-                return (client, pairing, job["_worker"]), job_id
+                    and job.get("_worker") and job.get("_pair") and not job.get("launch")):
+                client = job["agent"]
+                if self.connections.route(client, False) == job["_pair"]:
+                    return (client, job["_pair"], job["_worker"]), job_id
         with self.lock:
             shown, owner = self.presentations.get(seq, ({}, None))
-        if owner and owner[:2] == (client, pairing) and all(shown[k] == target[k] for k in ("board","stage","card")):
+        if (owner and all(shown[k] == target[k] for k in ("board","stage","card"))
+                and self.connections.route(owner[0], False) == owner[1]):
             return owner, None
         raise ValueError("Ask your paired chat to show this card in Hoard, then open Feedback again.")
 
     def editor(self, action, body):
-        doc = self.jobs.workspace.load("boards")
-        board = next((b for b in doc["data"]["boards"] if b["id"] == body["board"]), None)
-        if not board or not board.get("control") or not board.get("gates"):
-            raise ValueError("Share this board with a connected agent first.")
-        client = board["control"]
-        pairing = self.connections.route(client, False)
+        board = self._boards().get(body["board"])
+        if not board:
+            raise ValueError("This board is private or unavailable.")
         revision, source = _resolve(board, body)
         target = {k: body[k] for k in ("board", "stage", "card", "revision")}
-        owner, job_id = self._recipient(client, pairing, target, source, body.get("seq"))
+        owner, job_id = self._recipient(target, source, body.get("seq"))
+        client = owner[0]
         if action == "result":
             if not job_id or job_id != body.get("job") or revision.get("earlier"):
                 raise ValueError("Save the completed draft first.")

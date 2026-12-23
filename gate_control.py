@@ -30,12 +30,25 @@ def initialize(db):
     db.execute("UPDATE gate_commands SET status='stale' WHERE routing IS NULL AND status='queued'")
 
 
-def _shared(document, client):
-    return [b for b in document["data"].get("boards", [])
-            if b.get("control") == client and b.get("gates")]
+def shared_boards(document):
+    """Pairing grants workspace access. Explicit Off hides a board and its linked descendants."""
+    boards = document["data"].get("boards", [])
+    private = {b["id"] for b in boards if b.get("control", "all") == ""}
+    while True:
+        children = {b["id"] for b in boards if (b.get("parent") or {}).get("boardId") in private}
+        if children <= private:
+            return [b for b in boards if b["id"] not in private]
+        private.update(children)
+
+
+def stages(board):
+    return board.get("gates") or [
+        {"id": key, "kind": key, "label": key.replace("_", " ").title()}
+        for key in board.get("frames", {})]
 
 
 def _summary(board, db, worker):
+    gates = stages(board)
     def visible_job(job_id):
         if not job_id:
             return None
@@ -49,14 +62,14 @@ def _summary(board, db, worker):
                  for c in f["cards"] if c.get("kind") != "note" and c.get("id")]
         revision = next((c["revision_id"] for c in cards if c["id"] == f.get("pick")), None)
         return {"id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],
-                "review": g.get("review") or bool(board.get("finalReview") and g == board["gates"][-1]),
+                "review": g.get("review") or bool(board.get("finalReview") and g == gates[-1]),
                 "picked": f.get("pick"), "approval": f.get("approvalId"),
                 "drafts": len(cards), "cards": cards, "revision_id": revision,
                 "job": visible_job(run.get("job")), "failed": bool(run.get("error"))}
 
     flow = board.get("flow") or {}
-    return {"board": board["id"], "title": board["title"], "mode": board["mode"],
-            "gates": [describe(g) for g in board["gates"]],
+    return {"board": board["id"], "title": board["title"], "mode": board.get("mode") or board.get("recipe", "classic"),
+            "classic": not bool(board.get("gates")), "gates": [describe(g) for g in gates],
             "suggested": [s["label"] for s in board.get("suggestedGates", [])],
             "remaining": flow.get("path", []), "status": flow.get("reason") or board.get("runMessage")}
 
@@ -116,7 +129,7 @@ def _check_alternate(board, payload):
 
 
 def paired(db, document, client, token, body):
-    boards = _shared(document, client)
+    boards = shared_boards(document)
     worker = body.get("worker")
     if body["op"] == "gates":
         return {"revision": document["revision"], "boards": [_summary(b, db, worker) for b in boards]}
@@ -137,7 +150,7 @@ def paired(db, document, client, token, body):
     board_id = old["board"] if query else body.get("board")
     board = next((b for b in boards if b["id"] == board_id), None)
     if not board:
-        raise ValueError("Enable this client in Gates on the open board first.")
+        raise ValueError("Board is private or unavailable in this workspace.")
     if old:
         routing = json.loads(old["routing"] or "{}")
         if routing.get("worker") != worker:
@@ -156,8 +169,10 @@ def paired(db, document, client, token, body):
     revision = body.get("revision")
     if type(revision) is not int or document["revision"] != revision:
         raise ValueError("Board changed. Call inspect_gates again.")
-    ids = [g["id"] for g in board["gates"]]
+    ids = [g["id"] for g in stages(board)]
     action = payload.get("action")
+    if not board.get("gates") and action != "run":
+        raise ValueError("Classic boards support draft requests only.")
     gate = payload.get("gate")
     if action not in ("run", "move", "review", "suggest") or gate not in ids:
         raise ValueError("Choose run, move, review or suggest and an existing gate ID.")
@@ -208,11 +223,10 @@ def receive(db, document, body):
         return {}
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         return {}
-    board = next((b for b in document["data"].get("boards", []) if b.get("id") == body.get("board")), None)
-    if not board or not board.get("control"):
+    board = next((b for b in shared_boards(document) if b["id"] == body.get("board")), None)
+    if not board:
         return {}
-    rows = _commands(db, "client=? AND board=? AND status='queued' ORDER BY rowid",
-                     (board["control"], board["id"]))
+    rows = _commands(db, "board=? AND status='queued' ORDER BY rowid", (board["id"],))
     for row in rows:
         if _status(db, document, row) != "queued":
             continue
@@ -220,7 +234,7 @@ def receive(db, document, body):
         # The editor now has this long to save the run. See _status.
         db.execute("UPDATE gate_commands SET status='delivered',expires=? WHERE rowid=?",
                    (time.time() + EDIT_TTL, row["rowid"]))
-        result = {"request": row["request"], "command": command}
+        result = {"request": row["request"], "command": command, "client": row["client"]}
         if command["action"] == "run":
             result["commandHandle"] = row["handle"]
         return result
@@ -256,7 +270,7 @@ def check_target(document, job):
     from registry import _Boards, _current_revision
     boards = _Boards(document["data"])
     board, stage = job["board"], job["stage"]
-    if not any(b["id"] == board for b in _shared(document, job["agent"])):
+    if not any(b["id"] == board for b in shared_boards(document)):
         raise ValueError("The board is no longer shared with this client.")
     card = job.get("route", {}).get("card")
     if card and (_current_revision(boards.card(board, stage, card)) != job["revision"]

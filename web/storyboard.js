@@ -436,7 +436,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     data = from.pop();
     for (const b of data.boards) {
       const flow = flows.get(b.id);
-      if (flow && flow.path.every(id=>b.frames[id]) && (!flow.paired || b.control===flow.client)) b.flow = flow;
+      if (flow && flow.path.every(id=>b.frames[id]) && (!flow.paired || b.control !== '')) b.flow = flow;
       else delete b.flow;
     }
     for (const { target, stage, phase } of phases()) {
@@ -4337,7 +4337,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   let polling = false;
   function canReceive() {
     return root.isConnected && data && !mapActive && !overview && !gesture && !dialog.open && !otherDialog() &&
-      board().control && !board().flow && !Object.values(board().frames).some(frameRunning) &&
+      board().control !== '' && board().gates && !board().flow && !Object.values(board().frames).some(frameRunning) &&
       !saving && !pendingSave && !saveError && !unsaved();
   }
   async function pollGateCommands() {
@@ -4348,7 +4348,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const response = await fetch('/api/jobs/gate-command',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({revision,board:target.id})});
       if (!response.ok) return;
-      const {command:c, commandHandle} = await response.json();
+      const {command:c, commandHandle, client = target.control} = await response.json();
       if (!c) return;
       if (!canReceive() || target!==board() || revision!==serverRevision) {
         if (commandHandle) await fetch('/api/jobs/gate-command', {method:'POST',
@@ -4360,12 +4360,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       if (c.action==='run') {
         const path = gates.range(target,c.gate,c.through || c.gate,c.skip);
         const directed = c.card || c.note ? {card:c.card, revision:c.revision_id, note:c.note || ''} : null;
-        startFlow({commandHandle,directed,path,skip:c.skip || [],budget:c.budget || 1,paired:true,client:target.control,policy:'default'});
+        startFlow({commandHandle,directed,path,skip:c.skip || [],budget:c.budget || 1,paired:true,client,policy:'default'});
       } else edit(()=>{
         if (c.action==='move') gates.moveGate(target,c.gate,c.position-1);
         else if (c.action==='review') target.gates[index].review=c.review;
         else if (c.action==='suggest') gates.suggestGate(target,c,'g_'+uid());
-      },c.action==='suggest' ? 'New gate suggestion' : 'Gates updated by '+target.control);
+      },c.action==='suggest' ? 'New gate suggestion' : 'Gates updated by '+client);
     } catch (error) {
       if (canReceive()) announce(error.message || 'Client control is unavailable.');
     } finally { polling = false; }
@@ -4414,7 +4414,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     return {
       board: owner.id, stage, card: card.id, revision: revision.id, job: originatingJob(card, revision),
       title: owner.title, gate: detailsFor(stage, owner).label, caption: card.caption,
-      control: owner.control, versions: card.revisions.map(r => r.id), older,
+      control: owner.control ?? 'all', versions: card.revisions.map(r => r.id), older,
       approved: approval?.cardId === card.id && approval.revisionId === revision.id,
       inspect: model ? 'Inspect 3D' : !older && drawable(media) ? 'Mark up' : '',
       model, html: media.unverified ? '' : preview(media, { controls: true, label: card.caption }),

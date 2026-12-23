@@ -40,9 +40,15 @@ class CompanionTest(unittest.TestCase):
         job = self.state.jobs.handle("POST", "/api/jobs", body)
         return dict(job_id=job["id"])
 
+    def test_feedback_for_a_manual_card_follows_the_presenting_client(self):
+        seq = self.claude.call("show_in_hoard", self.target)["seq"]
+        self.browser("/feedback", dict(self.target, seq=seq, id="msg", text="Taller"))
+        self.assertFalse(self.codex.call("check_feedback", {})["feedback"])
+        self.assertEqual(self.claude.call("check_feedback", {})["feedback"][0]["text"], "Taller")
+
     def test_exact_link_and_visibility(self):
         before = self.state.workspace.load("boards")
-        for client, target in [(self.claude, self.target), (self.codex, dict(self.target, card="private")),
+        for client, target in [(self.claude, dict(self.target, card="private")), (self.codex, dict(self.target, card="private")),
                                (self.codex, dict(self.target, revision="unknown"))]:
             with self.assertRaises(ValueError):
                 client.call("show_in_hoard", target)
@@ -104,7 +110,7 @@ class CompanionTest(unittest.TestCase):
         self.assertEqual(message["annotations"], annotations)
         self.assertTrue(self.browser("/review", target)["history"])
         self.assertFalse(self.browser("/review", self.target)["history"])
-        del self.board["control"]
+        self.board["control"] = ""
         self.save()
         self.assertFalse(self.codex.call("check_feedback", job)["feedback"])
         with self.assertRaises(ValueError):
