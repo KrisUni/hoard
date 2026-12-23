@@ -1,4 +1,4 @@
-// Saving under delay: a run waits for its own save, remote drafts wait for local edits, and failed saves lose nothing.
+// Saving under delay: a run waits for its own save, remote drafts wait for local edits, and refused or failed saves lose nothing.
 import assert from 'node:assert/strict';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
@@ -140,5 +140,51 @@ await settled();
 assert.deepEqual(notes('other'),['Offline edit']);
 assert.equal(stored.size,0);
 
-console.log('PASS delayed saves, a run on another board, remote drafts, conflicts, lost connection');
+// The server refuses to drop a locked asset. Only that deletion comes back: an edit made while it was being saved stays.
+await open('knight');
+const gate=knight.gates.at(-1).id;
+refuses=d=>!d.boards.find(b=>b.id==='knight').frames[gate];
+let refused=holdSave=hold();
+q(`[data-sb-action=remove-gate][data-sb-value="${gate}"]`).click();
+await refused.arrived.promise;
+note('While the gate is refused');
+refused.open.resolve();
+await until(()=>/Tower is locked/.test(root.querySelector('.sb-toast').textContent),'the refusal is shown');
+await settled();
+assert.deepEqual(saved('knight').gates.map(g=>g.id),knight.gates.map(g=>g.id));
+assert.equal(saved('knight').removedGates.length,0);
+assert.ok(notes('knight').includes('While the gate is refused'));
+
+q('[data-sb-action=map]').click();
+refuses=d=>!d.boards.some(b=>b.id==='spare');
+refused=holdSave=hold();
+q('[data-map-board=spare]').dispatchEvent(Object.assign(new window.Event('keydown',{bubbles:true,cancelable:true}),{key:'Delete'}));
+q('.hm-delete').click();
+await refused.arrived.promise;
+await open('other');
+note('While the board is refused');
+refused.open.resolve();
+await until(()=>saved('other').frames.concept.cards.some(c=>c.text==='While the board is refused'),'the newer edit is saved');
+await settled();
+assert.deepEqual(state.data.boards.map(b=>b.id),['knight','other','spare']);
+// Undo takes back the newer edits, never the restored work.
+q('[data-sb-action=undo]').click(); await settled();
+q('[data-sb-action=undo]').click(); await settled();
+assert.ok(!notes('other').includes('While the board is refused'));
+assert.deepEqual(state.data.boards.map(b=>b.id),['knight','other','spare']);
+assert.equal(saved('knight').gates.length,knight.gates.length);
+
+// Two deletions in one refused save both come back: the server does not say which one it refused.
+if(!root.querySelector('.hm')) q('[data-sb-action=map]').click();
+const remove=id=>{
+  q(`[data-map-board="${id}"]`).dispatchEvent(Object.assign(new window.Event('keydown',{bubbles:true,cancelable:true}),{key:'Delete'}));
+  q('.hm-delete').click();
+};
+remove('other'); remove('spare');
+await until(()=>/Tower is locked/.test(root.querySelector('.sb-toast').textContent),'the refusal is shown');
+await settled();
+assert.deepEqual(state.data.boards.map(b=>b.id).sort(),['knight','other','spare']);
+refuses=null;
+
+console.log('PASS delayed saves, a run on another board, remote drafts, conflicts, lost connection, refused deletions');
 process.exit(0);

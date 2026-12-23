@@ -122,6 +122,12 @@ export function removeGate(board, id) {
   delete board.frames[id];
   if (board.stage === id) board.stage = board.gates[Math.min(index,board.gates.length-1)].id;
 }
+export function restoreGate(board, id) {
+  const [item] = board.removedGates.splice(board.removedGates.findIndex(r => r.gate.id === id),1);
+  board.gates.splice(item.index,0,item.gate);
+  board.frames[id] = item.frame;
+  (board.links ||= []).push(...item.links.filter(l => board.frames[l.from.stage] && board.frames[l.to.stage]));
+}
 // An agent's proposal, made with the tool of the gate it follows. Nothing changes until the person accepts it.
 export function suggestGate(board, {gate:after, name, reason, instructions}, id) {
   (board.suggestedGates ||= []).push({id, after, label:name.trim(), reason:reason.trim(), instructions:instructions.trim()});
