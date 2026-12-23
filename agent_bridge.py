@@ -39,18 +39,23 @@ PAIRED_TOOLS = {
         "job_id":{"type":"string"}, "index":{"type":"integer","minimum":0},
         "view":{"type":"string","enum":["thumb","front","side","top"]}}),
     "inspect_gates": ("gates", "Inspect status and IDs on boards shared with this client. No private notes.", {}),
-    "gate_command": ("gate_command", "Request a run for this client, move a gate or change its review setting "
-                     "on the open board. Use only on user direction. A run defaults to one gate and one job. "
+    "gate_command": ("gate_command", "Request a run for this client, move a gate, change its review setting "
+                     "or suggest a new gate on the open board. Use only on user direction, except suggest: it adds nothing "
+                     "until the designer accepts it on the board. A run defaults to one gate and one job. "
                      "Use list_jobs to claim work. The designer approves in Hoard.", {
         "board": {"type": "string"}, "revision": {"type": "integer"},
         "request_id": {"type": "string", "description": "Unique request ID. Reuse for retries."},
-        "action": {"type": "string", "enum": ["run", "move", "review"]},
-        "gate": {"type": "string", "description": "Gate ID from inspect_gates."},
+        "action": {"type": "string", "enum": ["run", "move", "review", "suggest"]},
+        "gate": {"type": "string", "description": "Gate ID from inspect_gates. A suggested gate goes after "
+                 "this one and works with the same tool."},
         "through": {"type": "string"}, "skip": {"type": "array", "items": {"type": "string"}},
         "budget": {"type": "integer", "minimum": 1},
         "position": {"type": "integer", "minimum": 1}, "review": {"type": "boolean"},
+        "name": {"type": "string", "description": "Suggest: the new gate's name."},
+        "reason": {"type": "string", "description": "Suggest: why, in one short sentence for the designer."},
+        "instructions": {"type": "string", "description": "Suggest: the prompt an agent gets when this gate runs."},
     }),
-    "check_connection": ("hello", "Check whether this client is connected to its local Hoard workspace.", {}),
+    "check_connection": ("hello", "Check whether this client is connected to its local Hoard workspace, and which project and boards it holds.", {}),
     "list_jobs": ("list", "List jobs assigned to this client and find their job IDs.", {}),
     **{
         name: (operation, description if name != "get_brief" else "Read the selected job's request and list of selected input snapshots.", {
@@ -188,6 +193,7 @@ class PairedBridge(Bridge):
         if self.signed and not config.get("signed"):
             raise ValueError("The Hoard pairing changed. Restart the client.")
         self.signed = bool(config.get("signed"))
+        self.about = config.get("about")
         client, token, endpoint = (config.get(field) for field in ("client", "token", "endpoint"))
         if client not in ("codex", "claude", "antigravity") or not isinstance(token, str) or not token:
             raise ValueError("The Hoard connection file must contain a supported client and token.")
@@ -198,10 +204,13 @@ class PairedBridge(Bridge):
 
     def initialize(self, params):
         try:
-            self.call("hello", {}, timeout=2)
+            self.about = self.call("hello", {}, timeout=2).get("project")
         except ValueError:
             pass
-        return super().initialize(params)
+        result = super().initialize(params)
+        if self.about:
+            result["instructions"] = f"This Hoard holds {self.about}. " + result["instructions"]
+        return result
 
     def call(self, operation, arguments, *, timeout=30):
         if operation == "review":
@@ -237,7 +246,8 @@ class PairedBridge(Bridge):
                     raise ValueError("The project server did not verify its identity.")
             return payload
         except ConnectionRefusedError:
-            raise Offline("The local Hoard server is unavailable.") from None
+            raise Offline(f"The Hoard that holds {self.about} is not running. Open it, or use the connection of another Hoard."
+                          if self.about else "The local Hoard server is unavailable.") from None
         except (OSError, http.client.HTTPException):
             raise ValueError("The local Hoard server is unavailable.") from None
         finally:
@@ -265,8 +275,8 @@ class ProjectBridge(Bridge):
         for file in self.directory.glob("*.json"):
             try:
                 entry = json.loads(file.read_text())
-                if (not file.is_symlink() and Path(entry["config"]).is_file()
-                        and entry["client"] == self.directory.name):
+                entry["name"] = json.loads(Path(entry["config"]).read_text()).get("about") or entry["name"]
+                if not file.is_symlink() and entry["client"] == self.directory.name:
                     projects[file.stem] = entry
             except (OSError, KeyError, ValueError, TypeError):
                 continue

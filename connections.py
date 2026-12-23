@@ -73,8 +73,14 @@ class Connections:
             record = self._load(client)
             if record and record.get("shared") and cfg:
                 self._publish(client)
-            if record and record.get("endpoint") != self.endpoint:
+            if record and (record.get("endpoint") != self.endpoint or record.get("about") != self._about()):
                 self._save(client, record)
+
+    def _about(self):
+        """How an agent tells this Hoard from another one. Several can share a project name, so its boards are named too."""
+        boards = self.jobs.workspace.load("boards")["data"].get("boards", [])
+        titles = ", ".join(str(board.get("title", ""))[:60] for board in boards[:5])
+        return ": ".join(filter(None, [self.cfg.name if self.cfg else "Hoard", titles]))
 
     def _index(self, client):
         return self.shared / client / (self.name + ".json")
@@ -150,7 +156,7 @@ class Connections:
         return record
 
     def _save(self, client, record):
-        record.update(client=client, endpoint=self.endpoint)
+        record.update(client=client, endpoint=self.endpoint, about=self._about())
         write_private(self._path(client), json.dumps(record).encode())
 
     # The Blender extension (1.22) and the Unreal editor script (1.24) pair with a one-time code: the local port
@@ -273,7 +279,12 @@ class Connections:
             raise ValueError("MCP pairing expired. Reconnect in Hoard.")
         self.seen[client] = time.monotonic()
         if body.get("op") == "hello":
-            return {"connected":True, "client":client, "server":self.name}
+            about = self._about()
+            with self.lock:  # read again, so a pairing that was just revoked is not written back
+                record = self._load(client)
+                if record and record.get("about") != about:
+                    self._save(client, record)
+            return {"connected":True, "client":client, "server":self.name, "project":about}
         return self.jobs.paired(client, hashlib.sha256(token.encode()).hexdigest(), body)
 
     def _test(self, client):

@@ -2,10 +2,13 @@
 
 Only the open editor builds briefs and submits jobs. Commands expire rather
 than take effect on a future visit. No agent operation can sign off a review.
+A suggested gate waits on the board until the designer accepts or dismisses it.
 """
 import json
 import re
 import time
+
+SUGGESTION = {"name": 60, "reason": 200, "instructions": 1500}
 
 
 def initialize(db):
@@ -32,6 +35,7 @@ def _summary(board):
     flow = board.get("flow") or {}
     return {"board": board["id"], "title": board["title"], "mode": board["mode"],
             "gates": [describe(g) for g in board["gates"]],
+            "suggested": [s["label"] for s in board.get("suggestedGates", [])],
             "remaining": flow.get("path", []), "status": flow.get("reason") or board.get("runMessage")}
 
 
@@ -45,7 +49,8 @@ def paired(db, document, client, token, body):
     request = body.get("request_id")
     if not isinstance(request, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", request):
         raise ValueError("Use a unique command ID of 1–80 letters, digits, underscores or dashes.")
-    payload = {k: body[k] for k in ("action", "gate", "through", "skip", "position", "review", "budget")
+    payload = {k: body[k] for k in ("action", "gate", "through", "skip", "position", "review", "budget",
+                                    "name", "reason", "instructions")
                if k in body}
     encoded = json.dumps(payload, sort_keys=True)
     identity = client, token, request
@@ -61,8 +66,8 @@ def paired(db, document, client, token, body):
     ids = [g["id"] for g in board["gates"]]
     action = payload.get("action")
     gate = payload.get("gate")
-    if action not in ("run", "move", "review") or gate not in ids:
-        raise ValueError("Choose run, move or review and an existing gate ID.")
+    if action not in ("run", "move", "review", "suggest") or gate not in ids:
+        raise ValueError("Choose run, move, review or suggest and an existing gate ID.")
     if board.get("flow") or any(f.get("run") and not f["run"].get("error") for f in board["frames"].values()):
         raise ValueError("This board is already running. Check the current job or review pause.")
     if action == "run":
@@ -79,6 +84,12 @@ def paired(db, document, client, token, body):
         if type(payload.get("position")) is not int or not 1 <= payload["position"] <= len(ids):
             raise ValueError("Position must be a one-based gate index.")
         check_move(board["gates"], ids.index(gate), payload["position"]-1)
+    elif action == "suggest":
+        for field, limit in SUGGESTION.items():
+            if not isinstance(payload.get(field), str) or not 0 < len(payload[field].strip()) <= limit:
+                raise ValueError(f"A suggested gate needs {field} of up to {limit} characters.")
+        if len(board.get("suggestedGates", [])) >= 3:
+            raise ValueError("Three suggestions already wait for the designer. Let them decide first.")
     elif type(payload.get("review")) is not bool:
         raise ValueError("Specify review as true or false.")
     db.execute("INSERT INTO gate_commands VALUES (?,?,?,?,?,?,?,?)",
@@ -93,8 +104,10 @@ def receive(db, document, body):
     board = next((b for b in document["data"].get("boards", []) if b.get("id") == body.get("board")), None)
     if not board or not board.get("control"):
         return {}
+    # Even a pan saves a new revision. A suggestion changes no work, so it still arrives after one.
     row = db.execute("""SELECT rowid,request,payload FROM gate_commands
-        WHERE client=? AND board=? AND revision=? AND expires>? AND status='queued'
+        WHERE client=? AND board=? AND (revision=? OR json_extract(payload,'$.action')='suggest')
+            AND expires>? AND status='queued'
         ORDER BY rowid LIMIT 1""", (board["control"], board["id"], body["revision"], time.time())).fetchone()
     if not row:
         return {}

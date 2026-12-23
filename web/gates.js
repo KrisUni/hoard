@@ -117,6 +117,22 @@ export function removeGate(board, id) {
   delete board.frames[id];
   if (board.stage === id) board.stage = board.gates[Math.min(index,board.gates.length-1)].id;
 }
+// An agent's proposal, made with the tool of the gate it follows. Nothing changes until the person accepts it.
+export function suggestGate(board, {gate:after, name, reason, instructions}, id) {
+  (board.suggestedGates ||= []).push({id, after, label:name.trim(), reason:reason.trim(), instructions:instructions.trim()});
+}
+export function answerSuggestion(board, id, accepted) {
+  const {after, label, instructions} = board.suggestedGates.find(s => s.id === id);
+  const index = board.gates.findIndex(g => g.id === after);
+  if (accepted) {
+    assertIdle(board);
+    if (index < 0) throw Error('The gate before it is gone. Dismiss this suggestion.');
+    const gate = {...instance(board.mode,board.gates[index].kind,id), label, instructions, checks:[label+' checked'], review:false};
+    board.gates.splice(index+1,0,gate);
+    board.frames[id] = emptyFrame(gate);
+  }
+  board.suggestedGates = board.suggestedGates.filter(s => s.id !== id);
+}
 // Gates of this mode that the board does not use, each with the place it would take.
 export function unused(board) {
   const order = library(board.mode).map(d => d.kind);

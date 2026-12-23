@@ -69,6 +69,15 @@
 .sb-note .sb-note-body { margin: 7px 0 0; padding: 0; flex: 1; width: 100%; min-height: 0; resize: none; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; font-size: 15px; line-height: 1.43; overflow-wrap: anywhere; user-select: text; cursor: text; overscroll-behavior: contain; }
 .sb-note-body::placeholder { color: #795324; }
 .sb-note-kicker { cursor: grab; }
+/* A tab on the side of the card, or the whole prompt on a sticker beside it. */
+.sb-prompt { position: absolute; top: 10px; left: 100%; cursor: default; }
+.sb-prompt button { padding: 8px 3px; border: 0; border-radius: 0 6px 6px 0; background: var(--sb-amber); color: #5f411b; font-size: 11px; font-weight: 700; writing-mode: vertical-rl; }
+.sb-prompt button:focus-visible { outline: 2px solid var(--sb-mint); }
+.sb-prompt.is-open { top: 0; width: 270px; margin-left: 5px; border-radius: 8px; background: var(--sb-amber); color: #302717; box-shadow: 0 7px 18px #0f14149c; }
+.sb-prompt.is-open button { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 9px 12px 5px; background: none; writing-mode: horizontal-tb; }
+.sb-prompt-text { max-height: 230px; padding: 0 12px 12px; overflow-y: auto; overscroll-behavior: contain; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text; }
+.sb-prompt-text strong { display: block; margin-bottom: 9px; padding-bottom: 9px; border-bottom: 1px solid #79532455; }
+.sb-card:has(.sb-prompt.is-open) { z-index: 2; }
 .sb-note .sb-pin { display: inline-flex; align-items: center; gap: 5px; margin-top: 8px; color: #795324; font-size: 11px; }
 .sb-preview { position: relative; display: grid; place-items: center; width: 100%; overflow: hidden; border-radius: 6px; background: #303e3d; isolation: isolate; }
 .sb-preview img, .sb-preview video { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
@@ -293,6 +302,7 @@ div.sb-warning p { margin: 4px 0; }
 .sb-run-bar .sb-btn { min-height: 29px; padding: 4px 7px; color: var(--sb-mint); }
 .sb-run-bar > span, .sb-run-bar .sb-btn span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sb-run-bar > span { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.sb-run-bar.sb-suggestion > span { white-space: normal; }
 .sb-run-bar [data-sb-action=stage] { max-width: 46%; }
 .sb-run-bar.is-error { background: #382727; color: #ffbaba; border-color: #784b4b; }
 
@@ -331,4 +341,10 @@ div.sb-warning p { margin: 4px 0; }
 .sb-watch-log li.is-said { color: var(--sb-text); }
 .sb-watch-log time { flex: none; font-size: 11px; line-height: 19px; color: var(--sb-dim); font-variant-numeric: tabular-nums; }
 .sb-watch-log span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.sb-watch footer { display: flex; justify-content: flex-end; padding: 10px 14px; border-top: 1px solid var(--sb-line); }
+.sb-watch-log li.is-you span { padding: 5px 9px; border-radius: 8px; background: var(--sb-mint); color: var(--sb-mint-ink); }
+.sb-watch-log small { display: block; font-size: 11px; opacity: .75; }
+.sb-watch footer { display: grid; justify-items: end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--sb-line); }
+.sb-watch form { display: flex; align-items: flex-end; gap: 8px; width: 100%; }
+.sb-watch form[hidden] { display: none; }
+.sb-watch textarea { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--sb-line); border-radius: 7px; background: #181e1e; color: var(--sb-text); font-size: 13px; resize: none; }
+.sb-watch textarea:focus { border-color: var(--sb-mint); }
