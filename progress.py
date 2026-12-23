@@ -8,6 +8,7 @@ import threading
 import time
 
 MAX_LINES = 30
+MAX_LOG = 2000
 MAX_PENDING = 64 * 1024 * 1024
 PART = '\\"shape\\"'  # one part, as it appears inside a file that is still being written
 
@@ -34,7 +35,8 @@ def _sum_counts(rows):
 class Progress:
     def __init__(self):
         self._lock = threading.Lock()
-        self._lines = deque(maxlen=MAX_LINES)
+        self._lines = deque(maxlen=MAX_LINES)  # short, sent with every job list
+        self._log = deque(maxlen=MAX_LOG)  # in full, for the person watching this run
         self._seen = time.monotonic()
         self._pending = b""
         self._tool = ""
@@ -47,14 +49,24 @@ class Progress:
         self._streams = {}
         self._result = None
 
-    def say(self, text, replace=False):
+    def say(self, text, replace=False, full=None, said=False):
         text = " ".join(str(text).split())[:200]
+        at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._lock:
-            if not text or (self._lines and self._lines[-1]["text"] == text):
-                return
-            if replace and self._lines:
-                self._lines.pop()
-            self._lines.append({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "text": text})
+            self._add(self._lines, {"at": at, "text": text}, replace)
+            self._add(self._log, {"at": at, "text": str(full or text).strip()[:20000], "said": said}, replace)
+
+    @staticmethod
+    def _add(lines, entry, replace):
+        if not entry["text"] or (lines and lines[-1]["text"] == entry["text"]):
+            return
+        if replace and lines:
+            lines.pop()
+        lines.append(entry)
+
+    def log(self):
+        with self._lock:
+            return list(self._log)
 
     def show(self, model):
         with self._lock:
@@ -153,9 +165,11 @@ class Progress:
     def _message(self, message):
         for block in message["content"]:
             if block["type"] == "text":
-                self.say(block["text"])
+                self.say(block["text"], full=block["text"], said=True)
             elif block["type"] == "tool_use":
-                self.say(self._describe(block["name"], block["input"]))
+                # The agent's own summary of a command. The command itself can hold private text.
+                self.say(self._describe(block["name"], block["input"]),
+                         full=block["input"].get("description") if block["name"] == "Bash" else None)
 
     def _describe(self, tool, values):
         file = PurePosixPath(str(values.get("file_path", ""))).name

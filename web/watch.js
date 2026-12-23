@@ -1,0 +1,27 @@
+// The live view of one agent run: everything it says and does, newest at the bottom.
+// The lines come from Hoard's memory and are never saved on the board.
+const row = (line, esc) => `<li${line.said ? ' class="is-said"' : ''}><time>${esc(new Date(line.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}))}</time><span>${esc(line.text)}</span></li>`;
+
+export function openWatch(panel, title, {button, esc}) {
+  panel.innerHTML = `<header><div><strong>${esc(title)}</strong><span data-watch-state role="status"></span></div>${button('close-watch', 'Close', 'close', {iconOnly: true, css: 'sb-quiet'})}</header>
+    <img alt="The model so far" hidden>
+    <div class="sb-watch-log" tabindex="0" aria-label="What the agent is doing"><ol></ol></div>
+    <footer>${button('cancel-watched', 'Cancel run', 'close')}</footer>`;
+  panel.hidden = false;
+}
+
+// Only changed lines are replaced, so reading back or selecting text is not disturbed.
+export function paintWatch(panel, {state, working, picture, lines}, {esc}) {
+  panel.querySelector('[data-watch-state]').textContent = state;
+  panel.querySelector('footer').hidden = !working;
+  const log = panel.querySelector('.sb-watch-log'), list = log.querySelector('ol'), image = panel.querySelector('img');
+  const following = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  if (picture && image.getAttribute('src') !== picture) { image.setAttribute('src', picture); image.hidden = false; }
+  const rows = lines.map(line => row(line, esc)), shown = panel.watchRows || [];
+  let same = 0;
+  while (same < list.children.length && same < rows.length && shown[same] === rows[same]) same++;
+  while (list.children.length > same) list.lastElementChild.remove();
+  list.insertAdjacentHTML('beforeend', rows.slice(same).join(''));
+  panel.watchRows = rows;
+  if (following) log.scrollTop = log.scrollHeight;
+}

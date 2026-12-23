@@ -3,6 +3,7 @@ import {gatePanel} from './gate-panel.js';
 import {demoProjects, populateExample} from './demo.js';
 import { forkBranch } from './branches.js';
 import { arrowObject, endpoint, startArrow } from './arrows.js';
+import { openWatch, paintWatch } from './watch.js';
 import { decisionOn, fitsPath, followPath, offPath, stringsMarkup } from './paths.js';
 import { dragVertically, nearestLine } from './fields.js';
 import { shapesMarkup, arrowHandle, groupCards, ungroup, linkCards, unlink, pruneShapes, groupIds,
@@ -202,11 +203,12 @@ function position(card) { return `left:${Number(card.x)}px;top:${Number(card.y)}
 
 export async function mountStoryboard(root, { openAgent, runAgent, demo = false, project = 'Hoard', loadLive3d = () => import('./live3d.js'), loadFocus3d = () => import('./focus3d.js') } = {}) {
   root.classList.add('sb');
-  root.innerHTML = '<div class="sb-host"></div><dialog class="sb-dialog"></dialog><div class="sb-toast" role="status" hidden></div>';
+  root.innerHTML = '<div class="sb-host"></div><dialog class="sb-dialog"></dialog><aside class="sb-watch" aria-label="Agent run" hidden></aside><div class="sb-toast" role="status" hidden></div>';
   const host = root.querySelector('.sb-host');
   host.style.cssText = 'display:flex;flex-direction:column;flex:1;min-height:0;min-width:0';
   const dialog = root.querySelector('.sb-dialog');
   const toast = root.querySelector('.sb-toast');
+  const watchPanel = root.querySelector('.sb-watch');
   let data, committed, serverRevision, pendingSave, saving, saveError, toastTimer, dialogSubmit, dialogID;
   let view = null;
   let cameraBoard;
@@ -652,8 +654,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       ${run.error ? '' : '<i class="sb-spinner" aria-hidden="true"></i>'}
       ${button('stage', label, 'down', { ...action, title: `Show ${name}` })}
       ${run.error
-        ? `<span role="alert" title="${esc(run.error)}">${esc(run.error)}</span>${button('retry-step','Retry','sparkle',action)}${button('dismiss-step','Dismiss','close',{...action, iconOnly:true})}`
-        : `<span role="status" data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run,true)}</span>${button('cancel-step','Cancel','close',action)}`}
+        ? `<span role="alert" title="${esc(run.error)}">${esc(run.error)}</span>${button('watch-step','Log','list',action)}${button('retry-step','Retry','sparkle',action)}${button('dismiss-step','Dismiss','close',{...action, iconOnly:true})}`
+        : `<span role="status" data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run,true)}</span>${button('watch-step','Watch','list',action)}${button('cancel-step','Cancel','close',action)}`}
     </div>`;
   }
 
@@ -1054,6 +1056,27 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       for (const element of run && !run.error ? root.querySelectorAll(`[data-sb-live="${run.job}"]`) : []) element.innerHTML = liveMarkup(run, 'short' in element.dataset);
     }
   }
+  // The run whose live view is open. It stays open on other boards and after the run ends.
+  let watched = null;
+  const watchedPhase = () => phases().find(({ phase: { run } }) => run?.job === watched.job);
+  async function refreshWatch() {
+    const current = watched;
+    if (!current) return;
+    const result = await fetch(`/api/jobs/${current.job}/log`, { cache: 'no-store' }).then((response) => response.ok ? response.json() : null).catch(() => null);
+    if (watched !== current) return;
+    if (result?.lines?.length) current.lines = result.lines;
+    const run = watchedPhase()?.phase.run, tokens = usageJobs.get(current.job)?.tokens;
+    const working = !!run && !run.error;
+    paintWatch(watchPanel, { working, lines: current.lines, picture: live.get(current.job)?.shot?.url,
+      state: [working ? `${clock(run)} · ${runState(run)}` : run ? run.error : current.cancelled ? 'Cancelled' : 'Finished', tokens && tokenLabel(tokens)].filter(Boolean).join(' · ') }, { esc });
+  }
+  async function watchStep(stage) {
+    const { run } = board().frames[stage];
+    if (!run?.job) return;
+    watched = { job: run.job, lines: [] };
+    openWatch(watchPanel, [detailsFor(stage).label, run.agentName].filter(Boolean).join(' · '), { button, esc });
+    await refreshWatch();
+  }
   async function shootModel(id, version) {
     const entry = live.get(id);
     if (entry.shot?.version === version) return;
@@ -1078,9 +1101,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const wait = cannotStart(stage);
     const working = run && !run.error;
     const by = run?.agentName ? ` · ${run.agentName}` : '';
-    const copy = working ? 'This can take several minutes. You can keep working on the board.'
+    const copy = working ? 'It runs until it is done or you cancel it. You can keep working on the board.'
       : run ? run.error : wait ? `${wait}. You can add your own file or ask an agent that has its own tools.` : 'Uses the selected inputs, shared notes and arrows.';
-    return `<div class="sb-dropzone is-step${run ? ' has-run' : ''}"><div class="sb-empty"><div class="sb-empty-icon">${working ? '<span class="sb-spinner"></span>' : icon('sparkle', 23)}</div><h2${working ? ' role="status"' : ''}>${working ? `${verb === 'Check' ? 'Checking' : 'Making'} ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} job stopped` : `${verb} the ${esc(label)}`}</h2><p>${esc(copy)}</p>${working ? `<div class="sb-live" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</div>` : board().gates ? '' : buildChoice(stage)}<div class="sb-inline">${working ? button('cancel-step', 'Cancel', 'close', { value: stage })
+    return `<div class="sb-dropzone is-step${run ? ' has-run' : ''}"><div class="sb-empty"><div class="sb-empty-icon">${working ? '<span class="sb-spinner"></span>' : icon('sparkle', 23)}</div><h2${working ? ' role="status"' : ''}>${working ? `${verb === 'Check' ? 'Checking' : 'Making'} ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} job stopped` : `${verb} the ${esc(label)}`}</h2><p>${esc(copy)}</p>${working ? `<div class="sb-live" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</div>` : board().gates ? '' : buildChoice(stage)}<div class="sb-inline">${working ? button('watch-step', 'Watch', 'list', { value: stage, css: 'sb-primary' }) + button('cancel-step', 'Cancel', 'close', { value: stage })
       : wait ? button('upload', 'Use my own file', 'upload', { css: 'sb-primary' }) + button('agent', 'Ask agent', 'sparkle')
       : button(run ? 'retry-step' : 'open-step', run ? 'Retry' : `${verb} ${label}`, 'sparkle', { css: 'sb-primary', value: stage }) + button('upload', 'Use my own file', 'upload', { css: 'sb-quiet' })}</div></div></div>`;
   }
@@ -2715,14 +2738,16 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   const cancelJob = (id) => fetch(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-  async function cancelStep(stage) {
-    const phase = board().frames[stage];
-    if (board().flow) stopFlow(board(),'Run cancelled');
+  async function cancelStep(stage, target = board()) {
+    const phase = target.frames[stage];
+    if (target.flow) stopFlow(target,'Run cancelled');
     const id = phase.run?.job;
+    if (watched && watched.job === id) watched.cancelled = true;
     delete phase.run;
     enqueueSave();
     render();
     if (id && !(await cancelJob(id)).ok) throw new Error('Hoard could not cancel this run.');
+    await refreshWatch();
   }
 
   function startTake(stage, options) {
@@ -2844,6 +2869,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       }
     }
     paintRuns();
+    void refreshWatch();
     // unref: as for the Blender poll, the timer must not keep Node alive.
     runTimer = setTimeout(watchRuns, 2000);
     runTimer?.unref?.();
@@ -3669,7 +3695,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (action === 'open-step') {
       closeDialog();
       activate(value);
-      if (stepEmpty(value)) await openStart(value);
+      // With gates, this path can lack a draft while others have one.
+      if (stepEmpty(value) || (board().gates && !frame().pick)) await openStart(value);
     }
     else if (action === 'revise-step') openRevise(value);
     else if (action === 'redo-step') await openStart(value, true);
@@ -3678,6 +3705,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       await startTake(value, { card: cards.find((card) => card.id === run?.card), note: run?.note });
     }
     else if (action === 'cancel-step') await cancelStep(value);
+    else if (action === 'watch-step') await watchStep(value);
+    else if (action === 'close-watch') { watched = null; watchPanel.hidden = true; }
+    else if (action === 'cancel-watched') {
+      const entry = watchedPhase();
+      if (entry) await cancelStep(entry.stage, entry.target);
+    }
     else if (action === 'dismiss-step' && board().frames[value]?.run?.error) {
       delete board().frames[value].run;
       enqueueSave();

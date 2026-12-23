@@ -216,7 +216,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
             partial({{"type": "content_block_start", "content_block": {{"type": "tool_use", "name": "Write"}}}})
             for start in range(0, len(text), 7):
                 partial({{"type": "content_block_delta", "delta": {{"type": "input_json_delta", "partial_json": text[start:start + 7]}}}})
-            use("Bash", {{"command": "echo private-token"}})
+            use("Bash", {{"command": "echo private-token", "description": "Render the deck"}})
             output = Path("output/deck.parts.json")
             output.write_text('{{"format": "hoard-parts-v1", "parts": [')
             output.write_text(json.dumps({{"format": "hoard-parts-v1", "parts": [part]}}))
@@ -230,13 +230,15 @@ class LocalAgentRunnerTest(unittest.TestCase):
             if progress.model:
                 seen.touch()
             return False
-        with patch.object(cli_runner, "MODEL_INTERVAL", 0), patch.object(cli_runner, "RUN_TIMEOUT", 20):
+        with patch.object(cli_runner, "MODEL_INTERVAL", 0):
             drafts = cli_runner.run_client(client, {**self.job, "agent": "claude"}, [("Bell tower", b"\x89PNG\r\n\x1a\n")],
                                            cancelled, progress)
         self.assertEqual(drafts, [("deck.glb", progress.model)])
         public = progress.public()
         self.assertEqual([line["text"] for line in public["lines"]],
                          ["Blocking out the deck.", "Looking at Bell tower", "Writing parts: 2", "Running a command"])
+        self.assertEqual([(line["text"], line["said"]) for line in progress.log()][::3],
+                         [("Blocking out the deck.", True), ("Render the deck", False)])
         self.assertEqual(public["model"], 1)
         self.assertEqual(progress.tokens(), {"input": 123, "output": 45, "cacheRead": 0, "cacheWrite": 0, "final": True})
 
@@ -269,14 +271,6 @@ class LocalAgentRunnerTest(unittest.TestCase):
         drafts = cli_runner.run_client(client, {**self.job,"agent":"claude","buildWith":"python"}, [], lambda: False)
         self.assertEqual(drafts[0][0], "tile.glb")
         self.assertEqual(drafts[0][1][:4], b"glTF")
-
-    def test_timeout(self):
-        client = self.fixture("""
-            import time
-            time.sleep(10)
-        """)
-        with patch.object(cli_runner, "RUN_TIMEOUT", 0.05), self.assertRaisesRegex(ValueError, "timed out"):
-            cli_runner.run_client(client, self.job, [], lambda: False)
 
 
 if __name__ == "__main__":

@@ -54,6 +54,7 @@ globalThis.fetch = async (url,options={})=>{
     return response(db);
   }
   if(url==='/api/jobs') return response({jobs});
+  if(url===`/api/jobs/${jobs[0].id}/log`) return response({lines:[{at:'2026-01-01T10:00:00Z',text:'Writing build.py',said:false},{at:'2026-01-01T10:00:04Z',text:'The deck is too thin. I will widen it.',said:true}]});
   if(url==='/api/catalogue'||url==='/api/workspace/library')return response({items:[],data:{}});
   if(url==='/api/previews')return response({sources:{},previews:{},blender:false});
   throw Error('Unexpected request '+url);
@@ -94,11 +95,19 @@ assert.ok(calls[0].dependencies.some(pin=>pin.cardId===alternate.id));
 assert.equal(calls[0].stage,'whitebox');
 assert.equal(saved().whitebox.cards.length,1);
 assert.match(q('.sb-run-bar').textContent,/Claude Code.*opus.*Whitebox.*Working.*60 new tokens so far.*Building the bridge/s);
+// Watch shows what the agent says and does, and stays open when the run ends.
+q('.sb-run-bar [data-sb-action="watch-step"]').click();
+await wait();
+assert.match(q('.sb-watch .is-said').textContent,/The deck is too thin/);
+assert.match(q('.sb-watch [data-watch-state]').textContent,/Working/);
+assert.ok(!q('.sb-watch footer').hidden);
 Object.assign(jobs[0],{status:'ready',results:[{name:'New block',url:'/drafts/new.png'}],
   tokens:{input:35,output:10,cacheRead:40,cacheWrite:20,final:true}});
 for(let i=0;i<45 && root.querySelector('.sb-run-bar');i++) await wait(100);
 await wait(220);
 assert.equal(root.querySelector('.sb-run-bar'),null);
+assert.match(q('.sb-watch [data-watch-state]').textContent,/Finished/);
+assert.ok(q('.sb-watch footer').hidden);
 assert.equal(saved().whitebox.cards.length,2);
 assert.equal(saved().whitebox.cards[0].id,'block');
 assert.equal(saved().whitebox.approvalId,'ok-block');
