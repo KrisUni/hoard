@@ -105,7 +105,9 @@ assert.ok(card('block').classList.contains('is-selected'));
 assert.equal(focusLoads, 0);
 assert.ok(document.querySelector('[data-sb-action="alternative"]'));
 assert.equal(document.querySelector('[data-sb-action="revise"], [data-sb-action="connect"]'), null);
-assert.match(q('[data-sb-card="build"] .sb-revising').textContent, /Revising.*Working.*Fitting the deck/);
+assert.equal(q('[data-sb-card="build"] .sb-revising').getAttribute('aria-label'), 'Revising');
+assert.equal(q('[data-sb-card="build"] .sb-revising').textContent, '', 'a running card shows only the circle');
+assert.ok(q('[data-sb-card="build"] .sb-revising .sb-spinner'));
 assert.equal(card('block').querySelector('.sb-revising'), null);
 
 // An image card still opens Focus on double-click.
