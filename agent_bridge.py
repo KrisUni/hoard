@@ -40,11 +40,13 @@ PAIRED_TOOLS = {
         "view":{"type":"string","enum":["thumb","front","side","top"]}}),
     "show_in_hoard": ("show_in_hoard", "Show a shared card in the browser and return its companion URL. Use IDs from inspect_gates.", {
         "board": {"type":"string"}, "stage": {"type":"string"}, "card": {"type":"string"}, "revision": {"type":"string"}}),
-    "command_status": ("command_status", "Check delivery and get the job_id to claim for your gate request.", {
+    "command_status": ("command_status", "Check delivery and get the job_id to claim for your gate request. "
+                       "A reason says what a delivered run waits for. Do not poll a stopped, stale or expired one.", {
         "request_id": {"type":"string"}}),
     "publish_preview": ("publish_preview", "Show temporary progress for your claimed job. Supply text or a project PNG, JPEG or GLB path.", {
         "job_id": {"type":"string"}, "text": {"type":"string"}, "path": {"type":"string"}}),
-    "check_feedback": ("check_feedback", "Read pending designer feedback for this bridge, including saved annotations.", {
+    "check_feedback": ("check_feedback", "Read pending designer feedback for this bridge, including saved annotations. "
+                       "To continue for a chat that has closed, call show_in_hoard for its card first.", {
         "job_id": {"type":"string"}}),
     "acknowledge_feedback": ("acknowledge_feedback", "Mark one designer message received after reading it.", {
         "feedback_id": {"type":"string"}}),

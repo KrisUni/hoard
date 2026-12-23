@@ -167,6 +167,29 @@ class GateControlTest(unittest.TestCase):
         self.assertEqual(self.status()["status"], "expired")
         self.assertFalse(self.receive())
 
+    def test_delivered_run_reports_its_pause_and_ends_if_the_editor_dropped_it(self):
+        def elapse(seconds):
+            with self.state.jobs._connect(write=True) as db:
+                db.execute("UPDATE gate_commands SET expires=expires-?", (seconds,))
+        self.codex.call("gate_command", self.request)
+        elapse(290)
+        handle = self.receive()["commandHandle"]
+        elapse(30)  # a late delivery still leaves the editor time to save the run
+        self.assertEqual(self.status(), {"status": "delivered"})
+        self.board["flow"] = dict(commandHandle=handle, path=["whitebox"], skip=[], reason="Choose one draft")
+        self.save_board()
+        elapse(30)
+        self.assertEqual(self.status(), {"status": "delivered", "reason": "Choose one draft"})
+        self.board["frames"]["whitebox"]["run"] = {"job": "1" * 32, "error": "The input changed."}
+        self.save_board()
+        self.assertEqual(self.status()["reason"], "The input changed.")
+        del self.board["flow"]
+        self.save_board()
+        self.assertEqual(self.status(), {"status": "stopped"})
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            self.state.jobs.handle("POST", "/api/jobs", dict(requestId="1" * 32, board="test", stage="whitebox",
+                                   agent="codex", request="Make the mesh", commandHandle=handle))
+
     def test_only_originating_bridge_can_find_read_claim_or_retry_targeted_work(self):
         other = PairedBridge(self.state.connections._path("codex"))
         self.codex.call("gate_command", self.request)

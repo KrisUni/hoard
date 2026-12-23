@@ -110,6 +110,32 @@ class CompanionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.codex.call("acknowledge_feedback", {"feedback_id": "second"})
 
+    def test_feedback_reaches_a_new_chat_that_shows_the_card_once_its_author_is_silent(self):
+        job = self.job()
+        self.codex.call("claim", job)
+        self.codex.call("submit", dict(job, name="tower.png", data=base64.b64encode(b"draft").decode()))
+        self.codex.call("finish", job)
+        self.card["revisions"][0]["jobId"] = job["job_id"]
+        self.save()
+        self.browser("/feedback", dict(self.target, id="stranded", text="Widen this"))
+        receipt = {"feedback_id": "stranded"}
+        seen = self.state.connections.seen
+        seen["codex", self.codex.worker] -= 121
+        # Another chat of the same client that never showed this card must not take it.
+        self.assertFalse(self.other.call("check_feedback", {})["feedback"])
+        with self.assertRaises(ValueError):
+            self.other.call("acknowledge_feedback", receipt)
+        self.other.call("show_in_hoard", self.target)
+        message, = self.other.call("check_feedback", job)["feedback"]
+        self.assertEqual(message["text"], "Widen this")
+        # The author still comes first when it returns.
+        self.assertTrue(self.codex.call("check_feedback", {})["feedback"])
+        self.assertFalse(self.other.call("check_feedback", {})["feedback"])
+        seen["codex", self.codex.worker] -= 121
+        self.assertTrue(self.other.call("acknowledge_feedback", receipt)["received"])
+        self.assertFalse(self.codex.call("check_feedback", {})["feedback"])
+        self.assertTrue(self.browser("/review", self.target)["history"][0]["received"])
+
     def test_only_claimant_can_preview_and_media_expires_on_cancel(self):
         job = self.job()
         progress = dict(job, text="Checking the roof")
