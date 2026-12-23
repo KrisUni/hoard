@@ -8,7 +8,7 @@ Point at a version, mark up the model, say what should change. Your agent builds
 
 Claude Code · Codex · Antigravity · Blender · Unreal Engine
 
-<img src="docs/readme/hero.gif" width="100%" alt="A death knight made with an AI agent in Hoard: whitebox, geometry, texturing and a run animation">
+<img src="docs/readme/hero.png" width="100%" alt="A death knight made with an AI agent in Hoard: whitebox, geometry and texturing">
 
 </div>
 
