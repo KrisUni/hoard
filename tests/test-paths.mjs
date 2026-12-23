@@ -135,6 +135,7 @@ assert.deepEqual(picks(),['A','W1','G1']);
 assert.deepEqual(['concept','whitebox','geometry'].map(id=>frames()[id].approvalId),['ok-A','ok-W1','ok-G1']);
 await tap(made.id);
 assert.equal(frames().whitebox.approvalId,second);
-assert.ok(q('[data-sb-section=geometry] [data-sb-action=open-step]'),'this path can make its own geometry');
+q('[data-sb-section=geometry] [data-sb-action=open-step]').click(); await wait();
+assert.match(q('dialog h2').textContent,/geometry/i,'this path can make its own geometry');
 console.log('PASS strings, paths, Alternate, switching during a job and approvals per path');
 process.exit(0);
