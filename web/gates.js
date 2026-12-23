@@ -305,20 +305,36 @@ export function waitingFor(kind,blender,unreal) {
   return '';
 }
 
-// Parts of the model this one was made from that it no longer has. A renamed part counts too: only names are compared.
-export function missingParts(board, revision) {
-  const names = stats => stats?.parts <= 500 ? stats.names : null;  // model_checks.py keeps only the first 500
-  const kept = names(revision?.modelStats);
-  if (!kept) return [];
+// Alternate and Revise pin the selected revision separately from upstream dependencies.
+// A fresh run has a synthetic stage ID instead of a source model.
+function sourceModel(board, revision, frame) {
+  const id = revision.sourceRevision;
+  if (typeof id === 'string' && !id.startsWith('stage:')) {
+    for (const phase of frame ? [frame] : Object.values(board.frames)) {
+      for (const card of phase.cards) {
+        const source = card.revisions?.find(item => item.id === id);
+        if (source?.modelStats?.names) return source.modelStats;
+      }
+    }
+  }
   for (const pin of revision.dependencies || []) {
     if (pin.boardId && pin.boardId !== board.id) continue;
     const source = board.frames[pin.stage]?.cards.find(card => card.id === pin.cardId)
       ?.revisions?.find(item => item.id === pin.revisionId);
-    const before = names(source?.modelStats);
-    // The 1.8 m person is only there for scale. The same rule as scaleHeight in model_checks.py.
-    if (before) return before.filter(name => name && !kept.includes(name) && !/1[.,]8m/.test(name.toLowerCase().replaceAll(' ', '')));
+    if (source?.modelStats?.names) return source.modelStats;
   }
-  return [];
+}
+
+// A rename counts as a missing part. The 1.8 m scale person can be removed.
+export function missingParts(board, revision, frame) {
+  // model_checks.py keeps only the first 500 names. Never compare partial lists.
+  const names = stats => stats?.parts <= 500 && Array.isArray(stats.names) ? stats.names : null;
+  const kept = names(revision?.modelStats);
+  if (!kept) return [];
+  const before = names(sourceModel(board, revision, frame));
+  if (!before) return [];
+  const present = new Set(kept);
+  return before.filter(name => name && !present.has(name) && !/1[.,]8m/.test(name.toLowerCase().replaceAll(' ', '')));
 }
 
 // Measurements only. Whether a model is good enough is the reviewer's decision.

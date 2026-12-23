@@ -174,6 +174,13 @@
 .sb-dialog input[type=text], .sb-dialog input[type=number], .sb-dialog input[type=file], .sb-dialog input[type=url], .sb-dialog textarea, .sb-dialog select { display: block; width: 100%; padding: 9px 10px; border: 1px solid var(--sb-line); border-radius: 7px; background: var(--sb-panel); color: var(--sb-text); font-size: 14px; }
 .sb-dialog input:focus, .sb-dialog textarea:focus, .sb-dialog select:focus { border-color: var(--sb-mint); }
 .sb-dialog textarea { min-height: 104px; resize: vertical; }
+.sb-dialog .sb-run-note textarea { min-height: 66px; }
+.sb-dialog .sb-build { margin: 0; justify-content: stretch; }
+.sb-advanced { border-top: 1px solid var(--sb-line); padding-top: 12px; }
+.sb-advanced summary { cursor: pointer; color: var(--sb-text); font-size: 13px; font-weight: 600; }
+.sb-advanced summary span { float: right; color: var(--sb-dim); font-size: 12px; font-weight: 400; }
+.sb-advanced summary:focus-visible { outline: 2px solid var(--sb-mint); outline-offset: 3px; }
+.sb-advanced .sb-gate-prompt { margin-top: 12px; }
 .sb-dialog .sb-fieldhint { color: var(--sb-dim); font-size: 12px; font-weight: 400; }
 .sb-dialog .sb-error { color: #ffc0af; font-size: 13px; }
 .sb-dialog .sb-details-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-content: start; gap: 7px 13px; margin: 0; font-size: 12px; }

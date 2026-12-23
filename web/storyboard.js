@@ -25,6 +25,7 @@ import { pendingSends, blenderRevision, mergeCameras, sendSummary } from './blen
 import { captureEntries, captureRevision, findingSummary, capturesByCamera, CAPTURE_SIZES } from './unreal.js';
 import { TOOLS, reviewSteps, checkSteps, planEntries, planState, planLine, skippedLines, stepsText, appliedLines } from './apply.js';
 import { tokenCount, tokenLabel, tokenDetails } from './usage.js';
+import {stepFields} from './step-dialog.js';
 import { canMake, stepRequest } from './steps.js';
 
 const ENDPOINT = '/api/workspace/boards';
@@ -461,7 +462,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const result = await response.json();
       serverRevision = result.revision;
       data = Array.isArray(result.data?.boards) && result.data.boards.length ? result.data :
-        demo ? demoProjects(() => sampleData().boards[0], STAGES) : sampleData();
+        demo ? demoProjects(() => sampleData().boards[0], STAGES, result.demoModels) : sampleData();
       cameraBoard = null;
       committed = duplicate(data);
       let recovered;
@@ -934,7 +935,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       : `<div class="sb-revising" role="status"><i class="sb-spinner" aria-hidden="true"></i><strong>${board().gates ? 'Making an alternate' : 'Revising'}</strong><span data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run, true)}</span></div>`;
     const engineNote = board().gates && ['integration','anim_integration','vfx_integration','in_game','optimization','collision'].includes(detailsFor(stage).kind) && !revision.unreal
       ? '<span class="sb-chip sb-amber">Not checked in Unreal</span>' : '';
-    const missing = gates.missingParts(board(), revision);
+    const missing = gates.missingParts(board(), revision, source);
     const missingNote = missing.length ? `<span class="sb-chip sb-amber sb-missing" title="${esc(`In the model this was made from, but missing or renamed here: ${missing.join(', ')}`)}">${missing.length > 1 ? `${missing.length} parts missing` : `Missing: ${esc(missing[0])}`}</span>` : '';
     const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
     return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}${activity}<div class="sb-overlays">${chip}${engineNote}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? `<button type="button" class="sb-chip sb-3d" data-sb-action="focus3d" data-sb-value="${esc(card.id)}" title="Inspect parts in 3D Focus">3D · Parts</button>` : ''}${missingNote}</div><div class="sb-caption">
@@ -1029,11 +1030,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       ${makesModel(stage) ? `<option value="hoard"${!value ? ' selected' : ''}>Hoard parts</option>` : ''}</select>
       <small data-build-notice${value==='python' ? '' : ' hidden'}>The agent runs local code with your account’s permissions.</small></label>`;
   }
-  // The gate's prompt, shown in the window that starts a job. Classic boards have no gate to keep one on.
-  function promptField(stage) {
-    const gate = board().gates?.find(g=>g.id===stage);
-    return gate ? `<label class="sb-prompt">Prompt<textarea name="prompt" rows="8" maxlength="1500">${esc(gates.promptFor(gate))}</textarea>
-      <small class="sb-fieldhint">Saved with this gate. Clear the box to go back to the default.</small></label>` : '';
+  function runFields(stage, revise = false) {
+    const gate = board().gates?.find(g => g.id === stage);
+    return stepFields({gate, revise, buildChoice: buildChoice(stage)});
   }
   function chooseBuild(event) {
     if (!event.target.matches?.('[data-sb-build]')) return;
@@ -2490,7 +2489,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) return reviewParent();
     const failures = revision.assessment?.passed===false ? [revision.assessment.summary] : [];
     const facts = gates.modelFacts(revision.modelStats);
-    const missing = gates.missingParts(target, revision);
+    const missing = gates.missingParts(target, revision, frame());
     const override = failures.length ? `<label class="sb-check"><input type="checkbox" name="override" required>Approve despite failed checks · ${esc(failures.join(' · '))}</label>` : '';
     if (frameRunning(frame())) throw Error('Wait for the current job before approving.');
     const currentFrame = frame();
@@ -2789,7 +2788,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function savePrompt(stage, values) {
     const gate = board().gates?.find(g=>g.id===stage);
-    if (gate) edit(() => gates.setPrompt(gate, values.get('prompt')));
+    const prompt = values.get('prompt');
+    if (gate && prompt != null && prompt !== gates.promptFor(gate)) edit(() => gates.setPrompt(gate, prompt));
   }
 
   // The prompt is read and changed here, between the button and the job.
@@ -2800,12 +2800,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const reason = cannotStart(stage) || missingInput(stage);
     if (reason) return announce(reason);
     const action = redo ? 'Redo' : verb;
-    modal({ title: `${action} ${inline(label)}`, description: redo ? 'Makes another take from the approved work. This one stays on the board.' : 'Starts an agent job with this prompt and your selected inputs, notes and arrows.',
-      body: promptField(stage) + buildChoice(stage),
+    modal({ title: `${action} ${inline(label)}`, description: redo ? 'Makes another take from the approved work. This one stays on the board.' : 'The agent uses your selected inputs, notes and arrows.',
+      body: runFields(stage),
       footer: submitButton(action),
       onSubmit(values) {
         savePrompt(stage, values);
-        return startTake(stage);
+        return startTake(stage, {note: trim(values.get('note'))});
       } });
   }
 
@@ -2815,7 +2815,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (!card) return;
     const action = board().gates ? 'Alternate' : 'Revise';
     modal({ title: `${action} ${inline(detailsFor(stage).label)}`, description: board().gates ? 'Makes a changed version next to this one, from your notes and 3D edits. This one stays as it is.' : 'Starts from this version with your notes and 3D edits. The current version stays in the card’s history.',
-      body: '<label>What should change? (optional)<textarea name="note" maxlength="2000" autofocus placeholder="Widen the deck to 4 m. Keep the towers."></textarea></label>' + promptField(stage) + buildChoice(stage),
+      body: runFields(stage, true),
       footer: submitButton(action),
       onSubmit(values) {
         const note = trim(values.get('note'));
