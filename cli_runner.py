@@ -1,6 +1,6 @@
 """Run an installed agent client in a disposable Hoard draft workspace."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 import json
 import os
 from pathlib import Path
@@ -11,6 +11,7 @@ import stat
 import sys
 import subprocess
 import tempfile
+import threading
 import time
 
 import parts
@@ -39,6 +40,8 @@ LIVE_GUIDE = (
     "Save the main volumes first as a complete, valid draft. Then add the rest to that same file in two or three "
     "stages, with edits instead of rewriting it."
 )
+MESSAGE_GUIDE = (" They can send you messages while you work. Each one is part of the request and wins over what it changes. "
+                 "Say in one short sentence what you will do about it, then carry on.")
 BLENDER_GUIDE = (
     "Build the 3D draft with Blender. Write a Python script in work/ and run it from the working directory with exactly "
     "this form: ./blender --python work/build.py (it already runs in the background with factory settings). "
@@ -62,6 +65,7 @@ def _command(executable, agent, model, prompt, blender=False, python_model=False
     if agent == "claude":
         return [executable, "-p", "--permission-mode=acceptEdits",
                 "--no-session-persistence", "--output-format=stream-json", "--verbose", "--include-partial-messages",
+                "--input-format=stream-json", "--replay-user-messages",
                 *model_args, *(["--allowedTools=Bash(./blender:*)"] if blender else
                                ["--allowedTools=Bash(./python-model)"] if python_model else [])]
     return [executable, "--sandbox", "--mode=accept-edits", "--disable-slash-commands",
@@ -86,6 +90,14 @@ def _stop(process):
     process.wait()
 
 
+def _send(stream, outbox):
+    # A client that is gone takes no more input. The loop in _run reports how it ended.
+    with suppress(OSError), stream:
+        while (line := outbox.get()) is not None:
+            stream.write(line)
+            stream.flush()
+
+
 def _run(command, client, directory, source, env, cancelled, cleanup, progress, latest_model):
     options = ({"start_new_session": True} if os.name == "posix" else
                {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP})
@@ -101,6 +113,8 @@ def _run(command, client, directory, source, env, cancelled, cleanup, progress, 
     except OSError:
         raise ValueError(f"Hoard could not start {client}. Check that the local CLI is installed and executable.") from None
 
+    if source == subprocess.PIPE:
+        threading.Thread(target=_send, args=(process.stdin, progress.outbox), daemon=True).start()
     # A run has no time limit. It ends when the client does or when the person cancels it.
     next_model = 0
     try:
@@ -119,6 +133,7 @@ def _run(command, client, directory, source, env, cancelled, cleanup, progress, 
                 continue
     finally:
         _stop(process)
+        progress.stop()
         # A fast exit can leave the result event after our last poll. Flush
         # any partial final line too, including on an unsuccessful run.
         progress.feed(log.read() + b"\n")
@@ -280,7 +295,7 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
         # Claude Code cannot ask for permission here. Without this it writes scripts that it may not run.
         + (" Shell commands are not available. Work the numbers out yourself and write the draft file directly."
            if agent == "claude" and not blender and not python_model else "")
-        + LIVE_GUIDE
+        + LIVE_GUIDE + (MESSAGE_GUIDE if agent == "claude" else "")
     )
     try:
         with tempfile.TemporaryDirectory(prefix="hoard-agent-") as temporary, ExitStack() as cleanup:
@@ -318,7 +333,10 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
                    if key in LOCAL_ENV or key == CLIENT_HOME.get(agent)}
             env.update({"TMPDIR": str(directory), "TEMP": str(directory), "TMP": str(directory)})
             with tempfile.TemporaryFile() as source:
-                if agent != "antigravity":
+                if agent == "claude":
+                    source = subprocess.PIPE
+                    progress.start(prompt)
+                elif agent != "antigravity":
                     source.write(prompt.encode("utf-8"))
                     source.seek(0)
                 _run(command, client, directory, source, env, cancelled, cleanup, progress,

@@ -1,19 +1,32 @@
 // The live view of one agent run: everything it says and does, newest at the bottom.
 // The lines come from Hoard's memory and are never saved on the board.
-const row = (line, esc) => `<li${line.said ? ' class="is-said"' : ''}><time>${esc(new Date(line.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}))}</time><span>${esc(line.text)}</span></li>`;
+const row = (line, esc) => `<li${line.said ? ` class="is-said${line.you ? ' is-you' : ''}"` : ''}><time>${esc(new Date(line.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}))}</time><span>${esc(line.text)}${line.waiting ? '<small>The agent reads this after its current step.</small>' : ''}</span></li>`;
 
-export function openWatch(panel, title, {button, esc}) {
+export function openWatch(panel, title, {button, esc, send}) {
   panel.innerHTML = `<header><div><strong>${esc(title)}</strong><span data-watch-state role="status"></span></div>${button('close-watch', 'Close', 'close', {iconOnly: true, css: 'sb-quiet'})}</header>
     <img alt="The model so far" hidden>
     <div class="sb-watch-log" tabindex="0" aria-label="What the agent is doing"><ol></ol></div>
-    <footer>${button('cancel-watched', 'Cancel run', 'close')}</footer>`;
+    <footer><form hidden><textarea name="message" rows="2" maxlength="4000" required aria-label="Message to the agent" placeholder="Tell the agent what to change…"></textarea><button type="submit" class="sb-btn sb-primary">Send</button></form>
+      ${button('cancel-watched', 'Cancel run', 'close')}</footer>`;
+  const form = panel.querySelector('form'), field = form.querySelector('textarea');
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const text = field.value.trim();
+    if (text && await send(text)) field.value = '';
+  };
+  field.onkeydown = event => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    event.preventDefault();
+    form.requestSubmit();
+  };
   panel.hidden = false;
 }
 
 // Only changed lines are replaced, so reading back or selecting text is not disturbed.
-export function paintWatch(panel, {state, working, picture, lines}, {esc}) {
+export function paintWatch(panel, {state, working, listening, picture, lines}, {esc}) {
   panel.querySelector('[data-watch-state]').textContent = state;
   panel.querySelector('footer').hidden = !working;
+  panel.querySelector('form').hidden = !listening;
   const log = panel.querySelector('.sb-watch-log'), list = log.querySelector('ol'), image = panel.querySelector('img');
   const following = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
   if (picture && image.getAttribute('src') !== picture) { image.setAttribute('src', picture); image.hidden = false; }

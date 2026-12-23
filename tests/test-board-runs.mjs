@@ -46,7 +46,7 @@ for (const [phase, id] of [['concept','tower'],['whitebox','block']]) {
 let db = {revision:1,data:{activeBoard:'b',boards:[{id:'b',title:'Bridge',recipe:'location',stage:'concept',brief:'Keep the route visible.',frames}]}};
 const saved = () => db.data.boards[0].frames;
 const jobs = [{id:'old',board:'other',launch:true,tokens:{input:9000,output:0,cacheRead:0,cacheWrite:0,final:true}}];
-const calls = [];
+const calls = [], told = [];
 globalThis.fetch = async (url,options={})=>{
   const response = value => ({ok:true,json:async()=>structuredClone(value)});
   if(url==='/api/workspace/boards'){
@@ -54,14 +54,15 @@ globalThis.fetch = async (url,options={})=>{
     return response(db);
   }
   if(url==='/api/jobs') return response({jobs});
-  if(url===`/api/jobs/${jobs[0].id}/log`) return response({lines:[{at:'2026-01-01T10:00:00Z',text:'Writing build.py',said:false},{at:'2026-01-01T10:00:04Z',text:'The deck is too thin. I will widen it.',said:true}]});
+  if(url===`/api/jobs/${jobs[0].id}/log`) return response({lines:[{at:'2026-01-01T10:00:00Z',text:'Writing build.py',said:false},{at:'2026-01-01T10:00:04Z',text:'The deck is too thin. I will widen it.',said:true},...told],listening:jobs[0].status==='working'});
+  if(url===`/api/jobs/${jobs[0].id}/message`) { told.push({at:'2026-01-01T10:00:09Z',text:JSON.parse(options.body).text,said:true,you:true,waiting:true}); return response({}); }
   if(url==='/api/catalogue'||url==='/api/workspace/library')return response({items:[],data:{}});
   if(url==='/api/previews')return response({sources:{},previews:{},blender:false});
   throw Error('Unexpected request '+url);
 };
 await mountStoryboard(root,{runAgent:async(brief, request, id)=>{
   calls.push(brief);
-  const job = {id,stage:brief.stage,board:brief.board,agent:'claude',agentName:'Claude Code',model:'opus',launch:true,
+  const job = {id,stage:brief.stage,board:brief.board,agent:'claude',agentName:'Claude Code',model:'opus',launch:true,request:request+'\n\nChange this: Make it wider.',
     status:'working',progress:{idle:1,lines:[{text:'Building the bridge'}]},tokens:{input:35,output:5,cacheRead:40,cacheWrite:20,final:false}};
   jobs.unshift(job);
   return job;
@@ -101,7 +102,13 @@ await wait();
 assert.match(q('.sb-watch .is-said').textContent,/The deck is too thin/);
 assert.match(q('.sb-watch [data-watch-state]').textContent,/Working/);
 assert.ok(!q('.sb-watch footer').hidden);
-Object.assign(jobs[0],{status:'ready',results:[{name:'New block',url:'/drafts/new.png'}],
+assert.ok(!q('.sb-watch form').hidden);
+q('.sb-watch textarea').value=' Make it wider. ';
+await q('.sb-watch form').onsubmit({preventDefault(){}});
+assert.equal(q('.sb-watch .is-you small').textContent,'The agent reads this after its current step.');
+assert.match(q('.sb-watch .is-you').textContent,/Make it wider\./);
+assert.equal(q('.sb-watch textarea').value,'');
+Object.assign(jobs[0],{status:'ready',messages:['Paint it red.'],results:[{name:'New block',url:'/drafts/new.png'}],
   tokens:{input:35,output:10,cacheRead:40,cacheWrite:20,final:true}});
 for(let i=0;i<45 && root.querySelector('.sb-run-bar');i++) await wait(100);
 await wait(220);
@@ -112,6 +119,17 @@ assert.equal(saved().whitebox.cards.length,2);
 assert.equal(saved().whitebox.cards[0].id,'block');
 assert.equal(saved().whitebox.approvalId,'ok-block');
 assert.match(q('[data-sb-action="tokens"]').textContent,/· 65$/);
+// The new version carries the prompt that made it, folded until someone opens it. Imported ones have none.
+assert.equal(root.querySelectorAll('.sb-prompt').length,1);
+assert.equal(root.querySelector('.sb-prompt-text'),null);
+q('[data-sb-action="toggle-prompt"]').click();
+await wait(240);
+assert.match(q('.sb-prompt-text strong').textContent,/^Change this: Make it wider\.\s+Sent while it worked: Paint it red\.$/);
+assert.ok(q('.sb-prompt-text').textContent.length>40);
+assert.equal(saved().whitebox.cards[1].promptOpen,true);
+q('[data-sb-action="toggle-prompt"]').click();
+await wait(240);
+assert.equal(root.querySelector('.sb-prompt-text'),null);
 q('[data-sb-action="tokens"]').click();
 assert.match(q('[data-sb-usage]').textContent,/65 new tokens · 1 of 1 runs reported usage/);
 assert.doesNotMatch(q('[data-sb-usage]').textContent,/40 cache read/);
