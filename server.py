@@ -381,6 +381,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_bytes(f.read_bytes(), MIME.get(path.rsplit(".",1)[-1], "application/octet-stream"), "private, max-age=31536000, immutable")
         if path.startswith("/api/jobs/") and path.endswith("/live.glb"):
             return self.send_bytes(self.state.jobs.live_model(path.split("/")[3]), MIME["glb"])
+        if path.startswith("/api/jobs/") and path.endswith("/log"):
+            return self.send_json(self.state.jobs.run_log(path.split("/")[3]))
         if path == "/api/jobs" or path.startswith("/api/jobs/"):
             return self.send_json(self.state.jobs.handle("GET", self.path, {}))
         if path in ("/api/version", "/api/lib/version"):
