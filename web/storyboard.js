@@ -2923,13 +2923,18 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   async function watchRuns() {
     clearTimeout(runTimer);
-    const open = () => phases().filter(({ phase: { run } }) => run && !run.error && !starting.has(run.job));
-    if (!data || !open().length) return;
+    if (!data) return;
+    // A replacement may launch while the response is in flight. Only check the runs we asked about.
+    const pending = phases().filter(({ phase: { run } }) => run && !run.error && !starting.has(run.job))
+      .map(({ target, stage, phase }) => ({ boardId: target.id, stage, jobId: phase.run.job }));
+    if (!pending.length) return;
     const jobs = await fetch('/api/jobs', { cache: 'no-store' }).then(async (response) => response.ok ? (await response.json()).jobs : null).catch(() => null);
     answering = !!jobs;
     updateUsage(jobs);
-    for (const { target, stage, phase } of jobs && !gesture ? open() : []) {
-      const job = jobs.find((entry) => entry.id === phase.run.job);
+    for (const { boardId, stage, jobId } of jobs && !gesture ? pending : []) {
+      const phase = phaseOf(boardId, stage);
+      if (phase?.run?.job !== jobId || phase.run.error) continue;
+      const job = jobs.find((entry) => entry.id === jobId);
       if (job?.status === 'queued' || job?.status === 'working') {
         live.set(job.id, Object.assign(live.get(job.id) || {}, { progress: job.progress, status: job.status, reviewStatus:job.reviewStatus }));
         if (job.progress?.model) void shootModel(job.id, job.progress.model);
@@ -2944,7 +2949,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       } else if (job?.status === 'ready') {
         live.set(job.id, { status: 'ready' });
         paintRuns();
-        try { await addStepDraft(target.id, stage, job); }
+        try { await addStepDraft(boardId, stage, job); }
         finally { live.delete(job.id); }
       }
       else {
