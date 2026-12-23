@@ -224,6 +224,16 @@ try {
   assert.equal(await api((f) => f.dirty), false);
   await page.evaluate(() => document.querySelector('.f3-stage').focus());
 
+  // A narrow window hides the settings. Tools that start from them open them.
+  await page.setViewportSize({ width: 740, height: 800 });
+  for (const tool of ['section', 'lighting', 'camera', 'compare']) {
+    await page.click(`[data-f3-tool="${tool}"]`);
+    assert.ok(await page.isVisible(`[data-panel="${tool}"]`), `${tool} shows its settings`);
+    await page.click('[data-f3-action="side"]');
+  }
+  await page.setViewportSize({ width: 1400, height: 880 });
+  await page.evaluate(() => document.querySelector('.f3-stage').focus());
+
   // Compare with the build draft in every mode.
   await page.keyboard.press('k');
   const option = await page.$eval('[data-f3-input="compare"]', (select) => [...select.options].find((o) => /Bridge build/.test(o.textContent)).value);
