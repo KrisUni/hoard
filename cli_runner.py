@@ -268,7 +268,12 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
         + ("Read model_writer.py and write build.py here. Use from model_writer import Model. "
            "Run ./python-model with no arguments on POSIX or python -B build.py on Windows. "
            "Use only the Python standard library. Save a finished, self-contained GLB in output/. "
-           "Preserve input mesh names, UVs and existing edits. Check dimensions and revise before returning. "
+           "Preserve input mesh names, UVs and existing edits. Keep every part of the input model unless the request removes it. "
+           "To see a model, call render from model_view.py at the end of build.py, for example "
+           "render('output/title.glb', 'view.png', focus=['Part name']), and open the picture. It shows the front, "
+           "three-quarter, side and back. Look at the input models first, then at your own after every stage, and fix "
+           "what looks wrong. Do not write your own renderer. Keep these pictures out of output/. "
+           "Check dimensions and revise before returning. "
            if python_model else BLENDER_GUIDE if blender else parts.GUIDE)
         + (" If the request asks for a picture or a clip, save that in output/ instead of a GLB."
            if python_model or blender else "")
@@ -302,7 +307,8 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
             if blender:
                 _blender_command(directory, blender)
             if python_model:
-                (directory / "model_writer.py").write_bytes(Path(__file__).with_name("model_writer.py").read_bytes())
+                for name in ("model_writer.py", "model_view.py"):
+                    (directory / name).write_bytes(Path(__file__).with_name(name).read_bytes())
                 if os.name == "posix":
                     runner = directory / "python-model"
                     runner.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -E -s -S -B build.py\n")
