@@ -1126,22 +1126,36 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (chip) chip.textContent = 'Play';
     playing = null;
   }
-  async function playCard(card) {
+  // The last picked walk on the board plays without a click, until a person stops it.
+  const noAutoplay = new Set();  // revisions that were stopped, or turned out to have no clip
+  function autoplay() {
+    if (playing || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+    const cards = Object.values(board().frames).flatMap((source) => source.cards);
+    const card = [...host.querySelectorAll('.sb-card.is-picked [data-sb-action="play-card"]')].reverse()
+      .map((chip) => cards.find((entry) => entry.id === chip.dataset.sbValue))
+      .find((entry) => {
+        const { id, modelStats: { clips } } = activeRevision(entry);
+        return !noAutoplay.has(id) && (!clips || clips.length);  // older checks did not list clips, so those are tried once
+      });
+    if (card) void playCard(card, true);
+  }
+  async function playCard(card, auto = false) {
     const again = playing?.card === card.id;
-    stopPlaying();
-    if (again) return;
     const revision = activeRevision(card);
+    stopPlaying();
+    if (again) { noAutoplay.add(revision.id); return; }
     const mine = playing = { card: card.id, revision: revision.id, canvas: document.createElement('canvas') };
     placePlaying();
     try {
       const { playModel } = await loadLive3d();
-      const stop = await playModel(modelURL(liveRevision(revision)), mine.canvas, revision.lighting);
+      const stop = await playModel(modelURL(liveRevision(revision)), mine.canvas, revision.lighting, auto);
       if (playing === mine) mine.stop = stop;
       else stop();
     } catch (error) {
       if (playing !== mine) return;
       stopPlaying();
-      announce(error.message || 'This model could not be played.');
+      if (auto) noAutoplay.add(revision.id);
+      else announce(error.message || 'This model could not be played.');
     }
   }
   async function shootModel(id, version) {
@@ -1674,6 +1688,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     updateSave();
     placePlaying();
     if (overview) return;
+    autoplay();
     markActive();
     let usedLegacy = false;
     if (!view && legacyView && phaseLayout.has(activeStage())) {
