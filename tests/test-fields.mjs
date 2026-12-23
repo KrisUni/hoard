@@ -51,7 +51,7 @@ globalThis.fetch=async(path,opt={})=>{
   else if(path==='/api/previews') data={sources:{},previews:{}};
   return {ok:true,json:async()=>structuredClone(data)};
 };
-const root=document.querySelector('main');
+let root=document.querySelector('main');
 const wait=(ms=250)=>new Promise(r=>setTimeout(r,ms));
 const q=s=>{const e=root.querySelector(s);assert.ok(e,'missing '+s);return e};
 const saved=()=>state.data.boards[0];
@@ -129,17 +129,21 @@ assert.deepEqual(order(),start); assert.ok(q('[data-sb-section="materials"]'));
 assert.match(q('.sb-toast').textContent,/Knight is locked/);
 locked=false;
 
-// A running job keeps the order as it is.
-const running=document.createElement('main'); document.body.append(running);
-saved().frames.whitebox.run={job:'j'};
-root.remove();
-await mountStoryboard(running,{runAgent:()=>{}});
-running.querySelector('[data-map-board="b"]').click(); await wait(50);
-const area=running.querySelector('.sb-viewport');
-dispatch(running.querySelector('[data-gate-grip="lighting"]'),'pointerdown',{pointerId:5,button:0,clientX:300,clientY:2000});
-dispatch(area,'pointermove',{pointerId:5,clientX:300,clientY:900});
-dispatch(area,'pointerup',{pointerId:5,clientX:300,clientY:900});
-assert.match(running.querySelector('.sb-toast').textContent,/Finish or stop the run/);
+// A run of several gates keeps their order. One running step does not: it already has its inputs.
+async function dragLighting(flow) {
+  root.remove();
+  root=document.createElement('main'); document.body.append(root);
+  saved().frames.whitebox.run={job:'j'};
+  saved().flow=flow;
+  await mountStoryboard(root,{runAgent:()=>{}});
+  q('[data-map-board="b"]').click(); await wait(50);
+  await drag(grip('lighting'),top('lighting'),top('geometry')+10);
+}
+await dragLighting({path:['whitebox'],index:0,skip:[],budget:1});
+assert.match(q('.sb-toast').textContent,/Finish or stop the run/);
 assert.deepEqual(order(),start);
+await dragLighting();
+assert.equal(order().indexOf('lighting'),start.indexOf('geometry'));
+assert.equal(saved().frames.whitebox.run.job,'j','the step keeps running');
 console.log('PASS palette inputs, move gates, concept first, resize fields, cancel, remove, undo, locked assets and running jobs');
 process.exit(0);
