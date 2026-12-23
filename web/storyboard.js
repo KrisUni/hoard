@@ -950,7 +950,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const run = source.run?.card === card.id ? source.run : null;
     const activity = !run ? '' : run.error
       ? `<div class="sb-revising is-error" role="alert" title="${esc(run.error)}"><strong>${board().gates ? 'Alternate' : 'Revision'} failed</strong><span>${esc(run.error)}</span></div>`
-      : `<div class="sb-revising" role="status"><i class="sb-spinner" aria-hidden="true"></i><strong>${board().gates ? 'Making an alternate' : 'Revising'}</strong><span data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run, true)}</span></div>`;
+      : `<div class="sb-revising" role="status" aria-label="${board().gates ? 'Making an alternate' : 'Revising'}"><i class="sb-spinner" aria-hidden="true"></i></div>`;
     const engineNote = board().gates && ['integration','anim_integration','vfx_integration','in_game','optimization','collision'].includes(detailsFor(stage).kind) && !revision.unreal
       ? '<span class="sb-chip sb-amber">Not checked in Unreal</span>' : '';
     const missing = gates.missingParts(board(), revision, source);
