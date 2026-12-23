@@ -18,7 +18,6 @@ import subprocess
 import sys
 import threading
 from urllib.parse import unquote, urlsplit
-from uuid import uuid4
 
 import draft_review
 import gate_control

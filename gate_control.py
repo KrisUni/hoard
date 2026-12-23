@@ -75,17 +75,25 @@ def _commands(db, condition, params):
     return cursor.execute("SELECT rowid, * FROM gate_commands WHERE " + condition, params)
 
 
+def _held(document, row):
+    """The run the editor saved for this command. It may be paused for the designer."""
+    board = next((b for b in document["data"]["boards"] if b["id"] == row["board"]), {})
+    flow = board.get("flow") or {}
+    return flow if flow.get("commandHandle") == row["handle"] else None
+
+
 def _status(db, document, row):
     status = row["status"]
-    if status != "queued":
-        return status
-    if row["expires"] <= time.time():
+    action = json.loads(row["payload"])["action"]
+    late = row["expires"] <= time.time()
+    if status == "delivered" and action == "run" and late and not _held(document, row):
+        status = "stopped"
+    elif status == "queued" and late:
         status = "expired"
-    elif row["revision"] != document["revision"]:
-        action = json.loads(row["payload"])["action"]
+    elif status == "queued" and row["revision"] != document["revision"]:
         if action != "suggest" and (action != "run" or json.loads(row["routing"])["snapshot"] != _snapshot(document)):
             status = "stale"
-    if status != "queued":
+    if status != row["status"]:
         db.execute("UPDATE gate_commands SET status=? WHERE rowid=?", (status, row["rowid"]))
     return status
 
@@ -137,7 +145,14 @@ def paired(db, document, client, token, body):
         if not query and (old["board"] != board_id or old["payload"] != encoded):
             raise ValueError("Choose a new command ID for a different request.")
         status = _status(db, document, old)
-        return {"status": status, **({"job_id": routing["latest"]} if routing.get("latest") else {})}
+        result = {"status": status}
+        if routing.get("latest"):
+            result["job_id"] = routing["latest"]
+        elif flow := _held(document, old):
+            run = board["frames"][flow["path"][0]].get("run") or {}
+            if reason := run.get("error") or flow.get("reason"):
+                result["reason"] = reason
+        return result
     revision = body.get("revision")
     if type(revision) is not int or document["revision"] != revision:
         raise ValueError("Board changed. Call inspect_gates again.")
@@ -202,7 +217,9 @@ def receive(db, document, body):
         if _status(db, document, row) != "queued":
             continue
         command = json.loads(row["payload"])
-        db.execute("UPDATE gate_commands SET status='delivered' WHERE rowid=?", (row["rowid"],))
+        # The editor now has this long to save the run. See _status.
+        db.execute("UPDATE gate_commands SET status='delivered',expires=? WHERE rowid=?",
+                   (time.time() + EDIT_TTL, row["rowid"]))
         result = {"request": row["request"], "command": command}
         if command["action"] == "run":
             result["commandHandle"] = row["handle"]

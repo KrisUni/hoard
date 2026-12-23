@@ -2,7 +2,6 @@ body:not([data-tab=board]) #companionBtn,
 body:not([data-tab=board]) #boardFeedback,
 body.is-companion #tabbar { display:none }
 body.is-companion #boardPage { top:0 }
-#tabbar { overflow-x:auto; white-space:nowrap }
 .companion {
   position:absolute; inset:0; z-index:5; background:var(--sb-bg);
   display:grid; grid-template-rows:auto auto minmax(124px,1fr) auto auto;

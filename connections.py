@@ -175,8 +175,12 @@ class Connections:
         record = json.loads(path.read_text(encoding="utf-8"))
         return record if re.fullmatch(r"[a-zA-Z0-9_-]{32,100}", record.get("token", "")) else None
 
+    def recent(self, key):
+        """Whether a client, one of its bridges as (client, worker), or an extension called in the last two minutes."""
+        return time.monotonic() - self.seen.get(key, -1000) < 120
+
     def extension_live(self, tool="blender"):
-        return bool(self.extension(tool) and time.monotonic() - self.seen.get(f"{tool}-extension", -1000) < 120)
+        return bool(self.extension(tool) and self.recent(f"{tool}-extension"))
 
     def extension_code(self, record):
         return f"hoard:{self.endpoint.rsplit(':', 1)[1]}:{record['token']}"
@@ -227,7 +231,7 @@ class Connections:
         detected = bool(exe)
         if client == "antigravity" and not exe:
             detected = bool(shutil.which("antigravity"))
-        live = bool(record and time.monotonic() - self.seen.get(client, -1000) < 120)
+        live = bool(record and self.recent(client))
         if client == "unreal":
             paired = self.extension("unreal")
             detail = ("Editor script live: Unreal contacted Hoard in the last two minutes. " if self.extension_live("unreal") else
@@ -279,7 +283,7 @@ class Connections:
         record = self._load(client)
         if not record or not hmac.compare_digest(token, record["token"]):
             raise ValueError("MCP pairing expired. Reconnect in Hoard.")
-        self.seen[client] = time.monotonic()
+        self.seen[client] = self.seen[client, body.get("worker")] = time.monotonic()
         if body.get("op") == "hello":
             about = self._about()
             with self.lock:  # read again, so a pairing that was just revoked is not written back
