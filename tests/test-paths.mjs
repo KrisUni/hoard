@@ -61,17 +61,33 @@ Object.assign(f.geometry,{cards:[G1],pick:'G1',approvalId:approve(f.geometry,G1,
   assert.deepEqual(b.gates.slice(0,3).map(g=>b.frames[g.id].approvalId),['ok-A','ok-W1','ok-G1'],'approvals come back with their path');
 }
 
-let state={revision:1,data:{activeBoard:'b',boards:[board]}};
+const classic={id:'classic',title:'Classic concept',brief:'',stage:'concept',recipe:'concept',frames:{concept:gates.emptyFrame()}};
+let state={revision:1,data:{activeBoard:'b',boards:[board,classic]}};
+let pauseSave;
+function holdNextRun() {
+  let release;
+  const response = new Promise(resolve=>{ release=resolve; });
+  pauseSave = () => { pauseSave=null; return response; };
+  return release;
+}
 const jobs=[];
 globalThis.fetch=async(path,opt={})=>{
   let data={};
   if(path==='/api/workspace/boards'){
-    if(opt.method==='POST')state={revision:state.revision+1,data:JSON.parse(opt.body).data};
+    if(opt.method==='POST'){
+      const snapshot=JSON.parse(opt.body).data;
+      if(pauseSave && snapshot.boards[0].frames.whitebox.run){
+        const failure=await pauseSave();
+        if(failure) return failure;
+      }
+      state={revision:state.revision+1,data:snapshot};
+    }
     data=state;
   } else if(path==='/api/catalogue')data={items:[]};
   else if(path==='/api/workspace/library')data={data:{}};
   else if(path==='/api/previews')data={sources:{},previews:{}};
   else if(path==='/api/jobs')data={jobs};
+  else if(path.startsWith('/api/jobs/'))return {ok:false,status:404};
   return {ok:true,json:async()=>structuredClone(data)};
 };
 const root=document.querySelector('main');
@@ -88,8 +104,8 @@ const tap=async id=>{
 const submit=async()=>{q('dialog form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));await wait();
   assert.ok(!root.querySelector('dialog .sb-error:not([hidden])'),root.querySelector('dialog .sb-error')?.textContent)};
 const requests=[];
-await mountStoryboard(root,{runAgent:async(brief,request,id)=>{
-  requests.push({brief,request});
+await mountStoryboard(root,{runAgent:async(brief,request,id,build)=>{
+  requests.push({brief,request,build});
   // The server returns pins with their keys in another order.
   const job={id,revision:brief.revision,status:'working',stage:'whitebox',dependencies:brief.dependencies.map(({revisionId,...rest})=>({...rest,revisionId})),route:brief.route,results:[]};
   jobs.push(job);
@@ -102,7 +118,30 @@ assert.ok(q('[data-sb-card="B"]').classList.contains('is-off-path'));
 // Alternate: a new card, and the original keeps its version, pick and approval.
 await tap('W1');
 assert.equal(q('.is-active [data-sb-action="revise-step"]').textContent.trim(),'Alternate');
-q('.is-active [data-sb-action="revise-step"]').click();
+const revise=()=>q('.is-active [data-sb-action="revise-step"]').click();
+// Block the save with a promise, then exercise the three outcomes before the agent can start.
+const conflict=holdNextRun();
+revise();
+await submit();
+await until(()=>!pauseSave,'conflicting save reaches the server');
+conflict({ok:false,status:409});
+await until(()=>frames().whitebox.run?.error,'failed save reports a run error');
+assert.equal(requests.length,0);
+q('[data-sb-action=dismiss-step]').click();
+await until(()=>!frames().whitebox.run,'error dismissed');
+
+const cancelled=holdNextRun();
+revise();
+await submit();
+await until(()=>!pauseSave,'cancelled save reaches the server');
+q('[data-sb-action=cancel-step]').click();
+const beforeCancel=state.revision;
+cancelled();
+await until(()=>state.revision>beforeCancel && !frames().whitebox.run,'cancellation persisted');
+assert.equal(requests.length,0);
+
+const release=holdNextRun();
+revise();
 const advanced=q('dialog details.sb-advanced');
 assert.ok(!advanced.hasAttribute('open'));
 assert.ok(!advanced.contains(q('dialog [name=note]')));
@@ -110,7 +149,21 @@ assert.ok(!advanced.contains(q('dialog [data-build-notice]')));
 assert.equal(advanced.querySelector('[name=prompt]').value,gates.promptFor(board.gates[1]));
 q('dialog [name=note]').value='Longer legs';
 await submit();
-await until(()=>jobs.length,'the job starts');
+await until(()=>!pauseSave,'delayed save reaches the server');
+q('[data-sb-action=map]').click();
+q('[data-map-board=classic]').click();
+assert.equal(requests.length,0);
+release();
+await until(()=>state.data.activeBoard==='classic' && (jobs.length || frames().whitebox.run?.error),'the delayed launch settles');
+assert.equal(requests.length,1,frames().whitebox.run?.error);
+assert.equal(requests[0].brief.board,'b');
+assert.equal(requests[0].brief.stage,'whitebox');
+assert.equal(requests[0].brief.revision,'W1-1');
+assert.equal(requests[0].brief.dependencies[0].cardId,'A');
+assert.equal(requests[0].build,'');
+assert.ok(requests[0].request.startsWith(gates.promptFor(board.gates[1])));
+q('[data-sb-action=map]').click();
+q('[data-map-board=b]').click(); await wait();
 assert.match(requests[0].request,/Longer legs/);
 // Looking at the other concept while it works does not disturb it.
 await tap('B');
