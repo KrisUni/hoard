@@ -13,6 +13,7 @@ import { shapesMarkup, arrowHandle, groupCards, ungroup, linkCards, unlink, prun
   linkPhases, phaseLinksMarkup, prunePhaseLinks } from './shapes.js';
 import { markupLayer } from './markup.js';
 import { createBoardSave, ENDPOINT } from './board-save.js';
+import { createBoardHistory } from './board-history.js';
 import { createWheelLock, wheelZoomFactor, ZOOM_STEP } from './camera.js';
 import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
@@ -237,8 +238,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   let pointer;
   let libraryMount;
   let saveViewTimer;
-  const undos = [];
-  const redos = [];
+  const boardHistory = createBoardHistory();
 
   const board = () => data.boards.find((b) => b.id === data.activeBoard) || data.boards[0];
   const frame = () => board().frames[board().stage];
@@ -334,48 +334,28 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     event.returnValue = '';
   });
 
-  function pushUndo(before) {
-    undos.push(before);
-    if (undos.length > 50) undos.shift();
-    redos.length = 0;
-  }
-
   function edit(change, message = '') {
     saveViewport();
     const before = duplicate(data);
     change();
     if (JSON.stringify(before) === JSON.stringify(data)) return;
-    pushUndo(before);
+    boardHistory.push(before);
     enqueueSave();
     render();
     if (message) announce(message, true);
   }
 
-  function reverse(from = undos, to = redos) {
-    if (!from.length) return;
-    to.push(duplicate(data));
-    const layout = data.map;
-    // A running step is not a board edit: undo neither forgets it nor brings back a finished one.
-    const flows = new Map(data.boards.map(b=>[b.id,b.flow]));
-    const runs = new Map(phases().map(({ target, stage, phase }) => [`${target.id}/${stage}`, phase.run]));
-    data = from.pop();
-    for (const b of data.boards) {
-      const flow = flows.get(b.id);
-      if (flow && flow.path.every(id=>b.frames[id]) && (!flow.paired || b.control !== '')) b.flow = flow;
-      else delete b.flow;
-    }
-    for (const { target, stage, phase } of phases()) {
-      phase.run = runs.get(`${target.id}/${stage}`);
-      if (!phase.run) delete phase.run;
-    }
-    // Navigating the map is independent of a draft's undo stack.
-    if (layout) data.map = layout;
+  function undo() { showRestored(boardHistory.undo(data), 'Board edit undone'); }
+  function redo() { showRestored(boardHistory.redo(data), 'Board edit redone'); }
+  function showRestored(restored, message) {
+    if (!restored) return;
+    data = restored;
     selectedByStage.clear();
     selection = new Set();
     focusBoard();
     enqueueSave();
     render();
-    announce(from === undos ? 'Board edit undone' : 'Board edit redone');
+    announce(message);
   }
 
   async function load() {
@@ -476,12 +456,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   // The server refuses to drop a locked asset. Bring that work back instead of leaving the save stuck.
   // The person may have edited since, so keep those edits and put the work back in their undo steps too.
   function restoreIfLocked(restore) {
-    const removal = undos.at(-1);
+    const removal = boardHistory.latest();
     persisted().catch(error => {
-      const index = undos.indexOf(removal);
-      if (!error.locked || index < 0) return;
-      undos.splice(index, 1);
-      for (const saved of [data, ...undos.slice(index), ...redos]) restore(saved);
+      if (!error.locked || !boardHistory.withdraw(removal, restore)) return;
+      restore(data);
       enqueueSave();
       render();
       announce(error.message);
@@ -837,7 +815,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function menuBar() {
     const compact = { css: 'sb-quiet', compact: true };
     return `<header class="sb-command" aria-label="Storyboard tools"><div class="sb-actions">
-      ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !undos.length })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !redos.length })}
+      ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !boardHistory.canUndo })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !boardHistory.canRedo })}
       ${button('overview', 'History', 'history', { ...compact, pressed: overview })}
       ${gates.modeFor(board().recipe) ? button('gates','Gates','list',compact) : ''}
       ${board().gates && !board().flow ? button('gate-run','Run…','sparkle',compact) : ''}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button>
@@ -2174,7 +2152,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const card = named(field.closest('[data-sb-card]').dataset.sbCard);
     if (!card || card.text === field.value) return;
     if (!field.dataset.editing) {
-      pushUndo(duplicate(data));
+      boardHistory.push(duplicate(data));
       field.dataset.editing = 'true';
     }
     card.text = field.value;
@@ -3677,8 +3655,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (action === 'note') addNote();
     else if (action === 'library') await openLibrary();
     else if (action === 'close') closeDialog();
-    else if (action === 'undo') reverse();
-    else if (action === 'redo') reverse(redos, undos);
+    else if (action === 'undo') undo();
+    else if (action === 'redo') redo();
     else if (action === 'overview') { resetTools(); saveViewport(); overview = !overview; render(); }
     else if (action === 'upload') openUpload();
     else if (action === 'sample-blockout') {
@@ -3774,7 +3752,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (action === 'save-retry') await saves.retry();
     else if (action === 'save-conflict') conflictDialog();
     else if (action === 'save-local') downloadJSON(data, 'hoard-local-boards.json');
-    else if (action === 'load-remote') { closeDialog(); undos.length = redos.length = 0; saves.discard(); await load(); }
+    else if (action === 'load-remote') { closeDialog(); boardHistory.clear(); saves.discard(); await load(); }
   }
 
   function paintShapes(cards) {
@@ -4203,8 +4181,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if ((event.metaKey || event.ctrlKey) && key === 'd' && !event.shiftKey) { event.preventDefault(); openAlternative(); }
     else if (key === 'escape' && (connecting || selectedLink)) { event.preventDefault(); resetTools(); render(); }
     else if (event.shiftKey && event.code === 'Digit1') { event.preventDefault(); saveViewport(); overview = true; render(); }
-    else if ((event.metaKey || event.ctrlKey) && key === 'z') { event.preventDefault(); if (event.shiftKey) reverse(redos, undos); else reverse(); }
-    else if ((event.metaKey || event.ctrlKey) && key === 'y') { event.preventDefault(); reverse(redos, undos); }
+    else if ((event.metaKey || event.ctrlKey) && key === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
+    else if ((event.metaKey || event.ctrlKey) && key === 'y') { event.preventDefault(); redo(); }
     else if (event.metaKey || event.ctrlKey || event.altKey) return;
     else if (key === 'n') { event.preventDefault(); addNote(pointer && worldPoint(pointer.x, pointer.y)); }
     else if (key === ' ' && !event.target.closest('button')) { event.preventDefault(); space = true; }
@@ -4381,7 +4359,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (starting.size || data.boards.some(b => b.flow || Object.values(b.frames).some(frameRunning))) return;
     data = latest.data;
     saves.accept(latest.revision, data);
-    undos.length = redos.length = 0;
+    boardHistory.clear();
     focusBoard();
     render();
   }
