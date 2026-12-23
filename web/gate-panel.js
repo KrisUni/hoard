@@ -1,19 +1,19 @@
 import {modes,library,instance,emptyFrame,copyTemplate,customize,range,promptFor,setPrompt,unused,
-  startsWithConcept,assertIdle,moveGate,removeGate} from './gates.js';
+  startsWithConcept,assertIdle,assertNoFlow,moveGate,removeGate} from './gates.js';
 
 export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,button,submit,esc,uid,run,reset}) {
   const btn = (action,label,value,disabled=false) => button(action,label,'',{value,disabled,css:'sb-quiet'});
   const check = (name,label,checked) => `<label class="sb-check"><input name="${name}" type="checkbox"${checked ? ' checked':''}>${esc(label)}</label>`;
   const option = (value,label,selected) => `<option value="${esc(value)}"${selected ? ' selected':''}>${esc(label)}</option>`;
   const busy = () => Object.values(b.frames).some(f => f.run && !f.run.error);
-  function mutate(fn) {
-    assertIdle(b);
+  function mutate(fn, check = assertIdle) {
+    check(b);
     close();
     edit(() => { fn(); reset(); });
     list();
   }
   function move(id,index) {
-    mutate(() => moveGate(b,id,index));
+    mutate(() => moveGate(b,id,index), assertNoFlow);
   }
   function restore(id) {
     const [item] = b.removedGates.splice(b.removedGates.findIndex(r=>r.gate.id===id),1);
@@ -42,16 +42,16 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
     const off = at => rest.filter(d => d.at === at).map(d => `<div class="sb-gate-row sb-gate-off">
       <span class="sb-gate-index">–</span><span class="sb-gate-name">${esc(d.label)}</span>
       ${btn('gate-use','+ Add',d.kind,locked)}</div>`).join('');
-    const rows = b.gates.map((g,i) => off(i) + `<div class="sb-gate-row" data-gate="${esc(g.id)}" draggable="${!locked && i >= top}">
+    const rows = b.gates.map((g,i) => off(i) + `<div class="sb-gate-row" data-gate="${esc(g.id)}" draggable="${!b.flow && i >= top}">
       <span class="sb-gate-index">${i+1}</span>${btn('stage',g.label,g.id)}
       ${button('gate-lock',g.locked?'Unlock':'Lock','lock',{value:g.id,disabled:locked,iconOnly:true,pressed:!!g.locked,css:g.locked?'sb-primary':'sb-quiet'})}
       <span class="sb-stat">${g.review || (b.finalReview && i === b.gates.length-1) ? 'Review' : ''}</span>
-      ${btn('gate-up','↑',g.id,locked || i<=top)}${btn('gate-down','↓',g.id,locked || i<top || i===b.gates.length-1)}
+      ${btn('gate-up','↑',g.id,!!b.flow || i<=top)}${btn('gate-down','↓',g.id,!!b.flow || i<top || i===b.gates.length-1)}
       ${btn('gate-edit','Edit',g.id,locked)}${btn('gate-copy','Duplicate',g.id,locked)}
       ${btn('gate-remove','Remove',g.id,locked || b.gates.length===1)}
       ${btn('gate-add','+ Gate',g.id,locked)}</div>`).join('') + off(b.gates.length);
     const removed = (b.removedGates || []).map(({gate}) => btn('gate-restore','Restore '+gate.label,gate.id,locked)).join('');
-    modal({title:modes[b.mode]+' gates',css:'sb-wide',description:locked ? 'Stop the run to edit the sequence.' : 'Every gate for this kind of board. Greyed gates are not in use: + Add puts one in. Drag to reorder. Click a name to inspect its work.',
+    modal({title:modes[b.mode]+' gates',css:'sb-wide',description:b.flow ? 'Stop the run to edit the sequence.' : locked ? 'Gates can still be moved. Finish or stop the run for other changes.' : 'Every gate for this kind of board. Greyed gates are not in use: + Add puts one in. Drag to reorder. Click a name to inspect its work.',
       body:`<div>${rows}</div>${removed ? '<details><summary>Removed gates</summary>'+removed+'</details>':''}
         ${rest.length ? btn('gate-use-all','Add all '+rest.length+' unused gates','',locked) : ''}
         ${btn('gate-final',b.finalReview ? 'Final review · On' : 'Final review · Off','',locked)}
@@ -68,7 +68,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
     for (const row of dialog.querySelectorAll('[data-gate]')) {
       row.ondragstart = e => { source = row.dataset.gate; e.dataTransfer.setData('text/plain',source); };
       row.ondragover = e => {if (source) e.preventDefault();};
-      row.ondrop = e => {e.preventDefault(); if(source && !locked) move(source,Math.max(top,b.gates.findIndex(g=>g.id===row.dataset.gate)));};
+      row.ondrop = e => {e.preventDefault(); if(source) move(source,Math.max(top,b.gates.findIndex(g=>g.id===row.dataset.gate)));};
     }
   }
 

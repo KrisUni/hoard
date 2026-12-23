@@ -8,7 +8,8 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { sharedEngine, addLights, modelStats } from './live3d.js';
+import { sharedEngine, addLights, modelStats, movingCopy, startClip } from './live3d.js';
+import { bonesOf, showBones, bendClip, colorByBone, clearBones, strongestBone } from './bones3d.js';
 import * as C from './coords.js';
 import { normalizeLighting, lightingRig, MAX_LIGHTS } from './lighting3d.js';
 import { wheelZoomFactor } from './camera.js';
@@ -16,6 +17,7 @@ import { INTENTS, LIMITS, normalizeSpatial3d, describeChange } from './spatial3d
 import { unrealCameraChoices, mergeUnrealCamera, levelName } from './unreal.js';
 
 const ICONS = {
+  bones: 'M7 4a3 3 0 100 6 3 3 0 000-6zm10 10a3 3 0 100 6 3 3 0 000-6zM9.2 9.2l5.6 5.6',
   back: 'M15 18l-6-6 6-6',
   select: 'M5 3l14 10-7 1-3 7L5 3z',
   measure: 'M3 17L17 3l4 4L7 21zM7 13l2 2m1-5l2 2m1-5l2 2',
@@ -53,6 +55,7 @@ const TOOLS = [
   ['mask', 'Mask', 'M'],
   ['section', 'Section', 'X'],
   ['lighting', 'Lighting', 'L'],
+  ['bones', 'Bones', 'J'],
   ['camera', 'Camera', 'C'],
   ['compare', 'Compare', 'K'],
 ];
@@ -60,6 +63,7 @@ const TRANSFORM_TOOLS = { move: 'translate', rotate: 'rotate', scale: 'scale' };
 const SELECTION_TOOLS = new Set(['select', 'measure', 'move', 'rotate', 'scale']);
 const PANELS = { move: 'transform', rotate: 'transform', scale: 'transform' };
 const HINTS = {
+  bones: 'Click a bone or a spot on the model. That bone bends, and what it moves turns orange.',
   select: 'Click a part or its name. Ctrl/⌘-click to add or remove parts. Backspace deletes the selection.',
   move: 'Select an object, then drag an arrow or type a location. Moves alone are saved as proposals.',
   rotate: 'Select an object, then drag a ring or type angles. Angles are Blender\'s XYZ Euler degrees.',
@@ -149,7 +153,7 @@ function slopeMaterial() {
 
 // Each Focus works on its own copy: shared geometry, cloned materials. The cached model is never altered.
 function cloneModel(source) {
-  const model = source.clone(true);
+  const model = movingCopy(source);
   model.traverse((node) => {
     if (!node.isMesh) return;
     const base = Array.isArray(node.material) ? node.material.map((m) => m.clone()) : node.material.clone();
@@ -321,6 +325,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
             <label class="hf-range">Position <output data-f3-out="section"></output><input type="range" min="0" max="1000" value="500" data-f3-input="section"></label>
             <button ${TOGGLE} class="hf-button" data-f3-action="flipSection">Flip side</button>
           </div>
+          <div class="f3-panel" data-panel="bones" hidden>
+            <button type="button" class="hf-layer" data-f3-bone="-1">All bones</button>
+            <h4>Bones <span class="f3-count" data-f3-out="bones"></span></h4>
+            <div class="f3-objects f3-bones" role="group" aria-label="Bones"></div>
+          </div>
           <div class="f3-panel" data-panel="lighting" hidden></div>
           <div class="f3-panel" data-panel="camera" hidden>
             ${segmented('projection', [['perspective', 'Perspective'], ['orthographic', 'Orthographic']])}
@@ -379,6 +388,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       <div class="hf-zoom" role="group" aria-label="Views">
         <button ${TOGGLE} class="hf-button hf-icon hf-side-toggle" data-f3-action="side" aria-label="Show tool settings" title="Show tool settings">${icon('sheet')}</button>
         ${VIEWS.map(([view, label, key]) => `<button type="button" class="hf-button" data-f3-view="${view}" title="${label} view (${key})">${label}</button>`).join('')}
+        <button ${TOGGLE} class="hf-button" data-f3-action="play" title="Play the movement in this model" hidden>Play</button>
         <button type="button" class="hf-button hf-icon" data-f3-action="frame" title="Frame the selection or model (F)" aria-label="Frame">${icon('frame')}</button>
       </div>
     </footer>`;
@@ -465,7 +475,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   scenes.helpers.add(helpers.origins, helpers.measures, helpers.human, gizmo);
 
   let model = null, fitBox = null, fitSphere = null;
-  let tool = TOOLS.some(([key]) => key === initialTool) ? initialTool : 'select';
+  let tool = TOOLS.some(([key]) => key === initialTool) && initialTool !== 'bones' ? initialTool : 'select';  // bones wait for the model
   const selection = new Set();
   let selected = null; // Last part picked, used for previous/next navigation.
   const pivot = new THREE.Object3D();
@@ -2084,10 +2094,36 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (used < review.transforms.length) say(`${review.transforms.length - used} proposed transform${review.transforms.length - used === 1 ? '' : 's'} did not match an object in this model.`);
   }
 
+  // ----- movement -----
+  // A separate copy moves or shows its bones, so neither ever changes the model under review.
+  let playing = false, bone = -1;  // bone: its place in the list, or -1 for all
+  let moving = null;  // { root, rigged, mixer, clock }
+  function syncMoving() {
+    if (!model) return;
+    if (moving) { moving.root.removeFromParent(); if (moving.rigged) clearBones(moving.root); }
+    moving = null;
+    model.visible = true;  // a copy of a hidden model would be hidden too
+    const rigged = tool === 'bones';
+    if (playing || rigged) {
+      const root = movingCopy(model), chosen = bonesOf(root)[bone] || null;
+      const clip = playing ? root.animations[0] : chosen && bendClip(root, [chosen]);
+      if (rigged) { colorByBone(root, chosen); showBones(root, chosen); }
+      moving = { root, rigged, mixer: clip && startClip(root, clip), clock: new THREE.Clock() };
+      scenes.a.add(root);
+    }
+    model.visible = !moving;
+    const play = query('[data-f3-action="play"]');
+    play.textContent = playing ? 'Stop' : 'Play';
+    play.setAttribute('aria-pressed', String(playing));
+    for (const button of all('[data-f3-bone]')) button.setAttribute('aria-pressed', String(Number(button.dataset.f3Bone) === bone));
+    request();
+  }
+
   // ----- drawing -----
   function draw() {
     frameRequest = 0;
     if (closed || canvas.parentElement !== viewHost) return;
+    if (moving?.mixer) { moving.mixer.update(moving.clock.getDelta()); request(); }
     const { width, height } = size();
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, width, height);
@@ -2216,8 +2252,9 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   lightingPanel.addEventListener('change', lightInput);
 
   function setTool(next) {
-    if (!TOOLS.some(([key]) => key === next)) return;
+    if (!TOOLS.some(([key]) => key === next) || (next === 'bones' && query('[data-f3-tool="bones"]').hidden)) return;
     cancelSketch();
+    const bonesChanged = (tool === 'bones') !== (next === 'bones');
     tool = next;
     labelLight();
     stage.dataset.tool = tool;
@@ -2234,6 +2271,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     query('.f3-side').scrollTop = 0;
     if (tool === 'camera') syncCameraPanel();
     if (tool === 'compare') syncCompare();
+    if (bonesChanged) syncMoving();
     showReference();
     if (helpers.selection) helpers.selection.visible = SELECTION_TOOLS.has(tool);
     syncGizmo();
@@ -2291,6 +2329,14 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       return;
     }
     if (tool === 'pin') { pinClick(event); return; }
+    if (tool === 'bones') {
+      const found = hit(event);
+      if (!found?.object.isSkinnedMesh) return;
+      bone = bonesOf(model).indexOf(strongestBone(found.object, found.face.a));
+      syncMoving();
+      query(`[data-f3-bone="${bone}"]`).scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
     if (SELECTION_TOOLS.has(tool)) {
       stage.focus({ preventScroll: true });
       const found = hit(event);
@@ -2327,6 +2373,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (!target || target.disabled) return;
     const { f3Tool, f3Action, f3Axis, f3Projection, f3Mode, f3View, f3Camera, f3Object, f3Visibility, f3Measure, f3Remove, f3Changed, f3Pin, f3Color, f3Intent, f3UnrealView, f3UnrealAdd } = target.dataset;
     if (f3Tool) setTool(f3Tool);
+    else if (target.dataset.f3Bone) { bone = Number(target.dataset.f3Bone); syncMoving(); }
     else if (f3UnrealAdd) addUnrealCamera(f3UnrealAdd);
     else if (f3UnrealView) { const camera = unrealChoice(f3UnrealView); if (camera) { applyCamera(camera); activeCamera = null; syncCameraPanel(); say(`Looking through ${camera.name} from Unreal. Add keeps it on the board.`); } }
     else if (f3Remove) removeItem(f3Remove);
@@ -2378,6 +2425,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (name === 'prevPart') cyclePart(-1);
     else if (name === 'nextPart') cyclePart(1);
     else if (name === 'whole') select(null);
+    else if (name === 'play') { playing = !playing; syncMoving(); }
     else if (name === 'resizePart') resizePart();
     else if (name === 'partAxes') { setTool('scale'); stage.focus({ preventScroll: true }); }
     else if (name === 'deletePart') deletePart();
@@ -2598,6 +2646,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     scenes.a.add(model);
     updateModelBounds();
     message.hidden = true;
+    query('[data-f3-action="play"]').hidden = !source.animations.length;
+    const bones = bonesOf(model);
+    query('[data-f3-tool="bones"]').hidden = !bones.length;
+    out('bones').textContent = bones.length;
+    query('.f3-bones').innerHTML = bones.map((entry, index) => `<button type="button" class="hf-layer" data-f3-bone="${index}"><span>${esc(entry.name || `Bone ${index + 1}`)}</span></button>`).join('');
     camera.position.set(1, .7, 1.25);
     controls.target.set(0, 0, 0);
     frameObject(model);
@@ -2608,6 +2661,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     refreshLighting();
     updatePartPanel();
     baseline = signature();
+    if (initialTool === 'bones') setTool('bones');
     renderObjects();
     rebuildOverlays();
     updateSection();
