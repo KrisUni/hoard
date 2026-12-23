@@ -31,11 +31,12 @@ Object.assign(frames.concept,{pick:'bridge',approvals:[approval],approvalId:'ok'
 Object.assign(frames.whitebox,{pick:'wb',approvalId:'w1',cards:[{id:'wb',kind:'draft',x:0,y:0,w:275,h:155,caption:'Blockout',revisionId:'wb-1',revisions:[rev('wb-1')]}],
   approvals:[{id:'w1',cardId:'wb',revisionId:'wb-1',snapshot:{caption:'Blockout',revision:rev('wb-1')},checks:{},rationale:'',dependencies:[{boardId:'board',stage:'concept',cardId:'bridge',revisionId:'bridge-1'}]}]});
 let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
-let jobs=[], locked=new Set(), asked=[], jobsDown=false, rejectSave=0, saveGate=null;
+let jobs=[], locked=new Set(), asked=[], jobsDown=false, rejectSave=0, saveGate=null, slowSaves=false, saving=0, overlapped=false;
 globalThis.fetch=async(path,opt={})=>{
   let data;
   if(path==='/api/workspace/boards'){
     if(opt.method==='POST'&&rejectSave){if(saveGate){saveGate.started();await saveGate.response;}const status=rejectSave;rejectSave=0;return {ok:false,status,json:async()=>({error:'Saved elsewhere'})};}
+    if(opt.method==='POST'&&slowSaves){overlapped||=++saving>1;await wait(300);saving--;}
     if(opt.method==='POST'){const body=JSON.parse(opt.body);assert.equal(body.revision,state.revision);state={revision:state.revision+1,data:body.data};}
     data=state;
   } else if(path==='/api/catalogue') data={items:[]};
@@ -208,6 +209,29 @@ for (const status of [423,500]) {
   assert.equal(card('bridge-a').branch,'branch-1');
 }
 saveGate=null;
+
+// The merge waits for every ordinary save, also one for a draft that arrives while it waits for the first.
+await tap('bridge');
+q('.sb-work.is-active [data-sb-action="agent"]').click();
+const arriving=brief;
+q('dialog').close();
+await tap('bridge-a');
+q('.sb-work.is-active .sb-footer [data-sb-action="replace-main"]').click();
+await wait(250);
+slowSaves=true;
+await arriving.onResult({name:'First.png',url:'/drafts/first.png'});
+for(let i=0;i<100&&!saving;i++)await wait();
+assert.equal(saving,1);
+await submit();
+await arriving.onResult({name:'Second.png',url:'/drafts/second.png'});
+for(let i=0;i<200&&!concept().merges;i++)await wait();
+assert.ok(!overlapped,'one save at a time');
+assert.equal(concept().merges.length,1);
+assert.ok(concept().cards.some(c=>c.revisions?.[0].url==='/drafts/second.png'));
+slowSaves=false;
+await wait(400);
+q('[data-sb-action=undo]').click(); await wait(400);
+assert.equal(card('bridge-a').branch,'branch-1');
 
 // 21-A: two cards of one lane claiming the same Main card ask which one replaces it.
 await tap('bridge-a');

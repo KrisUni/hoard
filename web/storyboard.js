@@ -12,6 +12,7 @@ import { dragVertically, nearestLine } from './fields.js';
 import { shapesMarkup, arrowHandle, groupCards, ungroup, linkCards, unlink, pruneShapes, groupIds,
   linkPhases, phaseLinksMarkup, prunePhaseLinks } from './shapes.js';
 import { markupLayer } from './markup.js';
+import { createBoardSave, ENDPOINT } from './board-save.js';
 import { createWheelLock, wheelZoomFactor, ZOOM_STEP } from './camera.js';
 import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
@@ -31,7 +32,6 @@ import { tokenCount, tokenLabel, tokenDetails } from './usage.js';
 import {stepFields} from './step-dialog.js';
 import { canMake, stepRequest } from './steps.js';
 
-const ENDPOINT = '/api/workspace/boards';
 const ITEM_MIME = 'application/x-hoard-item';
 const EMPTY_FIELD = 370;
 const DEFAULT_VIEW = { x: 0, y: 0, z: 1 };
@@ -209,7 +209,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const dialog = root.querySelector('.sb-dialog');
   const toast = root.querySelector('.sb-toast');
   const watchPanel = root.querySelector('.sb-watch');
-  let data, committed, serverRevision, pendingSave, saving, saveError, toastTimer, dialogSubmit, dialogID;
+  let data, toastTimer, dialogSubmit, dialogID;
   let view = null;
   let cameraBoard;
   let legacyView;
@@ -239,7 +239,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   let saveViewTimer;
   const undos = [];
   const redos = [];
-  const recoveryKey = 'hoard-pending-board-save';
 
   const board = () => data.boards.find((b) => b.id === data.activeBoard) || data.boards[0];
   const frame = () => board().frames[board().stage];
@@ -316,98 +315,24 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function updateSave() {
     const display = host.querySelector('.sb-status');
     if (!display) return;
-    const state = saveError ? 'error' : saving || pendingSave || unsaved() ? 'saving' : 'saved';
+    const state = saves.error ? 'error' : saves.settled() ? 'saved' : 'saving';
     display.dataset.state = state;
     display.innerHTML = state === 'error'
-      ? button(saveError.conflict ? 'save-conflict' : 'save-retry', 'Retry', '', { css: 'sb-quiet' })
+      ? button(saves.error.conflict ? 'save-conflict' : 'save-retry', 'Retry', '', { css: 'sb-quiet' })
       : state === 'saving' ? 'Saving' : 'Saved';
   }
 
-  // Board changes the server has not confirmed yet.
-  const unsaved = () => !!data && JSON.stringify(data) !== JSON.stringify(committed);
+  const saves = createBoardSave({ getData: () => data, onStatus: updateSave, onSaved() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(refreshPreviews, 1500);  // new 3D drafts are discovered after a save
+  } });
+  const { enqueueSave, persisted } = saves;
   // Closing or reloading the page while changes are unsaved asks the browser to confirm.
   window.addEventListener('beforeunload', (event) => {
-    if (!root.isConnected || !(saving || pendingSave || saveError || unsaved())) return;
+    if (!root.isConnected || saves.settled()) return;
     event.preventDefault();
     event.returnValue = '';
   });
-
-  // Promises for callers that must not report success before the server has a change (3D reviews, cameras).
-  let editSerial = 0;
-  const persistWaiters = [];
-  function persisted() {
-    const serial = editSerial;
-    if (!unsaved() && !saving && !pendingSave) return Promise.resolve();
-    const waiting = new Promise((resolve, reject) => persistWaiters.push({ serial, resolve, reject }));
-    // After a failed save nothing is queued: try again now so the caller gets an answer.
-    if (saveError && !saving && !pendingSave) { saveError = null; void flushSave(); }
-    return waiting;
-  }
-  function settleWaiters(savedSerial, error) {
-    for (const waiter of [...persistWaiters]) {
-      if (!error && waiter.serial > savedSerial) continue;
-      persistWaiters.splice(persistWaiters.indexOf(waiter), 1);
-      if (error) waiter.reject(Object.assign(new Error(`Not saved: ${error.message || 'Hoard could not save the board.'}`), { locked: error.locked })); else waiter.resolve();
-    }
-  }
-
-  function enqueueSave(delay = 120) {
-    editSerial++;
-    clearTimeout(pendingSave);
-    saveError = null;
-    pendingSave = setTimeout(() => { pendingSave = null; void flushSave(); }, delay);
-    rememberLocal();
-    updateSave();
-  }
-
-  function rememberLocal(clear = false) {
-    try {
-      if (clear) sessionStorage.removeItem(recoveryKey);
-      else sessionStorage.setItem(recoveryKey, JSON.stringify({ revision: serverRevision, data }));
-    } catch { /* The server can still persist the board when browser storage is full. */ }
-  }
-
-  async function postBoards(snapshot) {
-    const response = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: serverRevision, data: snapshot }) });
-    if (response.status === 409) {
-      const conflict = new Error('This workspace changed in another tab.');
-      conflict.conflict = true;
-      throw conflict;
-    }
-    if (response.status === 423) {
-      const { error } = await response.json();
-      throw Object.assign(new Error(error), { locked: true });
-    }
-    if (!response.ok) throw new Error('Hoard could not save the board.');
-    const result = await response.json();
-    if (!Number.isInteger(result.revision)) throw new Error('Missing board revision.');
-    return result.revision;
-  }
-
-  async function flushSave() {
-    if (saving) { updateSave(); return; }
-    if (!data || JSON.stringify(data) === JSON.stringify(committed)) { settleWaiters(editSerial); updateSave(); return; }
-    saving = true;
-    updateSave();
-    const snapshot = duplicate(data);
-    const serial = editSerial;
-    try {
-      serverRevision = await postBoards(snapshot);
-      committed = snapshot;
-      saveError = null;
-      clearTimeout(previewTimer);
-      previewTimer = setTimeout(refreshPreviews, 1500);  // new 3D drafts are discovered after a save
-      rememberLocal(JSON.stringify(data) === JSON.stringify(snapshot));
-      settleWaiters(serial);
-    } catch (error) {
-      saveError = error;
-      settleWaiters(serial, error);
-    } finally {
-      saving = false;
-      updateSave();
-      if (!saveError && JSON.stringify(data) !== JSON.stringify(committed)) void flushSave();
-    }
-  }
 
   function pushUndo(before) {
     undos.push(before);
@@ -459,20 +384,16 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const response = await fetch(ENDPOINT);
       if (!response.ok) throw new Error('Could not load boards');
       const result = await response.json();
-      serverRevision = result.revision;
       data = Array.isArray(result.data?.boards) && result.data.boards.length ? result.data :
         demo ? demoProjects(() => sampleData().boards[0], STAGES, result.demoModels) : sampleData();
       cameraBoard = null;
-      committed = duplicate(data);
       // A freshly paired demo must be discoverable before the first manual edit.
-      if (demo && result.demoModels && !serverRevision) {
-        committed = result.data;
-        enqueueSave();
-      }
-      let recovered;
-      try { recovered = JSON.parse(sessionStorage.getItem(recoveryKey)); } catch {}
-      if (recovered?.revision === serverRevision && recovered.data?.boards?.length) {
-        data = recovered.data;
+      const unsavedDemo = demo && result.demoModels && !result.revision;
+      saves.accept(result.revision, unsavedDemo ? result.data : data);
+      if (unsavedDemo) enqueueSave();
+      const recovered = saves.recovered();
+      if (recovered) {
+        data = recovered;
         enqueueSave();
       }
       selection = new Set();
@@ -2373,8 +2294,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     } catch { asset = null; }
     if (!slot.isConnected || dialogID !== 'card') return;
     if (!asset?.id) {
-      slot.innerHTML = `<p class="sb-asset-note">${esc(saving || pendingSave ? 'An asset identity is assigned when this board is saved.' : 'No asset identity yet.')}</p>`;
-      slot.hidden = !(saving || pendingSave);
+      slot.innerHTML = `<p class="sb-asset-note">${esc(saves.pending() ? 'An asset identity is assigned when this board is saved.' : 'No asset identity yet.')}</p>`;
+      slot.hidden = !saves.pending();
       return;
     }
     const states = { approved: 'Approved', changes_pending: 'Draft changes', needs_review: 'Needs review', draft: 'Draft', unplaced: 'Not on a board' };
@@ -3524,7 +3445,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         form.inert = true;
         let sending = false;
         try {
-          await persisted();
+          // Another edit may have started its own save by the time this one is confirmed.
+          do { await persisted(); } while (saves.pending());
           if (dialog.querySelector('form') !== form || board() !== target || activeStage() !== stage ||
               stateKey(replacePlan(frame(), ids, plan.target)) !== openedKey) {
             throw new Error('The board changed. Review the merge again.');
@@ -3534,31 +3456,23 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
           const options = { prefer: values.get('prefer') === 'yes', stamp: stamp(), id: uid() };
           const staged = replacePlan(phase, ids, plan.target);
           applyReplace(phase, staged, resolvePlan(phase, staged, choices), options);
-          saving = sending = true;
-          updateSave();
+          sending = true;
           announce('Saving the merge…');
-          serverRevision = await postBoards(snapshot);
-          committed = snapshot;
-          saveError = null;
-          // Publish only the merge. Keep viewport changes and unrelated edits made while waiting.
-          closeDialog();
           let result;
-          edit(() => {
-            result = applyReplace(target.frames[stage], fresh, pairs, options);
-            selection = new Set(pairs.map((pair) => pair.incoming.id));
+          await saves.submit(snapshot, () => {
+            // Publish only the merge. Keep viewport changes and unrelated edits made while waiting.
+            closeDialog();
+            edit(() => {
+              result = applyReplace(target.frames[stage], fresh, pairs, options);
+              selection = new Set(pairs.map((pair) => pair.incoming.id));
+            });
           });
-          if (!unsaved()) rememberLocal(true);
           announce(`${pairs.length === 1 ? `${pairs[0].incoming.caption} is` : `${pairs.length} cards are`} now in ${laneName(frame(), plan.target) || mainName(frame())}. ${result.pickMoved ? 'Preferred draft moved; approvals are unchanged' : 'Approvals are unchanged'}`, true);
         } catch (error) {
           closeDialog();
           announce(`${error.message} ${!sending || error.conflict || error.locked ? 'The merge was rejected.' : 'Merge unconfirmed. Reload to check the saved board before trying again.'}`);
         } finally {
           form.inert = false;
-          if (sending) {
-            saving = false;
-            if (unsaved()) void flushSave();
-            else { settleWaiters(editSerial); updateSave(); }
-          }
         }
       } });
   }
@@ -3857,10 +3771,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       showBoard(boardId);
       activate(stage);
     }
-    else if (action === 'save-retry') { saveError = null; await flushSave(); }
+    else if (action === 'save-retry') await saves.retry();
     else if (action === 'save-conflict') conflictDialog();
     else if (action === 'save-local') downloadJSON(data, 'hoard-local-boards.json');
-    else if (action === 'load-remote') { closeDialog(); undos.length = redos.length = 0; saveError = null; rememberLocal(true); await load(); }
+    else if (action === 'load-remote') { closeDialog(); undos.length = redos.length = 0; saves.discard(); await load(); }
   }
 
   function paintShapes(cards) {
@@ -4355,19 +4269,19 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function canReceive() {
     return root.isConnected && data && !mapActive && !overview && !gesture && !dialog.open && !otherDialog() &&
       board().control !== '' && board().gates && !board().flow && !Object.values(board().frames).some(frameRunning) &&
-      !saving && !pendingSave && !saveError && !unsaved();
+      saves.settled();
   }
   async function pollGateCommands() {
     if (polling || !canReceive()) return;
     polling = true;
-    const target = board(), revision = serverRevision;
+    const target = board(), revision = saves.revision;
     try {
       const response = await fetch('/api/jobs/gate-command',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({revision,board:target.id})});
       if (!response.ok) return;
       const {command:c, commandHandle, client = target.control} = await response.json();
       if (!c) return;
-      if (!canReceive() || target!==board() || revision!==serverRevision) {
+      if (!canReceive() || target!==board() || revision!==saves.revision) {
         if (commandHandle) await fetch('/api/jobs/gate-command', {method:'POST',
           headers:{'Content-Type':'application/json'}, body:JSON.stringify({declineHandle:commandHandle})});
         return announce('Board changed. Request the client action again.');
@@ -4439,8 +4353,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   function companionBusy() {
-    return !data || gesture || dialog.open || otherDialog() || isFolding(host) ||
-      saving || pendingSave || saveError || unsaved();
+    return !data || gesture || dialog.open || otherDialog() || isFolding(host) || !saves.settled();
   }
 
   async function syncBoards() {
@@ -4459,16 +4372,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         };
       }
     }
-    if (!revision || revision <= serverRevision || companionBusy()) return;
+    if (!revision || revision <= saves.revision || companionBusy()) return;
     const response = await fetch(ENDPOINT, {cache:'no-store'});
     if (!response.ok) return;
     const latest = await response.json();
-    if (latest.revision <= serverRevision || companionBusy() || !latest.data?.boards?.length) return;
+    if (latest.revision <= saves.revision || companionBusy() || !latest.data?.boards?.length) return;
     // Never replace a live editing object during job startup or a local gate run.
     if (starting.size || data.boards.some(b => b.flow || Object.values(b.frames).some(frameRunning))) return;
     data = latest.data;
-    committed = duplicate(data);
-    serverRevision = latest.revision;
+    saves.accept(latest.revision, data);
     undos.length = redos.length = 0;
     focusBoard();
     render();
