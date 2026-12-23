@@ -110,6 +110,7 @@ class Jobs:
         self._direct_lock = threading.Lock()
         self._direct = {}
         self._progress = {}  # job ID -> what its direct run is doing now
+        self._logs = {}  # job ID -> what a finished direct run said and did, until Hoard closes
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._worker = None
@@ -205,6 +206,10 @@ class Jobs:
         if not progress or not progress.model:
             raise ValueError("This run has no model yet.")
         return progress.model
+
+    def run_log(self, job_id):
+        progress = self._progress.get(job_id)
+        return {"lines": progress.log() if progress else self._logs.get(job_id, [])}
 
     def _brief(self, job):
         fields = ("id", "board", "stage", "revision", "context", "request", "inputs", "maxVariants", "status")
@@ -914,7 +919,9 @@ class Jobs:
                     self._state(db, job, "failed", message)
         finally:
             self._direct.pop(job_id, None)
-            self._progress.pop(job_id, None)
+            if progress := self._progress.get(job_id):
+                self._logs[job_id] = progress.log()
+                del self._progress[job_id]
 
     def _finish(self, db, job):
         if job["status"] in TERMINAL:

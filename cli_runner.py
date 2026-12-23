@@ -18,7 +18,6 @@ from progress import Progress
 from workspace import DRAFT_EXTENSIONS
 
 
-RUN_TIMEOUT = 1800  # a real whitebox took over six minutes; detailed steps take longer
 POLL_INTERVAL = 0.2
 MODEL_INTERVAL = 1
 CLIENTS = {"codex": "Codex", "claude": "Claude Code", "antigravity": "Antigravity"}
@@ -102,7 +101,7 @@ def _run(command, client, directory, source, env, cancelled, cleanup, progress, 
     except OSError:
         raise ValueError(f"Hoard could not start {client}. Check that the local CLI is installed and executable.") from None
 
-    deadline = time.monotonic() + RUN_TIMEOUT
+    # A run has no time limit. It ends when the client does or when the person cancels it.
     next_model = 0
     try:
         while True:
@@ -113,11 +112,8 @@ def _run(command, client, directory, source, env, cancelled, cleanup, progress, 
             if time.monotonic() >= next_model:
                 progress.show(latest_model())
                 next_model = time.monotonic() + MODEL_INTERVAL
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise ValueError(f"{client} timed out before finishing the draft.")
             try:
-                returncode = process.wait(timeout=min(remaining, POLL_INTERVAL))
+                returncode = process.wait(timeout=POLL_INTERVAL)
                 break
             except subprocess.TimeoutExpired:
                 continue

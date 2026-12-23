@@ -305,6 +305,7 @@
       if (!job) return json({ error: 'Not found' }, 404);
       const action = jobMatch[2];
       if (method === 'GET' && !action) return json(job);
+      if (action === 'log') return json({ lines: job.progress?.lines || [] });
       if (action === 'dismiss' && ['extension', 'capture', 'apply'].includes(job.kind)) job.dismissed = true;
       else if (action === 'cancel' && job.kind === 'apply' && job.status !== 'queued') return json({ error: 'Only a plan that is still waiting can be cancelled.' }, 400);
       else if (action === 'cancel') { job.status = 'cancelled'; job.activity.push({ at: now(), status: 'cancelled', message: null }); }
