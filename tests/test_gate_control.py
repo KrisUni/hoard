@@ -129,3 +129,105 @@ class GateControlTest(unittest.TestCase):
         save()
         with self.assertRaisesRegex(ValueError,"locked"):
             self.state.jobs.handle("POST","/api/jobs",dict(request,requestId="2"*32))
+
+    def save_board(self):
+        ws = self.state.workspace
+        saved = ws.save("boards", self.request["revision"], {"boards": [self.board]}, reconcile=True)
+        self.request["revision"] = saved["revision"]
+
+    def receive(self):
+        return self.state.jobs.handle("POST", "/api/jobs/gate-command", self.request)
+
+    def status(self):
+        return self.codex.call("command_status", {"request_id": self.request["request_id"]})
+
+    def test_run_survives_viewport_changes_and_throttled_polling_only(self):
+        self.codex.call("gate_command", self.request)
+        self.board.update(viewport={"x": 100, "y": -10, "z": 1.2}, stage="geometry")
+        self.save_board()
+        with self.state.jobs._connect(write=True) as db:
+            db.execute("UPDATE gate_commands SET expires=expires-90")
+        self.assertEqual(self.status()["status"], "queued")
+        handle = self.receive()["commandHandle"]
+        self.assertEqual(self.status()["status"], "delivered")
+        # If the editor changed between requesting and receiving, it explicitly declines.
+        self.state.jobs.handle("POST", "/api/jobs/gate-command", {"declineHandle": handle})
+        self.assertEqual(self.status()["status"], "stale")
+
+        self.request["request_id"] = "changed"
+        self.codex.call("gate_command", self.request)
+        self.board["gates"][0]["instructions"] = "New instructions"
+        self.save_board()
+        self.assertFalse(self.receive())
+        self.assertEqual(self.status()["status"], "stale")
+        self.request["request_id"] = "timeout"
+        self.codex.call("gate_command", self.request)
+        with self.state.jobs._connect(write=True) as db:
+            db.execute("UPDATE gate_commands SET expires=0")
+        self.assertEqual(self.status()["status"], "expired")
+        self.assertFalse(self.receive())
+
+    def test_only_originating_bridge_can_find_read_claim_or_retry_targeted_work(self):
+        other = PairedBridge(self.state.connections._path("codex"))
+        self.codex.call("gate_command", self.request)
+        handle = self.receive()["commandHandle"]
+        with self.assertRaises(ValueError):
+            other.call("command_status", {"request_id": "first"})
+        job_id = "1" * 32
+        body = dict(requestId=job_id, board="test", stage="whitebox", agent="codex",
+                    request="Make the mesh", commandHandle=handle)
+        post = self.state.jobs.handle
+        for change in (dict(stage="gameplay"), dict(agent="claude"), dict(commandHandle="x" * 32)):
+            with self.assertRaises(ValueError):
+                post("POST", "/api/jobs", dict(body, **change))
+        job = post("POST", "/api/jobs", body)
+        self.assertEqual(post("POST", "/api/jobs", body), job)
+        self.assertNotIn(handle, json.dumps(job))
+        self.assertNotIn(self.codex.worker, json.dumps(job))
+        with self.assertRaises(ValueError):
+            post("POST", "/api/jobs", dict(body, requestId="2" * 32))
+        self.assertEqual(self.status(), {"status": "started", "job_id": job_id})
+        self.board["frames"]["whitebox"]["run"] = {"job": job_id}
+        self.save_board()
+        self.assertNotIn(job_id, json.dumps(other.call("gates", {})))
+        self.assertIn(job_id, json.dumps(self.codex.call("gates", {})))
+        self.assertFalse(other.call("list", {})["jobs"])
+        for operation in ("brief", "read", "claim"):
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                other.call(operation, {"job_id": job_id})
+        self.assertEqual(self.codex.call("claim", {"job_id": job_id})["status"], "working")
+        post("POST", f"/api/jobs/{job_id}/cancel", {})
+        retry = post("POST", f"/api/jobs/{job_id}/retry", {"requestId": "3" * 32})
+        self.assertFalse(other.call("list", {})["jobs"])
+        self.assertEqual(self.codex.call("list", {})["jobs"][0]["id"], retry["id"])
+        self.assertEqual(self.status()["job_id"], retry["id"])
+        del self.board["control"]
+        self.save_board()
+        self.assertFalse(self.codex.call("list", {})["jobs"])
+        with self.assertRaises(ValueError):
+            self.codex.call("claim", {"job_id": retry["id"]})
+
+    def test_directed_run_checks_revision_on_request_dispatch_and_claim(self):
+        frame = self.board["frames"]["whitebox"]
+        frame["cards"].append(dict(id="block", revisionId="r", revisions=[{"id": "r"}]))
+        frame["pick"] = "block"
+        self.save_board()
+        summary = self.codex.call("gates", {})["boards"][0]["gates"][0]
+        self.assertEqual(summary["revision_id"], "r")
+        self.assertEqual([c["id"] for c in summary["cards"]], ["block"])
+        self.request.update(card="block", revision_id="r", note="Raise the bridge", through="whitebox", skip=[], budget=1)
+        for change in (dict(card="other"), dict(revision_id="old"), dict(through="geometry"), dict(note=42)):
+            with self.assertRaises(ValueError):
+                self.codex.call("gate_command", dict(self.request, **change))
+        self.codex.call("gate_command", self.request)
+        handle = self.receive()["commandHandle"]
+        job_id = "2" * 32
+        body = dict(requestId=job_id, board="test", stage="whitebox", agent="codex", commandHandle=handle,
+                    request="Raise the bridge", revision="r", route={"card": "block", "revision": "r"})
+        with self.assertRaises(ValueError):
+            self.state.jobs.handle("POST", "/api/jobs", dict(body, revision="old"))
+        self.state.jobs.handle("POST", "/api/jobs", body)
+        frame["cards"][-1].update(revisionId="s", revisions=[{"id": "r"}, {"id": "s"}])
+        self.save_board()
+        with self.assertRaisesRegex(ValueError, "input changed"):
+            self.codex.call("claim", {"job_id": job_id})

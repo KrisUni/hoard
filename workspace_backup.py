@@ -125,6 +125,7 @@ def _prepare_copy(path, jobs=False):
                 if job["status"] not in ("ready","failed","cancelled"):
                     raise ValueError("Finish or cancel outstanding jobs before taking a copy.")
                 job.update(bridgeKey=None,_worker=None,_pair=None)
+                job.pop("_targetWorker", None)
                 db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), key))
         else:
             db.execute("CREATE TABLE IF NOT EXISTS transfer_history (digest TEXT PRIMARY KEY)")

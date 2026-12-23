@@ -128,7 +128,7 @@ async function uploadSpatialData({name, document}, signal) {
 const STEP_MODEL = 'opus';
 
 // Start the paired CLI on a board step without opening the drawer. Returns the new job.
-export async function runAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId, buildWith = '', {client: preferred, paired = false, maxReviews, reviewTokenBudget} = {}) {
+export async function runAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId, buildWith = '', {client: preferred, paired = false, commandHandle, maxReviews, reviewTokenBudget} = {}) {
   const response = await fetch('/api/connections', {cache: 'no-store'});
   const ready = response.ok ? (await response.json()).clients.filter(({id, kind, connected, automatic}) =>
     kind === 'agent' && connected && (paired || automatic) && agentNames.has(id)) : [];
@@ -136,7 +136,7 @@ export async function runAgent({stage, board, revision = '', context = '', input
   if (!client) throw new Error((agentNames.get(preferred) || 'An automatic agent') + ' is unavailable. Check Connections or choose another executor.');
   const payload = {board, stage, revision, kind: 'manual', dependencies, request, route, context, inputs: [...inputs],
     maxVariants: 1, agent: client.id, model: paired ? '' : client.model || (client.id === 'claude' ? STEP_MODEL : ''), launch: !paired, requestId,
-    ...(paired && {maxReviews, reviewTokenBudget}),
+    ...(paired && {commandHandle, maxReviews, reviewTokenBudget}),
     ...(!paired && buildWith && (client.id === 'claude' || buildWith === 'python') && {buildWith})};
   const sourceURL = imageURL(spatial?.url);
   const names = sourceURL && spatial.markup ? spatialFileNames(spatial.markup) : [];
