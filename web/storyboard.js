@@ -763,6 +763,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       (flow.skip ??= []).push(stage);
       return finishGate(target);
     }
+    if (flow.directed) {
+      const {card, revision, note} = flow.directed;
+      const source = card && candidates().find(item => item.id === card);
+      if (card && (!source || activeRevision(source)?.id !== revision || !fitsPath(target, stage, source)))
+        return pauseFlow(target, 'Select the requested source path or stop this run.');
+      flow.reason = 'Assigned to ' + flow.client;
+      void makeStep(stage, {card: source || null, note});
+      return;
+    }
     const drafts = candidates().filter(card => fitsPath(target, stage, card));
     let card = pickedCard() || (drafts.length === 1 ? drafts[0] : null);
     if (!card && drafts.length) return pauseFlow(target,'Choose one draft');
@@ -2791,7 +2800,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const prompt = gate && (gates.clipRequest(target, stage) || gates.promptFor(gate));
     const request = stepRequest(stage, {prompt, revise: !!card, note});
     const build = buildWith(stage);
-    const options = {client: flow?.client, paired: flow?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
+    const options = {commandHandle: flow?.commandHandle, client: flow?.client, paired: flow?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
     if (flow) flow.budget--;
     const started = stamp();
     const id = crypto.randomUUID().replaceAll('-', '');
@@ -2914,7 +2923,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const added = phase.cards.find((entry) => entry.revisions?.some((revision) => revision.jobId === job.id));
       if (added && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { phase.pick = added.id; enqueueSave(); render(); }
       if (run.flowId && target.flow?.id===run.flowId && added) {
-        if (earlier || drafts.length > 1 || phase.pick !== added.id)
+        if (target.flow.directed) {
+          stopFlow(target, earlier ? 'Inputs changed. Review the earlier result.' : 'Draft ready for review.');
+          enqueueSave();
+          render();
+        } else if (earlier || drafts.length > 1 || phase.pick !== added.id)
           pauseFlow(target,earlier ? 'Inputs changed. Review the earlier result.' : 'Choose one alternative to continue.');
         else if (target.mode==='asset' && !isMesh(activeRevision(added))) pauseFlow(target,'A model is required. Review this result.');
         else if (target.mode!=='asset' && !gates.clipCompatible(detailsFor(stage,target).kind,activeRevision(added).url))
@@ -4446,15 +4459,19 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const response = await fetch('/api/jobs/gate-command',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({revision,board:target.id})});
       if (!response.ok) return;
-      const {command:c} = await response.json();
+      const {command:c, commandHandle} = await response.json();
       if (!c) return;
-      if (!canReceive() || target!==board() || revision!==serverRevision)
+      if (!canReceive() || target!==board() || revision!==serverRevision) {
+        if (commandHandle) await fetch('/api/jobs/gate-command', {method:'POST',
+          headers:{'Content-Type':'application/json'}, body:JSON.stringify({declineHandle:commandHandle})});
         return announce('Board changed. Request the client action again.');
+      }
       const index = target.gates.findIndex(g=>g.id===c.gate);
       if (index < 0) return;
       if (c.action==='run') {
         const path = gates.range(target,c.gate,c.through || c.gate,c.skip);
-        startFlow({path,skip:c.skip || [],budget:c.budget || 1,paired:true,client:target.control,policy:'default'});
+        const directed = c.card || c.note ? {card:c.card, revision:c.revision_id, note:c.note || ''} : null;
+        startFlow({commandHandle,directed,path,skip:c.skip || [],budget:c.budget || 1,paired:true,client:target.control,policy:'default'});
       } else edit(()=>{
         if (c.action==='move') gates.moveGate(target,c.gate,c.position-1);
         else if (c.action==='review') target.gates[index].review=c.review;
@@ -4464,6 +4481,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       if (canReceive()) announce(error.message || 'Client control is unavailable.');
     } finally { polling = false; }
   }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) void pollGateCommands(); });
+  window.addEventListener('focus', pollGateCommands);
   setInterval(pollGateCommands,2000)?.unref?.();
   void refreshAssets();
   void refreshBlenderSends();

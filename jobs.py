@@ -359,7 +359,8 @@ class Jobs:
         payload = self._prepare(body) if not parent else {
             key: parent[key] for key in ("stage", "board", "revision", "context", "request", "maxVariants", "kind", "settings")
         }
-        gate_control.check_lock(self.workspace.load("boards"), payload["board"], payload["stage"],
+        document = self.workspace.load("boards")
+        gate_control.check_lock(document, payload["board"], payload["stage"],
                                 (parent or payload).get("dependencies"))
         if parent and parent.get("route"):
             payload["route"] = parent["route"]
@@ -390,8 +391,19 @@ class Jobs:
             if not self.blender:
                 raise ValueError("Blender was not found. Install it, restart Hoard, or build without Blender.")
             payload["buildWith"] = "blender"
+        handle = body.get("commandHandle")
+        if "commandHandle" in body and (parent or launch or not agent or not _token(handle)):
+            raise ValueError("A gate command requires an assigned paired job.")
+        if parent and parent.get("_targetWorker"):
+            if parent["_pair"] != payload.get("_pair"):
+                raise ValueError("Pairing changed. Request a new run.")
+            payload["_targetWorker"] = parent["_targetWorker"]
+            gate_control.check_target(document, payload)
         inputs = body.get("inputs", [])
-        fingerprint = _digest(json.dumps([payload, inputs, parent and parent["id"]], sort_keys=True).encode())
+        identity = [payload, inputs, parent and parent["id"]]
+        if handle:
+            identity.append(handle)
+        fingerprint = _digest(json.dumps(identity, sort_keys=True).encode())
         with self._connect(write=True) as db:
             row = db.execute("SELECT data FROM jobs WHERE id = ?", (request_id,)).fetchone()
             if row:
@@ -399,7 +411,13 @@ class Jobs:
                 if previous["_fingerprint"] != fingerprint:
                     raise ValueError("This request ID already belongs to a different brief.")
                 return self._public(previous)
+            if handle:
+                gate_control.bind_run(db, document, handle, payload, request_id)
             if parent:
+                if parent.get("_targetWorker"):
+                    db.execute("""UPDATE gate_commands SET routing=json_set(routing, '$.latest', ?)
+                                  WHERE status='started' AND json_extract(routing, '$.latest')=?""",
+                               (request_id, parent["id"]))
                 snapshots = parent["inputs"]
                 input_origin = parent.get("inputOrigin", parent["id"])
             else:
@@ -717,7 +735,9 @@ class Jobs:
             raise ValueError("A bridge session is required.")
         owner = job["_worker"]
         if op == "claim":
-            gate_control.check_lock(self.workspace.load("boards"), job["board"], job["stage"], job.get("dependencies"))
+            document = self.workspace.load("boards")
+            gate_control.check_target(document, job)
+            gate_control.check_lock(document, job["board"], job["stage"], job.get("dependencies"))
             if job["status"] == "queued" and not owner:
                 job["_worker"] = worker
                 self._state(db, job, "working")
@@ -819,19 +839,27 @@ class Jobs:
         if limit and used >= limit:
             raise ValueError("Review token budget reached.")
 
+    def _permitted(self, job, client, signature, body):
+        """Keep legacy paired queues shared. Targeted requests stay with their bridge even before claim."""
+        if job.get("agent") != client or job.get("_pair") != signature or job.get("launch"):
+            return False
+        worker = job.get("_targetWorker")
+        if not worker:
+            return True
+        return worker == body.get("worker") and any(
+            b["id"] == job["board"] for b in gate_control._shared(self.workspace.load("boards"), client))
 
     def paired(self, client, signature, body):
         """Check assignment inside the same transaction used to claim/write."""
         def permitted(job):
-            return job.get("agent") == client and job.get("_pair") == signature and not job.get("launch")
+            return self._permitted(job, client, signature, body)
 
         op = body.get("op")
         if op in ("review", "picture", "file"):
             return self._exchange_file(body, permitted)
-        if op in ("gates", "gate_command"):
-            document = self.workspace.load("boards")
-            with self._connect(write=op == "gate_command") as db:
-                return gate_control.paired(db, document, client, signature, body)
+        if op in ("gates", "gate_command", "command_status"):
+            with self._connect(write=op != "gates") as db:
+                return gate_control.paired(db, self.workspace.load("boards"), client, signature, body)
         with self._connect(write=op not in ("list", "read", "brief")) as db:
             if op == "list":
                 rows = db.execute("SELECT data FROM jobs WHERE status IN ('queued','working') ORDER BY rowid DESC")
@@ -948,9 +976,8 @@ class Jobs:
         if method == "POST" and not isinstance(body, dict):
             raise ValueError("Provide a job request object.")
         if method == "POST" and parts[2:] == ["gate-command"]:
-            document = self.workspace.load("boards")
             with self._connect(write=True) as db:
-                return gate_control.receive(db, document, body)
+                return gate_control.receive(db, self.workspace.load("boards"), body)
         if method == "POST" and len(parts) == 2:
             return self._create(body)
         if len(parts) < 3 or not JOB_ID.fullmatch(parts[2]):

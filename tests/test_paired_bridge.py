@@ -86,6 +86,7 @@ class PairedBridgeTests(unittest.TestCase):
             tools = {tool["name"]: tool["inputSchema"]["required"] for tool in exchange("tools/list")["result"]["tools"]}
             self.assertEqual(tools, {
                 "submit_draft": ["job_id","path"], "review_draft": ["job_id","path"], "get_picture": ["job_id"],
+                "command_status": ["request_id"],
                 "inspect_gates": [], "gate_command": ["board","revision","request_id","action","gate"],
                 "check_connection": [], "list_jobs": [], "get_brief": ["job_id"],
                 "read_input": ["job_id", "index"], "claim_job": ["job_id"],
