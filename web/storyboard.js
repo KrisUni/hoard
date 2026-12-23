@@ -908,10 +908,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   // The exact prompt behind the version on show. The job keeps it, so older versions have it too.
   // A version that a person saved, like a 3D review, shows the prompt of the version it came from.
+  function originatingJob(card, revision) {
+    for (let depth = 0; revision && depth < card.revisions.length; depth++) {
+      if (revision.jobId) return revision.jobId;
+      revision = card.revisions.find(r => r.id === revision.parent);
+    }
+  }
+
   function promptSticker(card, revision) {
-    let made = revision;
-    while (made && !made.jobId) made = card.revisions.find(r => r.id === made.parent);
-    const { request: text, messages = [] } = usageJobs.get(made?.jobId) || {};
+    const { request: text, messages = [] } = usageJobs.get(originatingJob(card, revision)) || {};
     if (!text) return '';
     // What the person asked for comes first. The gate's own prompt is the same on every version.
     const [standard, change] = text.split(/\n\n(?=Change this: )/);
@@ -2903,6 +2908,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
           pauseFlow(target,'Unexpected file type. Review the returned draft.');
         else advance(target);
       }
+      if (run.paired && added && !earlier && board() === target) {
+        const presentation = {board: boardId, stage, card: added.id, revision: added.revisionId, job: job.id};
+        void persisted().then(() => board() === target && fetch('/api/companion/result', {
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(presentation)
+        })).catch(() => {}); // The saved card remains available even if follow is offline.
+      }
       if (earlier) announce('The inputs changed. The previous result remains available for review.', true);
       else if (added && board().id === boardId) announce(card ? `Revision ready · ${card.caption}` : `${detailsFor(stage).label} ready · ${added.caption}`, true);
     } finally {
@@ -4241,9 +4252,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   dialog.addEventListener('close', () => { if (!dialog.open) closeDialog(); });
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); if (!dialog.querySelector('form')?.inert) closeDialog(); });
 
-  function visible() { return !!data && root.getClientRects().length > 0 && !root.closest('[hidden]'); }
+  function visible() { return !!data && !host.inert && root.getClientRects().length > 0 && !root.closest('[hidden]'); }
   function typing(target) { return !!target.closest?.('input, textarea, select, [contenteditable=true]'); }
-  function otherDialog() { return document.querySelector('dialog[open]:not(.sb-dialog)'); }
+  function otherDialog() { return document.querySelector('dialog[open]:not(.sb-dialog), .cp-feedback[open]'); }
   document.addEventListener('keydown', (event) => {
     if (gesture?.wire && event.key==='Escape') {event.preventDefault();cancelArrow();return;}
     if (gesture?.vertical && event.key === 'Escape') { event.preventDefault(); finishGesture({pointerId: gesture.pointerId}, true); return; }
@@ -4325,7 +4336,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   // launches a second CLI, and a competing editor must win the save first.
   let polling = false;
   function canReceive() {
-    return root.isConnected && data && !mapActive && !overview && !gesture && !dialog.open &&
+    return root.isConnected && data && !mapActive && !overview && !gesture && !dialog.open && !otherDialog() &&
       board().control && !board().flow && !Object.values(board().frames).some(frameRunning) &&
       !saving && !pendingSave && !saveError && !unsaved();
   }
@@ -4383,5 +4394,44 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     showAddedCard(card);
   }
 
-  return { addItem, goToMap, reveal, refresh() { if (visible() && !mapActive && !view) fitView(false); void refreshAssets(); } };
+  // Companion links refer to an immutable revision. Looking back must never
+  // move the pick, replace a card's active revision or show newer source bytes.
+  function companionTarget(link) {
+    if (!data || (!link && (mapActive || overview))) return null;
+    const owner = link ? data.boards.find(b => b.id === link.board) : board();
+    const stage = link ? link.stage : activeStage();
+    const phase = owner?.frames[stage];
+    const card = link ? phase?.cards?.find(c => c.id === link.card)
+      : selectedCards().find(c => c.kind !== 'note') || pickedCard() || candidates().at(-1);
+    if (!card || card.kind === 'note') return null;
+    const current = activeRevision(card);
+    const revision = link?.revision ? card.revisions.find(r => r.id === link.revision) : current;
+    if (!revision) return null;
+    const older = revision !== current;
+    const media = older ? historicalRevision(card, revision, revision.approvalId, phase) : liveRevision(revision);
+    const model = !media.unverified && modelURL(media);
+    const approval = decisionFor(owner, stage, card.id);
+    return {
+      board: owner.id, stage, card: card.id, revision: revision.id, job: originatingJob(card, revision),
+      title: owner.title, gate: detailsFor(stage, owner).label, caption: card.caption,
+      control: owner.control, versions: card.revisions.map(r => r.id), older,
+      approved: approval?.cardId === card.id && approval.revisionId === revision.id,
+      inspect: model ? 'Inspect 3D' : !older && drawable(media) ? 'Mark up' : '',
+      model, html: media.unverified ? '' : preview(media, { controls: true, label: card.caption }),
+    };
+  }
+
+  function companionBusy() {
+    return !data || gesture || dialog.open || otherDialog() || isFolding(host) ||
+      saving || pendingSave || saveError || unsaved();
+  }
+
+  function inspectCompanion(link) {
+    if (board().id !== link.board || activeStage() !== link.stage || mapActive || dialog.open || otherDialog()) return;
+    const card = named(link.card);
+    const revision = card?.revisions?.find(r => r.id === link.revision);
+    if (revision) return openFocus3d(card, { revision });
+  }
+
+  return { addItem, goToMap, reveal, companionTarget, companionBusy, inspectCompanion, refresh() { if (visible() && !mapActive && !view) fitView(false); void refreshAssets(); } };
 }

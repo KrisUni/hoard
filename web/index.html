@@ -372,6 +372,7 @@
   .startup { padding:40px;color:var(--dim);font-size:15px }
 </style>
 <link rel="stylesheet" href="/__ui__/workspace.css">
+<link rel="stylesheet" href="/__ui__/companion.css">
 </head>
 <body data-tab="board">
 <nav id="tabbar" aria-label="Workspace">
@@ -386,6 +387,8 @@
   <button data-tab="proposals">Proposals<span class="n" id="propCount"></span></button>
   <span class="grow"></span>
   <span class="live" id="lbLive"></span>
+  <button id="companionBtn" class="themebtn" hidden>Companion</button>
+  <button id="boardFeedback" class="themebtn" hidden>Feedback</button>
   <button id="themeBtn" class="themebtn" title="Switch to light theme">☀</button>
   <button id="connectionsBtn" class="themebtn" title="Pair an MCP client and test local tools">Connections</button>
   <button id="evidenceBtn" class="themebtn" title="Inspect a review manifest, Blender report or Unreal capture">Review files</button>

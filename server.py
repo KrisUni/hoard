@@ -324,6 +324,11 @@ class Handler(SimpleHTTPRequestHandler):
         url = urlparse(self.path)
         path = unquote(url.path)
         cfg, lib = self.cfg, self.lib
+        if path == "/api/companion":
+            after = int(parse_qs(url.query).get("after", ["0"])[0])
+            return self.send_json(self.state.connections.companion.state(after))
+        if path.startswith("/api/companion/preview/"):
+            return self.send_bytes(*self.state.connections.companion.preview(path))
         if path == "/api/connections":
             return self.send_json(self.state.connections.summary())
         if path == "/api/blender/extension.zip":
@@ -562,6 +567,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self.state.items = self.state.workspace.assets()
                 self.state.version += 1
             return self.send_json(asset)
+        if url.path in ("/api/companion/review", "/api/companion/feedback", "/api/companion/result"):
+            return self.send_json(self.state.connections.companion.editor(url.path.split("/")[-1], body))
         if url.path == "/api/reveal":
             return self.send_json(self.state.reveal(body["uid"]))
         if url.path == "/api/rescan":

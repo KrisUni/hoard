@@ -120,6 +120,7 @@ def _prepare_copy(path, jobs=False):
         db.execute("PRAGMA secure_delete=ON")
         if jobs:
             db.execute("DELETE FROM gate_commands")
+            db.execute("DROP TABLE IF EXISTS companion_feedback")
             for key,raw in db.execute("SELECT id,data FROM jobs").fetchall():
                 job = json.loads(raw)
                 if job["status"] not in ("ready","failed","cancelled"):

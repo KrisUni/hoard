@@ -1,13 +1,15 @@
 import {openConnections} from './connections.js';
+import {mountCompanion} from './companion.js';
 import {mountStoryboard} from './storyboard.js';
 import {mountCollections} from './collections.js';
 import {openAgent, runAgent} from './agents.js';
 import {openEvidence} from './evidence.js';
+import './feedback.js';
 
 const $ = id => document.getElementById(id);
 const tabs = [...document.querySelectorAll('#tabbar [data-tab]')];
 const query = new URLSearchParams(location.search);
-let board, catalogue, viewer, active, lastScan;
+let board, companion, catalogue, viewer, active, lastScan;
 
 // Keep the same palette as users move between tools.
 function initTheme() {
@@ -72,7 +74,8 @@ async function navigate(tab) {
   }
   if (tab === 'board') {
     board ??= mountStoryboard($('boardRoot'), {openAgent, runAgent, demo:query.get('demo') === '1'});
-    await board;
+    const controller = await board;
+    if (active === 'board') companion ??= mountCompanion(controller);
   } else if (tab === 'collections') {
     if (!catalogue) catalogue = mountCollections($('collectionsRoot'), {sendToBoard, openOnBoard});
     else await (await catalogue).refresh();
