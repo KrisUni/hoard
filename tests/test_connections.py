@@ -123,6 +123,16 @@ class ConnectionTest(unittest.TestCase):
         self.assertEqual(new.call("list",{}),{"jobs":[]})
         self.assertFalse(any(self.project.iterdir()))
 
+    def test_an_agent_can_tell_two_hoards_apart(self):
+        bridge = self.connect("claude")
+        workspace = self.httpd.RequestHandlerClass.state.workspace
+        workspace.save("boards", 0, {"boards": [{"id": "knight", "title": "Death Knight", "frames": {}}]}, reconcile=True)
+        self.assertEqual(bridge.call("hello", {})["project"], "game: Death Knight")
+        self.assertIn("This Hoard holds game: Death Knight.", bridge.initialize({})["instructions"])
+        self.stop()
+        with self.assertRaisesRegex(ValueError, "The Hoard that holds game: Death Knight is not running"):
+            bridge.call("list", {})
+
     def test_probe_is_not_live_and_pairing_excluded_from_backup(self):
         with patch("connections.executable",return_value=None):
             self.connect("antigravity")

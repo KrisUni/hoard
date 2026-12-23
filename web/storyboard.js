@@ -615,8 +615,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
   function updateUsage(jobs) {
     if (!Array.isArray(jobs)) return;
-    usageJobs = new Map(jobs.filter(job => job.launch || job.agent || job.tokens).map(({ id, board, stage, model, agent, status, created, tokens }) =>
-      [id, { board, stage, model, agent, status, created, tokens }]));
+    usageJobs = new Map(jobs.filter(job => job.launch || job.agent || job.tokens).map(({ id, board, stage, model, agent, status, created, tokens, request, messages }) =>
+      [id, { board, stage, model, agent, status, created, tokens, request, messages }]));
     const label = host.querySelector('[data-sb-action="tokens"] span');
     if (label) label.textContent = usageLabel();
     const details = dialog.querySelector('[data-sb-usage]');
@@ -669,6 +669,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     return `<div class="sb-run-bar">${button('stage',detailsFor(stage).label,'down',{value:stage})}
       <span role="status">${esc(text)}</span>${frameRunning(target.frames[stage]) ? '' : button('flow-resume','Continue')}
       ${button('flow-stop','Stop run','close')}</div>`;
+  }
+  function suggestionBar({id,after,label,reason}) {
+    const place = board().gates.find(g=>g.id===after)?.label;
+    return `<div class="sb-run-bar sb-suggestion"><span role="status"><b>Suggested gate: ${esc(label)}</b>${place ? ' after '+esc(place) : ''}. ${esc(reason)}</span>
+      ${button('accept-gate','Accept','check',{value:id})}${button('dismiss-gate','Dismiss','close',{value:id})}</div>`;
   }
   const frameRunning = f => f?.run && !f.run.error;
   function missingInput(stage,card) {
@@ -890,7 +895,21 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       ${gates.modeFor(board().recipe) ? button('gates','Gates','list',compact) : ''}
       ${board().gates && !board().flow ? button('gate-run','Run…','sparkle',compact) : ''}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button>
       </div><div class="sb-actions">${button('tokens', usageLabel(), '', { css:'sb-quiet', title:'View token usage for this board' })}<span class="sb-status" role="status"></span>
-      ${button('map', 'Fold to map', 'map', {css:'sb-quiet sb-map-back'})}</div></header>${flowBar()}${stageKeys(board()).map(runBar).join('')}`;
+      ${button('map', 'Fold to map', 'map', {css:'sb-quiet sb-map-back'})}</div></header>${flowBar()}${(board().suggestedGates || []).map(suggestionBar).join('')}${stageKeys(board()).map(runBar).join('')}`;
+  }
+
+  // The exact prompt behind the version on show. The job keeps it, so older versions have it too.
+  // A version that a person saved, like a 3D review, shows the prompt of the version it came from.
+  function promptSticker(card, revision) {
+    let made = revision;
+    while (made && !made.jobId) made = card.revisions.find(r => r.id === made.parent);
+    const { request: text, messages = [] } = usageJobs.get(made?.jobId) || {};
+    if (!text) return '';
+    // What the person asked for comes first. The gate's own prompt is the same on every version.
+    const [standard, change] = text.split(/\n\n(?=Change this: )/);
+    const asked = [change, ...messages.map(message => `Sent while it worked: ${message}`)].filter(Boolean);
+    const toggle = `<button type="button" data-sb-action="toggle-prompt" data-sb-value="${esc(card.id)}" aria-expanded="${!!card.promptOpen}" title="${card.promptOpen ? 'Fold the prompt away' : 'Show the prompt behind this version'}">Prompt${card.promptOpen ? icon('close', 13) : ''}</button>`;
+    return `<aside class="sb-prompt${card.promptOpen ? ' is-open' : ''}">${toggle}${card.promptOpen ? `<div class="sb-prompt-text" tabindex="0" aria-label="Prompt for ${esc(card.caption)}">${asked.length ? `<strong>${esc(asked.join('\n\n'))}</strong>` : ''}${esc(standard)}</div>` : ''}</aside>`;
   }
 
   function cardMarkup(card, stage) {
@@ -919,7 +938,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const missingNote = missing.length ? `<span class="sb-chip sb-amber sb-missing" title="${esc(`In the model this was made from, but missing or renamed here: ${missing.join(', ')}`)}">${missing.length > 1 ? `${missing.length} parts missing` : `Missing: ${esc(missing[0])}`}</span>` : '';
     const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
     return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}${activity}<div class="sb-overlays">${chip}${engineNote}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? `<button type="button" class="sb-chip sb-3d" data-sb-action="focus3d" data-sb-value="${esc(card.id)}" title="Inspect parts in 3D Focus">3D · Parts</button>` : ''}${missingNote}</div><div class="sb-caption">
-      ${branchOf(source, card) ? `<span class="sb-option is-branch" title="${esc(laneLabel(source, card))}">${esc(branchOf(source, card).letter)}</span>` : card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div></div>${resize}${arrowHandle}</article>`;
+      ${branchOf(source, card) ? `<span class="sb-option is-branch" title="${esc(laneLabel(source, card))}">${esc(branchOf(source, card).letter)}</span>` : card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div></div>${promptSticker(card, revision)}${resize}${arrowHandle}</article>`;
   }
 
   function listMarkup(stage) {
@@ -1067,17 +1086,26 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const result = await fetch(`/api/jobs/${current.job}/log`, { cache: 'no-store' }).then((response) => response.ok ? response.json() : null).catch(() => null);
     if (watched !== current) return;
     if (result?.lines?.length) current.lines = result.lines;
+    current.listening = !!result?.listening;
     const run = watchedPhase()?.phase.run, tokens = usageJobs.get(current.job)?.tokens;
     const working = !!run && !run.error;
-    paintWatch(watchPanel, { working, lines: current.lines, picture: live.get(current.job)?.shot?.url,
+    paintWatch(watchPanel, { working, listening: current.listening, lines: current.lines, picture: live.get(current.job)?.shot?.url,
       state: [working ? `${clock(run)} · ${runState(run)}` : run ? run.error : current.cancelled ? 'Cancelled' : 'Finished', tokens && tokenLabel(tokens)].filter(Boolean).join(' · ') }, { esc });
   }
   async function watchStep(stage) {
     const { run } = board().frames[stage];
     if (!run?.job) return;
     watched = { job: run.job, lines: [] };
-    openWatch(watchPanel, [detailsFor(stage).label, run.agentName].filter(Boolean).join(' · '), { button, esc });
+    openWatch(watchPanel, [detailsFor(stage).label, run.agentName].filter(Boolean).join(' · '), { button, esc, send: tellAgent });
     await refreshWatch();
+  }
+  async function tellAgent(text) {
+    try {
+      const response = await fetch(`/api/jobs/${watched.job}/message`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
+      if (!response.ok) throw new Error((await response.json()).error);
+      await refreshWatch();
+      return true;
+    } catch (error) { announce(error.message || 'The message was not sent.'); }
   }
   async function shootModel(id, version) {
     const entry = live.get(id);
@@ -3681,6 +3709,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         reset:()=>{selection.clear();selectedByStage.clear();resetTools();},run:startFlow})(action,value);
     }
     else if (action === 'remove-gate') removeGate(value);
+    else if (action === 'accept-gate' || action === 'dismiss-gate') {
+      const accepted = action === 'accept-gate';
+      edit(()=>gates.answerSuggestion(board(),value,accepted), accepted ? 'Gate added' : 'Suggestion dismissed');
+    }
     else if (action === 'clear-run') {delete board().runMessage;enqueueSave();render();}
     else if (action === 'flow-stop') {
       const stage = board().flow.path[0];
@@ -3693,6 +3725,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (action === 'clip-cues') clipCues(named(value));
     else if (action === 'link-animation' || action === 'link-effect') openNewBoard(named(value),action==='link-animation'?'animation_layered':'vfx_layered');
     else if (action === 'map') goToMap();
+    else if (action === 'toggle-prompt') {
+      const card = named(value);
+      card.promptOpen = !card.promptOpen;
+      enqueueSave();
+      render();
+    }
     else if (action === 'focus3d') void openFocus3d(named(value));
     else if (action === 'stage') { closeDialog(); activate(value); }
     else if (action === 'open-step') {
@@ -4061,7 +4099,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const area = event.target.closest('.sb-viewport');
     const handle=event.target.closest('[data-arrow-handle]');
     const grip = !connecting && !hand && !space && event.button === 0 && event.target.closest('[data-gate-grip], [data-field-line]');
-    if (!data || !area || listMode || (!handle && !grip && event.target.closest('button, input, video, .sb-nav, .sb-empty')) || (event.button !== 0 && event.button !== 1)) return;
+    if (!data || !area || listMode || (!handle && !grip && event.target.closest('button, input, video, .sb-nav, .sb-empty, .sb-prompt-text')) || (event.button !== 0 && event.button !== 1)) return;
     if (gesture || (dialog.open && dialogID !== 'library')) return;
     stopCamera();
     if (grip) {
@@ -4139,7 +4177,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
   window.addEventListener('blur',cancelArrow);
   root.addEventListener('wheel', (event) => {
-    if (event.target === document.activeElement && event.target.matches('.sb-note-body') && !event.ctrlKey && !event.metaKey) return;
+    if ((event.target.closest('.sb-prompt-text') || (event.target === document.activeElement && event.target.matches('.sb-note-body'))) && !event.ctrlKey && !event.metaKey) return;
     if (!view || (gesture && !gesture.wire) || listMode || !event.target.closest('.sb-viewport') || (dialog.open && dialogID !== 'library')) return;
     event.preventDefault();
     const mode = event.deltaMode || 0;
@@ -4327,7 +4365,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     updateUsage(jobs);
     blenderFound = !!tools?.blender;
     unrealLive = !!tools?.unreal;
-    if (blenderFound || unrealLive) render();
+    if (blenderFound || unrealLive || usageJobs.size) render();
   }).catch(() => {});
   void watchRuns();
   // The editor is the single writer for both UI and MCP. A command never
@@ -4358,7 +4396,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       } else edit(()=>{
         if (c.action==='move') gates.moveGate(target,c.gate,c.position-1);
         else if (c.action==='review') target.gates[index].review=c.review;
-      },'Gates updated by '+target.control);
+        else if (c.action==='suggest') gates.suggestGate(target,c,'g_'+uid());
+      },c.action==='suggest' ? 'New gate suggestion' : 'Gates updated by '+target.control);
     } catch (error) {
       if (canReceive()) announce(error.message || 'Client control is unavailable.');
     } finally { polling = false; }
