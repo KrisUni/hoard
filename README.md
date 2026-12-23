@@ -2,7 +2,9 @@
 
 # Hoard
 
-**Concept to animated 3D game character, with an AI agent. You approve every step.**
+**Make game assets with your AI agent, on a board you both work from.**
+
+Point at a version, mark up the model, say what should change. Your agent builds the next one.
 
 Claude Code · Codex · Antigravity · Blender · Unreal Engine
 
@@ -12,24 +14,30 @@ Claude Code · Codex · Antigravity · Blender · Unreal Engine
 
 ```bash
 git clone https://github.com/KrisUni/hoard && cd hoard
-python3 server.py --demo --open
+python3 server.py --open
 ```
 
 Python 3.11+. No dependencies. Runs on your machine.
 
-### Every version stays. Click one to light its path.
+1. Open **Connections** and connect Claude Code, Codex or Antigravity.
+2. Click **New storyboard** and choose what you are making: a character, a prop, an animation or an effect.
+3. Drop in your own concept, or ask your agent for one. Keep going from there.
+
+Want to look around first? Add `--demo` to open a finished knight.
+
+### Every version stays on the board. Click one to see how you got there.
 
 ![Clicking through versions of a death knight on the Hoard storyboard](docs/readme/paths.gif)
 
-### Inspect and edit every part in 3D.
+### Turn the model around and change any part yourself.
 
 ![Turning the textured death knight around in 3D Focus](docs/readme/orbit.gif)
 
-| Say what should change | Watch the agent work |
+| Say what should change | Watch your agent build it |
 |:---:|:---:|
 | ![Asking for a longer, torn cloak in the Alternate window](docs/readme/alternate.png) | ![Live log and preview of a texturing run](docs/readme/watch.png) |
 
-<sub>The demo opens with a simpler knight. Pair your agent in **Connections** to make your own.</sub>
+<sub>The knight in the demo is simpler than the one in these pictures.</sub>
 
 <details><summary>Already have a workspace?</summary>
 
