@@ -20,8 +20,8 @@ def exercise(page, state):
     agent = PairedBridge(connections._path("codex"))
     other = PairedBridge(connections._path("codex"))
     page.goto(connections.endpoint + "/?tab=board&demo=1")
-    page.locator('[data-map-board="demo-knight"]').click()
-    page.wait_for_function("async () => (await (await fetch('/api/workspace/boards')).json()).revision > 0")
+    with page.expect_response(lambda r: r.url.endswith("/api/workspace/boards") and r.request.method == "POST"):
+        page.locator('[data-map-board="demo-knight"]').click()
     target = dict(board="demo-knight", stage="geometry", card="crown", revision="crown-1")
     page.set_viewport_size({"width": 390, "height": 800})
     page.goto(agent.call("show_in_hoard", target)["url"])
