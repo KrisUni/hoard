@@ -32,7 +32,7 @@ Object.assign(frames.concept,{cards:[{id:'art',kind:'draft',x:20,y:10,w:400,h:22
 Object.assign(frames.whitebox,{cards:[
   {id:'block',kind:'draft',x:20,y:10,w:400,h:225,caption:'Bridge block',revisionId:model.id,revisions:[model]},
   {id:'sketch',kind:'draft',x:460,y:10,w:400,h:225,caption:'Sketch',revisionId:image.id,revisions:[image]},
-],viewport:{x:24,y:70,z:.9}});
+],pick:'block',viewport:{x:24,y:70,z:.9}});
 frames.build.run = {job:'revise-1',card:'build',started:new Date().toISOString()};
 const uploads = [];
 const editedURL = `/drafts/${'e'.repeat(64)}.glb`;
@@ -75,11 +75,9 @@ assert.equal(document.querySelector('[data-sb-card] .sb-caption button'), null, 
 const doubleClick = target => {
   for(const type of ['pointerdown','pointerup']) event(target,type,{clientX:100,clientY:100,pointerId:7,button:0,detail:2});
 };
-// A model with movement plays on its own card, stays there when the board is redrawn, and stops on request.
+// The picked walk plays without a click, stays on its card when the board is redrawn, and stops on request for good.
 const play = id => card(id).querySelector('[data-sb-action="play-card"]');
 assert.equal(play('build'), null, 'a model without movement has no Play');
-play('block').click();
-await wait();
 assert.deepEqual(plays, [model.url]);
 const drawn = card('block');
 for(const type of ['pointerdown','pointerup']) event(card('sketch'),type,{clientX:500,clientY:100,pointerId:7,button:0,detail:1});
@@ -96,6 +94,9 @@ await wait(400); // outside the double-tap window
 assert.deepEqual(plays, [model.url, 'stop']);
 assert.equal(card('block').querySelector('canvas'), null);
 assert.equal(play('block').textContent, 'Play');
+for(const type of ['pointerdown','pointerup']) event(card('sketch'),type,{clientX:500,clientY:100,pointerId:7,button:0,detail:1});
+await wait();
+assert.equal(plays.length, 2, 'a stopped walk does not start again by itself');
 
 // A single click only selects.
 for(const type of ['pointerdown','pointerup']) event(card('block'),type,{clientX:100,clientY:100,pointerId:7,button:0,detail:1});

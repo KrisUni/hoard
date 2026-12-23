@@ -123,9 +123,16 @@ export function startClip(root, clip) {
 
 // A plain clone still follows the bones of its source, so each skin is tied to the bones of the copy.
 export function movingCopy(source) {
-  const copy = source.clone(true), twins = new Map(), nodes = [];
-  source.traverse((node) => nodes.push(node));
-  copy.traverse((node) => twins.set(nodes[twins.size], node));
+  const nodes = [], notes = [], twins = new Map();
+  // clone() turns userData into text. In 3D Focus it holds materials, and writing out their textures took seconds.
+  source.traverse((node) => { nodes.push(node); notes.push(node.userData); node.userData = {}; });
+  const copy = source.clone(true);
+  nodes.forEach((node, index) => { node.userData = notes[index]; });
+  copy.traverse((node) => {
+    const original = nodes[twins.size];
+    node.userData = { ...original.userData };
+    twins.set(original, node);
+  });
   for (const [node, twin] of twins) if (node.isSkinnedMesh)
     twin.bind(new THREE.Skeleton(node.skeleton.bones.map((bone) => twins.get(bone)), node.skeleton.boneInverses), node.bindMatrix);
   return copy;
@@ -148,7 +155,7 @@ function cardView(root, renderer, width, height, lighting) {
 }
 
 // Plays a model on its board card until the returned function is called. A rig without a clip bends its bones in turn.
-export async function playModel(url, canvas, lighting = null) {
+export async function playModel(url, canvas, lighting = null, clipOnly = false) {
   const { scene: root, animations } = await new GLTFLoader().loadAsync(url);
   let renderer, view, frame;
   const stop = () => {
@@ -160,7 +167,7 @@ export async function playModel(url, canvas, lighting = null) {
   };
   try {
     const bones = bonesOf(root);
-    if (!animations.length && !bones.length) throw new Error('This model has no movement yet.');
+    if (!animations.length && (clipOnly || !bones.length)) throw new Error('This model has no movement yet.');
     const clip = animations[0] || bendClip(root, bones.filter((bone) => bones.includes(bone.parent)));
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     view = cardView(root, renderer, 1120, 632, lighting);
@@ -169,7 +176,8 @@ export async function playModel(url, canvas, lighting = null) {
     const next = () => {
       frame = requestAnimationFrame(next);
       mixer.update(clock.getDelta());
-      view.draw();
+      const { top, bottom, left, right } = canvas.getBoundingClientRect();
+      if (bottom > 0 && right > 0 && top < innerHeight && left < innerWidth) view.draw();  // a card scrolled out of view costs nothing
     };
     next();
     return stop;
