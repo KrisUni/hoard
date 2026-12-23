@@ -161,7 +161,6 @@ try {
   assert.equal((await concept()).branches.length, 1, 'the lane holding the approval stays');
 
   // Merge between two alternatives: branch Main's pillar into a new lane, then bring that card into the other lane.
-  await page.keyboard.press('Escape');
   await page.click(`[data-sb-card="${pillarA.id}"] .sb-card-name`);
   await page.keyboard.press('Control+d');
   await page.waitForSelector('dialog[open] [name=name]');
