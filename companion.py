@@ -135,22 +135,31 @@ class Companion:
         return self._inbox(owner, boards, body)
 
     def _inbox(self, owner, boards, body):
+        """Feedback goes to its author. Once that chat falls silent, one that has shown the card can take it."""
+        client, pairing, worker = owner
+        with self.lock:
+            shown = [target for target, presenter in self.presentations.values() if presenter == owner]
+
+        def available(author, message):
+            return message["board"] in boards and (author == worker or not self.connections.recent((client, author)) and any(
+                all(target[k] == message[k] for k in ("board", "stage", "card")) for target in shown))
+
         ack = body["op"] == "acknowledge_feedback"
         with self.jobs._connect(write=ack) as db:
-            query = """SELECT id,board,payload FROM companion_feedback
-                       WHERE client=? AND pairing=? AND worker=?"""
+            query = "SELECT id,worker,payload FROM companion_feedback WHERE client=? AND pairing=?"
             if ack:
-                row = db.execute(query + " AND id=?", (*owner, body["feedback_id"])).fetchone()
-                if not row or row[1] not in boards:
+                row = db.execute(query + " AND id=?", (client, pairing, body["feedback_id"])).fetchone()
+                if not row or not available(row[1], json.loads(row[2])):
                     raise ValueError("Feedback unavailable.")
                 db.execute("UPDATE companion_feedback SET received=1 WHERE id=?", (row[0],))
                 return {"received": True}
             rows = db.execute(query + " AND received=0 AND (? IS NULL OR job=?) ORDER BY rowid",
-                              (*owner, body.get("job_id"), body.get("job_id")))
+                              (client, pairing, body.get("job_id"), body.get("job_id")))
             messages = []
-            for key, board, payload in rows:
-                if board in boards:
-                    messages.append(dict(feedback_id=key, **json.loads(payload)))
+            for key, author, payload in rows:
+                message = json.loads(payload)
+                if available(author, message):
+                    messages.append(dict(feedback_id=key, **message))
                     if len(messages) == 10:
                         break
             return {"feedback": messages}

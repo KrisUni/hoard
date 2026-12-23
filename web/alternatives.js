@@ -4,6 +4,9 @@
 // main direction and can be collapsed into a stack or made the main direction.
 // Approvals, picks and the source cards are never changed by these functions.
 
+import { activeRevision } from './revisions.js';
+import { frameKey, nextID } from './shapes.js';
+
 export const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 export const MAIN = '@main';
 const GAP = 120;          // between the phase's content and a new lane
@@ -14,16 +17,7 @@ const STACK = { w: 260, h: 204 };
 
 const escapeHTML = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const newId = () => globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-const activeRevision = (card) => card?.revisions?.find((revision) => revision.id === card.revisionId) || card?.revisions?.at(-1);
-const frameKey = (id) => `@frame/${id}`;
 const number = (value, fallback) => Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : fallback;
-
-function nextID(records = [], type) {
-  const taken = new Set(records.map((record) => record.id));
-  let index = 1;
-  while (taken.has(`${type}-${index}`)) index++;
-  return `${type}-${index}`;
-}
 
 // The card's outline on the canvas, caption included.
 export function cardBox(card) {
