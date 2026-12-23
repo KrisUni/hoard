@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 
+from companion import Companion
 from previews import blender_path
 
 AGENTS = {"codex": ("Codex", "codex"), "claude": ("Claude Code", "claude"),
@@ -61,6 +62,7 @@ class Connections:
             raise ValueError("Use a private connections directory inside the workspace.")
         self.endpoint = f"http://127.0.0.1:{port}"
         self.jobs = jobs
+        self.companion = Companion(self)
         self.lock = threading.RLock()
         self.seen = {}
         self.probes = {}
@@ -285,7 +287,10 @@ class Connections:
                 if record and record.get("about") != about:
                     self._save(client, record)
             return {"connected":True, "client":client, "server":self.name, "project":about}
-        return self.jobs.paired(client, hashlib.sha256(token.encode()).hexdigest(), body)
+        signature = hashlib.sha256(token.encode()).hexdigest()
+        if body.get("op") in self.companion.operations:
+            return self.companion.paired(client, signature, body)
+        return self.jobs.paired(client, signature, body)
 
     def _test(self, client):
         exe = executable(client)

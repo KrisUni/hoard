@@ -57,7 +57,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
         ${btn('gate-final',b.finalReview ? 'Final review · On' : 'Final review · Off','',locked)}
         <label>Client control via MCP<select name="client" ${locked?'disabled':''}>
         ${[['','Off'],['claude','Claude Code'],['codex','Codex'],['antigravity','Antigravity']].map(([key,name]) => option(key,name,b.control===key)).join('')}</select>
-        <span class="sb-fieldhint">The selected paired client can see gate names and status, change the sequence and request jobs for itself while this board is open. Jobs share board context and input files. Private notes stay private.</span></label>`,
+        <span class="sb-fieldhint">The selected paired client can see gate names, card captions, version IDs and status, present cards, change the sequence and request jobs for itself while this board is open. Jobs share board context and input files. Private notes stay private.</span></label>`,
       footer:btn('gate-template','Save as template')+btn('gate-add','+ Add gate','',locked)+btn('gate-run','Run…',b.stage,locked)+submit('Done'),
       onSubmit:close});
     const client = dialog.querySelector('[name=client]');
