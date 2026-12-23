@@ -33,6 +33,7 @@ board.frames.whitebox=gates.emptyFrame(); delete board.frames.palette;
 const f=board.frames;
 const A=card('A','/a.png'), B=card('B','/b.png',null,400);
 const W1=card('W1','/w1.glb',[pin('concept','A')]);
+W1.revisions[0].modelStats={parts:2,names:['Helmet','Sword']};
 const G1=card('G1','/g1.glb',[pin('whitebox','W1'),pin('concept','A')]);
 Object.assign(f.concept,{cards:[A,B],pick:'A',approvalId:approve(f.concept,A)});
 Object.assign(f.whitebox,{cards:[W1],pick:'W1',approvalId:approve(f.whitebox,W1,[pin('concept','A')])});
@@ -90,7 +91,7 @@ const requests=[];
 await mountStoryboard(root,{runAgent:async(brief,request,id)=>{
   requests.push({brief,request});
   // The server returns pins with their keys in another order.
-  const job={id,status:'working',stage:'whitebox',dependencies:brief.dependencies.map(({revisionId,...rest})=>({...rest,revisionId})),route:brief.route,results:[]};
+  const job={id,revision:brief.revision,status:'working',stage:'whitebox',dependencies:brief.dependencies.map(({revisionId,...rest})=>({...rest,revisionId})),route:brief.route,results:[]};
   jobs.push(job);
   return job;
 },loadLive3d:async()=>({modelSnapshot:async()=>{throw Error('no 3D here')}})});
@@ -109,11 +110,12 @@ assert.match(requests[0].request,/Longer legs/);
 // Looking at the other concept while it works does not disturb it.
 await tap('B');
 assert.deepEqual(picks(),['B',null,null]);
-Object.assign(jobs[0],{status:'ready',results:[{name:'W2.glb',url:'/drafts/w2.glb'}]});
+Object.assign(jobs[0],{status:'ready',results:[{name:'W2.glb',url:'/drafts/w2.glb',modelStats:{parts:1,names:['Helmet']}}]});
 await until(()=>frames().whitebox.cards.length===2,'the alternate arrives');
 const made=frames().whitebox.cards[1];
 assert.equal(frames().whitebox.cards[0].revisions.length,1,'nothing is hidden inside the original');
 assert.equal(made.alternativeOf,'W1');
+assert.equal(q(`[data-sb-card="${made.id}"] .sb-missing`).textContent,'Missing: Sword');
 assert.equal(made.revisions[0].earlier,undefined);
 assert.deepEqual(picks(),['B',null,null],'a result for another path does not join this one');
 
@@ -124,6 +126,7 @@ assert.equal(frames().concept.approvalId,'ok-A'); assert.equal(frames().whitebox
 assert.match(q('[data-sb-card="W1"] .sb-overlays').textContent,/Approved/);
 assert.match(q('[data-sb-card="G1"] .sb-overlays').textContent,/Approved/,'off the lit path it still counts as approved');
 q('[data-sb-section=whitebox] [data-sb-action=approval]').click();
+assert.match(q('dialog .sb-warning').textContent,/Sword/);
 for(const e of root.querySelectorAll('dialog [name=check]'))e.checked=true;
 await submit();
 const second=frames().whitebox.approvalId;

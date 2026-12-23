@@ -934,7 +934,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       : `<div class="sb-revising" role="status"><i class="sb-spinner" aria-hidden="true"></i><strong>${board().gates ? 'Making an alternate' : 'Revising'}</strong><span data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run, true)}</span></div>`;
     const engineNote = board().gates && ['integration','anim_integration','vfx_integration','in_game','optimization','collision'].includes(detailsFor(stage).kind) && !revision.unreal
       ? '<span class="sb-chip sb-amber">Not checked in Unreal</span>' : '';
-    const missing = gates.missingParts(board(), revision);
+    const missing = gates.missingParts(board(), revision, source);
     const missingNote = missing.length ? `<span class="sb-chip sb-amber sb-missing" title="${esc(`In the model this was made from, but missing or renamed here: ${missing.join(', ')}`)}">${missing.length > 1 ? `${missing.length} parts missing` : `Missing: ${esc(missing[0])}`}</span>` : '';
     const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
     return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}${activity}<div class="sb-overlays">${chip}${engineNote}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? `<button type="button" class="sb-chip sb-3d" data-sb-action="focus3d" data-sb-value="${esc(card.id)}" title="Inspect parts in 3D Focus">3D · Parts</button>` : ''}${missingNote}</div><div class="sb-caption">
@@ -2490,7 +2490,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) return reviewParent();
     const failures = revision.assessment?.passed===false ? [revision.assessment.summary] : [];
     const facts = gates.modelFacts(revision.modelStats);
-    const missing = gates.missingParts(target, revision);
+    const missing = gates.missingParts(target, revision, frame());
     const override = failures.length ? `<label class="sb-check"><input type="checkbox" name="override" required>Approve despite failed checks · ${esc(failures.join(' · '))}</label>` : '';
     if (frameRunning(frame())) throw Error('Wait for the current job before approving.');
     const currentFrame = frame();

@@ -30,6 +30,17 @@ assert.equal(gates.modelFacts({error:'Could not verify this GLB.'}),'');
   assert.deepEqual(gates.missingParts({id:'b',frames},model('g',['Helmet','Visor'],from('w1'))),['Sword'],'The scale person may go');
   assert.deepEqual(gates.missingParts({id:'b',frames},model('g',['Helmet'],from('w2'))),[],'It compares with the version it was made from');
   assert.deepEqual(gates.missingParts({id:'b',frames},{id:'g',dependencies:from('w1')}),[],'A picture has no parts to miss');
+  const original = model('g1',['Helmet','Cloak','Sword'],from('w2'));
+  frames.geometry = {cards:[{id:'g',revisionId:'g2',revisions:[original,model('g2',['Helmet'])]}]};
+  const alternate = {...model('alt',['Helmet','Cloak'],from('w2')),sourceRevision:'g1'};
+  const board = {id:'b',frames};
+  assert.deepEqual(gates.missingParts(board,alternate),['Sword'],'Check the exact alternate source, even after edits');
+  assert.deepEqual(gates.missingParts(board,{...alternate,sourceRevision:'g2',dependencies:from('w1')}),[],
+    'An intentionally removed part in the selected model does not come back from an earlier gate');
+  assert.deepEqual(gates.missingParts(board,{...alternate,sourceRevision:'gone',dependencies:from('w1')}),['Sword'],
+    'An unavailable source falls back to upstream pins');
+  assert.deepEqual(gates.missingParts(board,{...alternate,modelStats:{parts:501,names:['Helmet']}}),[],
+    'An incomplete inventory cannot establish a loss');
 }
 for (const key of Object.keys(gates.presets)) {
   const b = gates.template(key), order = gates.library(b.mode).map(d=>d.kind);
