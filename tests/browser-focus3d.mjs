@@ -135,7 +135,7 @@ try {
   await page.click('[data-f3-action="resizePart"]');
   assert.match(await page.textContent('.f3-stats'), /12 × 4 × 6\.3 m/);
   await page.keyboard.press('Control+z');
-  await page.click('[data-f3-object="0"]', {modifiers:['Control']});
+  await page.click('[data-f3-object="0"]', {modifiers:['ControlOrMeta']});
   assert.equal(await focus(() => document.querySelector('.hoard-focus3d').focus3d.selected), 'Pillar');
 
   // Save the front view as a board camera: Blender's front view is at -Y with rotation (90°, 0°, 0°).
