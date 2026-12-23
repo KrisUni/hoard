@@ -35,6 +35,17 @@ class WriterTests(unittest.TestCase):
             self.assertEqual(set(doc["meshes"][0]["primitives"][0]["attributes"]),
                              {"POSITION","NORMAL","TEXCOORD_0","WEIGHTS_0","JOINTS_0"})
 
+    def test_clips_are_listed(self):
+        with tempfile.TemporaryDirectory() as root:
+            from model_checks import inspect
+            path = Path(root)/"banner.glb"
+            self.assertEqual(inspect(panel(path))["clips"],[])
+            model = Model()
+            model.mesh("Door",[(0,0,0),(0,1,0),(0,0,1)],[(0,1,2)])
+            model.doc["animations"] = [dict(name="Open",channels=[],samplers=[]),dict(channels=[],samplers=[])]
+            model.save(path)
+            self.assertEqual(inspect(path.read_bytes())["clips"],["Open",""])
+
     def test_missing_weights(self):
         with self.assertRaises(ValueError):
             Model().mesh("Banner",[(0,0,0),(0,1,0),(0,0,1)],[(0,1,2)],weights=[{}, {}, {}])

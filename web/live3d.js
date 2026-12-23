@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { lightingRig } from './lighting3d.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { bonesOf, showBones, bendClip } from './bones3d.js';
 
 const CACHE_LIMIT = 3;            // loaded models kept for quick re-entry; older ones are disposed
 const BACKGROUND = 0x202727;
@@ -67,6 +68,7 @@ export function sharedEngine() {
         const index = gltf.parser?.associations?.get(node)?.nodes;
         if (Number.isInteger(index)) node.userData.node = index;
       });
+      root.animations = gltf.animations;
       root.updateMatrixWorld(true);
       return { root, info: stats(root) };
     });
@@ -111,28 +113,82 @@ export function addLights(scene) {
 
 export { dispose as disposeObject, stats as modelStats };
 
-// A still of a model for its board card. It uses its own renderer, so an open 3D Focus is never disturbed.
-export async function modelSnapshot(url, width = 1120, height = 632, lighting = null) {
-  const { scene: root } = await new GLTFLoader().loadAsync(url);
-  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-  let rig;
+// Loops a clip. The original must not move, so give this a copy from movingCopy or a fresh load.
+export function startClip(root, clip) {
+  root.traverse((node) => { node.frustumCulled = false; });  // limbs leave the bounds of the rest pose
+  const mixer = new THREE.AnimationMixer(root);
+  mixer.clipAction(clip).play();
+  return mixer;
+}
+
+// A plain clone still follows the bones of its source, so each skin is tied to the bones of the copy.
+export function movingCopy(source) {
+  const copy = source.clone(true), twins = new Map(), nodes = [];
+  source.traverse((node) => nodes.push(node));
+  copy.traverse((node) => twins.set(nodes[twins.size], node));
+  for (const [node, twin] of twins) if (node.isSkinnedMesh)
+    twin.bind(new THREE.Skeleton(node.skeleton.bones.map((bone) => twins.get(bone)), node.skeleton.boneInverses), node.bindMatrix);
+  return copy;
+}
+
+// The lit scene and camera of a board card.
+function cardView(root, renderer, width, height, lighting) {
+  renderer.setSize(width, height, false);
+  const scene = addLights(new THREE.Scene());
+  scene.background = new THREE.Color(BACKGROUND);
+  scene.add(root);
+  const rig = lightingRig(scene);
+  rig.update(root, lighting);
+  const sphere = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
+  const camera = new THREE.PerspectiveCamera(40, width / height, sphere.radius / 200, sphere.radius * 200);
+  camera.position.copy(sphere.center).addScaledVector(new THREE.Vector3(1, .7, 1.25).normalize(),
+    sphere.radius / Math.sin(THREE.MathUtils.degToRad(20)) * .85);
+  camera.lookAt(sphere.center);
+  return { rig, draw: () => renderer.render(scene, camera) };
+}
+
+// Plays a model on its board card until the returned function is called. A rig without a clip bends its bones in turn.
+export async function playModel(url, canvas, lighting = null) {
+  const { scene: root, animations } = await new GLTFLoader().loadAsync(url);
+  let renderer, view, frame;
+  const stop = () => {
+    cancelAnimationFrame(frame);
+    view?.rig.dispose();
+    dispose(root);
+    renderer?.dispose();
+    renderer?.forceContextLoss();
+  };
   try {
-    renderer.setSize(width, height, false);
-    const scene = addLights(new THREE.Scene());
-    scene.background = new THREE.Color(BACKGROUND);
-    scene.add(root);
-    rig = lightingRig(scene);
-    rig.update(root, lighting);
-    const sphere = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
-    const camera = new THREE.PerspectiveCamera(40, width / height, sphere.radius / 200, sphere.radius * 200);
-    camera.position.copy(sphere.center).addScaledVector(new THREE.Vector3(1, .7, 1.25).normalize(),
-      sphere.radius / Math.sin(THREE.MathUtils.degToRad(20)) * .85);
-    camera.lookAt(sphere.center);
-    renderer.render(scene, camera);
+    const bones = bonesOf(root);
+    if (!animations.length && !bones.length) throw new Error('This model has no movement yet.');
+    const clip = animations[0] || bendClip(root, bones.filter((bone) => bones.includes(bone.parent)));
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    view = cardView(root, renderer, 1120, 632, lighting);
+    if (!animations.length) showBones(root);
+    const mixer = startClip(root, clip), clock = new THREE.Clock();
+    const next = () => {
+      frame = requestAnimationFrame(next);
+      mixer.update(clock.getDelta());
+      view.draw();
+    };
+    next();
+    return stop;
+  } catch (error) { stop(); throw error; }
+}
+
+// A still of a model for its board card. A rig that does not move yet shows its bones. It uses its own renderer, so an open 3D Focus is never disturbed.
+export async function modelSnapshot(url, width = 1120, height = 632, lighting = null) {
+  const { scene: root, animations } = await new GLTFLoader().loadAsync(url);
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  let view;
+  try {
+    view = cardView(root, renderer, width, height, lighting);
+    if (!animations.length) showBones(root);
+    view.draw();
     return await new Promise((resolve, reject) => renderer.domElement.toBlob((blob) =>
       blob ? resolve(blob) : reject(new Error('The preview could not be drawn.')), 'image/png'));
   } finally {
-    rig?.dispose();
+    view?.rig.dispose();
     dispose(root);
     renderer.dispose();
     renderer.forceContextLoss();

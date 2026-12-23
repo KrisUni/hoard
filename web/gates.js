@@ -29,6 +29,7 @@ const catalog = {
     ['materials','Materials','Surface zones and material parameters checked','generate'],
     ['texturing','Texturing','Maps, seams and tiling checked','generate'],
     ['skinning','Skinning','Bones and deformations reviewed','generate'],
+    ['animation','Animation','Weight, foot contacts and loop checked','generate'],
     ['sockets','Sockets & parts','Attachments checked','review'],
     ['variants','Variants & damage','Variants compared','generate'],
     ['lighting','Lighting','Preview lighting and reflections compared','review'],
@@ -98,6 +99,10 @@ export function instance(mode, kind, id = kind) {
 }
 // The board starts from its concept, so that gate keeps the first place.
 export const startsWithConcept = board => ['concept','anim_brief','vfx_concept'].includes(board.gates?.[0]?.kind);
+// A single running step keeps the inputs it started with, so gates may move around it. A run of several gates follows their order.
+export function assertNoFlow(board) {
+  if (board.flow) throw Error('Finish or stop the run of several gates before moving gates.');
+}
 export function assertIdle(board) {
   if (board.flow || Object.values(board.frames).some(f => f.run && !f.run.error)) throw Error('Finish or stop the run before changing gates.');
 }
