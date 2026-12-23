@@ -289,6 +289,22 @@ export function waitingFor(kind,blender,unreal) {
   return '';
 }
 
+// Parts of the model this one was made from that it no longer has. A renamed part counts too: only names are compared.
+export function missingParts(board, revision) {
+  const names = stats => stats?.parts <= 500 ? stats.names : null;  // model_checks.py keeps only the first 500
+  const kept = names(revision?.modelStats);
+  if (!kept) return [];
+  for (const pin of revision.dependencies || []) {
+    if (pin.boardId && pin.boardId !== board.id) continue;
+    const source = board.frames[pin.stage]?.cards.find(card => card.id === pin.cardId)
+      ?.revisions?.find(item => item.id === pin.revisionId);
+    const before = names(source?.modelStats);
+    // The 1.8 m person is only there for scale. The same rule as scaleHeight in model_checks.py.
+    if (before) return before.filter(name => name && !kept.includes(name) && !/1[.,]8m/.test(name.toLowerCase().replaceAll(' ', '')));
+  }
+  return [];
+}
+
 // Measurements only. Whether a model is good enough is the reviewer's decision.
 export function modelFacts(stats) {
   if (!stats?.triangles) return '';
