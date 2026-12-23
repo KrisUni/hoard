@@ -25,6 +25,7 @@ import { pendingSends, blenderRevision, mergeCameras, sendSummary } from './blen
 import { captureEntries, captureRevision, findingSummary, capturesByCamera, CAPTURE_SIZES } from './unreal.js';
 import { TOOLS, reviewSteps, checkSteps, planEntries, planState, planLine, skippedLines, stepsText, appliedLines } from './apply.js';
 import { tokenCount, tokenLabel, tokenDetails } from './usage.js';
+import {stepFields} from './step-dialog.js';
 import { canMake, stepRequest } from './steps.js';
 
 const ENDPOINT = '/api/workspace/boards';
@@ -1029,11 +1030,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       ${makesModel(stage) ? `<option value="hoard"${!value ? ' selected' : ''}>Hoard parts</option>` : ''}</select>
       <small data-build-notice${value==='python' ? '' : ' hidden'}>The agent runs local code with your account’s permissions.</small></label>`;
   }
-  // The gate's prompt, shown in the window that starts a job. Classic boards have no gate to keep one on.
-  function promptField(stage) {
-    const gate = board().gates?.find(g=>g.id===stage);
-    return gate ? `<label class="sb-prompt">Prompt<textarea name="prompt" rows="8" maxlength="1500">${esc(gates.promptFor(gate))}</textarea>
-      <small class="sb-fieldhint">Saved with this gate. Clear the box to go back to the default.</small></label>` : '';
+  function runFields(stage, revise = false) {
+    const gate = board().gates?.find(g => g.id === stage);
+    return stepFields({gate, revise, buildChoice: buildChoice(stage)});
   }
   function chooseBuild(event) {
     if (!event.target.matches?.('[data-sb-build]')) return;
@@ -2789,7 +2788,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function savePrompt(stage, values) {
     const gate = board().gates?.find(g=>g.id===stage);
-    if (gate) edit(() => gates.setPrompt(gate, values.get('prompt')));
+    const prompt = values.get('prompt');
+    if (gate && prompt != null && prompt !== gates.promptFor(gate)) edit(() => gates.setPrompt(gate, prompt));
   }
 
   // The prompt is read and changed here, between the button and the job.
@@ -2800,12 +2800,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const reason = cannotStart(stage) || missingInput(stage);
     if (reason) return announce(reason);
     const action = redo ? 'Redo' : verb;
-    modal({ title: `${action} ${inline(label)}`, description: redo ? 'Makes another take from the approved work. This one stays on the board.' : 'Starts an agent job with this prompt and your selected inputs, notes and arrows.',
-      body: promptField(stage) + buildChoice(stage),
+    modal({ title: `${action} ${inline(label)}`, description: redo ? 'Makes another take from the approved work. This one stays on the board.' : 'The agent uses your selected inputs, notes and arrows.',
+      body: runFields(stage),
       footer: submitButton(action),
       onSubmit(values) {
         savePrompt(stage, values);
-        return startTake(stage);
+        return startTake(stage, {note: trim(values.get('note'))});
       } });
   }
 
@@ -2815,7 +2815,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (!card) return;
     const action = board().gates ? 'Alternate' : 'Revise';
     modal({ title: `${action} ${inline(detailsFor(stage).label)}`, description: board().gates ? 'Makes a changed version next to this one, from your notes and 3D edits. This one stays as it is.' : 'Starts from this version with your notes and 3D edits. The current version stays in the card’s history.',
-      body: '<label>What should change? (optional)<textarea name="note" maxlength="2000" autofocus placeholder="Widen the deck to 4 m. Keep the towers."></textarea></label>' + promptField(stage) + buildChoice(stage),
+      body: runFields(stage, true),
       footer: submitButton(action),
       onSubmit(values) {
         const note = trim(values.get('note'));
