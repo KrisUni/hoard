@@ -345,7 +345,7 @@ class ProjectBridge(Bridge):
         script = Path(entry["server"])
         if not (root / "workspace.sqlite3").is_file() or script.name != "server.py" or not script.is_file():
             raise ValueError("Open the original project in Hoard to reconnect it.")
-        args = [sys.executable, "-I", str(script), "--port", "0", "--open", "--workspace", str(root)]
+        args = [sys.executable, "-I", str(script), "--port", "0", "--workspace", str(root)]
         if entry.get("demo"):
             args.append("--demo")
         elif entry.get("toml"):
@@ -369,13 +369,12 @@ class ProjectBridge(Bridge):
                                            start_new_session=True)
             for _ in range(150):
                 time.sleep(.2)
-                if process and process.poll() is not None:
-                    break
                 try:
                     bridge.call("hello", {}, timeout=1)
                     return
                 except Offline:
-                    pass
+                    if process and process.poll() is not None:
+                        break
         except OSError as exc:
             raise ValueError("Could not start the installed Hoard server.") from exc
         finally:

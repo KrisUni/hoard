@@ -1,4 +1,4 @@
-"""Open this copy of Hoard on its own available port."""
+"""Open the workspace, reusing its local server when available."""
 from pathlib import Path
 import sys
 

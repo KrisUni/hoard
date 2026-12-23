@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tomllib
 import tempfile
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import SimpleHTTPRequestHandler
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))    # python3 -I leaves the script's folder off the path
 sys.dont_write_bytecode = True   # no __pycache__ next to the scripts
 from localdata import prepare
+from instance import AlreadyRunning, WorkspaceServer
 import workspace_backup
 from workspace import Workspace, Conflict
 from registry import AssetLocked, Registry, STAGES, STATUSES, TYPES, added_merges
@@ -324,6 +325,8 @@ class Handler(SimpleHTTPRequestHandler):
         url = urlparse(self.path)
         path = unquote(url.path)
         cfg, lib = self.cfg, self.lib
+        if path == "/api/instance":
+            return self.send_json({"id": self.server.instance_id})
         if path == "/api/companion":
             after = int(parse_qs(url.query).get("after", ["0"])[0])
             return self.send_json(self.state.connections.companion.state(after))
@@ -611,11 +614,22 @@ def load_config(args):
 
 def build_server(cfg, port=8765, workspace=None, watch=True):
     root = prepare(cfg, workspace)
-    state = State(cfg, root)
     class ProjectHandler(Handler):
         pass
-    ProjectHandler.cfg, ProjectHandler.lib, ProjectHandler.state = cfg, state.lib, state
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), ProjectHandler)
+    httpd = WorkspaceServer(root, port, ProjectHandler)
+    try:
+        # Acquire ownership before recovering jobs or rewriting pairing endpoints.
+        state = State(cfg, root)
+        ProjectHandler.cfg, ProjectHandler.lib, ProjectHandler.state = cfg, state.lib, state
+        configure_server(httpd, state, root, cfg, watch)
+        httpd.publish()
+        return httpd
+    except BaseException:
+        httpd.server_close()
+        raise
+
+
+def configure_server(httpd, state, root, cfg, watch):
     state.connections = Connections(root, httpd.server_port, state.jobs, cfg)
     state.jobs.connections = state.connections
     state.blender = BlenderLink(state)
@@ -624,7 +638,6 @@ def build_server(cfg, port=8765, workspace=None, watch=True):
     if watch:
         state.watch()
         state.previews.start()
-    return httpd
 
 
 def main():
@@ -642,7 +655,15 @@ def main():
             base=WEB / "storyboard-art")
     else:
         cfg = load_config(args)
-    with build_server(cfg, args.port, args.workspace) as server:
+    try:
+        instance = build_server(cfg, args.port, args.workspace)
+    except AlreadyRunning as existing:
+        print(existing.url, flush=True)
+        if args.open:
+            import webbrowser
+            webbrowser.open_new_tab(existing.url)
+        return
+    with instance as server:
         state = server.RequestHandlerClass.state
         if args.demo and not state.workspace.load("boards")["revision"]:
             from demo_knight import demo_models
