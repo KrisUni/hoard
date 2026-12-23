@@ -2728,7 +2728,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   const phases = () => data.boards.flatMap((target) => Object.entries(target.frames).map(([stage, phase]) => ({ target, stage, phase })));
   const phaseOf = (boardId, stage) => data.boards.find((entry) => entry.id === boardId)?.frames[stage];
-  const starting = new Set(), adding = new Set();
+  const starting = new Map(), adding = new Set();
   let runTimer;
 
   // Everything approved so far, and the cards linked to it by an arrow. Hoard shares up to eight references.
@@ -2759,47 +2759,54 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   // Have the paired agent make the open phase. The run is kept on the phase, so a reload still collects its draft.
   // With a card it revises that draft; without one it makes a new take from the approved work only.
   async function makeStep(stage, { card = null, note = '' } = {}) {
-    const boardId = board().id;
-    const { run: previous } = board().frames[stage];
+    const target = board();
+    const boardId = target.id;
+    const { run: previous } = target.frames[stage];
     if (activeStage() !== stage) return;
     if (previous && !previous.error) { announce(`${detailsFor(stage).label} already has a job in progress`); return; }
-    const gate = board().gates?.find(g=>g.id===stage);
-    const flow = board().flow;
+    const gate = target.gates?.find(g=>g.id===stage);
+    const flow = target.flow;
     if (flow && flow.path[0] !== stage) { announce('Stop the current gate run first.'); return; }
-    if (flow && !flow.budget) return pauseFlow(board(),'Job limit reached. Stop and start another run to change the limit.');
+    if (flow && !flow.budget) return pauseFlow(target,'Job limit reached. Stop and start another run to change the limit.');
     const reason = (flow?.paired ? waitingFor(stage) : cannotStart(stage)) || missingInput(stage,card);
-    if (reason) { if (flow) pauseFlow(board(),reason); else announce(reason); return; }
+    if (reason) { if (flow) pauseFlow(target,reason); else announce(reason); return; }
     const brief = agentBrief(card, !card);
-    if (flow) flow.budget--;
     brief.inputs = stepInputs(stage, brief.inputs);
+    // Navigation can change the active board and executor settings while the save is pending.
+    const prompt = gate && (gates.clipRequest(target, stage) || gates.promptFor(gate));
+    const request = stepRequest(stage, {prompt, revise: !!card, note});
+    const build = buildWith(stage);
+    const options = {client: flow?.client, paired: flow?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
+    if (flow) flow.budget--;
     const started = stamp();
     const id = crypto.randomUUID().replaceAll('-', '');
     const update = (change) => {
       const run = phaseOf(boardId, stage)?.run;
-      if (run?.started === started) Object.assign(run, change);
-      return run?.started === started;
+      if (run?.job !== id) return false;
+      Object.assign(run, change);
+      return true;
     };
-    starting.add(started);
+    starting.set(id, 'saving');
     const lighting = (card ? activeRevision(card) : inheritedReference(stage)?.revision)?.lighting;
-    board().frames[stage].run = { started, job: id,
-      ...(gate && {sourceKey:sourceKey(stage,board()), paired:flow?.paired || false,flowId:flow?.id}), ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) };
+    target.frames[stage].run = { started, job: id,
+      ...(gate && {sourceKey:sourceKey(stage,target), paired:flow?.paired || false,flowId:flow?.id}), ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) };
     enqueueSave();
     render();
     try {
       // The run is saved first, so a board that cannot be saved never starts a paid run.
       await persisted();
       if (!update({})) return;
-      const request = stepRequest(stage,{...(gate && {prompt:gates.clipRequest(board(),stage) || gates.promptFor(gate)}),revise:!!card,note});
-      const job = await runAgent(brief, request, id, buildWith(stage), {client:flow?.client,paired:flow?.paired,maxReviews:flow?.maxReviews,reviewTokenBudget:flow?.reviewTokenBudget});
+      starting.set(id, 'launching');
+      const job = await runAgent(brief, request, id, build, options);
       // Cancelled while it was starting: stop the job too.
       const agentName = [job.agentName, job.model, job.buildWith === 'python' ? 'Python script' : job.buildWith && 'Blender'].filter(Boolean).join(' · ');
       if (!update({ agentName })) await cancelJob(id);
     } catch (error) {
       // The job may exist even though its answer was lost; then keep waiting for it.
-      const found = await fetch(`/api/jobs/${id}`, { cache: 'no-store' }).then((response) => response.ok).catch(() => false);
+      const found = starting.get(id) === 'launching' && await fetch(`/api/jobs/${id}`, { cache: 'no-store' }).then((response) => response.ok).catch(() => false);
       if (!found) update({ error: error.message || 'Hoard could not start this step.' });
     } finally {
-      starting.delete(started);
+      starting.delete(id);
     }
     enqueueSave();
     render();
@@ -2815,7 +2822,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     delete phase.run;
     enqueueSave();
     render();
-    if (id && !(await cancelJob(id)).ok) throw new Error('Hoard could not cancel this run.');
+    if (id && starting.get(id) !== 'saving' && !(await cancelJob(id)).ok) throw new Error('Hoard could not cancel this run.');
     await refreshWatch();
   }
 
@@ -2908,7 +2915,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   async function watchRuns() {
     clearTimeout(runTimer);
-    const open = () => phases().filter(({ phase: { run } }) => run && !run.error && !starting.has(run.started));
+    const open = () => phases().filter(({ phase: { run } }) => run && !run.error && !starting.has(run.job));
     if (!data || !open().length) return;
     const jobs = await fetch('/api/jobs', { cache: 'no-store' }).then(async (response) => response.ok ? (await response.json()).jobs : null).catch(() => null);
     answering = !!jobs;
