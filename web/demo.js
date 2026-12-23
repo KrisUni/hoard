@@ -1,3 +1,5 @@
+import {install, instance} from './gates.js';
+
 // Named sample projects use the same editable cards and pinned decisions as user boards.
 const examples = {
   whitebox: [
@@ -70,7 +72,7 @@ export function populateExample(board, stages) {
   return board;
 }
 
-export function demoProjects(sample, stages) {
+export function demoProjects(sample, stages, models) {
   const east = populateExample(sample(), stages);
   const boards = [east];
   for (const [id, brief] of [['causeway', 'Explore a sheltered crossing through the roots.'],
@@ -83,5 +85,44 @@ export function demoProjects(sample, stages) {
     Object.assign(next, {id:'sample-'+id, title:card.caption, brief});
     boards.push(next);
   }
-  return {activeBoard:east.id, boards};
+  if (models) boards.unshift(knightStudy(models));
+  return {activeBoard:boards[0].id, boards};
+}
+
+// Two editable paths share one blockout. Materials are left for the visitor to review.
+function knightStudy(models) {
+  const gates = ['concept', 'whitebox', 'geometry', 'materials'].map(kind => instance('asset', kind));
+  const board = install({
+    id:'demo-knight', title:'Death Knight', recipe:'asset', walkthrough:true,
+    brief:'Keep the sword and cloak. Explore a gilded crown and a horned helm on the same silhouette.',
+  }, {mode:'asset', gates, finalReview:true});
+  board.stage = 'geometry';
+
+  function study(stage, id, caption, file, x, dependencies) {
+    const frame = board.frames[stage];
+    const gate = gates.find(g => g.id === stage);
+    const revision = {...file, id:id+'-1', title:caption, kind:'Demo · '+gate.label, dependencies};
+    frame.cards.push({id, kind:'draft', caption, x, y:0, w:360, h:270, revisionId:revision.id, revisions:[revision]});
+    frame.pick ??= id;
+    if (stage !== 'materials') {
+      const checks = Object.fromEntries(gate.checks.map(check => [check,true]));
+      const approval = {id:'example-'+id, cardId:id, revisionId:revision.id, dependencies, checks,
+        created:new Date().toISOString(), rationale:'Illustrative approval for the editable demo.',
+        snapshot:structuredClone({caption, revision, brief:board.brief, notes:[]})};
+      frame.approvals.push(approval);
+      frame.approvalId ??= approval.id;
+      frame.evidence[revision.id] = {...checks};
+    }
+    return {boardId:board.id, stage, cardId:id, revisionId:revision.id};
+  }
+
+  const concept = study('concept','knight','Crowned knight · reference',{url:models.ember.preview},220,[]);
+  const block = study('whitebox','block','Shared blockout',models.block,220,[concept]);
+  const crown = study('geometry','crown','Crown of thorns',models.crown,0,[block,concept]);
+  const frost = study('geometry','frost','Horned helm',models.frost,440,[block,concept]);
+  study('materials','ember','Ember · brass and crimson',models.ember,0,[crown,concept]);
+  study('materials','ice','Frost · silver and teal',models.ice,440,[frost,concept]);
+  board.frames.geometry.cards.push({id:'guide',kind:'note',caption:'Try both paths',private:true,
+    x:855,y:35,w:250,h:210,text:'Click either helm to follow its path. Double-click to inspect the armour in 3D. Move a part and save a revision, or scroll down to review the colours.'});
+  return board;
 }
