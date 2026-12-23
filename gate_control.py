@@ -4,10 +4,16 @@ Only the open editor builds briefs and submits jobs. Commands expire rather
 than take effect on a future visit. No agent operation can sign off a review.
 A suggested gate waits on the board until the designer accepts or dismisses it.
 """
+import hashlib
 import json
 import re
+import secrets
+import sqlite3
 import time
 
+# Hidden tabs may poll only once per minute. A run is still bound to its inputs.
+RUN_TTL = 300
+EDIT_TTL = 45
 SUGGESTION = {"name": 60, "reason": 200, "instructions": 1500}
 
 
@@ -15,6 +21,13 @@ def initialize(db):
     db.execute("""CREATE TABLE IF NOT EXISTS gate_commands (
         client TEXT, token TEXT, request TEXT, board TEXT, revision INTEGER,
         expires REAL, payload TEXT, status TEXT, PRIMARY KEY(client,token,request))""")
+    # Earlier workspaces have a queue without origin or revision snapshots.
+    columns = {row[1] for row in db.execute("PRAGMA table_info(gate_commands)")}
+    for name in ("handle", "routing"):
+        if name not in columns:
+            db.execute(f"ALTER TABLE gate_commands ADD COLUMN {name} TEXT")
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS gate_handles ON gate_commands(handle)")
+    db.execute("UPDATE gate_commands SET status='stale' WHERE routing IS NULL AND status='queued'")
 
 
 def _shared(document, client):
@@ -22,15 +35,24 @@ def _shared(document, client):
             if b.get("control") == client and b.get("gates")]
 
 
-def _summary(board):
+def _summary(board, db, worker):
+    def visible_job(job_id):
+        if not job_id:
+            return None
+        row = db.execute("SELECT json_extract(data, '$._targetWorker') FROM jobs WHERE id=?", (job_id,)).fetchone()
+        return job_id if row and row[0] in (None, worker) else None
+
     def describe(g):
         f = board["frames"][g["id"]]
         run = f.get("run") or {}
+        cards = [{"id": c["id"], "revision_id": c.get("revisionId"), "caption": c.get("caption", "")}
+                 for c in f["cards"] if c.get("kind") != "note" and c.get("id")]
+        revision = next((c["revision_id"] for c in cards if c["id"] == f.get("pick")), None)
         return {"id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],
                 "review": g.get("review") or bool(board.get("finalReview") and g == board["gates"][-1]),
                 "picked": f.get("pick"), "approval": f.get("approvalId"),
-                "drafts": sum(c.get("kind") != "note" for c in f["cards"]),
-                "job": run.get("job"), "failed": bool(run.get("error"))}
+                "drafts": len(cards), "cards": cards, "revision_id": revision,
+                "job": visible_job(run.get("job")), "failed": bool(run.get("error"))}
 
     flow = board.get("flow") or {}
     return {"board": board["id"], "title": board["title"], "mode": board["mode"],
@@ -39,27 +61,83 @@ def _summary(board):
             "remaining": flow.get("path", []), "status": flow.get("reason") or board.get("runMessage")}
 
 
+def _snapshot(document):
+    # Panning can also focus a different stage. A run names its own stage.
+    # Retain shared inputs, including changes to linked boards.
+    boards = [{k: v for k, v in board.items() if k not in ("viewport", "stage")}
+              for board in document["data"]["boards"]]
+    return hashlib.sha256(json.dumps(boards, sort_keys=True).encode()).hexdigest()
+
+
+def _commands(db, condition, params):
+    cursor = db.cursor()
+    cursor.row_factory = sqlite3.Row
+    return cursor.execute("SELECT rowid, * FROM gate_commands WHERE " + condition, params)
+
+
+def _status(db, document, row):
+    status = row["status"]
+    if status != "queued":
+        return status
+    if row["expires"] <= time.time():
+        status = "expired"
+    elif row["revision"] != document["revision"]:
+        action = json.loads(row["payload"])["action"]
+        if action != "suggest" and (action != "run" or json.loads(row["routing"])["snapshot"] != _snapshot(document)):
+            status = "stale"
+    if status != "queued":
+        db.execute("UPDATE gate_commands SET status=? WHERE rowid=?", (status, row["rowid"]))
+    return status
+
+
+def _check_alternate(board, payload):
+    if not any(k in payload for k in ("card", "revision_id", "note")):
+        return
+    gate = payload["gate"]
+    if payload["action"] != "run" or payload.get("through", gate) != gate or payload.get("budget", 1) != 1:
+        raise ValueError("Choose one gate for a directed run.")
+    if "note" in payload and (not isinstance(payload["note"], str) or not payload["note"].strip()
+                              or len(payload["note"]) > 2000 or "\x00" in payload["note"]):
+        raise ValueError("Use up to 2000 characters for the change.")
+    if "card" in payload or "revision_id" in payload:
+        if not payload.get("card") or not payload.get("revision_id"):
+            raise ValueError("Provide both a card and its revision ID.")
+        card = next((c for c in board["frames"][gate]["cards"] if c.get("id") == payload.get("card")), None)
+        if not card or card.get("kind") == "note" or card.get("revisionId") != payload["revision_id"]:
+            raise ValueError("Choose a card and its current revision. Inspect the gates again.")
+
+
 def paired(db, document, client, token, body):
     boards = _shared(document, client)
+    worker = body.get("worker")
     if body["op"] == "gates":
-        return {"revision": document["revision"], "boards": [_summary(b) for b in boards]}
-    board = next((b for b in boards if b["id"] == body.get("board")), None)
-    if not board:
-        raise ValueError("Enable this client in Gates on the open board first.")
+        return {"revision": document["revision"], "boards": [_summary(b, db, worker) for b in boards]}
+    if not isinstance(worker, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{20,128}", worker):
+        raise ValueError("A bridge session is required.")
     request = body.get("request_id")
     if not isinstance(request, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", request):
         raise ValueError("Use a unique command ID of 1–80 letters, digits, underscores or dashes.")
     payload = {k: body[k] for k in ("action", "gate", "through", "skip", "position", "review", "budget",
-                                    "name", "reason", "instructions")
+                                    "name", "reason", "instructions", "card", "revision_id", "note")
                if k in body}
     encoded = json.dumps(payload, sort_keys=True)
     identity = client, token, request
-    old = db.execute("""SELECT board,payload,status,expires FROM gate_commands
-                        WHERE client=? AND token=? AND request=?""", identity).fetchone()
+    old = _commands(db, "client=? AND token=? AND request=?", identity).fetchone()
+    query = body["op"] == "command_status"
+    if query and not old:
+        raise ValueError("Unknown request ID.")
+    board_id = old["board"] if query else body.get("board")
+    board = next((b for b in boards if b["id"] == board_id), None)
+    if not board:
+        raise ValueError("Enable this client in Gates on the open board first.")
     if old:
-        if old[:2] != (board["id"], encoded):
+        routing = json.loads(old["routing"] or "{}")
+        if routing.get("worker") != worker:
+            raise ValueError("This request is unavailable to this bridge session.")
+        if not query and (old["board"] != board_id or old["payload"] != encoded):
             raise ValueError("Choose a new command ID for a different request.")
-        return {"status": "expired" if old[2] == "queued" and old[3] < time.time() else old[2]}
+        status = _status(db, document, old)
+        return {"status": status, **({"job_id": routing["latest"]} if routing.get("latest") else {})}
     revision = body.get("revision")
     if type(revision) is not int or document["revision"] != revision:
         raise ValueError("Board changed. Call inspect_gates again.")
@@ -68,6 +146,7 @@ def paired(db, document, client, token, body):
     gate = payload.get("gate")
     if action not in ("run", "move", "review", "suggest") or gate not in ids:
         raise ValueError("Choose run, move, review or suggest and an existing gate ID.")
+    _check_alternate(board, payload)
     if board.get("flow") or any(f.get("run") and not f["run"].get("error") for f in board["frames"].values()):
         raise ValueError("This board is already running. Check the current job or review pause.")
     if action == "run":
@@ -92,27 +171,83 @@ def paired(db, document, client, token, body):
             raise ValueError("Three suggestions already wait for the designer. Let them decide first.")
     elif type(payload.get("review")) is not bool:
         raise ValueError("Specify review as true or false.")
-    db.execute("INSERT INTO gate_commands VALUES (?,?,?,?,?,?,?,?)",
-               (*identity, board["id"], revision, time.time()+45, encoded, "queued"))
-    return {"status": "queued", "next": "Keep this board open. Check inspect_gates and list_jobs."}
+    routing = {"worker": worker}
+    if action == "run":
+        routing.update(snapshot=_snapshot(document), stages=[s for s in path if s not in skip], jobs={})
+    ttl = RUN_TTL if action == "run" else EDIT_TTL
+    db.execute("""INSERT INTO gate_commands
+                  (client,token,request,board,revision,expires,payload,status,handle,routing)
+                  VALUES (?,?,?,?,?,?,?,?,?,?)""",
+               (*identity, board["id"], revision, time.time()+ttl, encoded, "queued",
+                secrets.token_urlsafe(24), json.dumps(routing)))
+    return {"status": "queued", "next": f"Keep this board open. Check command_status within {ttl} seconds."}
 
 
 def receive(db, document, body):
     """Claim once under the same writer lock. The editor must still save before dispatch."""
+    if "declineHandle" in body:
+        handle = body["declineHandle"]
+        if not isinstance(handle, str):
+            raise ValueError("Provide the original run handle.")
+        db.execute("UPDATE gate_commands SET status='stale' WHERE handle=? AND status='delivered'", (handle,))
+        return {}
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         return {}
     board = next((b for b in document["data"].get("boards", []) if b.get("id") == body.get("board")), None)
     if not board or not board.get("control"):
         return {}
-    # Even a pan saves a new revision. A suggestion changes no work, so it still arrives after one.
-    row = db.execute("""SELECT rowid,request,payload FROM gate_commands
-        WHERE client=? AND board=? AND (revision=? OR json_extract(payload,'$.action')='suggest')
-            AND expires>? AND status='queued'
-        ORDER BY rowid LIMIT 1""", (board["control"], board["id"], body["revision"], time.time())).fetchone()
-    if not row:
-        return {}
-    db.execute("UPDATE gate_commands SET status='delivered' WHERE rowid=?", (row[0],))
-    return {"request": row[1], "command": json.loads(row[2])}
+    rows = _commands(db, "client=? AND board=? AND status='queued' ORDER BY rowid",
+                     (board["control"], board["id"]))
+    for row in rows:
+        if _status(db, document, row) != "queued":
+            continue
+        command = json.loads(row["payload"])
+        db.execute("UPDATE gate_commands SET status='delivered' WHERE rowid=?", (row["rowid"],))
+        result = {"request": row["request"], "command": command}
+        if command["action"] == "run":
+            result["commandHandle"] = row["handle"]
+        return result
+    return {}
+
+
+def bind_run(db, document, handle, job, job_id):
+    """Consume one authorized stage in the very transaction inserting its job."""
+    row = db.execute("""SELECT payload,routing FROM gate_commands WHERE handle=? AND client=? AND token=?
+                        AND board=? AND status IN ('delivered','started')""",
+                     (handle, job.get("agent"), job.get("_pair"), job["board"])).fetchone()
+    if not row or job.get("launch"):
+        raise ValueError("This command is unavailable for this job.")
+    command, routing = map(json.loads, row)
+    stage = job["stage"]
+    if stage not in routing.get("stages", []) or stage in routing["jobs"]:
+        raise ValueError("This gate was not requested or already has a job.")
+    if len(routing["jobs"]) >= command.get("budget", 1):
+        raise ValueError("This command has reached its job limit.")
+    if command.get("card") and (job.get("route", {}).get("card") != command["card"]
+                                or job["revision"] != command["revision_id"]):
+        raise ValueError("This job must use the requested card and revision.")
+    job["_targetWorker"] = routing["worker"]
+    check_target(document, job)
+    routing["jobs"][stage] = job_id
+    routing["latest"] = job_id
+    db.execute("UPDATE gate_commands SET status='started',routing=? WHERE handle=?", (json.dumps(routing), handle))
+
+
+def check_target(document, job):
+    if not job.get("_targetWorker"):
+        return
+    from registry import _Boards, _current_revision
+    boards = _Boards(document["data"])
+    board, stage = job["board"], job["stage"]
+    if not any(b["id"] == board for b in _shared(document, job["agent"])):
+        raise ValueError("The board is no longer shared with this client.")
+    card = job.get("route", {}).get("card")
+    if card and (_current_revision(boards.card(board, stage, card)) != job["revision"]
+                 or job["route"].get("revision", job["revision"]) != job["revision"]):
+        raise ValueError("The input changed. Request a new run.")
+    if boards.stale(job):
+        raise ValueError("The input changed. Request a new run.")
+
 
 def check_lock(document, board_id, stage, pins=()):
     """Guard dispatch and claim, including retries that outlive a gate edit.
