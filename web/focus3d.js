@@ -62,6 +62,8 @@ const TOOLS = [
 const TRANSFORM_TOOLS = { move: 'translate', rotate: 'rotate', scale: 'scale' };
 const SELECTION_TOOLS = new Set(['select', 'measure', 'move', 'rotate', 'scale']);
 const PANELS = { move: 'transform', rotate: 'transform', scale: 'transform' };
+// These start from their settings, not from the model. A narrow window hides the settings until they are opened.
+const SETTINGS_TOOLS = new Set(['section', 'lighting', 'camera', 'compare']);
 const HINTS = {
   bones: 'Click a bone or a spot on the model. That bone bends, and what it moves turns orange.',
   select: 'Click a part or its name. Ctrl/⌘-click to add or remove parts. Backspace deletes the selection.',
@@ -1106,14 +1108,17 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     }).join('');
   }
 
+  function openSide() {
+    if (!window.matchMedia?.('(max-width: 760px)').matches) return;
+    query('.hf-workspace').classList.add('is-side-open');
+    query('[data-f3-action="side"]').setAttribute('aria-pressed', 'true');
+  }
+
   // The parts list and the inspector scroll independently. Reveal the clicked
   // row in both, without moving the orbit target or taking keyboard focus.
   function revealSelection() {
     if (!selected || (tool !== 'select' && !TRANSFORM_TOOLS[tool])) return;
-    if (window.matchMedia?.('(max-width: 760px)').matches) {
-      query('.hf-workspace').classList.add('is-side-open');
-      query('[data-f3-action="side"]').setAttribute('aria-pressed', 'true');
-    }
+    openSide();
     const row = tool === 'select'
       ? query(`[data-f3-object="${objectsOf(model).indexOf(selected)}"]`)
       : query('.f3-transform-name');
@@ -2272,6 +2277,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     query('.hf-hint').textContent = HINTS[tool];
     if (tool !== 'measure') { pending = hover = null; cursor.hidden = true; renderMeasures(); }
     query('.f3-side').scrollTop = 0;
+    if (SETTINGS_TOOLS.has(tool)) openSide();
     if (tool === 'camera') syncCameraPanel();
     if (tool === 'compare') syncCompare();
     if (bonesChanged) syncMoving();
