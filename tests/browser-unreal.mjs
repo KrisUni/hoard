@@ -66,6 +66,7 @@ try {
   const card = page.locator('.connections-card', { has: page.locator('h4', { hasText: 'Unreal Engine' }) });
   assert.equal((await card.locator('[data-action="pair"]').textContent()).trim(), 'Pair editor script');
   await card.locator('[data-action="pair"]').click();
+  await page.click('[data-confirm-action] .sb-primary');
   await card.locator('.connections-config textarea').waitFor();
   const code = await card.locator('.connections-config textarea').inputValue();
   assert.match(code, new RegExp(`^hoard:${new URL(origin).port}:[\\w-]{32,}$`));
@@ -126,8 +127,7 @@ try {
   // The capture waits under In game until it is added; then the timeline credits Unreal and names what to check.
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   const gameHead = '[data-sb-section="game"] [data-sb-action="captures"]';
-  await page.waitForSelector(gameHead);
-  assert.equal((await page.textContent(gameHead)).trim(), 'Unreal · 1 ready');
+  await page.waitForFunction((head) => document.querySelector(head)?.textContent.trim() === 'Unreal · 1 ready', gameHead);
   assert.equal((await stored()).frames.game.cards.length, 0);
   const press = (selector) => page.evaluate((query) => document.querySelector(query).click(), selector);  // the phase is off screen
   await press(gameHead);
