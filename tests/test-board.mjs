@@ -108,6 +108,14 @@ const oldPath=q('.sb-board-links .sb-link-stroke').getAttribute('d');
 gesture(whiteboxCard(),30,10);
 await wait(175);
 assert.notEqual(q('.sb-board-links .sb-link-stroke').getAttribute('d'),oldPath);
+// A finished drag is one undo step. A cancelled drag leaves none, so the next undo still reaches the finished one.
+const place=()=>{const {x,y}=current().frames.whitebox.cards[0];return [x,y]};
+const dragged=place();
+for(const [type,x] of [['pointerdown',100],['pointermove',170],['pointercancel',170]])dispatch(whiteboxCard(),type,{button:0,pointerId:1,clientX:x,clientY:100});
+await wait(175);assert.deepEqual(place(),dragged);
+await click('undo');await wait(175);assert.notDeepEqual(place(),dragged);
+await click('redo');await wait(175);assert.deepEqual(place(),dragged);
+gesture(whiteboxCard());await wait(175);
 
 await click('card');await click('pick');await click('approval');await submit();assert.equal(current().stage,'whitebox');
 for(const el of root.querySelectorAll('dialog [name=check]'))el.checked=true;
