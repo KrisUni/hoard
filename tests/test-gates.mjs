@@ -23,6 +23,14 @@ for (const mode of Object.keys(gates.modes)) {
 assert.throws(()=>gates.instance('asset','blocking'));
 assert.match(gates.modelFacts({triangles:2,materialCount:1,textureBytes:1048576}),/^2 triangles · 1 materials · 1\.0 MiB/);
 assert.equal(gates.modelFacts({error:'Could not verify this GLB.'}),'');
+{
+  const model = (id,names,dependencies) => ({id,modelStats:{parts:names.length,names},dependencies});
+  const frames = {whitebox:{cards:[{id:'w',revisions:[model('w1',['Helmet','Sword','Scale 1.8 m']),model('w2',['Helmet'])]}]}};
+  const from = revisionId => [{boardId:'b',stage:'whitebox',cardId:'w',revisionId}];
+  assert.deepEqual(gates.missingParts({id:'b',frames},model('g',['Helmet','Visor'],from('w1'))),['Sword'],'The scale person may go');
+  assert.deepEqual(gates.missingParts({id:'b',frames},model('g',['Helmet'],from('w2'))),[],'It compares with the version it was made from');
+  assert.deepEqual(gates.missingParts({id:'b',frames},{id:'g',dependencies:from('w1')}),[],'A picture has no parts to miss');
+}
 for (const key of Object.keys(gates.presets)) {
   const b = gates.template(key), order = gates.library(b.mode).map(d=>d.kind);
   const all = order.filter(kind=>b.gates.some(g=>g.kind===kind));

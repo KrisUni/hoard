@@ -263,12 +263,15 @@ class LocalAgentRunnerTest(unittest.TestCase):
         client = self.fixture("""
             import subprocess, sys
             from pathlib import Path
-            assert "model_writer.py" in sys.stdin.read()
+            prompt = sys.stdin.read()
+            assert "model_writer.py" in prompt and "model_view.py" in prompt
             assert "--allowedTools=Bash(./python-model)" in sys.argv
-            Path("build.py").write_text("from model_writer import Model; m=Model(); m.mesh('Tile',[(0,0,0),(1,0,0),(0,1,0)],[(0,1,2)]); m.save('output/tile.glb')")
+            Path("build.py").write_text("from model_writer import Model; m=Model(); m.mesh('Tile',[(0,0,0),(1,0,0),(0,1,0)],[(0,1,2)]); m.save('output/tile.glb'); from model_view import render; render('output/tile.glb', 'view.png')")
             subprocess.run(["./python-model"], check=True)
+            assert Path("view.png").read_bytes().startswith(b"\\x89PNG")
         """)
         drafts = cli_runner.run_client(client, {**self.job,"agent":"claude","buildWith":"python"}, [], lambda: False)
+        self.assertEqual(len(drafts), 1)
         self.assertEqual(drafts[0][0], "tile.glb")
         self.assertEqual(drafts[0][1][:4], b"glTF")
 
