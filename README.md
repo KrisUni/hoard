@@ -21,3 +21,13 @@ python3 server.py --demo --open
 ```
 
 Needs Python 3.11 or later. Pair Claude Code, Codex or Antigravity in **Connections** to make drafts.
+
+On a fresh demo map, open **Death Knight**. Click the crowned or horned helm to follow its path to Materials. Double-click a model, select a part, change its scale and save a revision. The original stays in the card’s history.
+
+The demo includes an original low-poly knight with five editable 3D drafts and the Archtree boards. You can try both paths without connecting an agent. The screenshots above show a separate, more detailed project.
+
+Existing workspaces keep their boards. To try the new demo separately, choose an unused workspace folder outside the repository.
+
+```bash
+python3 server.py --demo --workspace ~/hoard-knight-demo --open
+```

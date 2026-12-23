@@ -362,7 +362,10 @@ class Handler(SimpleHTTPRequestHandler):
                 sources = {**lib.labels, **{"anim:"+k:v["label"] for k,v in self.state.anim_sources.items()}}
                 return self.send_json({"items":self.state.items, "sources":sources})
         if path.startswith("/api/workspace/"):
-            return self.send_json(self.state.workspace.load(path[15:]))
+            document = self.state.workspace.load(path[15:])
+            if path == "/api/workspace/boards" and not document["revision"] and getattr(self.state, "demo_models", None):
+                document["demoModels"] = self.state.demo_models
+            return self.send_json(document)
         if path == "/api/assets":
             query = parse_qs(url.query)
             if "card" in query:
@@ -622,7 +625,7 @@ def main():
     ap.add_argument("folder", nargs="?")
     ap.add_argument("--config")
     ap.add_argument("--workspace", help="Private working directory outside the indexed project")
-    ap.add_argument("--demo", action="store_true", help="Use only the bundled Archtree sample")
+    ap.add_argument("--demo", action="store_true", help="Try the bundled Death Knight and Archtree samples")
     ap.add_argument("--port", type=int, default=8765, help="Local port, or 0 for an available port")
     ap.add_argument("--open", action="store_true", help="Open this instance in a new browser tab")
     args = ap.parse_args()
@@ -634,6 +637,9 @@ def main():
         cfg = load_config(args)
     with build_server(cfg, args.port, args.workspace) as server:
         state = server.RequestHandlerClass.state
+        if args.demo and not state.workspace.load("boards")["revision"]:
+            from demo_knight import demo_models
+            state.demo_models = demo_models(state.workspace)
         print(f"Workspace: {state.workspace.root} ({len(state.items)} catalogue records)", flush=True)
         url = f"http://127.0.0.1:{server.server_port}/?tab=board&build={UI_PREFIX.split('/')[2]}"
         if args.demo:

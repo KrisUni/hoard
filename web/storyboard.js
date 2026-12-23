@@ -462,7 +462,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const result = await response.json();
       serverRevision = result.revision;
       data = Array.isArray(result.data?.boards) && result.data.boards.length ? result.data :
-        demo ? demoProjects(() => sampleData().boards[0], STAGES) : sampleData();
+        demo ? demoProjects(() => sampleData().boards[0], STAGES, result.demoModels) : sampleData();
       cameraBoard = null;
       committed = duplicate(data);
       let recovered;
