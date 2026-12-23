@@ -71,6 +71,7 @@ function holdNextRun() {
   return release;
 }
 const jobs=[];
+let releasePoll;
 globalThis.fetch=async(path,opt={})=>{
   let data={};
   if(path==='/api/workspace/boards'){
@@ -86,7 +87,13 @@ globalThis.fetch=async(path,opt={})=>{
   } else if(path==='/api/catalogue')data={items:[]};
   else if(path==='/api/workspace/library')data={data:{}};
   else if(path==='/api/previews')data={sources:{},previews:{}};
-  else if(path==='/api/jobs')data={jobs};
+  else if(path==='/api/jobs'){
+    // The response contains only jobs known when the poll started.
+    data=structuredClone({jobs});
+    if(jobs.length===1 && !releasePoll) await new Promise(resolve=>{ releasePoll=resolve; });
+  } else if(path==='/api/jobs/'+jobs[0]?.id+'/cancel'){
+    jobs[0].status='cancelled';
+  }
   else if(path.startsWith('/api/jobs/'))return {ok:false,status:404};
   return {ok:true,json:async()=>structuredClone(data)};
 };
@@ -165,14 +172,24 @@ assert.ok(requests[0].request.startsWith(gates.promptFor(board.gates[1])));
 q('[data-sb-action=map]').click();
 q('[data-map-board=b]').click(); await wait();
 assert.match(requests[0].request,/Longer legs/);
+// Replace the running job while its first status response is still in flight.
+await until(()=>releasePoll,'first poll started');
+q('[data-sb-action=cancel-step]').click();
+await until(()=>jobs[0].status==='cancelled' && !frames().whitebox.run,'first job cancelled');
+revise();
+await submit();
+await until(()=>jobs.length===2 && frames().whitebox.run?.job===jobs[1].id,'replacement launched');
+releasePoll();
 // Looking at the other concept while it works does not disturb it.
 await tap('B');
 assert.deepEqual(picks(),['B',null,null]);
-Object.assign(jobs[0],{status:'ready',results:[{name:'W2.glb',url:'/drafts/w2.glb',modelStats:{parts:1,names:['Helmet']}}]});
+assert.equal(frames().whitebox.run.error,undefined,'an old poll cannot interrupt the replacement');
+Object.assign(jobs[1],{status:'ready',results:[{name:'W2.glb',url:'/drafts/w2.glb',modelStats:{parts:1,names:['Helmet']}}]});
 await until(()=>frames().whitebox.cards.length===2,'the alternate arrives');
 const made=frames().whitebox.cards[1];
 assert.equal(frames().whitebox.cards[0].revisions.length,1,'nothing is hidden inside the original');
 assert.equal(made.alternativeOf,'W1');
+assert.equal(made.revisions[0].jobId,jobs[1].id);
 assert.equal(q(`[data-sb-card="${made.id}"] .sb-missing`).textContent,'Missing: Sword');
 assert.equal(made.revisions[0].earlier,undefined);
 assert.deepEqual(picks(),['B',null,null],'a result for another path does not join this one');
@@ -202,8 +219,8 @@ assert.ok(!q('dialog details.sb-advanced').hasAttribute('open'));
 q('dialog [name=note]').value='Keep the crown.';
 q('dialog [name=prompt]').value='Use smooth shading.';
 await submit();
-await until(()=>requests.length===2,'the geometry job starts');
-assert.match(requests[1].request,/Use smooth shading.*Keep the crown/s);
+await until(()=>requests.length===3,'the geometry job starts');
+assert.match(requests[2].request,/Use smooth shading.*Keep the crown/s);
 assert.equal(state.data.boards[0].gates.find(g=>g.id==='geometry').instructions,'Use smooth shading.');
 console.log('PASS strings, paths, Alternate, switching during a job and approvals per path');
 process.exit(0);
