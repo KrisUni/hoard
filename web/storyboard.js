@@ -1,3 +1,5 @@
+import { buildAgentBrief } from './agent-brief.js';
+import { activeApproval, activeRevision, safeURL } from './revisions.js';
 import * as gates from './gates.js';
 import {gatePanel} from './gate-panel.js';
 import {demoProjects, populateExample} from './demo.js';
@@ -14,7 +16,7 @@ import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
 import { openFocus } from './focus.js';
 import { spatialLayer } from './spatial.js';
-import { normalizeSpatial3d, spatial3dBrief, spatial3dData, spatial3dSummary } from './spatial3d.js';
+import { normalizeSpatial3d, spatial3dSummary } from './spatial3d.js';
 import { historyMarkup } from './history.js';
 import { cardTimeline, timelineMarkup, restoredDraft, versionOf, relatedCards } from './timeline.js';
 import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollapsed, pruneBranches, visibleCards,
@@ -109,8 +111,6 @@ const filename = (value) => String(value || '').split('/').pop();
 const stripExtension = (value) => filename(value).replace(/\.[^.]+$/, '');
 const trim = (value) => String(value || '').trim();
 const stageKeys = (board) => board.gates?.map(g => g.id) || (RECIPES[board.recipe] || RECIPES.location).stages;
-const activeRevision = (card) => card?.revisions?.find((revision) => revision.id === card.revisionId) || card?.revisions?.at(-1);
-const activeApproval = (frame) => frame?.approvals?.find((approval) => approval.id === frame.approvalId);
 const defaultFrame = (stage) => ({ cards: [], pick: null, evidence: {}, approvals: [], approvalId: null });
 
 function boardRecord(title, recipe, brief, parent = null) {
@@ -163,11 +163,6 @@ function mediaURL(revision) {
   const rendered = generatedPreview(revision)?.thumb || '';
   if (revision.url) return rendered && MODEL_FILE.test(revision.url.split(/[?#]/)[0]) ? rendered : revision.url;
   return revision.asset?.thumb && revision.asset.id && !revision.asset.offline ? `/thumb/${encodeURIComponent(revision.asset.id)}?s=1024` : rendered;
-}
-
-function safeURL(url) {
-  if (typeof url !== 'string' || !url.startsWith('/') || url.startsWith('//') || url.includes('\\')) return '';
-  return url;
 }
 
 function matchMedia(url, extensions) {
@@ -913,10 +908,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   // The exact prompt behind the version on show. The job keeps it, so older versions have it too.
   // A version that a person saved, like a 3D review, shows the prompt of the version it came from.
+  function originatingJob(card, revision) {
+    for (let depth = 0; revision && depth < card.revisions.length; depth++) {
+      if (revision.jobId) return revision.jobId;
+      revision = card.revisions.find(r => r.id === revision.parent);
+    }
+  }
+
   function promptSticker(card, revision) {
-    let made = revision;
-    while (made && !made.jobId) made = card.revisions.find(r => r.id === made.parent);
-    const { request: text, messages = [] } = usageJobs.get(made?.jobId) || {};
+    const { request: text, messages = [] } = usageJobs.get(originatingJob(card, revision)) || {};
     if (!text) return '';
     // What the person asked for comes first. The gate's own prompt is the same on every version.
     const [standard, change] = text.split(/\n\n(?=Change this: )/);
@@ -2755,31 +2755,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const starting = new Map(), adding = new Set();
   let runTimer;
 
-  // Everything approved so far, and the cards linked to it by an arrow. Hoard shares up to eight references.
-  function stepInputs(stage, inputs) {
-    const target = board();
-    const shared = [...inputs];
-    const add = (name, revision) => {
-      for (const [label, url] of [[name, safeURL(revision?.url) || modelURL(liveRevision(revision))], [`${name} · view`, safeURL(mediaURL(liveRevision(revision)))]]) {
-        if (url && shared.length < 8 && !shared.some((input) => input.url === url)) shared.push({ name: label, url });
-      }
-    };
-    const upstream = target.gates ? inputsFor(stage,target) : null;
-    if (upstream) for (const item of upstream) add(item.title,item.revision);
-    for (const key of stageKeys(target).slice(0, stageKeys(target).indexOf(stage))) {
-      if (upstream && !upstream.some(item=>item.boardId===target.id && item.stage===key)) continue;
-      const phase = target.frames[key], accepted = upstream ? upstream.find(item=>item.boardId===target.id && item.stage===key).result : activeApproval(phase);
-      if (!accepted) continue;
-      add(accepted.snapshot.caption, accepted.snapshot.revision);
-      for (const { from, to } of phase.links || []) {
-        const other = from === accepted.cardId ? to : to === accepted.cardId ? from : null;
-        const card = phase.cards.find((entry) => entry.id === other && entry.kind !== 'note');
-        if (card) add(card.caption, activeRevision(card));
-      }
-    }
-    return shared;
-  }
-
   // Have the paired agent make the open phase. The run is kept on the phase, so a reload still collects its draft.
   // With a card it revises that draft; without one it makes a new take from the approved work only.
   async function makeStep(stage, { card = null, note = '' } = {}) {
@@ -2794,8 +2769,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (flow && !flow.budget) return pauseFlow(target,'Job limit reached. Stop and start another run to change the limit.');
     const reason = (flow?.paired ? waitingFor(stage) : cannotStart(stage)) || missingInput(stage,card);
     if (reason) { if (flow) pauseFlow(target,reason); else announce(reason); return; }
-    const brief = agentBrief(card, !card);
-    brief.inputs = stepInputs(stage, brief.inputs);
+    const brief = agentBrief(card, { direct: true });
     // Navigation can change the active board and executor settings while the save is pending.
     const prompt = gate && (gates.clipRequest(target, stage) || gates.promptFor(gate));
     const request = stepRequest(stage, {prompt, revise: !!card, note});
@@ -2934,6 +2908,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
           pauseFlow(target,'Unexpected file type. Review the returned draft.');
         else advance(target);
       }
+      if (run.paired && added && !earlier && board() === target) {
+        const presentation = {board: boardId, stage, card: added.id, revision: added.revisionId, job: job.id};
+        void persisted().then(() => board() === target && fetch('/api/companion/result', {
+          method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(presentation)
+        })).catch(() => {}); // The saved card remains available even if follow is offline.
+      }
       if (earlier) announce('The inputs changed. The previous result remains available for review.', true);
       else if (added && board().id === boardId) announce(card ? `Revision ready · ${card.caption}` : `${detailsFor(stage).label} ready · ${added.caption}`, true);
     } finally {
@@ -2980,115 +2960,24 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     runTimer?.unref?.();
   }
 
-  function agentBrief(focusedCard, fresh = false) {
+  function briefMedia(revision) {
+    const live = liveRevision(revision);
+    return { file: safeURL(revision?.url) || modelURL(live), view: safeURL(mediaURL(live)), drawable: drawable(live) };
+  }
+
+  function agentBrief(focusedCard, { direct = false } = {}) {
     const target = board();
     const stage = activeStage();
-    const pickCard = pickedCard();
-    const selected = fresh ? undefined : focusedCard || selectedCards().find((card) => card.kind !== 'note') || pickCard;
-    const revision = activeRevision(selected);
-    const related = inheritedReference();
-    // Only this lane's shared notes and notes marked global: Main's notes never reach an alternative's job, nor the reverse.
-    const lane = selected ? laneOf(frame(), selected) : MAIN;
-    const laneName = frame().branches?.length ? (lane === MAIN ? mainName(frame()) : laneLabel(frame(), selected)) : '';
-    const shared = laneNotes(frame(), lane, revision?.id).filter((card) => card.private !== true);
-    const laneShared = shared.filter((note) => note.global !== true), globalShared = shared.filter((note) => note.global === true);
-    const pinned = dependencies();
-    const hasArt = rev => rev?.markup?.layers?.length || rev?.markup?.paths?.length;
-    const annotated = hasArt(revision) ? revision : hasArt(related?.revision) ? related.revision : null;
-    const spatial = annotated && drawable(liveRevision(annotated)) ? {
-      url:safeURL(mediaURL(liveRevision(annotated))), markup:duplicate(annotated.markup),
-      name:annotated === revision ? selected.caption : related.title,
-    } : undefined;
-    // A 3D review travels as a written brief plus its annotated view; the model file itself is the original.
-    // A new draft starts from the approved one, so the 3D edits made there travel with it.
-    const reviewed = revision || related?.revision, reviewedName = selected?.caption || related?.title;
-    const review = normalizeSpatial3d(reviewed?.spatial3d);
-    const reviewView = review && safeURL(review.view);
-    const modelFile = review ? safeURL(reviewed.url) || modelURL(liveRevision(reviewed)) : '';
-    const dataName = review ? `${(reviewedName || 'model').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'model'}-spatial-review.json` : '';
-    // The complete review travels as a separate JSON attachment; the brief is readable directions only.
-    const spatialData = review ? { name: dataName, document: spatial3dData(review, { title: reviewedName, file: modelFile, view: reviewView,
-      revision: reviewed.id, card: selected?.id, stage: selected ? stage : related.stage }), files: [modelFile, reviewView].filter(Boolean) } : undefined;
-    const brief = review ? spatial3dBrief(review, { title: reviewedName, file: modelFile, view: reviewView, dataFile: dataName }) : '';
-    // An approved alternative supplies its own shared notes to later stages.
-    // Unrelated stages still contribute only main and global notes.
-    const visibleNotes = new Map(stageKeys(target).map((s) => {
-      const f = target.frames[s];
-      if (s === stage) return [s, new Set(shared.map((note) => note.id))];
-      const pin = pinned.find(dep => dep.boardId === target.id && dep.stage === s);
-      if (pin) {
-        const source = f.cards.find(c => c.id === pin.cardId);
-        const notes = laneNotes(f, source ? laneOf(f, source) : MAIN, pin.revisionId);
-        return [s, new Set(notes.filter(note => !note.private).map(note => note.id))];
-      }
-      const notes = (f?.cards || []).filter((c) => c.kind === 'note' && c.private !== true && laneNotes(f, MAIN,
-        c.pin ? activeRevision((f.cards || []).find((item) => item.id === c.pin.cardId))?.id : undefined).includes(c));
-      return [s, new Set(notes.map((note) => note.id))];
-    }));
-    const objectLabel = (stageKey, id) => {
-      const f = target.frames[stageKey];
-      if (!f) return id;
-      if (String(id).startsWith('@frame/')) {
-        const g = (f.groups || []).find((group) => '@frame/' + group.id === id);
-        return g ? `Frame "${g.title}"` : id;
-      }
-      const c = (f.cards || []).find((item) => item.id === id);
-      if (!c) return id;
-      if (c.kind !== 'note') return `Card "${c.caption}"`;
-      return visibleNotes.get(stageKey)?.has(c.id) ? `Note "${c.caption}: ${c.text}"` : 'Note (not shared with this job)';
-    };
-    const boardSummary = stageKeys(target).filter(s=>!target.flow?.skip.includes(s)).map((s) => {
-      const f = target.frames[s];
-      if (!f) return '';
-      const label = detailsFor(s)?.label || s;
-      const accepted = activeApproval(f);
-      const drafts = (f.cards || []).filter((c) => c.kind !== 'note').map((c) => {
-        const rev = activeRevision(c);
-        const tag = accepted?.cardId === c.id ? ' [approved]' : f.pick === c.id ? ' [pick]' : '';
-        return `${c.caption}${tag}${rev?.notes ? ` (${rev.notes})` : ''}`;
-      });
-      const notes = (f.cards || []).filter((c) => c.kind === 'note' && visibleNotes.get(s)?.has(c.id)).map((n) => `${n.caption}: ${n.text}`);
-      const frames = (f.groups || []).map((g) => `Frame "${g.title}": ${(g.cardIds || []).map((id) => objectLabel(s, id)).join(', ')}`);
-      const links = (f.links || []).map((l) => `${objectLabel(s, l.from)} -> ${objectLabel(s, l.to)}`);
-      if (!drafts.length && !notes.length && !frames.length && !links.length) return '';
-      return [`Stage: ${label}${s === stage ? ' (current)' : ''}`,
-        drafts.length && `  Drafts: ${drafts.join('; ')}`,
-        notes.length && `  Notes: ${notes.join(' | ')}`,
-        frames.length && `  Frames: ${frames.join('; ')}`,
-        links.length && `  Arrows: ${links.join('; ')}`].filter(Boolean).join('\n');
-    }).filter(Boolean).join('\n');
-    const crossArrows = (target.links || []).filter(l=>!target.flow?.skip.some(id=>id===l.from.stage || id===l.to.stage)).map((l) =>
-      `${detailsFor(l.from.stage)?.label || l.from.stage} ${objectLabel(l.from.stage, l.from.cardId)} -> ${detailsFor(l.to.stage)?.label || l.to.stage} ${objectLabel(l.to.stage, l.to.cardId)}`);
-    let context = [target.brief,
-      target.gates && `Mode: ${gates.modes[target.mode]} · Gate: ${info().label}`,
-      target.gates && inputsFor(stage).map(item=>[item.result?.rationale,item.revision.assessment?.summary,item.revision.notes,item.revision.cues?.map(c=>c.time+' s · '+c.label).join('\n')].filter(Boolean).join('\n')).filter(Boolean).join('\n'),
-      related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`,
-      selected && branchOf(frame(), selected) && `Direction: alternative ${laneLabel(frame(), selected)} of this phase (main direction: ${mainName(frame())}). Work on this alternative only.`,
-      laneShared.length && `${laneName ? `Notes for ${laneName}` : 'Notes'}:\n${laneShared.map((note) => `- ${note.caption}: ${note.text}`).join('\n')}`,
-      globalShared.length && `Notes for every direction:\n${globalShared.map((note) => `- ${note.caption}: ${note.text}`).join('\n')}`,
-      boardSummary && `Full board context:\n${boardSummary}`,
-      crossArrows.length && `Cross-stage arrows:\n${crossArrows.map((line) => `- ${line}`).join('\n')}`, brief].filter(Boolean).join('\n\n');
-    // Shorten at a paragraph, never mid-line; exact spatial data is in its attachment, not here.
-    if (context.length > 27000) {
-      const cut = context.lastIndexOf('\n', 26800);
-      context = `${context.slice(0, cut > 20000 ? cut : 26800)}\n… (shortened${spatialData ? '; every entry is in the spatial JSON attachment' : ''})`;
-    }
-    const inputs = [];
-    for (const [name, entry] of [[related?.title, related?.revision], [selected?.caption, revision]]) {
-      if (!name || !entry) continue;
-      const url = safeURL(entry.url) || modelURL(liveRevision(entry)) || safeURL(mediaURL(liveRevision(entry)));
-      if (!inputs.some((input) => input.url === url) && url) inputs.push({ name, url });
-    }
-    if (spatial && !inputs.some(input => input.url === spatial.url)) inputs.push({name:spatial.name, url:spatial.url});
-    if (reviewView && !inputs.some((input) => input.url === reviewView)) inputs.push({ name: `${reviewedName} · 3D review view`, url: reviewView });
-    const revisionID = revision?.id || `stage:${target.id}:${stage}`;
+    // A direct run without a source card starts fresh, even if a draft is selected in the UI.
+    const selected = direct ? focusedCard : focusedCard || selectedCards().find((card) => card.kind !== 'note') || pickedCard();
+    const stages = stageKeys(target);
+    const labels = Object.fromEntries(stages.map(id => [id, detailsFor(id, target)?.label || id]));
+    const brief = buildAgentBrief({ target, stage, stages, labels, selected, related: inheritedReference(stage),
+      pinned: dependencies(), upstream: target.gates ? inputsFor(stage, target) : null, media: briefMedia, includeApproved: direct });
+    const { route, revision: revisionID, dependencies: pinned } = brief;
     const preferredAtStart = pickedRevision()?.id;
     const sourceAtStart = selected?.id;
-    // Where this job came from and where its drafts return, stored with the job (survives renames, collapses, restarts).
-    const route = { lane, laneName, card: selected?.id || '', cardName: selected?.caption || '', revision: revision?.id || '',
-      notes: laneShared.map((note) => note.id), globalNotes: globalShared.map((note) => note.id) };
-    const gate = target.gates?.find(g=>g.id===stage);
-    return { stage: activeStage(), board: target.id, request: gate && gates.promptFor(gate) + (selected ? '\n\nChange this: ' : ''), context, inputs, spatial, spatialData, revision: revisionID, dependencies: pinned, route,
+    return { ...brief,
       async onResult(result) {
         const current = data.boards.find((entry) => entry.id === target.id);
         if (!current) throw new Error('This board is no longer open. The draft stays in the job.');
@@ -4363,9 +4252,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   dialog.addEventListener('close', () => { if (!dialog.open) closeDialog(); });
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); if (!dialog.querySelector('form')?.inert) closeDialog(); });
 
-  function visible() { return !!data && root.getClientRects().length > 0 && !root.closest('[hidden]'); }
+  function visible() { return !!data && !host.inert && root.getClientRects().length > 0 && !root.closest('[hidden]'); }
   function typing(target) { return !!target.closest?.('input, textarea, select, [contenteditable=true]'); }
-  function otherDialog() { return document.querySelector('dialog[open]:not(.sb-dialog)'); }
+  function otherDialog() { return document.querySelector('dialog[open]:not(.sb-dialog), .cp-feedback[open]'); }
   document.addEventListener('keydown', (event) => {
     if (gesture?.wire && event.key==='Escape') {event.preventDefault();cancelArrow();return;}
     if (gesture?.vertical && event.key === 'Escape') { event.preventDefault(); finishGesture({pointerId: gesture.pointerId}, true); return; }
@@ -4447,7 +4336,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   // launches a second CLI, and a competing editor must win the save first.
   let polling = false;
   function canReceive() {
-    return root.isConnected && data && !mapActive && !overview && !gesture && !dialog.open &&
+    return root.isConnected && data && !mapActive && !overview && !gesture && !dialog.open && !otherDialog() &&
       board().control && !board().flow && !Object.values(board().frames).some(frameRunning) &&
       !saving && !pendingSave && !saveError && !unsaved();
   }
@@ -4505,5 +4394,44 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     showAddedCard(card);
   }
 
-  return { addItem, goToMap, reveal, refresh() { if (visible() && !mapActive && !view) fitView(false); void refreshAssets(); } };
+  // Companion links refer to an immutable revision. Looking back must never
+  // move the pick, replace a card's active revision or show newer source bytes.
+  function companionTarget(link) {
+    if (!data || (!link && (mapActive || overview))) return null;
+    const owner = link ? data.boards.find(b => b.id === link.board) : board();
+    const stage = link ? link.stage : activeStage();
+    const phase = owner?.frames[stage];
+    const card = link ? phase?.cards?.find(c => c.id === link.card)
+      : selectedCards().find(c => c.kind !== 'note') || pickedCard() || candidates().at(-1);
+    if (!card || card.kind === 'note') return null;
+    const current = activeRevision(card);
+    const revision = link?.revision ? card.revisions.find(r => r.id === link.revision) : current;
+    if (!revision) return null;
+    const older = revision !== current;
+    const media = older ? historicalRevision(card, revision, revision.approvalId, phase) : liveRevision(revision);
+    const model = !media.unverified && modelURL(media);
+    const approval = decisionFor(owner, stage, card.id);
+    return {
+      board: owner.id, stage, card: card.id, revision: revision.id, job: originatingJob(card, revision),
+      title: owner.title, gate: detailsFor(stage, owner).label, caption: card.caption,
+      control: owner.control, versions: card.revisions.map(r => r.id), older,
+      approved: approval?.cardId === card.id && approval.revisionId === revision.id,
+      inspect: model ? 'Inspect 3D' : !older && drawable(media) ? 'Mark up' : '',
+      model, html: media.unverified ? '' : preview(media, { controls: true, label: card.caption }),
+    };
+  }
+
+  function companionBusy() {
+    return !data || gesture || dialog.open || otherDialog() || isFolding(host) ||
+      saving || pendingSave || saveError || unsaved();
+  }
+
+  function inspectCompanion(link) {
+    if (board().id !== link.board || activeStage() !== link.stage || mapActive || dialog.open || otherDialog()) return;
+    const card = named(link.card);
+    const revision = card?.revisions?.find(r => r.id === link.revision);
+    if (revision) return openFocus3d(card, { revision });
+  }
+
+  return { addItem, goToMap, reveal, companionTarget, companionBusy, inspectCompanion, refresh() { if (visible() && !mapActive && !view) fitView(false); void refreshAssets(); } };
 }
