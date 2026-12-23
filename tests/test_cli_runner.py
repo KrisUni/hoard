@@ -75,7 +75,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
                     if agent == "antigravity":
                         brief = json.loads(Path("brief.json").read_text())
                     else:
-                        prompt = sys.stdin.read()
+                        prompt = json.loads(sys.stdin.readline())["message"]["content"][0]["text"] if agent == "claude" else sys.stdin.read()
                         assert "configured local tools and MCP servers" in prompt
                         brief = json.loads(prompt.split("Hoard brief:\\n", 1)[1])
                     assert brief["context"] == "private context"
@@ -242,13 +242,53 @@ class LocalAgentRunnerTest(unittest.TestCase):
         self.assertEqual(public["model"], 1)
         self.assertEqual(progress.tokens(), {"input": 123, "output": 45, "cacheRead": 0, "cacheWrite": 0, "final": True})
 
+    def test_a_message_reaches_a_claude_run_and_shows_when_it_was_read(self):
+        client = self.fixture("""
+            import json, sys, time
+            from pathlib import Path
+            def hear():
+                event = json.loads(sys.stdin.readline())
+                print(json.dumps({**event, "isReplay": True}), flush=True)
+                return event["message"]["content"][0]["text"]
+            hear()
+            Path("output/word.png").write_text(hear())
+            print(json.dumps({"type": "result"}), flush=True)
+            assert sys.stdin.read() == ""  # the input ends once the agent has answered
+        """)
+        progress = Progress()
+        told = []
+
+        def cancelled():
+            if progress.listening and not told:
+                told.append(progress.tell("Make it green."))
+                self.assertTrue(progress.log()[-1]["waiting"])
+            return False
+        drafts = cli_runner.run_client(client, {**self.job, "agent": "claude"}, [], cancelled, progress)
+        self.assertEqual(drafts, [("word.png", b"Make it green.")])
+        self.assertEqual([(line["text"], line["waiting"]) for line in progress.log()], [("Make it green.", False)])
+        with self.assertRaisesRegex(ValueError, "no longer take messages"):
+            progress.tell("Too late.")
+
+    def test_a_message_sent_near_the_end_keeps_the_run_open(self):
+        progress = Progress()
+        progress.start("Build it.")
+        first = json.loads(progress.outbox.get())
+        progress.feed(json.dumps(first).encode() + b"\n")
+        progress.tell("One more thing.")
+        progress.feed(b'{"type": "result"}\n')
+        self.assertTrue(progress.listening)
+        second = json.loads(progress.outbox.get())
+        progress.feed(json.dumps(second).encode() + b'\n{"type": "result"}\n')
+        self.assertFalse(progress.listening)
+        self.assertIsNone(progress.outbox.get())
+
     def test_blender_runs_only_through_its_background_command(self):
         blender = self.root / "Blender app"
         blender.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > output/args.txt\nprintf glTF-model > output/deck.glb\n')
         blender.chmod(0o700)
         client = self.fixture("""
-            import subprocess, sys
-            prompt = sys.stdin.read()
+            import json, subprocess, sys
+            prompt = json.loads(sys.stdin.readline())["message"]["content"][0]["text"]
             assert "--allowedTools=Bash(./blender:*)" in sys.argv
             assert "./blender --python work/build.py" in prompt and "hoard-parts-v1" not in prompt
             subprocess.run(["./blender", "--python", "work/build.py"], check=True)
@@ -261,9 +301,9 @@ class LocalAgentRunnerTest(unittest.TestCase):
 
     def test_python_model(self):
         client = self.fixture("""
-            import subprocess, sys
+            import json, subprocess, sys
             from pathlib import Path
-            prompt = sys.stdin.read()
+            prompt = json.loads(sys.stdin.readline())["message"]["content"][0]["text"]
             assert "model_writer.py" in prompt and "model_view.py" in prompt
             assert "--allowedTools=Bash(./python-model)" in sys.argv
             Path("build.py").write_text("from model_writer import Model; m=Model(); m.mesh('Tile',[(0,0,0),(1,0,0),(0,1,0)],[(0,1,2)]); m.save('output/tile.glb'); from model_view import render; render('output/tile.glb', 'view.png')")

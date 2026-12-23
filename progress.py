@@ -4,8 +4,10 @@ from collections import deque
 from datetime import datetime, timezone
 import json
 from pathlib import PurePosixPath
+import queue
 import threading
 import time
+import uuid
 
 MAX_LINES = 30
 MAX_LOG = 2000
@@ -48,6 +50,52 @@ class Progress:
         self._messages = {}
         self._streams = {}
         self._result = None
+        # What a client that reads messages while it works still has to get, as lines for its input. None ends the input.
+        self.outbox = queue.SimpleQueue()
+        self.listening = False
+        self._unread = {}
+        self._answered = False
+
+    def start(self, prompt):
+        """The request itself. From here on the person watching can add messages."""
+        with self._lock:
+            self.listening = True
+            self._post(prompt, {})
+
+    def tell(self, text):
+        """A message from the person watching. The client reads it after its current step."""
+        with self._lock:
+            if not self.listening:
+                raise ValueError("The agent can no longer take messages.")
+            entry = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "text": text, "said": True,
+                     "you": True, "waiting": True}
+            self._log.append(entry)
+            self._post(text, entry)
+
+    def _post(self, text, entry):
+        key = str(uuid.uuid4())
+        self._unread[key] = entry
+        self.outbox.put(json.dumps({"type": "user", "uuid": key, "message": {
+            "role": "user", "content": [{"type": "text", "text": text}]}}).encode() + b"\n")
+
+    def _heard(self, event):
+        """The client repeats each message when it reads it. It ends once it has answered and nothing is unread."""
+        if event.get("type") == "user" and event.get("uuid") in self._unread:
+            self._unread.pop(event["uuid"])["waiting"] = False
+            self._answered = False
+        elif event.get("type") == "result":
+            self._answered = True
+        if self._answered and not self._unread:
+            self._hang_up()
+
+    def _hang_up(self):
+        self.listening = False
+        self.outbox.put(None)
+
+    def stop(self):
+        """The client is gone, so nothing more can reach it."""
+        with self._lock:
+            self._hang_up()
 
     def say(self, text, replace=False, full=None, said=False):
         text = " ".join(str(text).split())[:200]
@@ -60,13 +108,13 @@ class Progress:
     def _add(lines, entry, replace):
         if not entry["text"] or (lines and lines[-1]["text"] == entry["text"]):
             return
-        if replace and lines:
+        if replace and lines and not lines[-1].get("you"):
             lines.pop()
         lines.append(entry)
 
     def log(self):
         with self._lock:
-            return list(self._log)
+            return [dict(line) for line in self._log]
 
     def show(self, model):
         with self._lock:
@@ -141,6 +189,7 @@ class Progress:
                 event = json.loads(line)
                 with self._lock:
                     self._usage(event)
+                    self._heard(event)
                 if event.get("type") == "stream_event":
                     self._partial(event["event"])
                 elif event.get("type") == "assistant":

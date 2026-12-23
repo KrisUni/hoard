@@ -73,6 +73,20 @@ class JobQueueTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "JSON"):
                 self.workspace.upload("review.json", bad)
 
+    def test_a_message_reaches_only_a_listening_run_and_stays_with_its_prompt(self):
+        job = self.jobs.handle("POST", "/api/jobs", brief())
+        with self.assertRaisesRegex(ValueError, "no longer take messages"):
+            self.call(job, "message", {"text": "Wider."})
+        progress = self.jobs._progress[job["id"]] = Progress()
+        progress.start("Build the bridge.")
+        for text in (None, "  ", "x" * 4001):
+            with self.assertRaisesRegex(ValueError, "up to 4,000 characters"):
+                self.call(job, "message", {"text": text})
+        sent = self.call(job, "message", {"text": " Wider. "})
+        self.assertTrue(sent["listening"])
+        self.assertEqual([(line["text"], line["waiting"]) for line in sent["lines"]], [("Wider.", True)])
+        self.assertEqual(self.jobs.handle("GET", f"/api/jobs/{job['id']}")["messages"], ["Wider."])
+
     def test_token_counts_survive_job_completion_but_are_not_copied_to_retries(self):
         job = self.jobs.handle("POST", "/api/jobs", brief())
         progress = self.jobs._progress[job["id"]] = Progress()

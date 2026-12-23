@@ -209,7 +209,8 @@ class Jobs:
 
     def run_log(self, job_id):
         progress = self._progress.get(job_id)
-        return {"lines": progress.log() if progress else self._logs.get(job_id, [])}
+        return {"lines": progress.log() if progress else self._logs.get(job_id, []),
+                "listening": bool(progress and progress.listening)}
 
     def _brief(self, job):
         fields = ("id", "board", "stage", "revision", "context", "request", "inputs", "maxVariants", "status")
@@ -961,6 +962,18 @@ class Jobs:
         if method != "POST" or len(parts) != 4:
             raise ValueError("Unknown job endpoint.")
         op = parts[3]
+        if op == "message":
+            text, progress = body.get("text"), self._progress.get(job_id)
+            if not isinstance(text, str) or not 0 < len(text := text.strip()) <= 4000:
+                raise ValueError("Write a message of up to 4,000 characters.")
+            if not progress:
+                raise ValueError("The agent can no longer take messages.")
+            progress.tell(text)
+            with self._connect(write=True) as db:  # part of what made the result, so it stays with the prompt
+                job = self._get(db, job_id)
+                job.setdefault("messages", []).append(text)
+                self._save(db, job)
+            return self.run_log(job_id)
         if op == "retry":
             with self._connect() as db:
                 job = self._get(db, job_id)
