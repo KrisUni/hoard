@@ -1,5 +1,5 @@
 import {modes,library,instance,emptyFrame,copyTemplate,customize,range,promptFor,setPrompt,unused,
-  startsWithConcept,assertIdle,assertNoFlow,moveGate,removeGate} from './gates.js';
+  startsWithConcept,assertIdle,assertNoFlow,moveGate,removeGate,restoreGate} from './gates.js';
 
 export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,button,submit,esc,uid,run,reset}) {
   const btn = (action,label,value,disabled=false) => button(action,label,'',{value,disabled,css:'sb-quiet'});
@@ -15,16 +15,10 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
   function move(id,index) {
     mutate(() => moveGate(b,id,index), assertNoFlow);
   }
-  function restore(id) {
-    const [item] = b.removedGates.splice(b.removedGates.findIndex(r=>r.gate.id===id),1);
-    b.gates.splice(item.index,0,item.gate);
-    b.frames[id] = item.frame;
-    (b.links ||= []).push(...item.links.filter(l=>b.frames[l.from.stage] && b.frames[l.to.stage]));
-  }
   // A gate that was removed comes back with its work.
   function use(kind) {
     const old = b.removedGates?.find(r=>r.gate.kind===kind);
-    if (old) return restore(old.gate.id);
+    if (old) return restoreGate(b,old.gate.id);
     const gate = instance(b.mode,kind,'g_'+uid());
     b.gates.splice(unused(b).find(d=>d.kind===kind).at,0,gate);
     b.frames[gate.id] = emptyFrame(gate);
@@ -151,7 +145,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
       case 'gate-copy': return mutate(()=>insert({...structuredClone(gate),id:'g_'+uid(),label:gate.label+' copy'},id));
       case 'gate-final': return mutate(()=>{b.finalReview = !b.finalReview;});
       case 'gate-remove': return mutate(()=>removeGate(b,id));
-      case 'gate-restore': return mutate(()=>restore(id));
+      case 'gate-restore': return mutate(()=>restoreGate(b,id));
       case 'gate-use': return mutate(()=>use(id));
       case 'gate-use-all': return mutate(()=>unused(b).forEach(d=>use(d.kind)));
       case 'gate-template': return modal({title:'Save as template',description:'Copies this mode, order, instructions and review settings. Project work stays here.',
