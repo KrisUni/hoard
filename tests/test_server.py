@@ -3,6 +3,8 @@ import hashlib
 import json
 import os
 import runpy
+import shutil
+import struct
 from unittest.mock import patch
 from pathlib import Path
 import subprocess
@@ -10,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import zlib
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -270,6 +273,23 @@ class ServerIntegrationTest(unittest.TestCase):
         self.json("/api/assets/" + asset["id"], {"name": ""}, expected=400)
         self.assertEqual(self.json("/api/workspace/boards")["data"], boards)
         self.assertEqual(self.snapshot(), self.original)
+
+    def test_draft_images_shrink_for_cards(self):
+        def upload(name, data):
+            return json.loads(self.request("/api/upload?name=" + name, raw=data)[1])["url"]
+        broken = upload("broken.png", b"draft-image")
+        self.assertEqual(self.request(broken + "?s=256"), (200, b"draft-image"))  # nothing to shrink: the original
+        if not (shutil.which("vipsthumbnail") or shutil.which("ffmpeg")):
+            self.skipTest("Needs vipsthumbnail or ffmpeg")
+        chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        clear = (b"\0" + b"\xff\0\0\0" * 600) * 400
+        image = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 600, 400, 8, 6, 0, 0, 0)) +
+                 chunk(b"IDAT", zlib.compress(clear)) + chunk(b"IEND", b""))
+        url = upload("clear.png", image)
+        small = self.request(url + "?s=300")[1]
+        self.assertEqual(struct.unpack(">II", small[16:24]), (300, 200))
+        self.assertEqual(small[25], 6)  # still has an alpha channel
+        self.assertEqual(self.request(url), (200, image))
 
     def test_upload_and_relink(self):
         status, raw = self.request("/api/upload?name=../../draft.png", raw=b"draft-image")

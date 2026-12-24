@@ -70,12 +70,18 @@ export function mediaURL(revision) {
   return revision.asset?.thumb && revision.asset.id && !revision.asset.offline ? `/thumb/${encodeURIComponent(revision.asset.id)}?s=1024` : rendered;
 }
 
+// The picture for a small tile. The server shrinks PNG and JPEG drafts and serves other drafts as they are.
+export function tileURL(revision) {
+  const url = safeURL(mediaURL(revision));
+  return url.startsWith('/drafts/') && drawable(revision) ? `${url}?s=1024` : url;
+}
+
 export function matchMedia(url, extensions) {
   return extensions.test(url.split(/[?#]/)[0]);
 }
 
 export function preview(revision, { controls = false, label = '', height, fallback } = {}) {
-  const url = safeURL(mediaURL(revision));
+  const url = controls ? safeURL(mediaURL(revision)) : tileURL(revision);
   const video = matchMedia(url, /\.(webm|mp4)$/i);
   const image = url.startsWith('/thumb/') || matchMedia(url, /\.(jpe?g|png|gif|webp)$/i);
   const glyph = video ? 'film' : revision ? 'cube' : 'image';

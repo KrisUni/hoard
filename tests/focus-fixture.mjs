@@ -6,7 +6,7 @@ export function installFocusFixture(window, document, dispatch) {
   el.showModal = function(){ this.setAttribute('open',''); this.open=true; };
   el.close = function(){ this.removeAttribute('open'); this.open=false; dispatch(this,'close'); };
   Object.getPrototypeOf(create('canvas')).getContext = function() {
-    return new Proxy({canvas:this}, {get:(target,key) => target[key] || (()=>{})});
+    return new Proxy({canvas:this, createLinearGradient:()=>({addColorStop(){}})}, {get:(target,key) => target[key] || (()=>{})});
   };
   let asset;
   document.createElement = (tag,...args) => {

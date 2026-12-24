@@ -45,6 +45,44 @@ export function sheetPose(plan, heights, ms) {
   return {planes,height:y,spread,land:ease((ms-plan.flat+200)/265)};
 }
 
+// Shading drawn once and stretched over a sheet. Chrome gives a board's sheets about 475 MB of its 655 MB for drawn
+// layers when ten gates show at 33% zoom, and leaves sheets blank past that. A small canvas stays out of that budget.
+// Keep it above 128 x 129 pixels, or Chrome may draw it into a layer the size of the sheet instead.
+function drawnOnce(pixels, width, height, paint) {
+  const canvas=document.createElement('canvas');
+  [canvas.width,canvas.height]=pixels;
+  const context=canvas.getContext('2d');
+  if (!context) return canvas;
+  context.scale(canvas.width/width,canvas.height/height);
+  // The same line a CSS linear-gradient(angle) follows across the sheet.
+  const wash=(degrees,...stops)=>{
+    const angle=degrees*Math.PI/180, sin=Math.sin(angle), cos=Math.cos(angle);
+    const reach=(Math.abs(width*sin)+Math.abs(height*cos))/2;
+    const fill=context.createLinearGradient(width/2-sin*reach,height/2+cos*reach,width/2+sin*reach,height/2-cos*reach);
+    for (const [at,color] of stops) fill.addColorStop(at,color);
+    context.fillStyle=fill;
+    context.fillRect(0,0,width,height);
+  };
+  paint(context,wash);
+  return canvas;
+}
+
+function drawShade(width, height, strength) {
+  return drawnOnce([32,1024],width,height,(context,wash)=>{
+    wash(160,[0,'rgb(2 8 6 / 0)'],[1,`rgb(2 8 6 / ${strength})`]);
+    wash(180,[0,'rgb(239 227 194 / .95)'],[.05,'rgb(239 227 194 / 0)'],[.94,'rgb(14 13 10 / 0)'],[1,`rgb(14 13 10 / ${strength})`]);
+    context.fillStyle='rgb(255 246 217 / .95)';
+    context.fillRect(0,0,width,3);
+    context.fillStyle='rgb(210 196 161 / .95)';
+    context.fillRect(0,height-4,width,4);
+  });
+}
+
+function drawGlint(width, height) {
+  return drawnOnce([512,64],width,height,(context,wash)=>
+    wash(112,[.26,'rgb(255 235 194 / 0)'],[.5,'rgb(255 235 194 / .28)'],[.82,'rgb(255 235 194 / 0)']));
+}
+
 export function coverPosition(host, id) {
   const tile=[...host.querySelectorAll('[data-map-board]')].find(el=>el.dataset.mapBoard===id);
   if (!tile) return;
@@ -114,6 +152,16 @@ export function foldMap(host, cover, closing=false) {
     section.style.setProperty('--sheet-left',px(left));
     section.style.setProperty('--sheet-width',px(right-left));
   });
+  // Each frame only changes the opacity and position of these, so no gate is repainted.
+  const shading=sections.map((section,i)=>{
+    const shadow=document.createElement('div'), light=document.createElement('div');
+    shadow.className='sb-fold-shadow';
+    light.className='sb-fold-light';
+    const shade=drawShade(right-left,heights[i],i%2 ? .65 : .40), glint=drawGlint(right-left,heights[i]);
+    light.append(shade,glint);
+    section.append(shadow,light);
+    return {shadow,light,shade,glint};
+  });
 
   function finish(event) {
     if (!closing && event?.key==='Escape') return;
@@ -131,6 +179,7 @@ export function foldMap(host, cover, closing=false) {
       if (style===null) node.removeAttribute('style');
       else node.setAttribute('style',style);
     }
+    shading.forEach(({shadow,light})=>{ shadow.remove(); light.remove(); });
     world.classList.remove('is-flat');
     world.style.transform=camera;
     complete();
@@ -161,11 +210,11 @@ export function foldMap(host, cover, closing=false) {
     planes.forEach(({x,y,z,offset,dy,dz,shear},i)=>{
       const section=sections[i];
       section.style.transform='matrix3d(1,0,0,0,'+[shear,dy,dz,0,0,-dz,dy,0,x,y-offset,z,1].join(',')+')';
-      section.style.setProperty('--shade',String(Math.abs(dz)*(dz<0 ? .65 : .40)));
-      section.style.setProperty('--rim',String(Math.abs(dz)*.95));
-      section.style.setProperty('--glint',String(Math.sin(Math.abs(dz)*Math.PI)*.28));
-      section.style.setProperty('--sweep', (13+63*(1-Math.abs(dz)))+'%');
-      section.style.setProperty('--paper-shadow',String((1-land)*.45));
+      const {shadow,shade,glint}=shading[i], slope=Math.abs(dz);
+      shadow.style.opacity=1-land;
+      shade.style.opacity=slope;
+      glint.style.opacity=Math.sin(slope*Math.PI);
+      glint.style.transform='translateX('+(26-63*slope)+'%)';
     });
 
     const exit=ease(ms/345);

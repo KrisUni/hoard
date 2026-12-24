@@ -62,11 +62,11 @@ const approvals=JSON.stringify(concept().approvals);
 await details();
 const row=(key)=>q(`[data-sb-timeline-row="${key}"]`);
 assert.equal(img(row('gate:g3')),'/thumb/gate?s=1024','the current revision shows the live source');
-assert.equal(img(row('gate:g2')),'/drafts/retained-g2.png','an older revision shows the bytes retained with its approval');
+assert.equal(img(row('gate:g2')),'/drafts/retained-g2.png?s=1024','an older revision shows the bytes retained with its approval');
 assert.equal(img(row('gate:g1')),'','a changed source never stands in for an older revision');
 // 20-B: two snapshots of one missing revision stay distinct, and only the active approval reads as approved.
 assert.ok(row('gate:gx:a-x1') && row('gate:gx:a-x2'));
-assert.equal(img(row('gate:gx:a-x1')),'/drafts/x1.png');
+assert.equal(img(row('gate:gx:a-x1')),'/drafts/x1.png?s=1024');
 assert.match(row('gate:gx:a-x1').textContent,/Approved earlier/);
 
 // Compare v2 with v3: each side has its own file, and v2 keeps its review warning.
