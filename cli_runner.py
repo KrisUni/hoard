@@ -53,6 +53,19 @@ BLENDER_GUIDE = (
     "instead of starting over: keep their names, positions and proportions, and change only what is asked. Its parts "
     "file, if it has one, lists the same objects. If that input says editsApplied, the proposed transforms of its 3D review are already in it. Otherwise apply them to the named objects."
 )
+SCRIPTS_GUIDE = (
+    " An input with scripts lists the Python files that an earlier run wrote for that model. If they build the whole model "
+    "and you can run them here, start from them instead of the mesh: copy them to where this run's script goes, change only "
+    "the values or lines that the request needs, and keep the rest, so your script still builds the whole model. The model "
+    "file and its 3D review win wherever they differ. If that input says editedSinceScripts, a person changed the model "
+    "afterwards: add those changes to the script as well. Before you finish, compare the parts you were not asked to change "
+    "with the input model. If the scripts cover only part of the model, or read input files that are not here, work from "
+    "the model file and use them as reference."
+)
+# Copied into every Python run by Hoard, so they are not the run's own scripts.
+MODEL_HELPERS = ("model_writer.py", "model_view.py")
+MAX_SCRIPTS = 32
+MAX_SCRIPT = 1024 * 1024
 IMAGE_EXTENSIONS = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
                     "image/gif": ".gif", "image/bmp": ".bmp"}
 
@@ -169,9 +182,19 @@ def _copy_inputs(directory, inputs, max_input, records=()):
         entry = {"name": name, "file": f"inputs/{path.name}"}
         if record.get("role"):
             entry["role"] = record["role"]
+        moved = edits.get(f"/drafts/{record.get('draft')}")
+        if kept := record.get("scripts"):
+            folder = directory / f"input-{index}-scripts"
+            folder.mkdir()
+            entry["scripts"] = []
+            for script, text in kept["files"].items():
+                script = Path(script).name  # a restored workspace can hold any name
+                (folder / script).write_text(text, encoding="utf-8")
+                entry["scripts"].append(f"inputs/{folder.name}/{script}")
+            if kept["edited"] or moved:
+                entry["editedSinceScripts"] = True
         document = parts.read_parts(data)
         if document:
-            moved = edits.get(f"/drafts/{record.get('draft')}")
             if moved:
                 document = parts.apply_edits(document, moved)
                 path.write_bytes(parts.build_glb(document))
@@ -189,7 +212,15 @@ def _build(name, data):
         raise ValueError(f"Hoard could not build {name}: {error}") from None
 
 
-def _collect(directory, directory_fd, maximum, max_result):
+def _is_draft(name):
+    return Path(name).suffix.lower().removeprefix(".") in DRAFT_EXTENSIONS or name.lower().endswith(parts.SUFFIX)
+
+
+def _is_script(name):
+    return name.endswith(".py") and name not in MODEL_HELPERS
+
+
+def _collect(directory, directory_fd, maximum, max_result, wanted=_is_draft):
     if not directory.is_dir() or directory.resolve() != directory:
         return []
     if directory_fd is not None and not os.path.samestat(directory.lstat(), os.fstat(directory_fd)):
@@ -202,8 +233,7 @@ def _collect(directory, directory_fd, maximum, max_result):
             name = entry.name
             if (name.strip() != name or name.startswith(".") or len(name) > 180
                     or ":" in name or "\\" in name or any(ord(char) < 32 or ord(char) == 127 for char in name)
-                    or (Path(name).suffix.lower().removeprefix(".") not in DRAFT_EXTENSIONS
-                        and not name.lower().endswith(parts.SUFFIX))):
+                    or not wanted(name)):
                 continue
             try:
                 info = entry.stat(follow_symlinks=False)
@@ -257,7 +287,7 @@ def _blender_command(directory, blender):
 
 
 def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
-    """Return local draft filenames and bytes from a trusted installed client."""
+    """Return the drafts of a trusted installed client and the scripts that built them, both as names and bytes."""
     from jobs import MAX_INPUT
 
     python_model = job.get("buildWith") == "python"
@@ -310,6 +340,8 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
             records = job.get("inputs", [])
             files = [item for item in records if not item.get("textOnly")]
             brief["inputs"] = _copy_inputs(directory / "inputs", inputs, MAX_INPUT, files)
+            if any("scripts" in entry for entry in brief["inputs"]):
+                prompt += SCRIPTS_GUIDE
             progress.names = {Path(entry["file"]).name: entry["name"] for entry in brief["inputs"]}
             brief["inputs"].extend({"name": item["name"], "unavailable": item["unavailable"]} for item in records if item.get("textOnly"))
             brief_json = json.dumps(brief, ensure_ascii=False)
@@ -322,7 +354,7 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
             if blender:
                 _blender_command(directory, blender)
             if python_model:
-                for name in ("model_writer.py", "model_view.py"):
+                for name in MODEL_HELPERS:
                     (directory / name).write_bytes(Path(__file__).with_name(name).read_bytes())
                 if os.name == "posix":
                     runner = directory / "python-model"
@@ -344,8 +376,11 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
             if cancelled():
                 raise ValueError("The local agent run was cancelled.")
             results = _collect(output, output_fd, maximum, MAX_INPUT)
+            scripts = []
+            if python_model or blender:
+                scripts = _collect(directory / "work" if blender else directory, None, MAX_SCRIPTS, MAX_SCRIPT, _is_script)
     except (OSError, UnicodeError):
         raise ValueError("Hoard could not prepare the local workspace or read the agent's drafts.") from None
     if not results:
         raise ValueError(f"{client} produced no supported draft files. Check its local file permissions and the requested output format.")
-    return results
+    return results, scripts

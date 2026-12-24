@@ -533,7 +533,9 @@ class Handler(SimpleHTTPRequestHandler):
             if not source.startswith("/drafts/") or not source.endswith(".glb"):
                 raise ValueError("Edit a GLB draft on the board.")
             original = self.state.workspace.draft(source[8:]).read_bytes()
-            return self.send_json(self.state.workspace.upload("model.glb", edit_glb(original, body["changes"])))
+            edited = self.state.workspace.upload("model.glb", edit_glb(original, body["changes"]))
+            self.state.jobs.carry_scripts(source[8:-4], edited["sha256"])
+            return self.send_json(edited)
         if url.path.startswith("/api/unreal-data/"):
             return self.send_json(self.state.unreal.view(url.path, parse_qs(url.query), body))
         if url.path == "/api/apply-data/plan":

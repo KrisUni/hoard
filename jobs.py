@@ -2,7 +2,7 @@
 
 import base64
 import binascii
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -918,6 +918,26 @@ class Jobs:
                 raise ValueError("This job is unavailable to this connection.")
             return self._operate(db, job, body)
 
+    def _save_scripts(self, digest, kept):
+        folder = self.root / "scripts"
+        with suppress(OSError):  # the model is worth more than its scripts, so this never fails a run or a save
+            folder.mkdir(exist_ok=True)
+            pending = folder / f"{digest}-{secrets.token_hex(8)}.tmp"
+            pending.write_text(json.dumps(kept), encoding="utf-8")
+            os.replace(pending, folder / f"{digest}.json")
+
+    def _scripts(self, digest):
+        """The scripts of the direct run that built this draft, or None. "edited" means a person changed the model since."""
+        try:
+            return json.loads((self.root / "scripts" / f"{digest}.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return None
+
+    def carry_scripts(self, original, edited):
+        """A model saved from 3D Focus is a new file. Keep the scripts of the one it was made from."""
+        if original != edited and (kept := self._scripts(original)) and not self._scripts(edited):
+            self._save_scripts(edited, {**kept, "edited": True})
+
     def active_sources(self, board):
         """Cards that queued or working jobs on a board were started from (their route). Used by merge checks."""
         with self._connect() as db:
@@ -971,9 +991,11 @@ class Jobs:
                 if len(content) > MAX_INPUT or _digest(content) != item["sha256"]:
                     raise ValueError("A selected snapshot changed. Save a new brief.")
                 inputs.append((item["name"], content))
+                if kept := self._scripts(item["sha256"]):
+                    item["scripts"] = kept  # for this run only: this copy of the job is never saved
             progress = self._progress[job_id] = Progress()
             blender = self.blender if job.get("buildWith") == "blender" else None
-            results = run_client(executable(agent), job, inputs, cancelled, progress, blender)
+            results, scripts = run_client(executable(agent), job, inputs, cancelled, progress, blender)
             if not results:
                 raise ValueError("No draft returned. Check client permissions and sign-in.")
             with self._connect(write=True) as db:
@@ -982,6 +1004,9 @@ class Jobs:
                     return
                 for name, raw in results:
                     self._attach(db, current, name, raw)
+                    if scripts:
+                        self._save_scripts(_digest(raw), {"job": job_id, "edited": False, "files": {
+                            script: text.decode("utf-8", "replace") for script, text in scripts}})
                 self._finish(db, current)
         except Exception as exc:
             with self._connect(write=True) as db:
