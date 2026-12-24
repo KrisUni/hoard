@@ -177,7 +177,7 @@ class Connections:
         return record if re.fullmatch(r"[a-zA-Z0-9_-]{32,100}", record.get("token", "")) else None
 
     def recent(self, key):
-        """Whether a client, one of its bridges as (client, worker), or an extension called in the last two minutes."""
+        """Whether a client, or an extension called in the last two minutes."""
         return time.monotonic() - self.seen.get(key, -1000) < 120
 
     def extension_live(self, tool="blender"):
@@ -284,7 +284,7 @@ class Connections:
         record = self._load(client)
         if not record or not hmac.compare_digest(token, record["token"]):
             raise ValueError("MCP pairing expired. Reconnect in Hoard.")
-        self.seen[client] = self.seen[client, body.get("worker")] = time.monotonic()
+        self.seen[client] = time.monotonic()
         if body.get("op") == "hello":
             about = self._about()
             with self.lock:  # read again, so a pairing that was just revoked is not written back
@@ -295,7 +295,10 @@ class Connections:
         signature = hashlib.sha256(token.encode()).hexdigest()
         if body.get("op") in self.companion.operations:
             return self.companion.paired(client, signature, body)
-        return self.jobs.paired(client, signature, body)
+        result = self.jobs.paired(client, signature, body)
+        if body.get("op") == "gates":
+            result["viewing"] = self.companion.viewing()
+        return result
 
     def _test(self, client):
         exe = executable(client)

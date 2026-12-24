@@ -11,6 +11,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { FBXLoader } from './FBXLoader.js';
+import { markTab } from './tabs.js';
 
 const $ = (id) => document.getElementById(id);
 const TABS = { assets: 'Assets', vfx: 'VFX', textures: 'Textures', materials: 'Materials' };
@@ -99,11 +100,7 @@ window.__hoardConfirm = confirmAction;
 function setTab(t) {
   if (current && current.tab !== t) clearDetail();
   tab = t;
-  document.body.dataset.tab = t;
-  for (const b of document.querySelectorAll('#tabbar [data-tab]')) {
-    b.classList.toggle('on', b.dataset.tab === t);
-    b.setAttribute('aria-pressed',String(b.dataset.tab === t));
-  }
+  markTab(t);
   $('app').hidden = t !== 'anim';
   $('prop').hidden = t !== 'proposals';
   $('lib').hidden = !TABS[t];
@@ -212,7 +209,7 @@ function renderTree() {
 }
 
 function tabCounts() {
-  for (const b of document.querySelectorAll('#tabbar button .n')) {
+  for (const b of document.querySelectorAll('nav button .n')) {
     const t = b.parentElement.dataset.tab;
     if (!TABS[t]) continue;
     b.textContent = items.filter((i) => i.tab === t && !($('lbHideDup').checked && i.inProject)).length || '';

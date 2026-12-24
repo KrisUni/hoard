@@ -23,47 +23,33 @@ def exercise(page, state):
     with page.expect_response(lambda r: r.url.endswith("/api/workspace/boards") and r.request.method == "POST"):
         page.locator('[data-map-board="demo-knight"]').click()
     target = dict(board="demo-knight", stage="geometry", card="crown", revision="crown-1")
-    page.set_viewport_size({"width": 390, "height": 800})
-    page.goto(agent.call("show_in_hoard", target)["url"])
-
-    def feedback(note):
-        page.locator("[data-feedback]").click()
-        page.locator(".cp-feedback textarea").fill(note)
-        page.locator(".cp-feedback [type=submit]").click()
-        page.get_by_text("Pending · " + note).wait_for()
-        assert not other.call("check_feedback", {})["feedback"]
-        message, = agent.call("check_feedback", {})["feedback"]
-        assert message["text"] == note
-        agent.call("acknowledge_feedback", {"feedback_id": message["feedback_id"]})
-        page.locator(".cp-feedback [type=button]").click()
-        return message
-
-    message = feedback("Make a frosty alternate")
+    agent.call("show_in_hoard", target)
+    page.locator('.sb-card.is-selected[data-sb-card="crown"]').wait_for()
+    page.wait_for_timeout(2500)  # the next poll reports the open card
+    assert other.call("gates", {})["viewing"] == target
     gates = agent.call("gates", {})
-    command = dict(board=message["board"], gate=message["stage"], revision=gates["revision"],
-                   card=message["card"], revision_id=message["revision_id"], request_id="first",
-                   action="run", note=message["text"])
+    command = dict(board="demo-knight", gate="geometry", revision=gates["revision"],
+                   card="crown", revision_id="crown-1", request_id="first",
+                   action="run", note="Make a frosty alternate")
     assert agent.call("gate_command", command)["status"] == "started"
     status = agent.call("command_status", {"request_id": "first"})
     job = dict(job_id=status["job_id"])
     assert not other.call("list", {})["jobs"]
     brief = agent.call("claim", job)
-    assert message["text"] in brief["request"]
+    assert "Make a frosty alternate" in brief["request"]
 
     draft = Path(brief["outputDirectory"]) / "alternate.glb"
     draft.write_bytes(demo_knight.knight("frost", True))
     agent.call("publish_preview", dict(job, path=str(draft), text="Checking the crown"))
     page.get_by_text("Checking the crown").wait_for()
-    page.wait_for_selector(".cp-media img")
+    page.wait_for_selector(".companion-preview img")
     agent.call("file", dict(job, path=str(draft)))
     agent.call("finish", job)
-    page.locator(".cp-title h2").filter(has_text="alternate").wait_for()
+    page.locator(f'[data-sb-notice="{job["job_id"]}"]').wait_for()
     boards = state.workspace.load("boards")["data"]["boards"]
     phase = next(b for b in boards if b["id"] == "demo-knight")["frames"]["geometry"]
     assert phase["approvalId"] == "example-crown" and phase["pick"] == "crown"
-    response = feedback("Shorten horns")
-    assert response["job_id"] == job["job_id"] and response["card"] != "crown"
-    # The companion can also follow a linked board that did not exist when the tab opened.
+    # A linked board that did not exist when the tab opened gets its notice too.
     child = agent.call("ensure_workflow", dict(board="demo-knight", stage="geometry", card="crown",
                        revision_id="crown-1", mode="animation_layered", revision=agent.call("gates", {})["revision"]))
     started = agent.call("gate_command", dict(board=child["board"], gate="blocking", revision=child["revision"],
@@ -74,9 +60,7 @@ def exercise(page, state):
     block.write_bytes(draft.read_bytes())
     agent.call("file", dict(job, path=str(block)))
     agent.call("finish", job)
-    page.locator(".cp-title h2").filter(has_text="run-block").wait_for()
-    page.locator("[data-full]").click()
-    page.wait_for_selector("#companionBtn")
+    page.locator(f'[data-sb-notice="{job["job_id"]}"]').wait_for()
 
 
 def main():
@@ -97,7 +81,7 @@ def main():
                 browser.close()
                 httpd.shutdown()
                 state.jobs.close()
-    print("PASS companion → feedback → directed run → preview → separate draft → feedback")
+    print("PASS shown card → open card → directed run → preview → separate draft → notices")
 
 
 if __name__ == "__main__":

@@ -49,7 +49,7 @@ const fire=(el,type,props={})=>el.dispatchEvent(Object.assign(new window.Event(t
 const open=stage=>q(`[data-sb-section="${stage}"] [data-sb-action=open-step]`).click();
 const start=async stage=>{ const n=launched.length; open(stage); await wait(); fire(q('dialog form'),'submit'); await until(()=>launched.length>n,stage+' starts'); };
 
-await mountStoryboard(root,{runAgent:async(brief,request,id)=>{
+const editor=await mountStoryboard(root,{runAgent:async(brief,request,id)=>{
   launched.push({...brief,request,id});
   jobs.push({id,revision:brief.revision,status:'working',stage:brief.stage,board:brief.board,dependencies:brief.dependencies,route:brief.route,results:[]});
   return jobs.at(-1);
@@ -94,7 +94,7 @@ q(`.sb-run-bar [data-sb-action=cancel-step]`).click();
 await until(()=>!frames().whitebox.run,'cancel removes it');
 
 // Without a chosen concept the palette would be made from a file name, so it does not start.
-q('[data-sb-action=map]').click(); q('[data-map-board="older"]').click(); await wait();
+editor.goToMap(); q('[data-map-board="older"]').click(); await wait();
 open('palette'); await wait();
 assert.ok(!root.querySelector('dialog')?.open);
 assert.match(q('.sb-toast').textContent,/Choose a concept first/);

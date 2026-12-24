@@ -43,8 +43,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       ${button('overview', 'History', 'history', { ...compact, pressed: overview })}
       ${gates.modeFor(getBoard().recipe) ? button('gates','Gates','list',compact) : ''}
       ${getBoard().gates && !getBoard().flow ? button('gate-run','Run…','sparkle',compact) : ''}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button>
-      </div><div class="sb-actions">${button('tokens', usageLabel(), '', { css:'sb-quiet', title:'View token usage for this board' })}<span class="sb-status" role="status"></span>
-      ${button('map', 'Fold to map', 'map', {css:'sb-quiet sb-map-back'})}</div></header>${flowBar()}${(getBoard().suggestedGates || []).map(suggestionBar).join('')}${stageKeys(getBoard()).map(runBar).join('')}`;
+      </div><div class="sb-actions">${button('tokens', usageLabel(), '', { css:'sb-quiet', title:'View token usage for this board' })}<span class="sb-status" role="status"></span></div></header>${flowBar()}${(getBoard().suggestedGates || []).map(suggestionBar).join('')}${stageKeys(getBoard()).map(runBar).join('')}`;
   }
 
   function flowBar() {
@@ -221,9 +220,10 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     }
     if (single) tools.push(button('card',single.kind === 'note' ? 'Note settings' : 'Details','dots',{...compact,value:single.id}));
     if (!listMode && selected.length > 1) tools.push(button('group','Frame','group',compact));
-    const alternate = target.gates && canStart(stage) && !cannotStart(stage) && selected.length === 1;
+    // Alternate makes the next version here. A manual lane is still on Ctrl or Cmd + D.
+    const alternate = target.gates && canStart(stage) && !cannotStart(stage) && (selected.length === 1 || (!selected.length && revision && !newPick));
     if (!listMode && stage !== 'review' && !alternate && selected.some(card => card.kind !== 'note')) tools.push(button('alternative','Alternative','branch',{...compact, title:'Create a tracked alternative (Ctrl or Cmd + D)'}));
-    else if (!listMode && stage !== 'review' && !selected.length && count) tools.push(button('alternative','Alternative layout','branch',{...compact, title:'Branch this phase into an alternative layout'}));
+    else if (!listMode && stage !== 'review' && !alternate && !selected.length && count) tools.push(button('alternative','Alternative layout','branch',{...compact, title:'Branch this phase into an alternative layout'}));
     if (selected.length === 2 && selected.every(card => card.kind !== 'note')) tools.push(button('compare','Compare','compare',compact));
     const selectedDrafts = selected.filter(card => card.kind !== 'note');
     if (stage !== 'review' && selectedDrafts.length && source.branches?.length && new Set(selectedDrafts.map(card => laneOf(source, card))).size === 1) {
@@ -258,7 +258,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     if (canStart(stage) && count) {
       const { run } = source, active = runsOf(source).filter(run => !run.error);
       const change = revision && !newPick && selected.length < 2 && !cannotStart(stage) && !(target.flow && active.length)
-        ? `${target.gates ? button('revise-step', 'Alternate', 'branch', { value: stage, title: 'Make a changed version next to this one' }) : button('revise-step', 'Revise', 'pen', { value: stage, title: 'Change this draft and keep your edits' })}${button('redo-step', 'Redo', 'sparkle', { value: stage, title: 'Make another take from the approved work. This one stays on the board.' })}` : '';
+        ? `${target.gates ? button('revise-step', 'Alternate', 'branch', { value: stage, title: 'Make another version next to this one' }) : button('revise-step', 'Revise', 'pen', { value: stage, title: 'Change this draft and keep your edits' })}` : '';
       if (active.length > 1) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${active.length} versions</span>${change || openStep}`;
       else if (active.length) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${run.card ? (target.gates ? 'an alternate' : 'a revision') : 'another take'}${run.agentName ? `<span class="sb-run-agent"> · ${esc(run.agentName)}</span>` : ''}</span><span class="sb-stat sb-live-line" data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run, true)}</span>${button('cancel-step', 'Cancel', 'close', { css: 'sb-quiet', value: run.job })}${change || openStep}`;
       else if (change) progress = `${run ? `<span class="sb-progress-reason" title="${esc(run.error)}">${esc(run.error)}</span>${button('retry-step', 'Retry', 'sparkle', { value: run.job })}` : ''}${change}${progress}`;

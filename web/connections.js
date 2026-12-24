@@ -1,4 +1,5 @@
 import {confirmAction} from './confirm.js';
+import {openEvidence} from './evidence.js';
 let panel;
 
 async function request(path = '', body) {
@@ -51,6 +52,11 @@ export function openConnections() {
         <p role="status" data-transfer></p>
         <input aria-label="Open copied workspace from Hoard folder" data-launch readonly hidden>
       </details>
+      <details>
+        <summary>Check review files</summary>
+        <p class="connections-description">Reads the JSON reports that Hoard’s command-line review tools write for Blender and Unreal changes: which files changed, their fingerprints and any findings. You only need this if you run those tools. Nothing is uploaded.</p>
+        <div class="connections-actions"><button type="button" data-evidence>Open review files</button></div>
+      </details>
       <p class="connections-notice" role="status">Loading connections…</p>
       <section aria-labelledby="connections-agents" hidden>
         <h3 id="connections-agents">Agent clients</h3>
@@ -80,6 +86,7 @@ export function openConnections() {
   const take = dialog.querySelector('[data-export]');
   const restore = dialog.querySelector('[data-restore]');
   take.onclick = () => transfer();
+  dialog.querySelector('[data-evidence]').onclick = () => openEvidence();
   restore.onclick = () => picker.click();
   picker.onchange = () => { if (picker.files[0]) transfer(picker.files[0]); };
   async function transfer(file) {

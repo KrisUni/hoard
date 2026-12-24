@@ -111,7 +111,7 @@ const tap=async id=>{
 const submit=async()=>{q('dialog form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true}));await wait();
   assert.ok(!root.querySelector('dialog .sb-error:not([hidden])'),root.querySelector('dialog .sb-error')?.textContent)};
 const requests=[];
-await mountStoryboard(root,{runAgent:async(brief,request,id,build)=>{
+const editor=await mountStoryboard(root,{runAgent:async(brief,request,id,build)=>{
   requests.push({brief,request,build});
   // The server returns pins with their keys in another order.
   const job={id,revision:brief.revision,status:'working',stage:'whitebox',dependencies:brief.dependencies.map(({revisionId,...rest})=>({...rest,revisionId})),route:brief.route,results:[]};
@@ -157,7 +157,7 @@ assert.equal(advanced.querySelector('[name=prompt]').value,gates.promptFor(board
 q('dialog [name=note]').value='Longer legs';
 await submit();
 await until(()=>!pauseSave,'delayed save reaches the server');
-q('[data-sb-action=map]').click();
+editor.goToMap();
 q('[data-map-board=classic]').click();
 assert.equal(requests.length,0);
 release();
@@ -169,7 +169,7 @@ assert.equal(requests[0].brief.revision,'W1-1');
 assert.equal(requests[0].brief.dependencies[0].cardId,'A');
 assert.equal(requests[0].build,'');
 assert.ok(requests[0].request.startsWith(gates.promptFor(board.gates[1])));
-q('[data-sb-action=map]').click();
+editor.goToMap();
 q('[data-map-board=b]').click(); await wait();
 assert.match(requests[0].request,/Longer legs/);
 // Replace the running job while its first status response is still in flight.
@@ -222,5 +222,15 @@ await submit();
 await until(()=>requests.length===3,'the geometry job starts');
 assert.match(requests[2].request,/Use smooth shading.*Keep the crown/s);
 assert.equal(state.data.boards[0].gates.find(g=>g.id==='geometry').instructions,'Use smooth shading.');
+
+// Alternate can also start over: the same dialog, but the job does not get this version.
+await tap('W1');
+revise();
+q('dialog [name=fresh]').checked=true;
+await submit();
+await until(()=>requests.length===4,'the new take starts');
+assert.ok(!requests[3].brief.route.card);
+assert.notEqual(requests[3].brief.revision,'W1-1');
+assert.doesNotMatch(requests[3].request,/Revise the selected draft/);
 console.log('PASS strings, paths, Alternate, switching during a job and approvals per path');
 process.exit(0);

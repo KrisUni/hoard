@@ -40,8 +40,8 @@ await wait();
 q('[data-map-board]').click();
 await wait();
 assert.equal(root.querySelector('.sb-breadcrumb, .sb-board-select, [data-sb-action=boards]'), null);
-assert.equal(q('.sb-command [data-sb-action=map]').textContent,'Fold to map');
-await click('map');
+
+app.goToMap(); await wait();
 assert.ok(q('.hm'));
 q('[data-map-board]').click();
 await wait();

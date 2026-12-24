@@ -129,14 +129,14 @@ try {
     await page.waitForSelector(`.sb-viewport[data-board="${id}"] .sb-world[data-camera]`, { state: 'attached' });
     await settle();
   };
-  await page.click('[data-sb-action="map"]');
+  await page.click('#tabbar [data-tab="board"]');
   await open('older');
   const [olderX, , olderZ] = await camera();
   assert.deepEqual([olderX, olderZ], [90, .7], 'the older phase camera is used');
   // It was measured inside its phase, so the card at y = 10 is drawn at -12 + 10 * .7.
   const cardTop = await page.evaluate(() => document.querySelector('[data-sb-card="a"]').getBoundingClientRect().top - document.querySelector('.sb-viewport').getBoundingClientRect().top);
   assert.ok(Math.abs(cardTop - (-12 + 10 * .7)) < 1, `older phase camera drew the card at ${cardTop}`);
-  await page.click('[data-sb-action="map"]');
+  await page.click('#tabbar [data-tab="board"]');
   await open('cam');
   assert.deepEqual(await camera(), left, 'switching boards and back');
   await page.waitForFunction(() => document.querySelector('.sb-status')?.dataset.state === 'saved');

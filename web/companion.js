@@ -1,212 +1,108 @@
-// Companion is a view over the mounted editor. All writes still go through
-// the same board controller, including edits made in Focus.
+// Links the open board to the paired agents, with no mode to switch on. A card an agent shows opens here, a
+// finished draft gets a notice, and the interim preview of a run appears above the notices.
+// In return Hoard learns which card is open, so an agent can tell which one "this" is.
 const keys = ['board', 'stage', 'card', 'revision'];
-const id = target => JSON.stringify(keys.map(k => target?.[k]));
-const $ = name => document.getElementById(name);
 
 export function mountCompanion(editor) {
+  const root = document.getElementById('boardRoot');
   const panel = document.createElement('section');
-  panel.className = 'companion';
-  panel.setAttribute('aria-label', 'Hoard companion');
+  panel.className = 'sb-notice companion-preview';
+  panel.setAttribute('aria-label', 'Work in progress');
   panel.hidden = true;
-  panel.innerHTML = `
-    <header>
-      <strong>Hoard</strong>
-      <button class="sb-btn sb-quiet" data-follow aria-pressed="true">Following</button>
-      <button class="sb-btn" data-full>Full board</button>
-    </header>
-    <div class="cp-title">
-      <small></small>
-      <h2></h2>
-      <span></span>
-    </div>
-    <div class="cp-media"></div>
-    <div class="cp-status" role="status"></div>
-    <footer>
-      <button class="sb-btn" data-inspect hidden></button>
-      <button class="sb-btn sb-primary" data-feedback>Feedback</button>
-    </footer>`;
-  $('boardRoot').append(panel);
-  const find = selector => panel.querySelector(selector);
-  const media = find('.cp-media'), status = find('.cp-status');
-  const host = $('boardRoot').querySelector('.sb-host');
-  const follow = find('[data-follow]'), inspect = find('[data-inspect]');
-  const query = new URL(location.href).searchParams;
-  let target, preview, pending, mediaKey, inspecting, polling = false;
-  let seq = Number(query.get('seq')) || 0;
-  let targetSeq = seq;
-  let following = true;
+  panel.innerHTML = '<strong>Work in progress</strong><span></span><div class="cp-media"></div>';
+  root.querySelector('.sb-notices').prepend(panel);
+  const media = panel.querySelector('.cp-media');
+  const url = new URL(location.href);
+  let seq = 0, pending = null, drafts = [], used = Date.now(), mediaURL, polling = false;
+  // A field keeps the focus after the person has moved to another window, so that alone is not typing.
+  const busy = () => editor.companionBusy() || (document.hasFocus() && !!document.activeElement?.closest('#boardRoot textarea, #boardRoot input'));
 
-  function setFollow(enabled) {
-    following = enabled;
-    follow.textContent = enabled ? 'Following' : 'Follow';
-    follow.setAttribute('aria-pressed', String(enabled));
+  function picture(src) {
+    const img = document.createElement('img');
+    img.alt = 'Interim preview';
+    img.src = src;
+    media.replaceChildren(img);
+    return img;
   }
 
-  function showModel(url) {
-    const img = document.createElement('img');
-    img.alt = 'Model preview';
+  function showPreview(preview) {
+    panel.hidden = !preview;
+    panel.querySelector('span').textContent = preview?.text || '';
+    if (mediaURL === preview?.url) return;
+    const next = mediaURL = preview?.url;
+    media.replaceChildren();
+    if (!next) return;
+    if (!/\.glb$/i.test(next)) { picture(next); return; }
     media.textContent = 'Preparing model…';
-    import('./live3d.js').then(module => module.modelSnapshot(url)).then(blob => {
-      if (mediaKey !== url) return;
+    import('./live3d.js').then(module => module.modelSnapshot(next)).then(blob => {
+      if (mediaURL !== next) return;
+      const img = picture(URL.createObjectURL(blob));
       img.onload = img.onerror = () => URL.revokeObjectURL(img.src);
-      img.src = URL.createObjectURL(blob);
-      media.replaceChildren(img);
     }).catch(() => {
-      if (mediaKey === url) media.textContent = '3D preview unavailable.';
+      if (mediaURL === next) media.textContent = '3D preview unavailable.';
     });
   }
 
-  function display() {
-    const title = find('.cp-title');
-    title.querySelector('small').textContent = preview ? 'Work in progress' :
-      target ? [target.title, target.gate].join(' · ') : 'Companion';
-    title.querySelector('h2').textContent = preview ? preview.text || 'Interim preview' :
-      target ? target.caption || 'Untitled draft' : 'Waiting for a card';
-    title.querySelector('span').textContent = preview ? 'Preview only' : target ?
-      ['Version ' + (target.versions.indexOf(target.revision) + 1), target.older && 'Earlier version',
-        target.approved && 'Approved'].filter(Boolean).join(' · ') : '';
-    inspect.hidden = !!preview || !target?.inspect;
-    inspect.textContent = target?.inspect || '';
-    find('[data-feedback]').disabled = !!preview || !target?.control;
-
-    const url = preview?.url;
-    const model = preview ? (/\.glb$/i.test(url) && url) : target?.model;
-    const next = model || url || (!preview && target?.html);
-    if (next === mediaKey && media.childNodes.length) return;
-    mediaKey = next;
-    if (model) showModel(model);
-    else if (url) {
-      const img = document.createElement('img');
-      img.alt = 'Interim preview';
-      img.src = url;
-      media.replaceChildren(img);
-    } else if (preview) media.textContent = 'Working…';
-    else if (target) media.innerHTML = target.html || 'This version’s source is unavailable.';
-    else media.textContent = 'Open a card on the full board or ask your paired agent to show one.';
-  }
-
-  function writeURL() {
-    const url = new URL(location.href);
-    const params = url.searchParams;
-    for (const k of [...keys, 'companion', 'seq']) params.delete(k);
-    if (!panel.hidden) {
-      params.set('companion', '1');
-      if (target) for (const k of keys) params.set(k, target[k]);
-      if (targetSeq) params.set('seq', targetSeq);
-    }
-    history.replaceState(null, '', url);
-  }
-
-  function open(link) {
-    preview = null;
-    const previous = target;
-    target = editor.companionTarget(link);
-    if (!link && id(previous) !== id(target)) targetSeq = 0;
-    if (link && !target) {
-      status.textContent = 'This card or version is unavailable.';
-      setFollow(false);
-    } else {
-      if (link) editor.reveal(target);
-      status.textContent = target && !target.control ? 'Enable agent control on the full board to send feedback.' : '';
-      writeURL();
-    }
-    display();
-  }
-
-  function toggle(compact, link) {
-    host.inert = compact;
-    panel.hidden = !compact;
-    document.body.classList.toggle('is-companion', compact);
-    pending = null;
-    if (compact) {
-      setFollow(true);
-      open(link);
-      void poll();
-    } else {
-      mediaKey = null;
-      media.replaceChildren();
-      writeURL();
-      editor.refresh();
-    }
-  }
-
-  // Never move the canvas while a review, gesture or save is in progress.
-  // Keep the latest presentation until the user resumes following.
-  function present() {
-    if (panel.hidden || editor.companionBusy()) return;
-    if (inspecting) {
-      const current = editor.companionTarget({...target, revision: null});
-      if (current && !target.older && current.revision !== target.revision) {
-        target = current;
-        writeURL();
-        display();
-      }
-      inspecting = false;
-    }
-    if (!pending || !following) return;
-    const {target: next, preview: interim} = pending;
-    pending = null;
-    if (next) {
-      targetSeq = seq;
-      if (id(next) === id(target)) writeURL();
-    }
-    if (next && id(next) !== id(target)) open(next);
+  function show(target) {
+    const found = editor.companionTarget(target);
+    if (!found) window.__hoardToast?.('The card your agent shared is unavailable.');
     else {
-      preview = interim;
-      display();
+      editor.reveal(target);
+      if (found.older) window.__hoardToast?.(`Your agent means version ${found.version} of ${found.caption}. Open Details to see it.`);
     }
   }
+
+  const ask = () => fetch('/api/companion', {
+    method:'POST', headers:{'Content-Type':'application/json'}, keepalive:true, body:JSON.stringify({after:seq, used, viewing:editor.viewing()})
+  });
 
   async function poll() {
-    if (panel.hidden || polling || document.hidden) return;
-    if (!following) { present(); return; }
+    if (polling || document.hidden || document.body.dataset.tab !== 'board') return;
     polling = true;
     try {
-      const res = await fetch('/api/companion?after=' + seq, {cache:'no-store'});
-      if (!res.ok) throw Error();
-      const state = await res.json();
-      if (panel.hidden || !following) return;
-      if (status.dataset.offline) {
-        delete status.dataset.offline;
-        status.textContent = '';
-      }
+      const response = await ask();
+      if (!response.ok) return;
+      const state = await response.json();
       if (state.seq !== seq) {
+        // The first answer holds news from before this page opened. Only its own link opens a card then.
+        if (seq) {
+          pending = state.target || pending;
+          drafts.push(...state.drafts);
+        }
         seq = state.seq;
-        pending = state;
+        showPreview(state.preview);
       }
-      // A server-side draft can arrive on a board this tab has never loaded.
-      if (pending?.target && !editor.companionBusy()) await editor.syncBoards?.();
-      if (following) present();
-    } catch {
-      if (panel.hidden || !following) return;
-      status.dataset.offline = '1';
-      status.textContent = 'Hoard is unavailable. Reconnecting…';
-    } finally { polling = false; }
+      // Never move the canvas during a gesture, a dialog, a save or typing.
+      if (!(pending || drafts.length) || busy()) return;
+      // The card can be newer than this page's boards. They cannot load during a local run, so it waits until they do.
+      const latest = await editor.syncBoards();
+      if (busy()) return;
+      drafts = drafts.filter(draft => {
+        const found = editor.companionTarget(draft);
+        if (found) editor.noticeRun({boardId:draft.board, stage:draft.stage, job:draft.job});
+        return !found && !latest;
+      });
+      if (!pending || !(latest || editor.companionTarget(pending))) return;
+      const target = pending;
+      pending = null;
+      show(target);
+    } catch { /* Retry after a local server restart. */ }
+    finally { polling = false; }
   }
 
-  function feedback(card) {
-    if (card) {
-      const detail = {...card, ...(id(card) === id(target) && targetSeq && {seq:targetSeq})};
-      window.dispatchEvent(new CustomEvent('hoard-feedback', {detail}));
-    } else window.__hoardToast?.('Select a card to send feedback.');
-  }
-  $('companionBtn').hidden = $('boardFeedback').hidden = false;
-  $('companionBtn').onclick = () => toggle(true);
-  $('boardFeedback').onclick = () => feedback(editor.companionTarget());
-  find('[data-full]').onclick = () => toggle(false);
-  find('[data-feedback]').onclick = () => feedback(target);
-  follow.onclick = () => { setFollow(!following); void poll(); };
-  inspect.onclick = async () => {
-    setFollow(false);
-    await editor.inspectCompanion(target);
-    inspecting = true;
-  };
-  window.addEventListener('focus', poll);
-  document.addEventListener('visibilitychange', poll);
+  if (keys.every(k => url.searchParams.has(k))) show(Object.fromEntries(keys.map(k => [k, url.searchParams.get(k)])));
+  // A reload should not jump back to a card the person has left.
+  for (const k of [...keys, 'companion', 'seq']) url.searchParams.delete(k);
+  history.replaceState(null, '', url);
+  const touch = () => { used = Date.now(); };
+  window.addEventListener('pointerdown', touch, true);
+  window.addEventListener('keydown', touch, true);
+  window.addEventListener('focus', () => { touch(); void poll(); });
+  document.addEventListener('visibilitychange', () => {
+    // The last pick may be newer than the last poll, and a hidden page does not poll.
+    if (document.hidden && document.body.dataset.tab === 'board') ask().catch(() => {});
+    else void poll();
+  });
   setInterval(poll, 1800)?.unref?.();
-  if (query.get('companion') === '1') {
-    toggle(true, keys.some(k => query.has(k)) ? Object.fromEntries(keys.map(k => [k, query.get(k)])) : null);
-  }
-  return panel;
+  void poll();
 }

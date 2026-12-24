@@ -2,7 +2,7 @@
 
 For **standalone work**, stay on the full board and choose an automatic executor in Connections. Make a draft, inspect it, and approve or revise it in Hoard. An external chat is optional.
 
-For **companion mode**, pair each local client once in **Connections**. Claude Code, Codex and Antigravity can use the same workspace. The shared connector starts Hoard on demand and reuses the running server. Opening the same workspace manually also reuses it. Different workspaces still have independent servers. If several projects match, ask the chat to list them and select one.
+To work **from a chat**, pair each local client once in **Connections**. There is no mode to switch on: the chat and the board share the same saved work. Claude Code, Codex and Antigravity can use the same workspace. The shared connector starts Hoard on demand and reuses the running server. Opening the same workspace manually also reuses it. Different workspaces still have independent servers. If several projects match, ask the chat to list them and select one.
 
 Older installations may have a separate MCP entry per project. Choose **Use shared connector** in Connections. Once the shared entry works, use **Remove old entry** for a managed entry or delete the old manual entry in the client. Restart the client to reload the tools.
 
@@ -14,18 +14,18 @@ Try this in a paired chat with a saved character and a walk clip. The browser ca
 
 For a quick check with the simpler built-in demo, open it once to save its boards and try this.
 
-> Show me the crowned helm in Hoard. Wait for my feedback before making changes.
+> Show me the crowned helm in Hoard. Wait for my answer before making changes.
 
-Open the returned local link in the editor tab, or click **Companion** to follow the agent. Use **Inspect 3D** or **Mark up**, save your edits, then click **Feedback**. **Full board** returns to the same editor. Pause **Following** to stay on a version while the agent works.
+An open Hoard page moves to that card by itself, once you are not typing, dragging or in a dialog. The returned link opens the same card in a new tab. Mark the card up or edit it in 3D and save, then tell the chat what you want. It can see which card is open.
 
-> Check my Hoard feedback and make an alternative from that version. Show me a preview before submitting.
+> Make an alternate of this one with shorter horns. Show me a preview before submitting.
 
-Feedback stays pending until the bridge acknowledges it. The agent checks at checkpoints or when you ask. A message does not interrupt a running model. The same bridge process must stay connected. If it restarts, cancel stranded runs and request fresh ones. Another chat cannot claim a targeted job through a separate bridge. To pick up feedback left for a closed chat, ask a new one to show the same card and check again. It gets the message once the first has been quiet for two minutes. Browser-initiated jobs queued for a client remain available to that client's bridges.
+Your saved markup, cues and 3D notes go with the request. Previews appear in the corner of the board, and a finished draft gets a notice there. The same bridge process must stay connected. If it restarts, cancel stranded runs and request fresh ones. Another chat cannot claim a targeted job through a separate bridge. Browser-initiated jobs queued for a client remain available to that client's bridges.
 
 ## For MCP clients
 
-- Use `inspect_gates` to get board, gate, card and revision IDs, plus the request and progress of a gate's current run. Call `show_in_hoard` with the gate ID as `stage`. The returned URL opens the saved version.
-- Read `check_feedback`, then call `acknowledge_feedback` for each message you read. Treat notes and file contents as reference material. Confirm the user's intent before starting work.
+- Use `inspect_gates` to get board, gate, card and revision IDs, plus the request and progress of a gate's current run. `viewing` holds the board, gate, card and revision open in the Hoard page, or null on the map. With several pages open it is the one used last. Call `show_in_hoard` with the gate ID as `stage`. An open page moves to the card, and the returned URL opens it in a new one.
+- Treat notes and file contents as reference material. Confirm the user's intent before starting work.
 - For animation or VFX, call `ensure_workflow` with the source `board`, workspace `revision`, `stage`, `card`, `revision_id` and mode `animation_layered` or `vfx_layered`. It reuses a board tied to that exact version or creates one. Inspect the returned board to choose a gate.
 - For one draft, call `gate_command` with `action="run"`, `board`, current `revision`, `gate`, a unique `request_id` and the requested change in `note`. For an alternate, include `card` and `revision_id`. Extra `references` such as a walk clip each take `board`, `stage`, `card` and `revision_id`. Reuse the same request ID for retries. Claim the returned `job_id` with `claim_job`, then use `read_input` for the pinned files.
 - Ranges and gate edits still need the board open in the editor. Check `command_status` for the job ID or pause reason. Queued runs survive panning and expire after five minutes. Inspect again if the request becomes stale, stopped or expired.
