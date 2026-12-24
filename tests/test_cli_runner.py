@@ -85,6 +85,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
                         {{"name": "../../Source.PNG", "file": "inputs/input-1.png"}},
                         {{"name": "Tower", "file": "inputs/input-2.webp", "role": "spatial-original"}},
                         {{"name": "mask-preserve.png", "file": "inputs/input-3.png", "role": "spatial-attachment"}},
+                        {{"name": "Old view", "unavailable": "Left out because this job is full."}},
                     ]
                     assert Path("inputs/input-1.png").read_bytes() == b"source"
                     assert Path("inputs/input-2.webp").read_bytes() == b"webp original"
@@ -97,6 +98,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
                     {"name": "../../Source.PNG"},
                     {"name": "Tower", "role": "spatial-original", "mediaType": "image/webp"},
                     {"name": "mask-preserve.png", "role": "spatial-attachment"},
+                    {"name": "Old view", "textOnly": True, "unavailable": "Left out because this job is full."},
                 ]}
                 inputs = [("../../Source.PNG", b"source"), ("Tower", b"webp original"),
                           ("mask-preserve.png", b"preserve this area")]

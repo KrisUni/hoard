@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -73,17 +74,39 @@ class JobQueueTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "JSON"):
                 self.workspace.upload("review.json", bad)
 
-    def test_reference_limit_leaves_room_for_spatial_files(self):
-        url = self.workspace.upload("view.png", b"view")["url"]
-        reference = {"name": "View", "url": url}
-        spatial = [{**reference, "role": "spatial-attachment"}] * 4
-        job = self.jobs.handle("POST", "/api/jobs", brief(inputs=[reference] * 12 + spatial))
-        self.assertEqual(len(job["inputs"]), 16)
-        for inputs, message in (([reference] * 13, "up to 12 references"),
-                                ([reference] * 12 + spatial + spatial[:1], "up to 16 inputs")):
-            with self.assertRaisesRegex(ValueError, message):
-                self.jobs.handle("POST", "/api/jobs", brief(inputs=inputs))
-        self.assertEqual(len(self.jobs.handle("GET", "/api/jobs")["jobs"]), 1)
+    def test_size_limits_a_job_and_background_files_are_left_out_first(self):
+        def upload(name, size=10):
+            return {"name": name, "url": self.workspace.upload(name + ".png", name.encode().ljust(size, b"."))["url"]}
+
+        def create(*inputs):
+            return self.jobs.handle("POST", "/api/jobs", brief(inputs=list(inputs)))["inputs"]
+
+        self.assertFalse(any(item.get("unavailable") for item in create(*(upload(f"ref{i}") for i in range(30)))))
+        near, large, small = (dict(upload(name, size), background=True) for name, size in (("near", 10), ("large", 60), ("small", 10)))
+        clip = upload("clip", 40)
+        with patch("jobs.MAX_SHARED_BYTES", 80):
+            # The requested clip comes last and still gets its place. A small background file can use what is left.
+            kept = create(near, large, small, clip)
+            self.assertEqual([item["name"] for item in kept if item["sha256"]], ["near", "small", "clip"])
+            self.assertEqual([item["index"] for item in kept], [0, 1, 2, 3])
+            self.assertIn("Left out", kept[1]["unavailable"])
+            self.assertTrue(kept[1]["textOnly"])
+            with self.assertRaisesRegex(ValueError, "at most 128 MiB"):
+                create(clip, upload("walk", 41))
+        # A background file that is gone does not stop the job either.
+        gone = create(clip, {"name": "Gone", "url": "/drafts/" + "a" * 64 + ".glb", "background": True})[1]
+        self.assertEqual((gone["textOnly"], gone["unavailable"]), (True, "The shared file is unavailable."))
+        with patch("jobs.MAX_JOB_INPUTS", 2):
+            self.assertEqual([bool(item["sha256"]) for item in create(near, small, clip)], [True, False, True])
+            with self.assertRaisesRegex(ValueError, "up to 2 files"):
+                create(clip, upload("a"), upload("b"))
+        self.assertEqual(len(self.jobs.handle("GET", "/api/jobs")["jobs"]), 4)
+
+    def test_a_left_out_library_file_is_not_kept_with_the_job(self):
+        with patch("jobs.MAX_SHARED_BYTES", len(self.source)):
+            job = self.jobs.handle("POST", "/api/jobs", brief(inputs=[
+                {"name": "Old", "url": "/thumb/old.png", "background": True}, {"name": "New", "url": "/thumb/new.png"}]))
+        self.assertEqual([path.name for path in (self.root / "jobs" / job["id"] / "inputs").iterdir()], ["1"])
 
     def test_a_message_reaches_only_a_listening_run_and_stays_with_its_prompt(self):
         job = self.jobs.handle("POST", "/api/jobs", brief())

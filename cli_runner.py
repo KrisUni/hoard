@@ -311,7 +311,7 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
             files = [item for item in records if not item.get("textOnly")]
             brief["inputs"] = _copy_inputs(directory / "inputs", inputs, MAX_INPUT, files)
             progress.names = {Path(entry["file"]).name: entry["name"] for entry in brief["inputs"]}
-            brief["inputs"].extend({"name": item["name"]} for item in records if item.get("textOnly"))
+            brief["inputs"].extend({"name": item["name"], "unavailable": item["unavailable"]} for item in records if item.get("textOnly"))
             brief_json = json.dumps(brief, ensure_ascii=False)
             if agent == "antigravity":
                 (directory / "brief.json").write_text(brief_json, encoding="utf-8")

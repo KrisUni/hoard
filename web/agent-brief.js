@@ -4,35 +4,36 @@ import { activeApproval, activeRevision, safeURL } from './revisions.js';
 import { branchOf, laneLabel, laneNotes, laneOf, mainName, MAIN } from './alternatives.js';
 import { normalizeSpatial3d, spatial3dBrief, spatial3dData } from './spatial3d.js';
 
-// Everything approved so far, and the cards linked to it by an arrow. Hoard shares up to eight references, or twelve
-// with a thread: late gates have a model and its picture for most steps behind them.
+// Everything approved so far, and the cards linked to it by an arrow. The selected card and its sources are required.
+// The rest is background, most useful first: Hoard knows the file sizes and leaves out what does not fit the job.
 function stepInputs({target, stage, stages, upstream, thread, threadName, media}, inputs) {
-  const shared = [...inputs], limit = thread.length ? 12 : 8;
-  const add = (name, revision) => {
+  const shared = [...inputs];
+  const add = (name, revision, background) => {
     const { file, view } = media(revision);
     for (const [label, url] of [[name, file], [`${name} · view`, view]]) {
-      if (url && shared.length < limit && !shared.some((input) => input.url === url)) shared.push({ name: label, url });
+      if (url && !shared.some((input) => input.url === url)) shared.push({ name: label, url, ...(background && { background }) });
     }
   };
-  if (upstream) for (const item of [...upstream, ...thread]) add(item.title,item.revision);
-  // Drafts of different gates often share a title, so each file is named after its gate too.
-  for (const item of thread) {
-    const { file, view } = media(item.revision);
-    const input = shared.find(({url}) => url === (file || view));
-    if (input) input.name = threadName(item);
-  }
+  if (upstream) for (const item of upstream) add(item.title,item.revision);
   for (const key of stages.slice(0, stages.indexOf(stage))) {
     const phase = target.frames[key];
     const accepted = upstream
       ? upstream.find(item => item.boardId === target.id && item.stage === key)?.result
       : activeApproval(phase);
     if (!accepted) continue;
-    add(accepted.snapshot.caption, accepted.snapshot.revision);
+    add(accepted.snapshot.caption, accepted.snapshot.revision, true);
     for (const { from, to } of phase.links || []) {
       const other = from === accepted.cardId ? to : to === accepted.cardId ? from : null;
       const card = phase.cards.find((entry) => entry.id === other && entry.kind !== 'note');
-      if (card) add(card.caption, activeRevision(card));
+      if (card) add(card.caption, activeRevision(card), true);
     }
+  }
+  if (upstream) for (const item of thread) add(item.title,item.revision,true);
+  // Drafts of different gates often share a title, so each file is named after its gate too.
+  for (const item of thread) {
+    const { file, view } = media(item.revision);
+    const input = shared.find(({url}) => url === (file || view));
+    if (input) input.name = threadName(item);
   }
   return shared;
 }

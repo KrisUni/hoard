@@ -3,6 +3,7 @@ import base64
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import test_gate_control as gates
 import demo_knight
@@ -108,24 +109,50 @@ class BrowserFreeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Choose a concept"):
             server_runs.brief(self.ws, doc, board, dict(gate="palette"))
 
-    def test_a_late_gate_runs_with_a_file_from_every_earlier_gate(self):
+    def late_gate(self):
+        """A character board whose twelve earlier gates each hold one picked file, plus a walk clip nobody picked."""
         doc = self.ws.load("boards")
         board = doc["data"]["boards"][0]
-        # The character preset in web/gates.js, up to Lighting.
-        kinds = ["concept", "palette", "style_sheet", "whitebox", "geometry", "uv", "materials", "texturing", "skinning"]
+        kinds = ["concept", "palette", "style_sheet", "whitebox", "geometry", "uv", "materials", "texturing", "skinning",
+                 "variants", "collision", "optimization"]
         board["gates"] = [dict(id=kind, kind=kind, label=kind) for kind in [*kinds, "lighting"]]
         board["frames"] = {"lighting": dict(cards=[])}
-        for kind in kinds:
-            revision = dict(self.ws.upload(kind + ".png", kind.encode()), id=kind, title=kind)
-            board["frames"][kind] = dict(pick=kind, cards=[dict(id=kind, caption=kind, revisionId=kind, revisions=[revision])])
+        for kind in [*kinds, "walk"]:
+            revision = dict(self.ws.upload(kind + ".png", kind.encode().ljust(20)), id=kind, title=kind)
+            card = dict(id=kind, caption=kind, revisionId=kind, revisions=[revision])
+            if kind == "walk":
+                board["frames"]["skinning"]["cards"].append(card)
+            else:
+                board["frames"][kind] = dict(pick=kind, cards=[card])
         rev = self.ws.save("boards", doc["revision"], doc["data"], reconcile=True)["revision"]
-        started = self.claude.call("gate_command", dict(board="test", revision=rev, gate="lighting", action="run", request_id="late"))
-        job = dict(job_id=started["job_id"])
+        reference = lambda stage, card: dict(board="test", stage=stage, card=card, revision_id=card)
+        return kinds, dict(board="test", revision=rev, gate="lighting", action="run", request_id="late",
+                           references=[reference("skinning", "walk"), reference("uv", "uv")])
+
+    def test_a_late_gate_runs_with_every_earlier_file_and_a_requested_clip(self):
+        kinds, command = self.late_gate()
+        job = dict(job_id=self.claude.call("gate_command", command)["job_id"])
         inputs = self.claude.call("claim", job)["inputs"]
-        self.assertCountEqual([item["name"] for item in inputs], kinds)
+        self.assertCountEqual([item["name"] for item in inputs], [*kinds, "walk"])
         for index, item in enumerate(inputs):
             chunk = self.claude.call("read", dict(job, index=index))
-            self.assertEqual(base64.b64decode(chunk["data"]), item["name"].encode())
+            self.assertEqual(base64.b64decode(chunk["data"]), item["name"].encode().ljust(20))
+
+    def test_a_full_job_keeps_what_was_requested_and_names_what_was_left_out(self):
+        kinds, command = self.late_gate()
+        doc = self.ws.load("boards")
+        brief = server_runs.brief(self.ws, doc, doc["data"]["boards"][0], command)
+        required = [item["name"] for item in brief["inputs"] if not item.get("background")]
+        # The UV file was background until the person asked for it.
+        self.assertTrue({"walk", "uv", "concept"} <= set(required), required)
+        with patch("jobs.MAX_SHARED_BYTES", 20 * (len(required) + 1)):
+            job = dict(job_id=self.claude.call("gate_command", command)["job_id"])
+        inputs = self.claude.call("claim", job)["inputs"]
+        shared = [item["name"] for item in inputs if item["sha256"]]
+        self.assertEqual(len(shared), len(required) + 1)
+        self.assertTrue(set(required) <= set(shared))
+        self.assertTrue(all("Left out" in item["unavailable"] for item in inputs if not item["sha256"]))
+        self.assertEqual(len(inputs), len(kinds) + 1)
 
     def test_classic_board_lock_and_input_change(self):
         doc = self.ws.load("boards")
