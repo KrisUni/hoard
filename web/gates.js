@@ -225,9 +225,9 @@ export function output(board, id) {
 // Only these use the palette, so changing a color never sends finished geometry back to review.
 const COLORED = new Set(['style_sheet','materials','texturing','variants']);
 
-// Resolve the newest compatible source plus the original direction. Only
-// these sources become pins. A skipped gate cannot leak a prior result.
-export function sources(board, id, isMesh, skipped = []) {
+// The thread behind a gate: the approved or picked card of every earlier gate, nearest first.
+// A job gets all of it. Only sources() below become pins, so a changed reference does not send later work back to review.
+export function thread(board, id, skipped = []) {
   const index = board.gates.findIndex(g => g.id === id);
   const candidates = board.gates.slice(0,index).reverse().filter(g => !skipped.includes(g.id)).flatMap(g => {
     const f = board.frames[g.id];
@@ -252,7 +252,14 @@ export function sources(board, id, isMesh, skipped = []) {
     candidates.push({title:snapshot.title || 'Linked source',revision:snapshot,stage:pin.stage,
       boardId:pin.boardId,pin:{...pin,cardOnly:true}});
   }
-  const kind = board.gates[index]?.kind;
+  return candidates;
+}
+
+// Resolve the newest compatible source plus the original direction. Only
+// these sources become pins. A skipped gate cannot leak a prior result.
+export function sources(board, id, isMesh, skipped = []) {
+  const candidates = thread(board, id, skipped);
+  const kind = board.gates.find(g => g.id === id)?.kind;
   const direction = candidates.find(c => c.kind === 'concept');
   const style = candidates.find(c => c.kind === 'style_sheet');
   const palette = COLORED.has(kind) && candidates.find(c => c.kind === 'palette');

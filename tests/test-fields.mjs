@@ -28,6 +28,7 @@ const used=stage=>gates.sources(asset,stage,r=>r.url.endsWith('.glb')).map(s=>s.
 assert.deepEqual(used('whitebox'),['concept']);
 assert.deepEqual(used('geometry'),['whitebox','concept'],'changing a color never sends geometry back to review');
 assert.deepEqual(used('materials'),['whitebox','concept','palette']);
+assert.deepEqual(gates.thread(asset,'geometry').map(s=>s.stage),['whitebox','palette','concept'],'the job still gets the colors');
 const prop=gates.install({id:'p'},gates.template('prop'));
 Object.assign(prop.frames,{concept:picked('art','/a.png'),palette:picked('colors','/c.png')});
 assert.equal(gates.sources(prop,'geometry',()=>false)[0].stage,'concept');

@@ -1,4 +1,6 @@
 // Undo and redo for the whole boards document, as full snapshots. Presenting a card's history is history.js.
+import { runsOf, setRuns } from './runs.js';
+
 const LIMIT = 50;
 
 // A running step is not a board edit: undo neither forgets it nor brings back a finished one.
@@ -10,9 +12,7 @@ function keepLiveState(restored, current) {
     if (flow && flow.path.every(id => board.frames[id]) && (!flow.paired || board.control !== '')) board.flow = flow;
     else delete board.flow;
     for (const [stage, phase] of Object.entries(board.frames)) {
-      const run = frames[stage]?.run;
-      if (run) phase.run = run;
-      else delete phase.run;
+      setRuns(phase, runsOf(frames[stage]));
     }
   }
   if (current.map) restored.map = current.map;
