@@ -43,14 +43,14 @@ const INTENTS = [
   ['preserve', 'Preserve'], ['remove', 'Remove'], ['modify', 'Modify'], ['move', 'Move'],
 ];
 const HINTS = {
-  select: 'Select or drag a layer on the image.',
+  select: 'Drag a layer or the image to move it. Scroll to pan, pinch or Ctrl/Cmd + scroll to zoom.',
   draw: 'Draw freehand on the image.',
   arrow: 'Drag from the tail to the point.',
   note: 'Click the image to pin a note.',
   mask: 'Brush over an area to mark it.',
   move: 'Drag a Move mask or a cutout.',
   erase: 'Brush over annotations to erase them.',
-  hand: 'Drag to pan. Scroll to zoom.',
+  hand: 'Drag or scroll to pan. Pinch or Ctrl/Cmd + scroll to zoom.',
 };
 const TOGGLE = 'type="button" aria-pressed="false"';
 const icon = (name, size = 18) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`;
@@ -485,7 +485,7 @@ export function openFocus({ root, url, title, strokes, initialTool = 'select', o
 
   function hit(current, point, predicate) {
     const displayWidth = sheet.getBoundingClientRect().width;
-    return hitFocusLayer(current, point, width, height, 7 * width / displayWidth, predicate);
+    return point && hitFocusLayer(current, point, width, height, 7 * width / displayWidth, predicate);
   }
 
   function moveLayer(source) {
@@ -508,11 +508,16 @@ export function openFocus({ root, url, title, strokes, initialTool = 'select', o
     stage.focus({ preventScroll: true });
     const pointingTool = space || event.button === 1 ? 'hand' : tool;
     const point = imagePoint(event);
-    if (pointingTool === 'hand') {
+    const empty = pointingTool === 'select' && !hit(layers, point);
+    if (empty) {
+      selectedId = null;
+      render();
+    }
+    if (pointingTool === 'hand' || empty) {
       active = { kind: 'pan', pointerId: event.pointerId, x: event.clientX - panX, y: event.clientY - panY };
     } else if (pointingTool === 'select' || pointingTool === 'move') {
       const isMove = pointingTool === 'move';
-      let layer = point && hit(layers, point, isMove ? (candidate) => candidate.type === 'move' || candidate.type === 'mask' && candidate.intent === 'move' : undefined);
+      let layer = hit(layers, point, isMove ? (candidate) => candidate.type === 'move' || candidate.type === 'mask' && candidate.intent === 'move' : undefined);
       if (!layer) {
         selectedId = null;
         render();
@@ -551,6 +556,11 @@ export function openFocus({ root, url, title, strokes, initialTool = 'select', o
     stage.setPointerCapture?.(event.pointerId);
     buttons();
     schedulePaint();
+  }
+
+  function hoverPointer(event) {
+    if (!width || active) return;
+    stage.classList.toggle('is-over-layer', tool === 'select' && !!hit(layers, imagePoint(event)));
   }
 
   function extendPointer(event) {
@@ -774,6 +784,7 @@ export function openFocus({ root, url, title, strokes, initialTool = 'select', o
     actions.original.addEventListener(type, () => compare(false));
   }
   stage.addEventListener('pointerdown', beginPointer);
+  stage.addEventListener('pointermove', hoverPointer);
   stage.addEventListener('pointermove', extendPointer);
   stage.addEventListener('pointerup', finishPointer);
   stage.addEventListener('pointercancel', (event) => finishPointer(event, true));
@@ -781,8 +792,15 @@ export function openFocus({ root, url, title, strokes, initialTool = 'select', o
   stage.addEventListener('wheel', (event) => {
     if (!width) return;
     event.preventDefault();
-    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY;
-    changeZoom(Math.exp(clamp(-delta * .002, -.35, .35)), event);
+    if (active) return;
+    const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stage.getBoundingClientRect().height : 1;
+    if (event.ctrlKey || event.metaKey) {
+      changeZoom(Math.exp(clamp(-event.deltaY * factor * .002, -.35, .35)), event);
+      return;
+    }
+    panX -= (event.deltaX || (event.shiftKey ? event.deltaY : 0)) * factor;
+    if (!event.shiftKey) panY -= event.deltaY * factor;
+    setView();
   }, { passive: false });
 
   const resizeObserver = win.ResizeObserver ? new win.ResizeObserver(setView) : null;

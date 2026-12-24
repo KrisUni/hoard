@@ -123,10 +123,12 @@
   background-size: 20px 20px;
 }
 .hoard-focus .hf-stage:focus-visible { outline-offset: -2px; }
+.hf-stage[data-tool='select']:not(.f3-stage) { cursor: grab; }
+.hf-stage[data-tool='select'].is-over-layer { cursor: move; }
 .hf-stage:is([data-tool='draw'], [data-tool='arrow'], [data-tool='mask'], [data-tool='note'], [data-tool='erase']) { cursor: crosshair; }
 .hf-stage[data-tool='move'] { cursor: move; }
 .hf-stage[data-tool='hand'] { cursor: grab; }
-.hf-stage.is-dragging { cursor: grabbing; }
+.hf-stage[data-tool].is-dragging { cursor: grabbing; }
 .hf-sheet {
   position: absolute;
   transform: translate(-50%, -50%);
