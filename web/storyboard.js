@@ -4,20 +4,20 @@ import * as gates from './gates.js';
 import {gatePanel} from './gate-panel.js';
 import {demoProjects, populateExample} from './demo.js';
 import { forkBranch } from './branches.js';
-import { arrowObject, endpoint, startArrow } from './arrows.js';
+import { arrowObject, endpoint } from './arrows.js';
 import { createBoardRuns } from './board-runs.js';
 import { dropRun, findRun, runsOf } from './runs.js';
 import { openWatch, paintWatch } from './watch.js';
 import { createNotices } from './notices.js';
 import { decisionOn, fitsPath, followPath, offPath, stringsMarkup } from './paths.js';
-import { dragVertically, nearestLine } from './fields.js';
-import { shapesMarkup, arrowHandle, groupCards, ungroup, linkCards, unlink, pruneShapes, groupIds,
+import { shapesMarkup, arrowHandle, groupCards, ungroup, linkCards, unlink, pruneShapes,
   linkPhases, phaseLinksMarkup, prunePhaseLinks } from './shapes.js';
 import { markupLayer } from './markup.js';
 import { createBoardSave, ENDPOINT } from './board-save.js';
 import { createBoardHistory } from './board-history.js';
 import { ZOOM_STEP } from './camera.js';
 import { createBoardCamera } from './board-camera.js';
+import { createBoardGestures } from './board-gestures.js';
 import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
 import { openFocus } from './focus.js';
@@ -110,7 +110,6 @@ const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&
 const uid = () => globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 const stamp = () => new Date().toISOString();
 const duplicate = (value) => structuredClone(value);
-const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 const filename = (value) => String(value || '').split('/').pop();
 const stripExtension = (value) => filename(value).replace(/\.[^.]+$/, '');
 const trim = (value) => String(value || '').trim();
@@ -228,10 +227,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   let hand = false;
   let connecting = null;
   let selectedLink = null;
-  function resetTools() { connecting = selectedLink = pointer = null; }
+  function resetTools() { connecting = selectedLink = null; gestures.forgetPointer(); }
   let space = false;
-  let gesture;
-  let pointer;
   let libraryMount;
   const boardHistory = createBoardHistory();
 
@@ -317,6 +314,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   } });
   const { enqueueSave, persisted } = saves;
   const boardCamera = createBoardCamera({ getBoard: board, getLayout: () => phaseLayout, getArea: viewport, enqueueSave, onScroll: trackCamera });
+  const gestures = createBoardGestures({ root, camera: boardCamera, getBoard: board, getLayout: () => phaseLayout, getArea: viewport, getSection: section,
+    getTools: () => ({ hand, space, connecting }), accepts: () => data && !listMode && !(dialog.open && dialogID !== 'library'),
+    getSelection: () => selection, setSelection: ids => { selection = ids; }, edit, render, announce,
+    focusSection, focusAt, selectCard, selectLink, unselectLink, writeNote, openCard: card => void openFocus3d(card),
+    connectObjects, armArrow, moveGate, paintShapes, paintResized, placeFields, onPan: trackCamera,
+    onEnd: () => { if (refreshDeferred) queueMicrotask(refreshHeaders); } });
   // Closing or reloading the page while changes are unsaved asks the browser to confirm.
   window.addEventListener('beforeunload', (event) => {
     if (!root.isConnected || saves.settled()) return;
@@ -467,7 +470,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function goToMap() {
     if (mapActive || !data) return;
-    cancelArrow();
+    gestures.cancelArrow();
     boardCamera.stop();
     boardCamera.save();
     resetTools();
@@ -650,7 +653,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function advance(target) {
     const flow = target.flow;
     if (!flow) return;
-    if (target !== board() || mapActive || dialog.open || gesture) return pauseFlow(target,'Ready to continue');
+    if (target !== board() || mapActive || dialog.open || gestures.active) return pauseFlow(target,'Ready to continue');
     const stage = flow.path[0], f = target.frames[stage];
     if (frameRunning(f)) return;
     delete flow.reason;
@@ -1256,7 +1259,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   let blenderJobs = [];
   let blenderKey = '', refreshNumber = 0, refreshDeferred = false;
   function refreshHeaders() {
-    if (!refreshDeferred || dialog.open || gesture) return;
+    if (!refreshDeferred || dialog.open || gestures.active) return;
     refreshDeferred = false;
     render();
   }
@@ -1534,13 +1537,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     selectedByStage.set(activeStage(), selection);
     board().stage = stage;
     selection = selectedByStage.get(stage) || new Set();
-    pointer = null;
+    gestures.forgetPointer();
     markActive();
     enqueueSave(250);
   }
 
   function focusSection(node) {
-    if (!node || node.classList.contains('is-folded') || !viewport() || gesture || (dialog.open && dialogID !== 'library')) return;
+    if (!node || node.classList.contains('is-folded') || !viewport() || gestures.active || (dialog.open && dialogID !== 'library')) return;
     focusPhase(node.dataset.sbSection);
   }
 
@@ -1561,11 +1564,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       phases.slice(0, index).reverse().find(([, item]) => !item.folded)?.[0];
   }
 
+  function focusAt(clientY) { focusPhase(stageAt(clientY)); }
+
   function trackCamera() {
     const rect = viewport()?.getBoundingClientRect();
-    if (!rect || gesture || (dialog.open && dialogID !== 'library')) return;
-    focusPhase(stageAt(rect.top + rect.height * .34));
-    pointer = null;
+    if (!rect || gestures.active || (dialog.open && dialogID !== 'library')) return;
+    focusAt(rect.top + rect.height * .34);
+    gestures.forgetPointer();
   }
 
   function layoutPhases(stages) {
@@ -1588,7 +1593,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function render(reveal) {
     finishFold(host);
-    cancelArrow();
+    gestures.cancelArrow();
     if (mapActive) { stopPlaying(); renderMap(); return; }
     if (!data) return;
     const old = viewport();
@@ -1659,7 +1664,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const next = await response.json();
       const changed = JSON.stringify([next.sources, next.previews]) !== JSON.stringify([generated.sources, generated.previews]);
       generated = next;
-      if (changed && data && !mapActive && !gesture && !otherDialog() && !isFolding(host)) render();
+      if (changed && data && !mapActive && !gestures.active && !otherDialog() && !isFolding(host)) render();
       if (root.isConnected && Object.values(next.previews || {}).some((p) => p.status === 'queued' || p.status === 'working')) {
         previewTimer = setTimeout(refreshPreviews, 4000);
       }
@@ -1672,7 +1677,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const [assetResponse, metadataResponse] = await Promise.all([fetch('/api/catalogue'), fetch('/api/workspace/library')]);
       if (assetResponse.ok) catalog = new Map((await assetResponse.json()).items.map((item) => [item.uid, item]));
       if (metadataResponse.ok) archived = new Set((await metadataResponse.json()).data?.archived || []);
-      if (data && !mapActive && !gesture && !otherDialog() && !isFolding(host)) render();
+      if (data && !mapActive && !gestures.active && !otherDialog() && !isFolding(host)) render();
     } catch { /* Board drafts remain available if the catalogue cannot refresh. */ }
   }
 
@@ -2461,7 +2466,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     openAgent(agentBrief(focusedCard));
   }
 
-  const boardRuns = createBoardRuns({ getData: () => data, saves, runAgent, render, paused: () => !!gesture,
+  const boardRuns = createBoardRuns({ getData: () => data, saves, runAgent, render, paused: () => gestures.active,
     onPoll: showPoll, onJob: showJob, prepare: prepareDrafts, deliver: addStepDrafts, onEnd: noticeRun });
 
   function clearLiveRun(id) {
@@ -3288,6 +3293,19 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     announce('Choose any card, note or frame in an open phase. Esc cancels.');
   }
 
+  function selectLink(link) {
+    selectedLink = {id: link.dataset.linkId, stage: link.hasAttribute('data-cross-phase') ? null : activeStage()};
+    selection.clear();
+    render();
+  }
+
+  // Without a render, so the press that does it can go on as a drag.
+  function unselectLink() {
+    if (!selectedLink) return;
+    selectedLink = null;
+    viewport().querySelector('.sb-link.is-selected')?.classList.remove('is-selected');
+  }
+
   function deleteLink(id, stage = activeStage()) {
     selectedLink = null;
     edit(() => unlink(stage ? board().frames[stage] : board(), id), 'Arrow removed');
@@ -3520,69 +3538,16 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     }
   }
 
-  function resizeCard(event, dx, dy) {
-    const {source, resize} = gesture;
-    const west = resize.includes('w'), north = resize.includes('n');
-    const z = boardCamera.view?.z || 1;
-    const width = clamp(Math.round(source.w + (west ? -dx : dx)/z), 134, 6000);
-    const minH = source.kind === 'note' ? 100 : 60;
-    const height = clamp(Math.round(event.shiftKey ? source.h * width / source.w :
-      source.h + (north ? -dy : dy)/z), minH, 6000);
-    gesture.newSize = {w:width, h:height,
-      x:source.x + (west ? source.w-width : 0), y:source.y + (north ? source.h-height : 0)};
-    const node = section().querySelector(`[data-sb-card="${CSS.escape(source.id)}"]`);
-    const changed = {...source, ...gesture.newSize};
+  function paintResized(card, changed) {
+    const node = section().querySelector(`[data-sb-card="${CSS.escape(card.id)}"]`);
     node.style.cssText = position(changed);
     const visual = node.querySelector('.sb-preview') || node;
-    visual.style.height = height + 'px';
-    paintShapes(currentCards().map(item => item === source ? changed : item));
+    visual.style.height = changed.h + 'px';
+    paintShapes(currentCards().map(item => item === card ? changed : item));
   }
 
-  // Move a gate by its name. The dotted line where it would land lights up.
-  function startGateDrag(area, stage, event) {
-    const from = stageKeys(board()).indexOf(stage), start = boardCamera.worldY(event.clientY);
-    const lines = [...phaseLayout.values()].map(layout => layout.top).concat([...phaseLayout.values()].at(-1).bottom);
-    const node = section(stage), grip = node.querySelector('[data-gate-grip]');
-    let to = from;
-    const drag = dragVertically(area, {worldY: boardCamera.worldY, pan: boardCamera.panBy, paint(y) {
-      const line = nearestLine(lines, y, gates.startsWithConcept(board()) ? 1 : 0);
-      to = line > from ? line - 1 : line;
-      node.classList.add('is-moving-gate');
-      grip.style.translate = `0 ${(y - start) * boardCamera.view.z}px`;
-      area.querySelectorAll('.sb-phase-chrome').forEach((chrome, index) => chrome.classList.toggle('is-drop-line', to !== from && index === line));
-    }});
-    return {begin: () => gates.assertNoFlow(board()), move: drag.move, finish(commit) {
-      drag.stop();
-      node.classList.remove('is-moving-gate');
-      grip.style.translate = '';
-      area.querySelector('.is-drop-line')?.classList.remove('is-drop-line');
-      if (!commit || to === from) return;
-      const held = boardCamera.view;
-      edit(() => gates.moveGate(board(), stage, to), `${detailsFor(stage).label} moved`);
-      // render() follows the active gate. After a drag the board stays put, so the gate is where it was dropped.
-      boardCamera.moveTo(held);
-      boardCamera.remember();
-    }};
-  }
-
-  function startFieldResize(area, stage, event) {
-    const source = board().frames[stage], before = source.height;
-    const {top, bottom, least} = phaseLayout.get(stage);
-    const grab = bottom - boardCamera.worldY(event.clientY);
-    const resize = (height) => { if (height) source.height = height; else delete source.height; };
-    const drag = dragVertically(area, {worldY: boardCamera.worldY, pan: boardCamera.panBy, paint(y) {
-      // Back at its cards, the field follows them again.
-      const height = Math.max(least, Math.round(y + grab - top));
-      resize(source.cards.length && height === least ? 0 : height);
-      placeFields();
-    }});
-    return {move: drag.move, finish(commit) {
-      drag.stop();
-      const height = source.height;
-      resize(before);
-      if (commit) edit(() => resize(height));
-      else placeFields();
-    }};
+  function moveGate(stage, to) {
+    edit(() => gates.moveGate(board(), stage, to), `${detailsFor(stage).label} moved`);
   }
 
   // Follow a resize without redrawing the cards.
@@ -3593,223 +3558,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const links = viewport().querySelector('.sb-board-links');
     if (links) links.outerHTML = boardLinks();
   }
-
-  function updateGesture(event) {
-    if (!gesture || event.pointerId !== gesture.pointerId) return;
-    const dx = event.clientX - gesture.clientX;
-    const dy = event.clientY - gesture.clientY;
-    if (!gesture.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
-    if (gesture.vertical) {
-      if (!gesture.moved) {
-        try { gesture.vertical.begin?.(); }
-        catch (error) { gesture = null; announce(error.message); return; }
-        viewport().setPointerCapture(event.pointerId);
-      }
-      gesture.moved = true;
-      gesture.vertical.move(event);
-      return;
-    }
-    gesture.moved = true;
-    if (gesture.wire) { gesture.wire.move(event); return; }
-    if (gesture.resize) { resizeCard(event, dx, dy); return; }
-    if (gesture.box) {
-      const p = boardCamera.worldPoint(event.clientX,event.clientY);
-      const start = gesture.box;
-      const left = Math.min(start.x,p.x), top = Math.min(start.y,p.y);
-      const right = Math.max(start.x,p.x), bottom = Math.max(start.y,p.y);
-      gesture.marquee.style.cssText = `left:${left}px;top:${top}px;width:${right-left}px;height:${bottom-top}px`;
-      gesture.selection = new Set(selection);
-      for (const card of shownCards()) {
-        if (card.x < right && card.y < bottom && card.x+card.w > left && card.y+card.h+(card.kind === 'note'?0:55) > top) {
-          gesture.selection.add(card.id);
-        }
-      }
-      return;
-    }
-    if (gesture.pan) {
-      viewport()?.classList.add('is-grabbing');
-      boardCamera.moveTo({ x: gesture.view.x + dx, y: gesture.view.y + dy, z: gesture.view.z });
-      return;
-    }
-    const scale = boardCamera.view?.z || 1;
-    const slides = gesture.dragging;
-    for (const card of slides) {
-      const node = section().querySelector(`[data-sb-card="${CSS.escape(card.id)}"]`);
-      if (node) node.style.translate = `${dx / scale}px ${dy / scale}px`;
-    }
-    paintShapes(currentCards().map(item => slides.includes(item) ? {...item, x:item.x+dx/scale, y:item.y+dy/scale} : item));
-    if (gesture.source?.kind === 'note' && slides.length === 1 && document.elementsFromPoint) {
-      const stack = document.elementsFromPoint(event.clientX, event.clientY);
-      const target = stack.map((el) => el.closest('[data-sb-card]')).find((el) =>
-        el && section().contains(el) && el.dataset.sbCard !== gesture.source.id && named(el.dataset.sbCard)?.kind !== 'note');
-      gesture.pin = target?.dataset.sbCard;
-      root.querySelector('.sb-card.is-pin-target')?.classList.remove('is-pin-target');
-      target?.classList.add('is-pin-target');
-    }
-  }
-
-  function finishGesture(event, cancel = false) {
-    const done = gesture;
-    if (!done || done.pointerId !== event.pointerId) return;
-    gesture = null;
-    if (refreshDeferred) queueMicrotask(refreshHeaders);
-    viewport()?.classList.remove('is-grabbing');
-    if (done.vertical) {
-      if (done.moved) done.vertical.finish(!cancel);
-      return;
-    }
-    if (done.wire) {
-      const to=done.wire.finish(cancel ? null : event);
-      if (!cancel && !done.moved) armArrow(done.from);
-      else if (to) connectObjects(done.from,to);
-      return;
-    }
-    if (cancel) {
-      if (done.pan) boardCamera.moveTo(done.view);
-      render();
-      return;
-    }
-    if (done.box || (done.group && !done.moved)) {
-      selection = done.selection;
-      render();
-      return;
-    }
-    if (done.resize) {
-      if (done.newSize) edit(() => Object.assign(done.source, done.newSize));
-      return;
-    }
-    if (!done.moved) {
-      if (done.source) {
-        if (!done.multi && done.source.kind === 'note' && !done.header) {
-          lastTap = null;
-          writeNote(done.source);
-        } else if (!done.multi && done.source.kind !== 'note' && (event.detail > 1 || (lastTap?.card === done.source && performance.now() - lastTap.time < 340))) {
-          lastTap = null;
-          void openFocus3d(done.source);
-        } else {
-          lastTap = done.multi ? null : { card: done.source, time: performance.now() };
-          selectCard(done.source.id, done.multi, true);
-        }
-      } else if (selection.size) {
-        selection.clear();
-        render();
-      }
-      return;
-    }
-    if (done.pan) {
-      trackCamera();
-      boardCamera.remember();
-      return;
-    }
-    const scale = boardCamera.view?.z || 1;
-    const dx = Math.round((event.clientX - done.clientX) / scale);
-    const dy = Math.round((event.clientY - done.clientY) / scale);
-    edit(() => {
-      for (const card of done.dragging) { card.x += dx; card.y += dy; }
-      const pin = named(done.pin);
-      if (pin) done.source.pin = { cardId: pin.id, revisionId: pin.revisionId };
-      selection = done.selection;
-    });
-    if (!dx && !dy && !done.pin) render();
-  }
-
-  let lastTap;
-  root.addEventListener('pointerdown', (event) => {
-    const area = event.target.closest('.sb-viewport');
-    const handle=event.target.closest('[data-arrow-handle]');
-    const grip = !connecting && !hand && !space && event.button === 0 && event.target.closest('[data-gate-grip], [data-field-line]');
-    if (!data || !area || listMode || (!handle && !grip && event.target.closest('button, input, video, .sb-nav, .sb-empty, .sb-prompt-text')) || (event.button !== 0 && event.button !== 1)) return;
-    if (gesture || (dialog.open && dialogID !== 'library')) return;
-    boardCamera.stop();
-    if (grip) {
-      const {gateGrip, fieldLine: line} = grip.dataset;
-      gesture = {pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, moved: false,
-        vertical: line ? startFieldResize(area, line, event) : startGateDrag(area, gateGrip, event)};
-      return;
-    }
-    const phase = event.target.closest('[data-sb-section]');
-    if (phase) focusSection(phase);
-    if (!connecting && !hand && !space && !event.altKey && !event.ctrlKey && !event.metaKey &&
-        event.target.matches('.sb-note-body') && event.target === document.activeElement) return;
-    const source = named(event.target.closest('[data-sb-card]')?.dataset.sbCard);
-    const frameId = event.target.closest('[data-group-id]')?.dataset.groupId;
-    const laneId = !frameId && event.target.closest('[data-branch-id]')?.dataset.branchId;
-    const group = frameId || laneId || undefined;
-    const link = event.target.closest('[data-link-id]');
-    const resize = event.target.closest('[data-resize]')?.dataset.resize;
-    const object=arrowObject(event.target);
-    if (object && !space && event.button===0 && (connecting || handle || event.altKey)) {
-      event.preventDefault();
-      lastTap=null;
-      if (connecting) return connectObjects(connecting,endpoint(object));
-      const from=endpoint(object);
-      gesture={pointerId:event.pointerId,clientX:event.clientX,clientY:event.clientY,
-        from,wire:startArrow(area,object,boardCamera.panBy),moved:false};
-      area.setPointerCapture(event.pointerId);
-      return;
-    }
-    if (link && !hand && !space && event.button === 0) {
-      event.preventDefault();
-      selectedLink = {id: link.dataset.linkId, stage: link.hasAttribute('data-cross-phase') ? null : activeStage()};
-      selection.clear();
-      render();
-      return;
-    }
-    if (selectedLink) {
-      selectedLink = null;
-      area.querySelector('.sb-link.is-selected')?.classList.remove('is-selected');
-    }
-    const multi = event.shiftKey || event.ctrlKey || event.metaKey;
-    const box = multi && !source && !group && !hand && !space && event.button === 0;
-    if (box && !phase) focusPhase(stageAt(event.clientY));
-    const pan = !resize && (hand || space || event.button === 1 || (!source && !group && !box));
-    const nextSelection = frameId ? new Set(groupIds(frame(),frameId)) : laneId ? new Set(laneCards(frame(),laneId).map(card => card.id)) :
-      !source || selection.has(source.id) ? new Set(selection) : multi ? new Set([...selection, source.id]) : new Set([source.id]);
-    const dragging = pan ? [] : currentCards().filter(card => nextSelection.has(card.id) || nextSelection.has(card.pin?.cardId));
-    gesture = { pointerId: event.pointerId, source: pan ? null : source, header: !!event.target.closest('.sb-note-kicker'), pan, dragging, group, resize, selection: nextSelection, multi,
-      view: boardCamera.view, clientX: event.clientX, clientY: event.clientY, moved: false };
-    if (box) {
-      gesture.box = boardCamera.worldPoint(event.clientX,event.clientY);
-      gesture.marquee = document.createElement('div');
-      gesture.marquee.className = 'sb-marquee';
-      section()?.querySelector('.sb-phase-content')?.append(gesture.marquee);
-    }
-    area.setPointerCapture(event.pointerId);
-    event.preventDefault();
-  });
-  root.addEventListener('pointermove', (event) => {
-    if (!overview && data && event.target.closest('.sb-viewport') === viewport()) pointer = { x: event.clientX, y: event.clientY };
-    updateGesture(event);
-  });
-  root.addEventListener('pointerup', (event) => finishGesture(event));
-  root.addEventListener('pointercancel', (event) => finishGesture(event, true));
-  root.addEventListener('lostpointercapture', event => {
-    if (gesture?.wire && event.target===viewport()) finishGesture(event,true);
-  });
-  function cancelArrow() {
-    if (!gesture?.wire) return;
-    const current=gesture;
-    gesture=null;
-    current.wire.finish(null);
-    const area=viewport();
-    if (area?.hasPointerCapture?.(current.pointerId)) area.releasePointerCapture(current.pointerId);
-  }
-  window.addEventListener('blur',cancelArrow);
-  root.addEventListener('wheel', (event) => {
-    if ((event.target.closest('.sb-prompt-text') || (event.target === document.activeElement && event.target.matches('.sb-note-body'))) && !event.ctrlKey && !event.metaKey) return;
-    if (!boardCamera.view || (gesture && !gesture.wire) || listMode || !event.target.closest('.sb-viewport') || (dialog.open && dialogID !== 'library')) return;
-    event.preventDefault();
-    const mode = event.deltaMode || 0;
-    const multiplier = mode === 1 ? 18 : mode === 2 ? viewport().clientHeight : 1;
-    const dx = (event.deltaX || 0) * multiplier;
-    const dy = (event.deltaY || 0) * multiplier;
-    if (gesture?.wire) {
-      boardCamera.panBy(dx,dy);
-      gesture.wire.refresh();
-      return;
-    }
-    boardCamera.wheel(event, dx, dy);
-  }, { passive: false });
 
   root.addEventListener('dragover', (event) => {
     const target = event.target.closest('.sb-viewport');
@@ -3832,7 +3580,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     event.preventDefault();
     const phase = event.target.closest('[data-sb-section]');
     if (phase && !phase.classList.contains('is-folded')) focusSection(phase);
-    else focusPhase(stageAt(event.clientY));
+    else focusAt(event.clientY);
     const point = boardCamera.worldPoint(event.clientX, event.clientY);
     if (encoded) {
       try {
@@ -3905,9 +3653,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function typing(target) { return !!target.closest?.('input, textarea, select, [contenteditable=true]'); }
   function otherDialog() { return document.querySelector('dialog[open]:not(.sb-dialog), .cp-feedback[open]'); }
   document.addEventListener('keydown', (event) => {
-    if (gesture?.wire && event.key==='Escape') {event.preventDefault();cancelArrow();return;}
-    if (gesture?.vertical && event.key === 'Escape') { event.preventDefault(); finishGesture({pointerId: gesture.pointerId}, true); return; }
-    if (!visible() || dialog.open || otherDialog() || gesture || typing(event.target) || event.defaultPrevented || mapActive) return;
+    if (event.key === 'Escape' && gestures.escape()) { event.preventDefault(); return; }
+    if (!visible() || dialog.open || otherDialog() || gestures.active || typing(event.target) || event.defaultPrevented || mapActive) return;
     if (overview) {
       if (event.key === 'Escape') { event.preventDefault(); overview = false; render(true); }
       return;
@@ -3924,7 +3671,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if ((event.metaKey || event.ctrlKey) && key === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
     else if ((event.metaKey || event.ctrlKey) && key === 'y') { event.preventDefault(); redo(); }
     else if (event.metaKey || event.ctrlKey || event.altKey) return;
-    else if (key === 'n') { event.preventDefault(); addNote(pointer && boardCamera.worldPoint(pointer.x, pointer.y)); }
+    else if (key === 'n') { event.preventDefault(); addNote(gestures.pointer && boardCamera.worldPoint(gestures.pointer.x, gestures.pointer.y)); }
     else if (key === ' ' && !event.target.closest('button')) { event.preventDefault(); space = true; }
     else if (key === 'f') { event.preventDefault(); boardCamera.fit(); }
     else if (key === '+' || key === '=') { event.preventDefault(); boardCamera.zoomAt(ZOOM_STEP, undefined, undefined, true); }
@@ -3950,13 +3697,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   });
   document.addEventListener('keyup', (event) => { if (event.key === ' ') space = false; });
   document.addEventListener('paste', async (event) => {
-    if (!visible() || mapActive || dialog.open || otherDialog() || gesture || typing(event.target) || overview) return;
+    if (!visible() || mapActive || dialog.open || otherDialog() || gestures.active || typing(event.target) || overview) return;
     const files = Array.from(event.clipboardData?.files || []).filter((file) => file.type.startsWith('image/'));
     if (!files.length) return;
     event.preventDefault();
     const id = board().id, stage = activeStage();
     const area = viewport()?.getBoundingClientRect();
-    const point = pointer ? boardCamera.worldPoint(pointer.x, pointer.y) : area && boardCamera.worldPoint(area.left+area.width/2,area.top+area.height/2);
+    const point = gestures.pointer ? boardCamera.worldPoint(gestures.pointer.x, gestures.pointer.y) : area && boardCamera.worldPoint(area.left+area.width/2,area.top+area.height/2);
     if (point) { point.x -= 140; point.y -= 90; }
     const results = await Promise.allSettled(files.map(readUpload));
     const added = results.filter(r => r.status === 'fulfilled').map(r => r.value);
@@ -3968,7 +3715,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   window.addEventListener('blur', () => { space = false; });
   window.addEventListener('hoard-library-changed', () => { if (data) void refreshAssets(); });
   new ResizeObserver(() => {
-    if (visible() && !mapActive && !overview && !gesture && !isFolding(host)) {
+    if (visible() && !mapActive && !overview && !gestures.active && !isFolding(host)) {
       if (!boardCamera.view) boardCamera.fit(false);
       else boardCamera.apply();
     }
@@ -3985,7 +3732,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   // save independently, so refresh only a clean editor at a safe boundary.
   let polling = false;
   function canReceive() {
-    return root.isConnected && data && !mapActive && !overview && !gesture && !dialog.open && !otherDialog() &&
+    return root.isConnected && data && !mapActive && !overview && !gestures.active && !dialog.open && !otherDialog() &&
       board().control !== '' && board().gates && !board().flow && !Object.values(board().frames).some(frameRunning) &&
       saves.settled();
   }
@@ -4071,7 +3818,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   function companionBusy() {
-    return !data || gesture || dialog.open || otherDialog() || isFolding(host) || !saves.settled();
+    return !data || gestures.active || dialog.open || otherDialog() || isFolding(host) || !saves.settled();
   }
 
   async function syncBoards() {
