@@ -264,6 +264,20 @@ class GateControlTest(unittest.TestCase):
         self.save_board()
         self.assertFalse(self.codex.call("gates", {})["boards"])
 
+    def test_gate_lists_every_parallel_run_the_client_may_see(self):
+        ids = [digit * 32 for digit in "567"]
+        for job_id in ids:
+            self.state.jobs.handle("POST", "/api/jobs", dict(requestId=job_id, board="test", stage="whitebox",
+                                                             agent="claude", context="", request="Version " + job_id[0]))
+        with self.state.jobs._connect(write=True) as db:  # the last one belongs to another chat
+            db.execute("UPDATE jobs SET data=json_set(data, '$._targetWorker', 'elsewhere') WHERE id=?", (ids[2],))
+        frame = self.board["frames"]["whitebox"]
+        frame.update(run={"job": ids[0]}, otherRuns=[{"job": ids[1]}, {"job": ids[2]}])
+        self.save_board()
+        gate = self.codex.call("gates", {})["boards"][0]["gates"][0]
+        self.assertEqual(gate["run"]["id"], ids[0])
+        self.assertEqual([(r["id"], r["request"]) for r in gate["otherRuns"]], [(ids[1], "Version 6")])
+
     def test_directed_run_checks_revision_on_request_dispatch_and_claim(self):
         frame = self.board["frames"]["whitebox"]
         frame["cards"].append(dict(id="block", revisionId="r", revisions=[{"id": "r"}]))
