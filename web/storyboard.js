@@ -5,8 +5,8 @@ import {gatePanel} from './gate-panel.js';
 import {demoProjects, populateExample} from './demo.js';
 import { forkBranch } from './branches.js';
 import { arrowObject, endpoint, startArrow } from './arrows.js';
-import { createRunMonitor } from './run-monitor.js';
-import { dropRun, failRun, findRun, runsOf, setRuns } from './runs.js';
+import { createBoardRuns } from './board-runs.js';
+import { dropRun, findRun, runsOf } from './runs.js';
 import { openWatch, paintWatch } from './watch.js';
 import { decisionOn, fitsPath, followPath, offPath, stringsMarkup } from './paths.js';
 import { dragVertically, nearestLine } from './fields.js';
@@ -1006,13 +1006,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     return `<div class="sb-live-state${runState(run) === 'Working' ? ' is-working' : ''}${answering ? '' : ' is-stopped'}"><span>${esc(runState(run))}</span><span>${clock(run)}</span></div>${shot?.url ? `<img src="${shot.url}" alt="The model so far">` : ''}<ol>${lines.slice(-4).map((line) => `<li>${esc(line.text)}</li>`).join('')}</ol>`;
   }
   function paintRuns() {
-    for (const run of phases().flatMap(({ phase }) => runsOf(phase))) {
+    for (const run of boardRuns.phases().flatMap(({ phase }) => runsOf(phase))) {
       for (const element of !run.error ? root.querySelectorAll(`[data-sb-live="${run.job}"]`) : []) element.innerHTML = liveMarkup(run, 'short' in element.dataset);
     }
   }
   // The run whose live view is open. It stays open on other boards and after the run ends.
   let watched = null;
-  const phaseOfRun = (job) => phases().find(({ phase }) => findRun(phase, job));
   async function refreshWatch() {
     const current = watched;
     if (!current) return;
@@ -1020,13 +1019,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (watched !== current) return;
     if (result?.lines?.length) current.lines = result.lines;
     current.listening = !!result?.listening;
-    const run = findRun(phaseOfRun(current.job)?.phase, current.job), tokens = usageJobs.get(current.job)?.tokens;
+    const run = findRun(boardRuns.find(current.job)?.phase, current.job), tokens = usageJobs.get(current.job)?.tokens;
     const working = !!run && !run.error;
     paintWatch(watchPanel, { working, listening: current.listening, lines: current.lines, picture: live.get(current.job)?.shot?.url,
       state: [working ? `${clock(run)} · ${runState(run)}` : run ? run.error : current.cancelled ? 'Cancelled' : 'Finished', tokens && tokenLabel(tokens)].filter(Boolean).join(' · ') }, { esc });
   }
   async function watchStep(job) {
-    const { stage, phase } = phaseOfRun(job) || {};
+    const { stage, phase } = boardRuns.find(job) || {};
     const run = findRun(phase, job);
     if (!run) return;
     watched = { job: run.job, lines: [] };
@@ -2679,16 +2678,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     openAgent(agentBrief(focusedCard));
   }
 
-  const phases = () => data.boards.flatMap((target) => Object.entries(target.frames).map(([stage, phase]) => ({ target, stage, phase })));
-  const phaseOf = (boardId, stage) => data.boards.find((entry) => entry.id === boardId)?.frames[stage];
-  const starting = new Map();
-  const watchRuns = createRunMonitor(pendingRuns, applyRunUpdates);
-
-  function pendingRuns() {
-    if (!data) return [];
-    return phases().flatMap(({ target, stage, phase }) => runsOf(phase).filter((run) => !run.error && !starting.has(run.job))
-      .map((run) => ({ boardId: target.id, stage, jobId: run.job })));
-  }
+  const boardRuns = createBoardRuns({ getData: () => data, saves, runAgent, render, paused: () => !!gesture,
+    onPoll: showPoll, onJob: showJob, prepare: prepareDrafts, deliver: addStepDrafts });
 
   function clearLiveRun(id) {
     const url = live.get(id)?.shot?.url;
@@ -2696,16 +2687,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     live.delete(id);
   }
 
-  // Have the paired agent make the open phase. The run is kept on the phase, so a reload still collects its draft.
+  // Have the paired agent make the open phase.
   // With a card it revises that draft; without one it makes a new take from the approved work only.
   async function makeStep(stage, { card = null, note = '', retry } = {}) {
     const target = board();
-    const boardId = target.id;
-    const phase = target.frames[stage];
     if (activeStage() !== stage) return;
     const gate = target.gates?.find(g=>g.id===stage);
     const flow = target.flow;
-    if (flow && (flow.path[0] !== stage || frameRunning(phase))) { announce('Stop the current gate run first.'); return; }
+    if (flow && (flow.path[0] !== stage || frameRunning(target.frames[stage]))) { announce('Stop the current gate run first.'); return; }
     if (flow && !flow.budget) return pauseFlow(target,'Job limit reached. Stop and start another run to change the limit.');
     const reason = (flow?.paired ? waitingFor(stage) : cannotStart(stage)) || missingInput(stage,card);
     if (reason) { if (flow) pauseFlow(target,reason); else announce(reason); return; }
@@ -2716,55 +2705,19 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const build = buildWith(stage);
     const options = {commandHandle: flow?.commandHandle, client: flow?.client, paired: flow?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
     if (flow) flow.budget--;
-    const started = stamp();
-    const id = crypto.randomUUID().replaceAll('-', '');
-    const update = (change) => {
-      const phase = phaseOf(boardId, stage), run = findRun(phase, id);
-      if (!run) return false;
-      Object.assign(run, change);
-      setRuns(phase, runsOf(phase));
-      return true;
-    };
-    starting.set(id, 'saving');
     const lighting = (card ? activeRevision(card) : inheritedReference(stage)?.revision)?.lighting;
-    // A retry replaces the run that failed. Any other start clears every failed run and leaves the active ones going.
-    const kept = runsOf(phase).filter((run) => retry ? run.job !== retry : !run.error);
-    setRuns(phase, [{ started, job: id,
-      ...(gate && {sourceKey:sourceKey(stage,target), paired:flow?.paired || false,flowId:flow?.id}), ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) }, ...kept]);
-    enqueueSave();
-    render();
-    try {
-      // The run is saved first, so a board that cannot be saved never starts a paid run.
-      await persisted();
-      if (!update({})) return;
-      starting.set(id, 'launching');
-      const job = await runAgent(brief, request, id, build, options);
-      // Cancelled while it was starting: stop the job too.
-      const agentName = [job.agentName, job.model, job.buildWith === 'python' ? 'Python script' : job.buildWith && 'Blender'].filter(Boolean).join(' · ');
-      if (!update({ agentName })) await cancelJob(id);
-    } catch (error) {
-      // The job may exist even though its answer was lost; then keep waiting for it.
-      const found = starting.get(id) === 'launching' && await fetch(`/api/jobs/${id}`, { cache: 'no-store' }).then((response) => response.ok).catch(() => false);
-      if (!found) update({ error: error.message || 'Hoard could not start this step.' });
-    } finally {
-      starting.delete(id);
-    }
-    enqueueSave();
-    render();
-    void watchRuns();
+    const run = { started: stamp(),
+      ...(gate && {sourceKey:sourceKey(stage,target), paired:flow?.paired || false,flowId:flow?.id}), ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) };
+    return boardRuns.launch({ boardId: target.id, stage, run, retry, brief, request, buildWith: build, options });
   }
 
-  const cancelJob = (id) => fetch(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
   async function cancelStep(id) {
-    const { target, phase } = phaseOfRun(id) || {};
-    if (!phase) return;
+    const { target } = boardRuns.find(id) || {};
+    if (!target) return;
     if (target.flow) stopFlow(target,'Run cancelled');
     if (watched && watched.job === id) watched.cancelled = true;
     clearLiveRun(id);
-    dropRun(phase, id);
-    enqueueSave();
-    render();
-    if (starting.get(id) !== 'saving' && !(await cancelJob(id)).ok) throw new Error('Hoard could not cancel this run.');
+    await boardRuns.cancel(id);
     await refreshWatch();
   }
 
@@ -2821,19 +2774,23 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     } catch { /* The 3D card still works without a still image. */ }
   }
 
-  async function addStepDraft(boardId, stage, job) {
+  async function prepareDrafts(job, { lighting }) {
+    live.set(job.id, { status: 'ready' });
+    paintRuns();
     const drafts = [];
-    const lighting = findRun(phaseOf(boardId, stage), job.id)?.lighting;
-    for (const result of job.results) drafts.push({ ...result, lighting, preview: await snapshotDraft(result.url, lighting), jobId: job.id, sourceRevision: job.revision, dependencies: job.dependencies });
-    const phase = phaseOf(boardId, stage);
-    const run = findRun(phase, job.id);
-    if (!run) return;
+    try {
+      for (const result of job.results) drafts.push({ ...result, lighting, preview: await snapshotDraft(result.url, lighting), jobId: job.id, sourceRevision: job.revision, dependencies: job.dependencies });
+    } finally { live.delete(job.id); }
+    return drafts;
+  }
+
+  function addStepDrafts({ boardId, stage, job, run, drafts }) {
+    const phase = boardRuns.phaseOf(boardId, stage);
     const card = phase.cards.find((entry) => entry.id === run.card);
     // A person changed the card meanwhile: their version stays in front and this one joins its history.
     const target = data.boards.find(b=>b.id===boardId);
     const changed = run.sourceKey && run.sourceKey !== sourceKey(stage,target,job.dependencies);
     const earlier = !!changed || (!target.gates && !!card && activeRevision(card)?.id !== job.route?.revision);
-    dropRun(phase, job.id);
     createCandidates(drafts.map((draft) => ({ ...draft, earlier })), { toBoard: target, toStage: stage, [target.gates ? 'alternativeOf' : 'revisionCardId']: card?.id });
     const added = phase.cards.find((entry) => entry.revisions?.some((revision) => revision.jobId === job.id));
     if (added && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { phase.pick = added.id; enqueueSave(); render(); }
@@ -2859,36 +2816,18 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (added && board().id === boardId) announce(card ? `Revision ready · ${card.caption}` : `${detailsFor(stage).label} ready · ${added.caption}`, true);
   }
 
-  async function applyRunUpdates(jobs, updates) {
+  async function showPoll(jobs, collect) {
     answering = !!jobs;
     updateUsage(jobs);
-    for (const { boardId, stage, jobId, job } of updates) {
-      if (gesture) break;
-      // A previous result may have awaited a thumbnail while the user cancelled or retried.
-      const phase = phaseOf(boardId, stage);
-      const run = findRun(phase, jobId);
-      if (!run || run.error) continue;
-      if (job?.status === 'queued' || job?.status === 'working') {
-        live.set(job.id, Object.assign(live.get(job.id) || {}, { progress: job.progress, status: job.status, reviewStatus:job.reviewStatus }));
-        if (job.progress?.model) void shootModel(job.id, job.progress.model);
-        continue;
-      }
-      clearLiveRun(jobId);
-      if (job?.status === 'ready' && job.results?.length) {
-        live.set(jobId, { status: 'ready' });
-        paintRuns();
-        try { await addStepDraft(boardId, stage, job); }
-        finally { live.delete(jobId); }
-      } else {
-        failRun(phase, jobId, job?.status === 'ready'
-          ? 'The agent finished without a draft. Retry to generate one.'
-          : job?.message || 'This run was interrupted. Try again.');
-        enqueueSave();
-        render();
-      }
-    }
+    await collect();
     paintRuns();
     void refreshWatch();
+  }
+
+  function showJob(id, job) {
+    if (job?.status !== 'queued' && job?.status !== 'working') return clearLiveRun(id);
+    live.set(id, Object.assign(live.get(id) || {}, { progress: job.progress, status: job.status, reviewStatus:job.reviewStatus }));
+    if (job.progress?.model) void shootModel(id, job.progress.model);
   }
 
   function briefMedia(revision) {
@@ -3568,7 +3507,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Hoard 2.0',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Hoard 2.1',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Delete a storyboard</dt><dd>On the map, swipe it left and press Delete, or keep swiping past the middle. Undo brings it back.</dd>
         <dt>Focus</dt><dd>Double-click an image to draw, add notes and move masked areas.</dd>
@@ -3631,7 +3570,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (action === 'revise-step') openRevise(value);
     else if (action === 'redo-step') await openStart(value, true);
     else if (action === 'retry-step') {
-      const { stage, phase } = phaseOfRun(value) || {}, run = findRun(phase, value);
+      const { stage, phase } = boardRuns.find(value) || {}, run = findRun(phase, value);
       if (run) await startTake(stage, { card: phase.cards.find((card) => card.id === run.card), note: run.note, retry: value });
     }
     else if (action === 'cancel-step') await cancelStep(value);
@@ -3641,7 +3580,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       await cancelStep(watched.job);
     }
     else if (action === 'dismiss-step') {
-      const { phase } = phaseOfRun(value) || {};
+      const { phase } = boardRuns.find(value) || {};
       if (!findRun(phase, value)?.error) return;
       dropRun(phase, value);
       enqueueSave();
@@ -4257,7 +4196,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     unrealLive = !!tools?.unreal;
     if (blenderFound || unrealLive || usageJobs.size) render();
   }).catch(() => {});
-  void watchRuns();
+  void boardRuns.watch();
   // Interactive ranges and gate edits still use the editor. Single chat runs
   // save independently, so refresh only a clean editor at a safe boundary.
   let polling = false;
@@ -4363,7 +4302,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         const owner = data.boards.find(b => b.id === current.board);
         cancel.textContent = 'Cancel ' + current.agent + ' · ' + (owner?.title || 'Agent job');
         cancel.onclick = async () => {
-          if ((await cancelJob(current.job)).ok) cancel.hidden = true;
+          if ((await boardRuns.cancelJob(current.job)).ok) cancel.hidden = true;
         };
       }
     }
@@ -4373,7 +4312,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const latest = await response.json();
     if (latest.revision <= saves.revision || companionBusy() || !latest.data?.boards?.length) return;
     // Never replace a live editing object during job startup or a local gate run.
-    if (starting.size || data.boards.some(b => b.flow || Object.values(b.frames).some(frameRunning))) return;
+    if (boardRuns.isStarting() || data.boards.some(b => b.flow || Object.values(b.frames).some(frameRunning))) return;
     data = latest.data;
     saves.accept(latest.revision, data);
     boardHistory.clear();

@@ -92,7 +92,7 @@ class ServerIntegrationTest(unittest.TestCase):
             ("/?tab=board", (prefix + "studio.js").encode()),
             ("/index.html", (prefix + "storyboard.css").encode()),
             (prefix + "studio.js", b"./storyboard.js"),
-            (prefix + "storyboard.js", b"Hoard 2.0"),
+            (prefix + "storyboard.js", b"Hoard 2.1"),
             (prefix + "storyboard.css", b".sb-viewport"),
             (prefix + "canvas.css", b".sb-divider"),
             (prefix + "canvas.css", b".sb-resize"),
