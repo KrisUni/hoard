@@ -6,6 +6,7 @@ import {demoProjects, populateExample} from './demo.js';
 import { forkBranch } from './branches.js';
 import { arrowObject, endpoint, startArrow } from './arrows.js';
 import { createRunMonitor } from './run-monitor.js';
+import { dropRun, failRun, findRun, runsOf, setRuns } from './runs.js';
 import { openWatch, paintWatch } from './watch.js';
 import { decisionOn, fitsPath, followPath, offPath, stringsMarkup } from './paths.js';
 import { dragVertically, nearestLine } from './fields.js';
@@ -561,14 +562,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   // The stage can be off screen or folded while its job is running.
   function runBar(stage) {
-    const run = board().frames[stage]?.run;
-    if (!run) return '';
+    return runsOf(board().frames[stage]).map(run => runMarkup(stage, run)).join('');
+  }
+  function runMarkup(stage, run) {
     const name = detailsFor(stage).label;
     const label = [run.agentName, run.card ? (board().gates ? `Alternate of ${name}` : `Revising ${name}`) : name].filter(Boolean).join(' · ');
-    const action = { value: stage, css: 'sb-quiet' };
+    const action = { value: run.job, css: 'sb-quiet' };
     return `<div class="sb-run-bar${run.error ? ' is-error' : ''}" data-run-stage="${esc(stage)}">
       ${run.error ? '' : '<i class="sb-spinner" aria-hidden="true"></i>'}
-      ${button('stage', label, 'down', { ...action, title: `Show ${name}` })}
+      ${button('stage', label, 'down', { ...action, value: stage, title: `Show ${name}` })}
       ${run.error
         ? `<span role="alert" title="${esc(run.error)}">${esc(run.error)}</span>${button('watch-step','Log','list',action)}${button('retry-step','Retry','sparkle',action)}${button('dismiss-step','Dismiss','close',{...action, iconOnly:true})}`
         : `<span role="status" data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run,true)}</span>${button('watch-step','Watch','list',action)}${button('cancel-step','Cancel','close',action)}`}
@@ -603,6 +605,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       return 'An input changed or is offline. Review it before continuing.';
     const source = (makesModel(stage) && activeRevision(card)) || refs[0]?.revision;
     const kind = detailsFor(stage).kind;
+    // Without a chosen concept these would run on its file name alone.
+    const concept = ['palette','style_sheet'].includes(kind) && target.gates.slice(0,target.gates.findIndex(g=>g.id===stage))
+      .find(g=>g.kind==='concept' && !target.flow?.skip?.includes(g.id));
+    if (concept && !refs.some(item=>item.stage===concept.id) && target.frames[concept.id].cards.some(c=>c.kind!=='note'))
+      return 'Choose a concept first. Click its card on the board.';
     if (kind === 'whitebox' && !source) return 'Choose a concept or import a blockout before starting Whitebox.';
     if (['geometry','materials','texturing','uv','skinning','animation','variants','sculpt','modular_kit','sockets','collision','optimization','gameplay','lighting'].includes(kind) && !isMesh(source) && !(kind==='geometry' && source && drawable(source)))
       return 'Choose a compatible model in an earlier gate or import one here.';
@@ -858,7 +865,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (card.kind === 'note') {
       return `${open}<span class="sb-note-kicker">${esc(card.caption || 'Note')}</span><textarea class="sb-note-body" aria-label="Note text" placeholder="Write a note…" maxlength="1200" tabindex="-1">${esc(card.text || '')}</textarea>${card.pin ? `<span class="sb-pin">${icon('pin', 12)}${esc(source.cards.find(item => item.id === card.pin.cardId)?.caption || 'Pinned revision')}${card.pin.from ? ` · from v${Number(card.pin.from.version) || '?'} of the source` : ''}</span>` : ''}${resize}${arrowHandle}</article>`;
     }
-    const run = source.run?.card === card.id ? source.run : null;
+    const run = runsOf(source).find(run => run.card === card.id);
     const activity = !run ? '' : run.error
       ? `<div class="sb-revising is-error" role="alert" title="${esc(run.error)}"><strong>${board().gates ? 'Alternate' : 'Revision'} failed</strong><span>${esc(run.error)}</span></div>`
       : `<div class="sb-revising" role="status" aria-label="${board().gates ? 'Making an alternate' : 'Revising'}"><i class="sb-spinner" aria-hidden="true"></i></div>`;
@@ -980,9 +987,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function runState(run) {
     const { progress, status } = live.get(run.job) || {};
     if (!answering) return 'Hoard is not answering. Check that it is running.';
-    // Every run is queued for a moment. Hoard makes one at a time, so a longer wait means another is running.
     if (status === 'queued' && run.paired) return 'Waiting for the paired client to claim this job';
-    if (status === 'queued' && Date.now() - Date.parse(run.started) > 5000) return 'Waiting for another run to finish';
     if (status === 'queued') return 'Queued';
     if (status === 'ready') return 'Updating preview';
     if (run.paired && live.get(run.job)?.reviewStatus) return live.get(run.job).reviewStatus;
@@ -1001,13 +1006,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     return `<div class="sb-live-state${runState(run) === 'Working' ? ' is-working' : ''}${answering ? '' : ' is-stopped'}"><span>${esc(runState(run))}</span><span>${clock(run)}</span></div>${shot?.url ? `<img src="${shot.url}" alt="The model so far">` : ''}<ol>${lines.slice(-4).map((line) => `<li>${esc(line.text)}</li>`).join('')}</ol>`;
   }
   function paintRuns() {
-    for (const { phase: { run } } of phases()) {
-      for (const element of run && !run.error ? root.querySelectorAll(`[data-sb-live="${run.job}"]`) : []) element.innerHTML = liveMarkup(run, 'short' in element.dataset);
+    for (const run of phases().flatMap(({ phase }) => runsOf(phase))) {
+      for (const element of !run.error ? root.querySelectorAll(`[data-sb-live="${run.job}"]`) : []) element.innerHTML = liveMarkup(run, 'short' in element.dataset);
     }
   }
   // The run whose live view is open. It stays open on other boards and after the run ends.
   let watched = null;
-  const watchedPhase = () => phases().find(({ phase: { run } }) => run?.job === watched.job);
+  const phaseOfRun = (job) => phases().find(({ phase }) => findRun(phase, job));
   async function refreshWatch() {
     const current = watched;
     if (!current) return;
@@ -1015,14 +1020,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (watched !== current) return;
     if (result?.lines?.length) current.lines = result.lines;
     current.listening = !!result?.listening;
-    const run = watchedPhase()?.phase.run, tokens = usageJobs.get(current.job)?.tokens;
+    const run = findRun(phaseOfRun(current.job)?.phase, current.job), tokens = usageJobs.get(current.job)?.tokens;
     const working = !!run && !run.error;
     paintWatch(watchPanel, { working, listening: current.listening, lines: current.lines, picture: live.get(current.job)?.shot?.url,
       state: [working ? `${clock(run)} · ${runState(run)}` : run ? run.error : current.cancelled ? 'Cancelled' : 'Finished', tokens && tokenLabel(tokens)].filter(Boolean).join(' · ') }, { esc });
   }
-  async function watchStep(stage) {
-    const { run } = board().frames[stage];
-    if (!run?.job) return;
+  async function watchStep(job) {
+    const { stage, phase } = phaseOfRun(job) || {};
+    const run = findRun(phase, job);
+    if (!run) return;
     watched = { job: run.job, lines: [] };
     openWatch(watchPanel, [detailsFor(stage).label, run.agentName].filter(Boolean).join(' · '), { button, esc, send: tellAgent });
     await refreshWatch();
@@ -1106,13 +1112,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const label = inline(detailsFor(stage).label);
     const verb = detailsFor(stage).verb || 'Make';
     const wait = cannotStart(stage);
-    const working = run && !run.error;
-    const by = run?.agentName ? ` · ${run.agentName}` : '';
-    const copy = working ? 'It runs until it is done or you cancel it. You can keep working on the board.'
+    const working = run && !run.error, active = runsOf(board().frames[stage]).filter(run => !run.error).length, several = active > 1;
+    const by = several ? ` · ${active} runs` : run?.agentName ? ` · ${run.agentName}` : '';
+    const copy = several ? 'Each one is listed at the top of the board.' : working ? 'It runs until it is done or you cancel it. You can keep working on the board.'
       : run ? run.error : wait ? `${wait}. You can add your own file or ask an agent that has its own tools.` : 'Uses the selected inputs, shared notes and arrows.';
-    return `<div class="sb-dropzone is-step${run ? ' has-run' : ''}"><div class="sb-empty"><div class="sb-empty-icon">${working ? '<span class="sb-spinner"></span>' : icon('sparkle', 23)}</div><h2${working ? ' role="status"' : ''}>${working ? `${verb === 'Check' ? 'Checking' : 'Making'} ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} job stopped` : `${verb} the ${esc(label)}`}</h2><p>${esc(copy)}</p>${working ? `<div class="sb-live" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</div>` : board().gates ? '' : buildChoice(stage)}<div class="sb-inline">${working ? button('watch-step', 'Watch', 'list', { value: stage, css: 'sb-primary' }) + button('cancel-step', 'Cancel', 'close', { value: stage })
+    return `<div class="sb-dropzone is-step${run ? ' has-run' : ''}"><div class="sb-empty"><div class="sb-empty-icon">${working ? '<span class="sb-spinner"></span>' : icon('sparkle', 23)}</div><h2${working ? ' role="status"' : ''}>${working ? `${verb === 'Check' ? 'Checking' : 'Making'} ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} job stopped` : `${verb} the ${esc(label)}`}</h2><p>${esc(copy)}</p>${several ? '' : working ? `<div class="sb-live" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</div>` : board().gates ? '' : buildChoice(stage)}<div class="sb-inline">${working ? (several ? '' : button('watch-step', 'Watch', 'list', { value: run.job, css: 'sb-primary' }) + button('cancel-step', 'Cancel', 'close', { value: run.job })) +
+        (wait || board().flow ? '' : button('open-step', 'Make another', 'sparkle', { value: stage }))
       : wait ? button('upload', 'Use my own file', 'upload', { css: 'sb-primary' }) + button('agent', 'Ask agent', 'sparkle')
-      : button(run ? 'retry-step' : 'open-step', run ? 'Retry' : `${verb} ${label}`, 'sparkle', { css: 'sb-primary', value: stage }) + button('upload', 'Use my own file', 'upload', { css: 'sb-quiet' })}</div></div></div>`;
+      : button(run ? 'retry-step' : 'open-step', run ? 'Retry' : `${verb} ${label}`, 'sparkle', { css: 'sb-primary', value: run ? run.job : stage }) + button('upload', 'Use my own file', 'upload', { css: 'sb-quiet' })}</div></div></div>`;
   }
 
   function emptyMarkup(stage) {
@@ -1203,18 +1210,22 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) {
       progress = button('review-parent','Review parent reference','history',{css:'sb-warning'});
     }
-    if (canStart(stage) && !cannotStart(stage) && !count && source.cards.length && !source.run) {
+    let openStep = '';
+    if (canStart(stage) && !cannotStart(stage) && !count && source.cards.length) {
       // Notes remain on the canvas after removing the last draft.
       progress = button('open-step', `${detailsFor(stage).verb || 'Make'} ${inline(detailsFor(stage).label)}`, 'sparkle', { value: stage, css: 'sb-primary' });
     }
-    if (target.gates && count && !source.pick && !selected.length && canStart(stage) && !cannotStart(stage) && !source.run &&
+    if (target.gates && count && !source.pick && !selected.length && canStart(stage) && !cannotStart(stage) &&
         !source.cards.some(card => card.kind !== 'note' && fitsPath(target, stage, card))) {
-      progress = button('open-step', `${detailsFor(stage).verb || 'Make'} ${inline(detailsFor(stage).label)}`, 'sparkle', { value: stage, css: 'sb-primary', title: 'This path has none yet' });
+      progress = openStep = button('open-step', `${detailsFor(stage).verb || 'Make'} ${inline(detailsFor(stage).label)}`, 'sparkle', { value: stage, css: 'sb-primary', title: 'This path has none yet' });
     }
     if (canStart(stage) && count) {
-      const { run } = source;
-      if (run && !run.error) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${run.card ? (target.gates ? 'an alternate' : 'a revision') : 'another take'}${run.agentName ? `<span class="sb-run-agent"> · ${esc(run.agentName)}</span>` : ''}</span><span class="sb-stat sb-live-line" data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run, true)}</span>${button('cancel-step', 'Cancel', 'close', { css: 'sb-quiet', value: stage })}`;
-      else if (revision && !newPick && selected.length < 2 && !cannotStart(stage)) progress = `${run ? `<span class="sb-progress-reason" title="${esc(run.error)}">${esc(run.error)}</span>${button('retry-step', 'Retry', 'sparkle', { value: stage })}` : ''}${target.gates ? button('revise-step', 'Alternate', 'branch', { value: stage, title: 'Make a changed version next to this one' }) : button('revise-step', 'Revise', 'pen', { value: stage, title: 'Change this draft and keep your edits' })}${button('redo-step', 'Redo', 'sparkle', { value: stage, title: 'Make another take from the approved work. This one stays on the board.' })}${progress}`;
+      const { run } = source, active = runsOf(source).filter(run => !run.error);
+      const change = revision && !newPick && selected.length < 2 && !cannotStart(stage) && !(target.flow && active.length)
+        ? `${target.gates ? button('revise-step', 'Alternate', 'branch', { value: stage, title: 'Make a changed version next to this one' }) : button('revise-step', 'Revise', 'pen', { value: stage, title: 'Change this draft and keep your edits' })}${button('redo-step', 'Redo', 'sparkle', { value: stage, title: 'Make another take from the approved work. This one stays on the board.' })}` : '';
+      if (active.length > 1) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${active.length} versions</span>${change || openStep}`;
+      else if (active.length) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${run.card ? (target.gates ? 'an alternate' : 'a revision') : 'another take'}${run.agentName ? `<span class="sb-run-agent"> · ${esc(run.agentName)}</span>` : ''}</span><span class="sb-stat sb-live-line" data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run, true)}</span>${button('cancel-step', 'Cancel', 'close', { css: 'sb-quiet', value: run.job })}${change || openStep}`;
+      else if (change) progress = `${run ? `<span class="sb-progress-reason" title="${esc(run.error)}">${esc(run.error)}</span>${button('retry-step', 'Retry', 'sparkle', { value: run.job })}` : ''}${change}${progress}`;
     }
     return `<footer class="sb-footer"><div class="sb-actions"><span class="sb-stat">${selected.length ? selected.length+' selected' : count+' '+noun+(count === 1 ? '' : 's')}</span>${tools.join('')}</div><div class="sb-actions sb-progress">${progress}</div></footer>`;
   }
@@ -1952,6 +1963,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
           if (toBoard.gates && !input.dependencies) lastCard.madeFrom = inputsFor(toStage, toBoard).filter(item => item.boardId === toBoard.id)
             .map(({pin}) => ({stage: pin.stage, cardId: pin.cardId}));
           dest.cards.push(lastCard);
+          // The first concept added is the chosen one, so the next gates get to see it.
+          if (!dest.pick && !input.earlier && toBoard.gates?.find(gate => gate.id === toStage)?.kind === 'concept') dest.pick = lastCard.id;
         }
       });
       if (here && lastCard && !inputs.at(-1)?.earlier) {
@@ -2662,7 +2675,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function openAgentForStage(focusedCard) {
     const lock = gates.blockedBy(board(),activeStage(),stale);
     if (lock) return announce('Approve '+lock.label+' before starting another job.');
-    if (frameRunning(frame())) return announce('A job is already running on this gate.');
     if (typeof openAgent !== 'function') { announce('Agent connection is unavailable'); return; }
     openAgent(agentBrief(focusedCard));
   }
@@ -2674,8 +2686,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function pendingRuns() {
     if (!data) return [];
-    return phases().filter(({ phase: { run } }) => run && !run.error && !starting.has(run.job))
-      .map(({ target, stage, phase }) => ({ boardId: target.id, stage, jobId: phase.run.job }));
+    return phases().flatMap(({ target, stage, phase }) => runsOf(phase).filter((run) => !run.error && !starting.has(run.job))
+      .map((run) => ({ boardId: target.id, stage, jobId: run.job })));
   }
 
   function clearLiveRun(id) {
@@ -2686,15 +2698,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   // Have the paired agent make the open phase. The run is kept on the phase, so a reload still collects its draft.
   // With a card it revises that draft; without one it makes a new take from the approved work only.
-  async function makeStep(stage, { card = null, note = '' } = {}) {
+  async function makeStep(stage, { card = null, note = '', retry } = {}) {
     const target = board();
     const boardId = target.id;
-    const { run: previous } = target.frames[stage];
+    const phase = target.frames[stage];
     if (activeStage() !== stage) return;
-    if (previous && !previous.error) { announce(`${detailsFor(stage).label} already has a job in progress`); return; }
     const gate = target.gates?.find(g=>g.id===stage);
     const flow = target.flow;
-    if (flow && flow.path[0] !== stage) { announce('Stop the current gate run first.'); return; }
+    if (flow && (flow.path[0] !== stage || frameRunning(phase))) { announce('Stop the current gate run first.'); return; }
     if (flow && !flow.budget) return pauseFlow(target,'Job limit reached. Stop and start another run to change the limit.');
     const reason = (flow?.paired ? waitingFor(stage) : cannotStart(stage)) || missingInput(stage,card);
     if (reason) { if (flow) pauseFlow(target,reason); else announce(reason); return; }
@@ -2708,15 +2719,18 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const started = stamp();
     const id = crypto.randomUUID().replaceAll('-', '');
     const update = (change) => {
-      const run = phaseOf(boardId, stage)?.run;
-      if (run?.job !== id) return false;
+      const phase = phaseOf(boardId, stage), run = findRun(phase, id);
+      if (!run) return false;
       Object.assign(run, change);
+      setRuns(phase, runsOf(phase));
       return true;
     };
     starting.set(id, 'saving');
     const lighting = (card ? activeRevision(card) : inheritedReference(stage)?.revision)?.lighting;
-    target.frames[stage].run = { started, job: id,
-      ...(gate && {sourceKey:sourceKey(stage,target), paired:flow?.paired || false,flowId:flow?.id}), ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) };
+    // A retry replaces the run that failed. Any other start clears every failed run and leaves the active ones going.
+    const kept = runsOf(phase).filter((run) => retry ? run.job !== retry : !run.error);
+    setRuns(phase, [{ started, job: id,
+      ...(gate && {sourceKey:sourceKey(stage,target), paired:flow?.paired || false,flowId:flow?.id}), ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) }, ...kept]);
     enqueueSave();
     render();
     try {
@@ -2741,16 +2755,16 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   const cancelJob = (id) => fetch(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-  async function cancelStep(stage, target = board()) {
-    const phase = target.frames[stage];
+  async function cancelStep(id) {
+    const { target, phase } = phaseOfRun(id) || {};
+    if (!phase) return;
     if (target.flow) stopFlow(target,'Run cancelled');
-    const id = phase.run?.job;
     if (watched && watched.job === id) watched.cancelled = true;
     clearLiveRun(id);
-    delete phase.run;
+    dropRun(phase, id);
     enqueueSave();
     render();
-    if (id && starting.get(id) !== 'saving' && !(await cancelJob(id)).ok) throw new Error('Hoard could not cancel this run.');
+    if (starting.get(id) !== 'saving' && !(await cancelJob(id)).ok) throw new Error('Hoard could not cancel this run.');
     await refreshWatch();
   }
 
@@ -2809,17 +2823,17 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   async function addStepDraft(boardId, stage, job) {
     const drafts = [];
-    const lighting = phaseOf(boardId, stage)?.run?.lighting;
+    const lighting = findRun(phaseOf(boardId, stage), job.id)?.lighting;
     for (const result of job.results) drafts.push({ ...result, lighting, preview: await snapshotDraft(result.url, lighting), jobId: job.id, sourceRevision: job.revision, dependencies: job.dependencies });
     const phase = phaseOf(boardId, stage);
-    if (phase?.run?.job !== job.id) return;
-    const card = phase.cards.find((entry) => entry.id === phase.run.card);
+    const run = findRun(phase, job.id);
+    if (!run) return;
+    const card = phase.cards.find((entry) => entry.id === run.card);
     // A person changed the card meanwhile: their version stays in front and this one joins its history.
     const target = data.boards.find(b=>b.id===boardId);
-    const run = phase.run;
     const changed = run.sourceKey && run.sourceKey !== sourceKey(stage,target,job.dependencies);
     const earlier = !!changed || (!target.gates && !!card && activeRevision(card)?.id !== job.route?.revision);
-    delete phase.run;
+    dropRun(phase, job.id);
     createCandidates(drafts.map((draft) => ({ ...draft, earlier })), { toBoard: target, toStage: stage, [target.gates ? 'alternativeOf' : 'revisionCardId']: card?.id });
     const added = phase.cards.find((entry) => entry.revisions?.some((revision) => revision.jobId === job.id));
     if (added && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { phase.pick = added.id; enqueueSave(); render(); }
@@ -2852,7 +2866,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       if (gesture) break;
       // A previous result may have awaited a thumbnail while the user cancelled or retried.
       const phase = phaseOf(boardId, stage);
-      if (phase?.run?.job !== jobId || phase.run.error) continue;
+      const run = findRun(phase, jobId);
+      if (!run || run.error) continue;
       if (job?.status === 'queued' || job?.status === 'working') {
         live.set(job.id, Object.assign(live.get(job.id) || {}, { progress: job.progress, status: job.status, reviewStatus:job.reviewStatus }));
         if (job.progress?.model) void shootModel(job.id, job.progress.model);
@@ -2865,9 +2880,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         try { await addStepDraft(boardId, stage, job); }
         finally { live.delete(jobId); }
       } else {
-        phase.run.error = job?.status === 'ready'
+        failRun(phase, jobId, job?.status === 'ready'
           ? 'The agent finished without a draft. Retry to generate one.'
-          : job?.message || 'This run was interrupted. Try again.';
+          : job?.message || 'This run was interrupted. Try again.');
         enqueueSave();
         render();
       }
@@ -2889,7 +2904,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const stages = stageKeys(target);
     const labels = Object.fromEntries(stages.map(id => [id, detailsFor(id, target)?.label || id]));
     const brief = buildAgentBrief({ target, stage, stages, labels, selected, related: inheritedReference(stage),
-      pinned: dependencies(), upstream: target.gates ? inputsFor(stage, target) : null, media: briefMedia, includeApproved: direct });
+      pinned: dependencies(), upstream: target.gates ? inputsFor(stage, target) : null,
+      thread: target.gates ? gates.thread(target, stage, target.flow?.skip).filter(item => !stale(item.result)) : [], media: briefMedia, includeApproved: direct });
     const { route, revision: revisionID, dependencies: pinned } = brief;
     const preferredAtStart = pickedRevision()?.id;
     const sourceAtStart = selected?.id;
@@ -3588,7 +3604,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (action === 'clear-run') {delete board().runMessage;enqueueSave();render();}
     else if (action === 'flow-stop') {
       const stage = board().flow.path[0];
-      if (board().frames[stage].run) await cancelStep(stage);
+      if (board().frames[stage].run) await cancelStep(board().frames[stage].run.job);
       else {stopFlow(board(),'Run stopped');enqueueSave();render();}
     }
     else if (action === 'flow-resume') advance(board());
@@ -3615,18 +3631,19 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (action === 'revise-step') openRevise(value);
     else if (action === 'redo-step') await openStart(value, true);
     else if (action === 'retry-step') {
-      const { run, cards } = board().frames[value];
-      await startTake(value, { card: cards.find((card) => card.id === run?.card), note: run?.note });
+      const { stage, phase } = phaseOfRun(value) || {}, run = findRun(phase, value);
+      if (run) await startTake(stage, { card: phase.cards.find((card) => card.id === run.card), note: run.note, retry: value });
     }
     else if (action === 'cancel-step') await cancelStep(value);
     else if (action === 'watch-step') await watchStep(value);
     else if (action === 'close-watch') { watched = null; watchPanel.hidden = true; }
     else if (action === 'cancel-watched') {
-      const entry = watchedPhase();
-      if (entry) await cancelStep(entry.stage, entry.target);
+      await cancelStep(watched.job);
     }
-    else if (action === 'dismiss-step' && board().frames[value]?.run?.error) {
-      delete board().frames[value].run;
+    else if (action === 'dismiss-step') {
+      const { phase } = phaseOfRun(value) || {};
+      if (!findRun(phase, value)?.error) return;
+      dropRun(phase, value);
       enqueueSave();
       render();
     }

@@ -4,16 +4,23 @@ import { activeApproval, activeRevision, safeURL } from './revisions.js';
 import { branchOf, laneLabel, laneNotes, laneOf, mainName, MAIN } from './alternatives.js';
 import { normalizeSpatial3d, spatial3dBrief, spatial3dData } from './spatial3d.js';
 
-// Everything approved so far, and the cards linked to it by an arrow. Hoard shares up to eight references.
-function stepInputs({target, stage, stages, upstream, media}, inputs) {
-  const shared = [...inputs];
+// Everything approved so far, and the cards linked to it by an arrow. Hoard shares up to eight references, or twelve
+// with a thread: late gates have a model and its picture for most steps behind them.
+function stepInputs({target, stage, stages, upstream, thread, threadName, media}, inputs) {
+  const shared = [...inputs], limit = thread.length ? 12 : 8;
   const add = (name, revision) => {
     const { file, view } = media(revision);
     for (const [label, url] of [[name, file], [`${name} · view`, view]]) {
-      if (url && shared.length < 8 && !shared.some((input) => input.url === url)) shared.push({ name: label, url });
+      if (url && shared.length < limit && !shared.some((input) => input.url === url)) shared.push({ name: label, url });
     }
   };
-  if (upstream) for (const item of upstream) add(item.title,item.revision);
+  if (upstream) for (const item of [...upstream, ...thread]) add(item.title,item.revision);
+  // Drafts of different gates often share a title, so each file is named after its gate too.
+  for (const item of thread) {
+    const { file, view } = media(item.revision);
+    const input = shared.find(({url}) => url === (file || view));
+    if (input) input.name = threadName(item);
+  }
   for (const key of stages.slice(0, stages.indexOf(stage))) {
     const phase = target.frames[key];
     const accepted = upstream
@@ -105,7 +112,7 @@ function describeReview({selected, revision, related, stage, media}) {
   return { spatial, spatialData, brief, reviewView, reviewedName };
 }
 
-export function buildAgentBrief({target, stage, stages, labels, selected, related, pinned, upstream, media, includeApproved = false}) {
+export function buildAgentBrief({target, stage, stages, labels, selected, related, pinned, upstream, thread = [], media, includeApproved = false}) {
   const frame = target.frames[stage];
   const revision = activeRevision(selected);
   // Only this lane's shared notes and notes marked global: Main's notes never reach an alternative's job, nor the reverse.
@@ -119,9 +126,13 @@ export function buildAgentBrief({target, stage, stages, labels, selected, relate
     result?.rationale, revision.assessment?.summary, revision.notes,
     revision.cues?.map(c => `${c.time} s · ${c.label}`).join('\n'),
   ].filter(Boolean).join('\n')).filter(Boolean).join('\n');
+  const threadName = item => `${item.boardId === target.id ? labels[item.stage] : 'Linked board'}: ${item.title}`;
+  const base = thread.find(item => item.revision.id === related?.revision?.id);
   let context = [target.brief,
     target.gates && `Mode: ${gates.modes[target.mode]} · Gate: ${labels[stage]}`,
     sourceNotes,
+    thread.length && `This step's thread, oldest first. ${base && !selected ? `Build on "${threadName(base)}". ` : ''}The rest is reference:\n${
+      thread.toReversed().map(item => `- ${threadName(item)}`).join('\n')}`,
     related && `Inherited reference: ${related.title}`, selected && `Selected draft: ${selected.caption}`,
     selected && branchOf(frame, selected) && `Direction: alternative ${laneLabel(frame, selected)} of this phase (main direction: ${mainName(frame)}). Work on this alternative only.`,
     laneShared.length && `${laneName ? `Notes for ${laneName}` : 'Notes'}:\n${laneShared.map((note) => `- ${note.caption}: ${note.text}`).join('\n')}`,
@@ -148,5 +159,5 @@ export function buildAgentBrief({target, stage, stages, labels, selected, relate
     notes: laneShared.map((note) => note.id), globalNotes: globalShared.map((note) => note.id) };
   const gate = target.gates?.find(g=>g.id===stage);
   return { stage, board: target.id, request: gate && gates.promptFor(gate) + (selected ? '\n\nChange this: ' : ''), context, spatial, spatialData, revision: revisionID, dependencies: pinned, route,
-    inputs: includeApproved ? stepInputs({target, stage, stages, upstream, media}, inputs) : inputs };
+    inputs: includeApproved ? stepInputs({target, stage, stages, upstream, thread, threadName, media}, inputs) : inputs };
 }

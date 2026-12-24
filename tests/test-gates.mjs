@@ -52,7 +52,8 @@ for (const key of Object.keys(gates.presets)) {
 }
 for (const mode of Object.keys(gates.modes)) for (const {kind} of gates.library(mode)) {
   const gate = gates.instance(mode,kind), prompt = gates.promptFor(gate);
-  assert.ok(prompt?.length > 100 && prompt.length <= 1500,kind);
+  assert.match(prompt,/^This is the .+\.$/,kind);
+  assert.ok(prompt.length <= 300,`${kind}: a default only says what the step is`);
   gates.setPrompt(gate,' My own words. ');
   assert.equal(gates.promptFor(gate),'My own words.');
   gates.setPrompt(gate,prompt);
