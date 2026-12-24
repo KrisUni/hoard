@@ -1,4 +1,4 @@
-"""Live agent activity stays in memory. Jobs save only the numeric token summary."""
+"""Live agent activity stays in memory. Jobs save only the numeric token summary and the agent's closing report."""
 
 from collections import deque
 from datetime import datetime, timezone
@@ -11,6 +11,7 @@ import uuid
 
 MAX_LINES = 30
 MAX_LOG = 2000
+MAX_REPORT = 4000
 MAX_PENDING = 64 * 1024 * 1024
 PART = '\\"shape\\"'  # one part, as it appears inside a file that is still being written
 
@@ -46,6 +47,7 @@ class Progress:
         self._parts = 0
         self.names = {}  # copied input file -> the name shown on the board
         self.model = b""
+        self.report = ""  # what the agent said when it was done, for the agents that use its draft
         self._version = 0
         self._messages = {}
         self._streams = {}
@@ -85,6 +87,9 @@ class Progress:
             self._answered = False
         elif event.get("type") == "result":
             self._answered = True
+            if not event.get("is_error") and isinstance(text := event.get("result"), str):
+                # An answer to a late message adds to the report. It does not replace it.
+                self.report = f"{self.report}\n\n{text}".strip()[-MAX_REPORT:]
         if self._answered and not self._unread:
             self._hang_up()
 
