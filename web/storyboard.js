@@ -12,7 +12,8 @@ import { createNotices } from './notices.js';
 import { decisionOn, fitsPath, followPath, offPath, stringsMarkup } from './paths.js';
 import { shapesMarkup, arrowHandle, groupCards, ungroup, linkCards, unlink, pruneShapes,
   linkPhases, phaseLinksMarkup, prunePhaseLinks } from './shapes.js';
-import { markupLayer } from './markup.js';
+import { STAGES, RECIPES, stageKeys } from './board-stages.js';
+import { icon, esc, button, preview, setPreviews, mediaURL, modelURL, matchMedia, drawable, moves, position, MODEL_FILE } from './board-elements.js';
 import { createBoardSave, ENDPOINT } from './board-save.js';
 import { createBoardHistory } from './board-history.js';
 import { ZOOM_STEP } from './camera.js';
@@ -21,7 +22,6 @@ import { createBoardGestures } from './board-gestures.js';
 import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
 import { openFocus } from './focus.js';
-import { spatialLayer } from './spatial.js';
 import { normalizeSpatial3d, spatial3dSummary } from './spatial3d.js';
 import { historyMarkup } from './history.js';
 import { cardTimeline, timelineMarkup, restoredDraft, versionOf, relatedCards } from './timeline.js';
@@ -39,81 +39,12 @@ import { canMake, stepRequest } from './steps.js';
 const ITEM_MIME = 'application/x-hoard-item';
 const EMPTY_FIELD = 370;
 const DRAFT_FORMATS = '.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.glb,.fbx,.obj,.blend,.zip';
-const ICONS = {
-  pen: '<path d="m4 16 12-12 4 4-12 12H4v-4zm10-10 4 4M3 22h18"/>',
-  group: '<rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/><path d="M7 8h6v5H7zm6 5h4v4h-4z"/>',
-  branch: '<path d="M6 17V7m0 9c0-6 12 0 12-9"/><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="6" cy="19" r="2"/>',
-  chevron: '<path d="m9 6 6 6-6 6"/>', down: '<path d="m6 9 6 6 6-6"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>', minus: '<path d="M5 12h14"/>',
-  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
-  library: '<path d="M4 5h4v14H4zM10 5h4v14h-4zM16 6l3-1 4 13-3 1z"/>',
-  note: '<path d="M5 3h14a2 2 0 0 1 2 2v10l-6 6H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 21v-6h6M7 8h10M7 12h5"/>',
-  undo: '<path d="M9 10 4 5l5-5M4 5h10a7 7 0 0 1 0 14H9" transform="translate(0 2)"/>',
-  redo: '<path d="m15 10 5-5-5-5m5 5H10a7 7 0 0 0 0 14h5" transform="translate(0 2)"/>',
-  map: '<path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6-14v16"/>',
-  check: '<path d="m5 12 4 4L19 6"/>', close: '<path d="m6 6 12 12M18 6 6 18"/>',
-  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.3"/><path d="m3 17 5-4 4 3 4-5 5 5"/>',
-  cube: '<path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
-  film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 5v14m10-14v14M3 9h4m-4 6h4m10-6h4m-4 6h4"/>',
-  pin: '<path d="m16 3 5 5-4 1-4 4v4l-2 2-6-6 2-2h4l4-4zM8 16l-5 5"/>',
-  expand: '<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/>',
-  hand: '<path d="M7 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6c0 3-2 6-5 6h-2c-2 0-3-1-4-2l-4-4a1.5 1.5 0 0 1 2-2z"/>',
-  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h1m-1 6h1m-1 6h1"/>',
-  compare: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M12 5v14m-6-7h3m6 0h3m-10 2 2-2-2-2m8 0-2 2 2 2"/>',
-  arrow: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
-  upload: '<path d="M4 16v4h16v-4M12 16V4m-5 5 5-5 5 5"/>',
-  sparkle: '<path d="M12 3c0 5-4 9-9 9 5 0 9 4 9 9 0-5 4-9 9-9-5 0-9-4-9-9zM5 4v4M3 6h4"/>',
-  dots: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
-  lock: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>',
-  history: '<path d="M3 12a9 9 0 1 1 2.6 6.4M3 5v7h7m2-5v5l3 2"/>',
-  download: '<path d="M4 16v4h16v-4M12 4v12m-5-5 5 5 5-5"/>',
-};
-
-const STAGES = {
-  concept: { label: 'Concept', description: 'Collect references and compare a few directions.', accept: 'Choose direction', add: 'Add reference', empty: 'Add your first reference', checks: [] },
-  whitebox: { label: 'Whitebox', description: 'Use plain geometry to check proportions, scale and modular bounds.', accept: 'Approve whitebox', add: 'Add blockout', empty: 'Add a blockout', checks: ['Scale and proportions checked', 'Footprint and modular snap bounds checked'] },
-  detail: { label: 'Detail mesh', description: 'Review the detailed mesh, topology, UVs and pivot before texturing.', accept: 'Approve mesh', add: 'Add mesh draft', empty: 'Add a detail mesh draft', checks: ['Silhouette and proportions checked', 'Topology, UVs and pivot checked'] },
-  base_color: { label: 'Base color', description: 'Lock the base color palette and material IDs before adding surface noise or wear.', accept: 'Approve base color', add: 'Add base color draft', empty: 'Add a base color pass', checks: ['Color palette and contrast checked', 'Material zones clearly separated'] },
-  textures: { label: 'Textures & materials', description: 'Review roughness, normal, metallic, wear and decal passes on the 3D mesh.', accept: 'Approve textures', add: 'Add texture draft', empty: 'Add a textured mesh or material pass', checks: ['Roughness, normal and metallic response checked', 'Seams, tiling and wear checked'] },
-  anim_brief: { label: 'Brief & reference', description: 'Lock reference footage, pose sheets and key gameplay cues.', accept: 'Approve brief', add: 'Add reference', empty: 'Add animation reference', checks: [] },
-  key_poses: { label: 'Key poses', description: 'Review stepped blocking poses before splining motion.', accept: 'Approve key poses', add: 'Add blocking clip', empty: 'Add a key-pose blocking clip', checks: ['Silhouette readability checked', 'Anticipation, impact and recovery poses checked'] },
-  timing: { label: 'Timing & motion', description: 'Check splined timing, root motion and weapon arcs.', accept: 'Approve timing', add: 'Add motion pass', empty: 'Add a timing and motion clip', checks: ['Pacing and weight checked', 'Arcs and root travel checked'] },
-  anim_polish: { label: 'Polish & contacts', description: 'Verify foot locking, follow-through and loop or transition seams.', accept: 'Approve polish', add: 'Add polished clip', empty: 'Add a polished animation clip', checks: ['Foot contacts and weapon alignment checked', 'Transitions and secondary motion checked'] },
-  vfx_concept: { label: 'Concept & timing', description: 'Lock the keyframe strip, duration and visual hierarchy.', accept: 'Approve VFX concept', add: 'Add VFX concept', empty: 'Add a VFX concept or timing strip', checks: [] },
-  vfx_shape: { label: 'Shape & motion', description: 'Check emitter shape and motion without color distraction.', accept: 'Approve shape & motion', add: 'Add motion proxy', empty: 'Add a grayscale shape and motion draft', checks: ['Emitter bounds and scale checked', 'Speed and trajectory checked'] },
-  vfx_color: { label: 'Color & value', description: 'Lock the value contrast and color palette.', accept: 'Approve color & value', add: 'Add color pass', empty: 'Add a color and value pass', checks: ['Contrast against dark and light backgrounds checked', 'Palette matches art direction'] },
-  vfx_shaders: { label: 'Textures & shaders', description: 'Inspect flipbook playback, noise masks and tiling.', accept: 'Approve textures & shaders', add: 'Add shader draft', empty: 'Add flipbooks or shader capture', checks: ['Flipbook timing and seams checked', 'Shader readability checked'] },
-  build: { label: 'Build', description: 'Review the geometry and kit pieces before adding surface detail.', accept: 'Approve geometry', add: 'Add mesh draft', empty: 'Add a mesh draft', checks: ['Scale and pivots checked', 'Collision checked', 'Topology and UVs checked'] },
-  surface: { label: 'Surface and motion', description: 'Review the material, animation or effects against the approved work.', accept: 'Approve surface and motion', add: 'Add craft draft', empty: 'Add a craft draft', checks: ['Target inputs checked', 'Appearance or movement checked'] },
-  material: { label: 'Material', description: 'Compare colour, tile size and roughness in neutral and scene lighting.', accept: 'Approve material', add: 'Add material draft', empty: 'Add a material draft', checks: ['Maps and colour space checked', 'Tiling and seams checked', 'Scene lighting and memory checked'] },
-  animation: { label: 'Animation', description: 'Check anticipation, impact and recovery against the gameplay cue.', accept: 'Approve animation', add: 'Add an animation take', empty: 'Add an animation take', checks: ['Target skeleton checked', 'Foot contacts and root motion checked', 'Timing and transitions checked'] },
-  effect: { label: 'VFX', description: 'Compare timing, readability and cost with a rough emitter.', accept: 'Approve effect', add: 'Add effect draft', empty: 'Add effect draft', checks: ['Timing and readability checked', 'Emitter bounds and cost checked'] },
-  encounter: { label: 'Encounter', description: 'Align the takes to one gameplay event and capture a normal-speed pass.', accept: 'Approve encounter', add: 'Add encounter draft', empty: 'Add encounter draft', checks: ['Named event recorded', 'Gameplay timing checked', 'Readability checked'] },
-  game: { label: 'In-engine QA', description: 'Attach a capture of the exact revisions in a separate project workspace.', accept: 'Approve capture', add: 'Add gameplay capture', empty: 'Add a gameplay capture', checks: ['Gameplay distance and lighting checked', 'Performance and readability checked'] },
-  review: { label: 'Review', description: 'Review the selected revisions, evidence and dependencies.', accept: 'Keep as draft', add: 'Add review evidence', empty: 'Review the selected revisions', checks: [] },
-};
-
-const RECIPES = {
-  asset: { label: '3D Asset (Layered)', stages: ['concept', 'whitebox', 'detail', 'base_color', 'textures', 'game'] },
-  animation_layered: { label: 'Animation (Layered)', stages: ['anim_brief', 'key_poses', 'timing', 'anim_polish', 'game'] },
-  vfx_layered: { label: 'VFX (Layered)', stages: ['vfx_concept', 'vfx_shape', 'vfx_color', 'vfx_shaders', 'game'] },
-  location: { label: 'Location or mesh (Classic)', stages: ['concept', 'whitebox', 'build', 'surface', 'game', 'review'] },
-  concept: { label: 'Concept only', stages: ['concept'] },
-  material: { label: 'Texture or material', stages: ['material', 'game', 'review'] },
-  animation: { label: 'Character animation (Classic)', stages: ['animation', 'game', 'review'] },
-  effect: { label: 'Niagara VFX (Classic)', stages: ['effect', 'game', 'review'] },
-  encounter: { label: 'Combined encounter', stages: ['encounter', 'game', 'review'] },
-};
-
-const icon = (name, size = 16) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
-const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const uid = () => globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 const stamp = () => new Date().toISOString();
 const duplicate = (value) => structuredClone(value);
 const filename = (value) => String(value || '').split('/').pop();
 const stripExtension = (value) => filename(value).replace(/\.[^.]+$/, '');
 const trim = (value) => String(value || '').trim();
-const stageKeys = (board) => board.gates?.map(g => g.id) || (RECIPES[board.recipe] || RECIPES.location).stages;
 const defaultFrame = (stage) => ({ cards: [], pick: null, evidence: {}, approvals: [], approvalId: null });
 
 function boardRecord(title, recipe, brief, parent = null) {
@@ -139,69 +70,6 @@ function sampleData() {
   frame.pick = 'tower';
   return { activeBoard: board.id, boards: [board] };
 }
-
-function button(action, label, glyph = '', options = {}) {
-  const { css = '', value, disabled = false, compact = false, iconOnly = false, pressed, title = label } = options;
-  return `<button type="button" class="sb-btn ${css}${iconOnly ? ' sb-icon' : ''}" data-sb-action="${esc(action)}"${value === undefined ? '' : ` data-sb-value="${esc(value)}"`}${disabled ? ' disabled' : ''}${pressed === undefined ? '' : ` aria-pressed="${pressed}"`} title="${esc(title)}"${iconOnly ? ` aria-label="${esc(label)}"` : ''}>${glyph ? icon(glyph) : ''}${iconOnly ? '' : `<span${compact ? ' class="sb-label-sm"' : ''}>${esc(label)}</span>`}</button>`;
-}
-
-// Generated 3D previews, keyed by source content (see previews.py). Refreshed by each mounted board.
-let generated = { sources: {}, previews: {} };
-const MODEL_FILE = /\.(glb|gltf|fbx|obj|blend)$/i;
-
-function generatedPreview(revision) {
-  if (!revision) return null;
-  // A retained or unverified older revision never borrows the preview of the source as it is today (20-A).
-  const digest = (typeof revision.url === 'string' && generated.sources[`draft:${revision.url}`]) ||
-    (!revision.retained && !revision.unverified && revision.asset?.uid && generated.sources[`catalogue:${revision.asset.uid}`]);
-  return digest ? generated.previews[digest] || null : null;
-}
-
-function mediaURL(revision) {
-  if (!revision) return '';
-  if (revision.preview) return revision.preview;
-  const first = revision.previews?.[0];
-  if (typeof first === 'string') return first;
-  if (first?.url) return first.url;
-  const rendered = generatedPreview(revision)?.thumb || '';
-  if (revision.url) return rendered && MODEL_FILE.test(revision.url.split(/[?#]/)[0]) ? rendered : revision.url;
-  return revision.asset?.thumb && revision.asset.id && !revision.asset.offline ? `/thumb/${encodeURIComponent(revision.asset.id)}?s=1024` : rendered;
-}
-
-function matchMedia(url, extensions) {
-  return extensions.test(url.split(/[?#]/)[0]);
-}
-
-function preview(revision, { controls = false, label = '', height, fallback } = {}) {
-  const url = safeURL(mediaURL(revision));
-  const video = matchMedia(url, /\.(webm|mp4)$/i);
-  const image = url.startsWith('/thumb/') || matchMedia(url, /\.(jpe?g|png|gif|webp)$/i);
-  const glyph = video ? 'film' : revision ? 'cube' : 'image';
-  const pending = { queued: 'Preparing 3D preview', working: 'Preparing 3D preview', failed: '3D preview failed' }[generatedPreview(revision)?.status];
-  const hint = fallback || (revision?.earlier ? 'Earlier brief' : pending || revision?.kind) || (revision?.asset?.offline ? 'Source offline' : 'No preview');
-  const placeholder = `<div class="sb-preview-placeholder"${image || video ? ' hidden' : ''}>${icon(glyph, 26)}<span>${esc(hint)}</span></div>`;
-  const content = image ? `<img draggable="false" decoding="async" alt="${esc(label)}" src="${esc(url)}">` : video ? `<video preload="metadata" playsinline ${controls ? 'controls' : 'muted'} aria-label="${esc(label)}" src="${esc(url)}"></video>` : '';
-  return `<div class="sb-preview"${height ? ` style="height:${height}px"` : ''}>${content}${image && revision?.markup ? (revision.markup.version === 2 ? spatialLayer : markupLayer)(revision.markup, {url,fit:controls ? 'contain' : 'cover'}) : ''}${placeholder}</div>`;
-}
-
-// A GLB to explore live: the generated preview, or a GLB draft before its preview is ready.
-function modelURL(revision) {
-  if (!revision) return '';
-  const generated = generatedPreview(revision);
-  if (generated?.status === 'ready' && safeURL(generated.glb)) return generated.glb;
-  const url = safeURL(revision.url);
-  return url && /\.glb$/i.test(url.split(/[?#]/)[0]) ? url : '';
-}
-
-// A clip can be played, and a rig can be bent.
-const moves = ({modelStats:stats}) => !!(stats?.clips?.length || stats?.bones?.length);
-
-function drawable(revision) {
-  const url = safeURL(mediaURL(revision));
-  return url.startsWith('/thumb/') || matchMedia(url, /\.(jpe?g|png|gif|webp)$/i);
-}
-
-function position(card) { return `left:${Number(card.x)}px;top:${Number(card.y)}px;width:${Number(card.w)}px`; }
 
 export async function mountStoryboard(root, { openAgent, runAgent, demo = false, project = 'Hoard', loadLive3d = () => import('./live3d.js'), loadFocus3d = () => import('./focus3d.js') } = {}) {
   root.classList.add('sb');
@@ -1662,8 +1530,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const response = await fetch('/api/previews');
       if (!response.ok) return;
       const next = await response.json();
-      const changed = JSON.stringify([next.sources, next.previews]) !== JSON.stringify([generated.sources, generated.previews]);
-      generated = next;
+      const changed = setPreviews(next);
       if (changed && data && !mapActive && !gestures.active && !otherDialog() && !isFolding(host)) render();
       if (root.isConnected && Object.values(next.previews || {}).some((p) => p.status === 'queued' || p.status === 'working')) {
         previewTimer = setTimeout(refreshPreviews, 4000);
