@@ -36,6 +36,7 @@ import { TOOLS, reviewSteps, checkSteps, planEntries, planState, planLine, skipp
 import { tokenCount, tokenLabel, tokenDetails } from './usage.js';
 import {stepFields} from './step-dialog.js';
 import { canMake, stepRequest } from './steps.js';
+import { shortcutsMarkup } from './shortcuts.js';
 
 const ITEM_MIME = 'application/x-hoard-item';
 const DRAFT_FORMATS = '.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.glb,.fbx,.obj,.blend,.zip';
@@ -2797,216 +2798,228 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     edit(() => unlink(stage ? board().frames[stage] : board(), id), 'Arrow removed');
   }
 
-  async function handle(action, value, event) {
-    if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Hoard 2.1',body:`<dl class="sb-details-list">
-        <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
-        <dt>Delete a storyboard</dt><dd>On the map, swipe it left and press Delete, or keep swiping past the middle. Undo brings it back.</dd>
-        <dt>Focus</dt><dd>Double-click an image to draw, add notes and move masked areas.</dd>
-        <dt>3D Focus</dt><dd>Click 3D · Parts to browse individual parts. Scale the selection or the whole model. Delete or Backspace removes a selected part. Save revision keeps the edited model as a new draft. 1, 3 and 7 give front, right and top views. 5 switches perspective and orthographic.</dd>
-        <dt>3D review</dt><dd>Ctrl or Cmd + click toggles parts. Backspace deletes selected parts. F frames them. G, R and S move, rotate and scale them. L opens lighting. Scaling or deleting saves all current transforms into the new model. Moves and rotations alone stay as proposals. D draws, P pins a note and M marks a region. The original stays in history.</dd>
-        <dt>Move around</dt><dd>Drag the background to pan. Scroll to move between phases.</dd>
-        <dt>Zoom</dt><dd>Ctrl or Cmd + scroll. F fits this phase. Shift + 1 opens history.</dd>
-        <dt>Select</dt><dd>Hold Ctrl, Cmd or Shift while clicking cards or dragging a selection box.</dd>
-        <dt>Gates</dt><dd>Drag a gate by its name to move it. The concept stays first. × removes a gate; Undo or Gates brings it back with its work.</dd>
-        <dt>Paths</dt><dd>Strings show which card was made from which. Click a card to light its path; the next Make builds from it. Every path keeps its own approvals.</dd>
-        <dt>Alternate</dt><dd>Makes a changed version next to the original. Nothing is replaced.</dd>
-        <dt>Field size</dt><dd>Drag the dotted line under a field to make it taller or shorter.</dd>
-        <dt>Resize</dt><dd>Drag a selected corner. Hold Shift to keep proportions.</dd>
-        <dt>Arrange</dt><dd>Ctrl or Cmd + G creates a frame. Drag its label to move the group.</dd>
-        <dt>Alternatives</dt><dd>Select a card or frame and press Ctrl or Cmd + D. Create alternative keeps the asset and opens a lane beside the main direction; Duplicate makes a separate copy. With nothing selected, Alternative layout branches the whole phase. Collapse a lane into a stack or make it the main direction. Replace in Main brings single cards in and moves the cards they replace aside. Approvals never change.</dd>
-        <dt>Arrow</dt><dd>Drag the round arrow handle on a card, note or frame to another object. You can also click the handle and then the destination. Hold near an edge to scroll.</dd>
-        <dt>Add</dt><dd>N adds a sticky note. Click to type, drag its label to move it, or press Esc to finish writing. Paste a screenshot with Ctrl or Cmd + V.</dd>
-        <dt>Revisit</dt><dd>Use History for approval history and Duplicate branch. Changes stay drafts until approved.</dd>
-      </dl>`});
-      return;
-    }
-    if (action === 'load') { await load(); return; }
-    if (!data) return;
-    if (action === 'gates' || action.startsWith('gate-')) {
-      gatePanel({board:board(),data,stages:stageKeys(board()),legacy:STAGES,dialog,modal,close:closeDialog,edit,button,submit:submitButton,esc,uid,
-        reset:()=>{selection.clear();selectedByStage.clear();resetTools();},run:startFlow})(action,value);
-    }
-    else if (action === 'remove-gate') removeGate(value);
-    else if (action === 'accept-gate' || action === 'dismiss-gate') {
-      const accepted = action === 'accept-gate';
-      edit(()=>gates.answerSuggestion(board(),value,accepted), accepted ? 'Gate added' : 'Suggestion dismissed');
-    }
-    else if (action === 'clear-run') {delete board().runMessage;enqueueSave();render();}
-    else if (action === 'flow-stop') {
+  // What each data-sb-action does. handle() below runs them; the gate-… actions are in gate-panel.js.
+  // An error goes to the person, except from the calls marked void: those are not waited for.
+  const actions = {
+    help: () => modal({title:'Canvas shortcuts',description:'Hoard 2.1',body:shortcutsMarkup}),
+    close: () => closeDialog(),
+
+    // Saving and loading
+    load: () => load(),
+    'save-retry': () => saves.retry(),
+    'save-conflict': () => conflictDialog(),
+    'save-local': () => downloadJSON(data, 'hoard-local-boards.json'),
+    'load-remote'() { closeDialog(); boardHistory.clear(); saves.discard(); return load(); },
+    undo: () => undo(),
+    redo: () => redo(),
+
+    // Looking around
+    map: () => goToMap(),
+    stage(value) { closeDialog(); activate(value); },
+    fold: value => toggleFold(value),
+    overview() { resetTools(); boardCamera.save(); overview = !overview; render(); },
+    list() { resetTools(); listMode = !listMode; render(); },
+    hand() { hand = !hand; render(); },
+    fit: () => boardCamera.fit(),
+    'fit-all': () => boardCamera.fitAll(),
+    'zoom-in': () => boardCamera.zoomAt(ZOOM_STEP, undefined, undefined, true),
+    'zoom-out': () => boardCamera.zoomAt(1 / ZOOM_STEP, undefined, undefined, true),
+
+    // Boards and where they came from
+    'open-board'(value) { closeDialog(); showBoard(value); },
+    child(value) { const card = named(value); if (card) openNewBoard(card); },
+    fork: () => duplicateBranch(),
+    'link-animation': value => openNewBoard(named(value), 'animation_layered'),
+    'link-effect': value => openNewBoard(named(value), 'vfx_layered'),
+    brief: () => openBrief(),
+    'review-parent': () => reviewParent(),
+    inherited() {
+      const ref = inheritedReference();
+      if (ref) modal({ title: ref.title, description: 'Inherited reference', body: preview(ref.revision, { controls: true, height: 245 }),
+        footer: button('open-inherited', 'Open source stage', 'arrow', { value: `${ref.boardId}:${ref.stage}` }) });
+    },
+    'open-inherited'(value) {
+      const [boardId, stage] = value.split(':');
+      closeDialog();
+      showBoard(boardId);
+      activate(stage);
+    },
+
+    // Gates and runs through them
+    'remove-gate': value => removeGate(value),
+    'accept-gate': value => edit(() => gates.answerSuggestion(board(), value, true), 'Gate added'),
+    'dismiss-gate': value => edit(() => gates.answerSuggestion(board(), value, false), 'Suggestion dismissed'),
+    'clear-run'() { delete board().runMessage; enqueueSave(); render(); },
+    async 'flow-stop'() {
       const stage = board().flow.path[0];
       if (board().frames[stage].run) await cancelStep(board().frames[stage].run.job);
       else {stopFlow(board(),'Run stopped');enqueueSave();render();}
-    }
-    else if (action === 'flow-resume') advance(board());
-    else if (action === 'use-model') useModel();
-    else if (action === 'measure-gate') recordMeasurement(named(value));
-    else if (action === 'clip-cues') clipCues(named(value));
-    else if (action === 'link-animation' || action === 'link-effect') openNewBoard(named(value),action==='link-animation'?'animation_layered':'vfx_layered');
-    else if (action === 'map') goToMap();
-    else if (action === 'toggle-prompt') {
-      const card = named(value);
-      card.promptOpen = !card.promptOpen;
-      enqueueSave();
-      render();
-    }
-    else if (action === 'focus3d') void openFocus3d(named(value));
-    else if (action === 'play-card') void playCard(named(value));
-    else if (action === 'stage') { closeDialog(); activate(value); }
-    else if (action === 'open-step') {
+    },
+    'flow-resume': () => advance(board()),
+    'use-model': () => useModel(),
+    'measure-gate': value => recordMeasurement(named(value)),
+    'clip-cues': value => clipCues(named(value)),
+
+    // Agent jobs
+    agent() { closeDialog(); openAgentForStage(); },
+    async 'open-step'(value) {
       closeDialog();
       activate(value);
       // With gates, this path can lack a draft while others have one.
       if (stepEmpty(value) || (board().gates && !frame().pick)) await openStart(value);
-    }
-    else if (action === 'revise-step') openRevise(value);
-    else if (action === 'redo-step') await openStart(value, true);
-    else if (action === 'retry-step') {
+    },
+    'revise-step': value => openRevise(value),
+    'redo-step': value => openStart(value, true),
+    async 'retry-step'(value) {
       const { stage, phase } = boardRuns.find(value) || {}, run = findRun(phase, value);
       if (run) {
         notices.close(value);
         await startTake(stage, { card: phase.cards.find((card) => card.id === run.card), note: run.note, retry: value });
       }
-    }
-    else if (action === 'cancel-step') await cancelStep(value);
-    else if (action === 'watch-step') await watchStep(value);
-    else if (action === 'open-notice') openNotice(value);
-    else if (action === 'close-notice') notices.close(value);
-    else if (action === 'close-watch') { watched = null; watchPanel.hidden = true; }
-    else if (action === 'cancel-watched') {
-      await cancelStep(watched.job);
-    }
-    else if (action === 'dismiss-step') {
+    },
+    'cancel-step': value => cancelStep(value),
+    'dismiss-step'(value) {
       const { phase } = boardRuns.find(value) || {};
       if (!findRun(phase, value)?.error) return;
       dropRun(phase, value);
       notices.close(value);
       enqueueSave();
       render();
-    }
-    else if (action === 'review-parent') reviewParent();
-    else if (action === 'fork') duplicateBranch();
-    else if (action === 'alternative') openAlternative();
-    else if (action === 'lane-collapse' || action === 'lane-expand') toggleLane(value, action === 'lane-collapse');
-    else if (action === 'lane-main') makeMain(value);
-    else if (action === 'lane-rename') renameAlternative(value);
-    else if (action === 'lane-discard') discardAlternative(value);
-    else if (action === 'inspect-history') inspectApproval(value);
-    else if (action === 'fold') toggleFold(value);
-    else if (action === 'unlink') deleteLink(value);
-    else if (action === 'unlink-phase') deleteLink(value, null);
-    else if (action === 'group') groupSelection();
-    else if (action === 'ungroup') edit(() => {
+    },
+    'watch-step': value => watchStep(value),
+    'cancel-watched': () => cancelStep(watched.job),
+    'close-watch'() { watched = null; watchPanel.hidden = true; },
+    'open-notice': value => openNotice(value),
+    'close-notice': value => notices.close(value),
+    tokens: () => showUsage(),
+    'toggle-prompt'(value) {
+      const card = named(value);
+      card.promptOpen = !card.promptOpen;
+      enqueueSave();
+      render();
+    },
+
+    // Cards
+    note: () => addNote(),
+    library: () => openLibrary(),
+    upload: () => openUpload(),
+    'sample-blockout'() {
+      closeDialog();
+      createCandidates([{ name: 'Crossing blockout', url: '/storyboard-art/whitebox.jpg', kind: 'Illustrative blockout' }]);
+    },
+    card: value => openCard(named(value)),
+    focus3d(value) { void openFocus3d(named(value)); },
+    'play-card'(value) { void playCard(named(value)); },
+    'select-list': (value, event) => selectCard(value, event.shiftKey || event.ctrlKey || event.metaKey),
+    pick(value) { closeDialog(); pick(value); },
+    'move-placement': value => movePlacement(named(value)),
+    remove: () => removeCards(),
+    'remove-one'(value) { closeDialog(); selection = new Set([value]); removeCards(); },
+    group: () => groupSelection(),
+    ungroup: value => edit(() => {
       ungroup(frame(),value);
       pruneShapes(frame());
       prunePhaseLinks(board(),activeStage());
-    }, 'Frame removed. Cards kept.');
-    else if (action === 'open-board') { closeDialog(); showBoard(value); }
-    else if (action === 'child') { const card = named(value); if (card) openNewBoard(card); }
-    else if (action === 'brief') openBrief();
-    else if (action === 'stage-settings') openStageSettings();
-    else if (action === 'tokens') showUsage();
-    else if (action === 'note') addNote();
-    else if (action === 'library') await openLibrary();
-    else if (action === 'close') closeDialog();
-    else if (action === 'undo') undo();
-    else if (action === 'redo') redo();
-    else if (action === 'overview') { resetTools(); boardCamera.save(); overview = !overview; render(); }
-    else if (action === 'upload') openUpload();
-    else if (action === 'sample-blockout') {
-      closeDialog();
-      createCandidates([{ name: 'Crossing blockout', url: '/storyboard-art/whitebox.jpg', kind: 'Illustrative blockout' }]);
-    }
-    else if (action === 'card') openCard(named(value));
-    else if (action === 'compare') compareCards(selectedCards().filter((card) => card.kind !== 'note').map((card) => ({ card, revision: activeRevision(card) })));
-    else if (action === 'compare-pick') {
+    }, 'Frame removed. Cards kept.'),
+    unlink: value => deleteLink(value),
+    'unlink-phase': value => deleteLink(value, null),
+
+    // Revisions
+    compare: () => compareCards(selectedCards().filter((card) => card.kind !== 'note').map((card) => ({ card, revision: activeRevision(card) }))),
+    'compare-pick'(value) {
       closeDialog();
       pick(...value.split(':'));
-    }
-    else if (action === 'use-revision') showVersion(...value.split(':'));
-    else if (action === 'restore-revision') restoreRevision(...value.split(':'));
-    else if (action === 'timeline-compare') {
+    },
+    'use-revision': value => showVersion(...value.split(':')),
+    'restore-revision': value => restoreRevision(...value.split(':')),
+    'timeline-compare'() {
       // In timeline order, newest first, so A is the newer revision whichever was ticked first.
       const keys = [...dialog.querySelectorAll('[data-sb-timeline-pick]')].filter((input) => timelineOrder.includes(input) && input.checked).map((input) => input.value);
       if (keys.length !== 2) throw new Error('Choose two revisions to compare.');
       compareTimeline(...keys);
-    }
-    else if (action === 'timeline-lane') {
+    },
+    'timeline-lane'(value) {
       const [cardId, otherId, revisionId] = value.split(':');
       const card = named(cardId);
       if (card) compareTimeline(`${card.id}:${card.revisionId}`, `${otherId}:${revisionId}`);
-    }
-    else if (action === 'pick') { closeDialog(); pick(value); }
-
-    else if (action === 'verify-source') verifySource(named(value));
-    else if (action === 'refresh-source') {
+    },
+    'verify-source': value => verifySource(named(value)),
+    async 'refresh-source'(value) {
       const card = named(value);
       const rev = liveRevision(activeRevision(card));
       if (!rev?.asset) return;
       const snapshot = await snapshotAsset(rev, true);
       closeDialog();
       createCandidates([{ name: card.caption, kind: rev.kind, asset: rev.asset, sha256: snapshot.sha256 }], { revisionCardId: card.id });
+    },
+
+    // Alternatives
+    alternative: () => openAlternative(),
+    'lane-collapse': value => toggleLane(value, true),
+    'lane-expand': value => toggleLane(value, false),
+    'lane-main': value => makeMain(value),
+    'lane-rename': value => renameAlternative(value),
+    'lane-discard': value => discardAlternative(value),
+    'replace-main'(value) { void openReplace(value ? [value] : [...selection]); },
+    'replace-recheck'(value) { const [lane, list] = value.split('|'); closeDialog(); void openReplace(list.split(','), lane); },
+
+    // Approval and review
+    'stage-settings': () => openStageSettings(),
+    approval: () => openApproval(),
+    'save-checks': () => saveChecks(),
+    history: () => decisionHistory(),
+    'inspect-history': value => inspectApproval(value),
+    'restore-decision': value => restoreDecision(value),
+    review: () => openReview(),
+    'keep-draft': () => reviewStatus('Draft'),
+    'request-changes': () => reviewStatus('Changes requested'),
+    'download-review': () => downloadJSON(handoff(), `hoard-${board().title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-review.json`),
+
+    // Blender and Unreal
+    'blender-sends': value => openBlenderSends(value),
+    'overview-blender': value => openBlenderSends(value),
+    'blender-add': value => answerSend(value, addBlenderDraft),
+    'blender-cameras': value => answerSend(value, addBlenderCameras),
+    'blender-dismiss': value => answerSend(value, dismissBlenderSend),
+    captures: value => openCaptures(value),
+    'overview-captures': value => openCaptures(value),
+    'capture-request': value => openCaptureRequest(value),
+    'capture-add': value => answerCapture(value, addCapture),
+    'capture-dismiss': value => answerCapture(value, id => captureJobAction(id, 'dismiss')),
+    'capture-cancel': value => answerCapture(value, id => captureJobAction(id, 'cancel')),
+    apply: value => openApply(value),
+    'overview-plans': value => openApply(value),
+    'apply-cancel': value => answerPlan(value, 'cancel'),
+    'apply-dismiss': value => answerPlan(value, 'dismiss'),
+  };
+
+  // These lists stay open until nothing is left to answer.
+  async function answerSend(id, answer) {
+    const stage = blenderSends().find((send) => send.job.id === id)?.stage;
+    await answer(id);
+    render();
+    if (dialogID === 'blender-sends' || !dialog.open) blenderSends(stage).length ? openBlenderSends(stage) : closeDialog();
+  }
+  async function answerCapture(id, answer) {
+    const stage = captures().find((entry) => entry.job.id === id)?.stage;
+    await answer(id);
+    render();
+    if (dialogID === 'captures' || !dialog.open) captures(stage).length ? openCaptures(stage) : closeDialog();
+  }
+  async function answerPlan(id, op) {
+    await applyJobAction(id, op);
+    render();
+    openApply(applyStage);
+  }
+
+  async function handle(action, value, event) {
+    // Until the boards are loaded, or when they can't be, only these two work.
+    if (!data && action !== 'load' && action !== 'help') return;
+    if (action === 'gates' || action.startsWith('gate-')) {
+      gatePanel({board:board(),data,stages:stageKeys(board()),legacy:STAGES,dialog,modal,close:closeDialog,edit,button,submit:submitButton,esc,uid,
+        reset:()=>{selection.clear();selectedByStage.clear();resetTools();},run:startFlow})(action,value);
     }
-    else if (action === 'move-placement') movePlacement(named(value));
-    else if (action === 'remove') removeCards();
-    else if (action === 'replace-main') openReplace(value ? [value] : [...selection]);
-    else if (action === 'replace-recheck') { const [lane, list] = value.split('|'); closeDialog(); openReplace(list.split(','), lane); }
-    else if (action === 'remove-one') { closeDialog(); selection = new Set([value]); removeCards(); }
-    else if (action === 'fit-all') boardCamera.fitAll();
-    else if (action === 'fit') boardCamera.fit();
-    else if (action === 'zoom-in') boardCamera.zoomAt(ZOOM_STEP, undefined, undefined, true);
-    else if (action === 'zoom-out') boardCamera.zoomAt(1 / ZOOM_STEP, undefined, undefined, true);
-    else if (action === 'hand') { hand = !hand; render(); }
-    else if (action === 'list') { resetTools(); listMode = !listMode; render(); }
-    else if (action === 'select-list') selectCard(value, event.shiftKey || event.ctrlKey || event.metaKey);
-    else if (action === 'approval') openApproval();
-    else if (action === 'save-checks') saveChecks();
-    else if (action === 'history') decisionHistory();
-    else if (action === 'restore-decision') restoreDecision(value);
-    else if (action === 'review') openReview();
-    else if (action === 'keep-draft') reviewStatus('Draft');
-    else if (action === 'request-changes') reviewStatus('Changes requested');
-    else if (action === 'download-review') downloadJSON(handoff(), `hoard-${board().title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-review.json`);
-    else if (action === 'agent') { closeDialog(); openAgentForStage(); }
-    else if (action === 'blender-sends' || action === 'overview-blender') openBlenderSends(value);
-    else if (action === 'captures' || action === 'overview-captures') openCaptures(value);
-    else if (action === 'capture-request') openCaptureRequest(value);
-    else if (action === 'apply' || action === 'overview-plans') openApply(value);
-    else if (action === 'apply-cancel' || action === 'apply-dismiss') {
-      await applyJobAction(value, action === 'apply-cancel' ? 'cancel' : 'dismiss');
-      render();
-      openApply(applyStage);
-    }
-    else if (action === 'capture-add' || action === 'capture-dismiss' || action === 'capture-cancel') {
-      const stage = captures().find((entry) => entry.job.id === value)?.stage;
-      if (action === 'capture-add') await addCapture(value);
-      else await captureJobAction(value, action === 'capture-dismiss' ? 'dismiss' : 'cancel');
-      render();
-      if (dialogID === 'captures' || !dialog.open) captures(stage).length ? openCaptures(stage) : closeDialog();
-    }
-    else if (action === 'blender-add' || action === 'blender-cameras' || action === 'blender-dismiss') {
-      const stage = blenderSends().find((send) => send.job.id === value)?.stage;
-      if (action === 'blender-add') await addBlenderDraft(value);
-      else if (action === 'blender-cameras') addBlenderCameras(value);
-      else await dismissBlenderSend(value);
-      render();
-      if (dialogID === 'blender-sends' || !dialog.open) blenderSends(stage).length ? openBlenderSends(stage) : closeDialog();
-    }
-    else if (action === 'inherited') {
-      const ref = inheritedReference();
-      if (ref) modal({ title: ref.title, description: 'Inherited reference', body: preview(ref.revision, { controls: true, height: 245 }),
-        footer: button('open-inherited', 'Open source stage', 'arrow', { value: `${ref.boardId}:${ref.stage}` }) });
-    }
-    else if (action === 'open-inherited') {
-      const [boardId, stage] = value.split(':');
-      closeDialog();
-      showBoard(boardId);
-      activate(stage);
-    }
-    else if (action === 'save-retry') await saves.retry();
-    else if (action === 'save-conflict') conflictDialog();
-    else if (action === 'save-local') downloadJSON(data, 'hoard-local-boards.json');
-    else if (action === 'load-remote') { closeDialog(); boardHistory.clear(); saves.discard(); await load(); }
+    else if (Object.hasOwn(actions, action)) await actions[action](value, event);
   }
 
   function moveGate(stage, to) {
