@@ -3507,7 +3507,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   async function handle(action, value, event) {
     if (action === 'help') {
-      modal({title:'Canvas shortcuts',description:'Hoard 2.0',body:`<dl class="sb-details-list">
+      modal({title:'Canvas shortcuts',description:'Hoard 2.1',body:`<dl class="sb-details-list">
         <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
         <dt>Delete a storyboard</dt><dd>On the map, swipe it left and press Delete, or keep swiping past the middle. Undo brings it back.</dd>
         <dt>Focus</dt><dd>Double-click an image to draw, add notes and move masked areas.</dd>
