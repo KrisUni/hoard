@@ -10,7 +10,7 @@ import { dropRun, findRun, runsOf } from './runs.js';
 import { openWatch, paintWatch } from './watch.js';
 import { createNotices } from './notices.js';
 import { decisionOn, fitsPath, followPath } from './paths.js';
-import { shapesMarkup, groupCards, ungroup, linkCards, unlink, pruneShapes,
+import { groupCards, ungroup, linkCards, unlink, pruneShapes,
   linkPhases, prunePhaseLinks } from './shapes.js';
 import { STAGES, RECIPES, stageKeys } from './board-stages.js';
 import { icon, esc, button, preview, setPreviews, mediaURL, modelURL, drawable, moves, position, MODEL_FILE } from './board-elements.js';
@@ -20,13 +20,14 @@ import { createBoardHistory } from './board-history.js';
 import { ZOOM_STEP } from './camera.js';
 import { createBoardCamera } from './board-camera.js';
 import { createBoardGestures } from './board-gestures.js';
+import { createBoardView } from './board-view.js';
 import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
 import { openFocus } from './focus.js';
 import { normalizeSpatial3d, spatial3dSummary } from './spatial3d.js';
 import { cardTimeline, timelineMarkup, restoredDraft, versionOf, relatedCards } from './timeline.js';
-import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollapsed, pruneBranches, visibleCards,
-  laneCards, laneLabel, nextLetter, lanesMarkup, headroom, branchOf, branchById, mainName, MAIN, laneOf, laneNotes, lanePlacement } from './alternatives.js';
+import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollapsed, pruneBranches,
+  laneCards, laneLabel, nextLetter, lanesMarkup, branchOf, branchById, mainName, MAIN, laneOf, laneNotes, lanePlacement } from './alternatives.js';
 import { replacePlan, resolvePlan, planKey, applyReplace, laneName, mergeImpact, mergeBlockers, removalBlockers, removalAffectsOthers, holdsSomething, impactWords, NEW, SKIP } from './merge.js';
 import { mountCollections } from './collections.js';
 import { pendingSends, blenderRevision, mergeCameras, sendSummary } from './blender.js';
@@ -37,7 +38,6 @@ import {stepFields} from './step-dialog.js';
 import { canMake, stepRequest } from './steps.js';
 
 const ITEM_MIME = 'application/x-hoard-item';
-const EMPTY_FIELD = 370;
 const DRAFT_FORMATS = '.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.glb,.fbx,.obj,.blend,.zip';
 const uid = () => globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 const stamp = () => new Date().toISOString();
@@ -81,7 +81,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const watchPanel = root.querySelector('.sb-watch');
   const notices = createNotices(root.querySelector('.sb-notices'), { button, esc });
   let data, toastTimer, dialogSubmit, dialogID;
-  let phaseLayout = new Map();
   let foldAnimation = false;
   let selection = new Set();
   let overview = false;
@@ -180,13 +179,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     previewTimer = setTimeout(refreshPreviews, 1500);  // new 3D drafts are discovered after a save
   } });
   const { enqueueSave, persisted } = saves;
-  const boardCamera = createBoardCamera({ getBoard: board, getLayout: () => phaseLayout, getArea: viewport, enqueueSave, onScroll: trackCamera });
-  const gestures = createBoardGestures({ root, camera: boardCamera, getBoard: board, getLayout: () => phaseLayout, getArea: viewport, getSection: section,
-    getTools: () => ({ hand, space, connecting }), accepts: () => data && !listMode && !(dialog.open && dialogID !== 'library'),
-    getSelection: () => selection, setSelection: ids => { selection = ids; }, edit, render, announce,
-    focusSection, focusAt, selectCard, selectLink, unselectLink, writeNote, openCard: card => void openFocus3d(card),
-    connectObjects, armArrow, moveGate, paintShapes, paintResized, placeFields, onPan: trackCamera,
-    onEnd: () => { if (refreshDeferred) queueMicrotask(refreshHeaders); } });
+  const boardCamera = createBoardCamera({ getBoard: board, getLayout: () => boardView.layout, getArea: viewport, enqueueSave, onScroll: trackCamera });
   // Closing or reloading the page while changes are unsaved asks the browser to confirm.
   window.addEventListener('beforeunload', (event) => {
     if (!root.isConnected || saves.settled()) return;
@@ -1085,10 +1078,23 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     blenderJobs = blenderJobs.map((job) => job.id === jobId ? { ...job, dismissed: true } : job);
   }
 
-  const boardMarkup = createBoardMarkup({ getData: () => data, getBoard: board, getLayout: () => phaseLayout,
-    getState: () => ({ overview, listMode, hand, connecting, selectedLink }), getSelection: stageSelection, history: boardHistory,
+  const viewState = () => ({ overview, listMode, hand, connecting, selectedLink });
+  const boardMarkup = createBoardMarkup({ getData: () => data, getBoard: board, getLayout: () => boardView.layout,
+    getState: viewState, getSelection: stageSelection, history: boardHistory,
     getJob: id => usageJobs.get(id), usageLabel, liveMarkup, blenderSends, captures, plans, buildChoice, lanes, detailsFor, labelsFor, isMesh,
     stale, locked, liveRevision, decisionFor, parentRevision, inheritedReference, earlierBlocker, frameRunning, runsStep, canStart, cannotStart, stepEmpty });
+  const boardView = createBoardView({ host, camera: boardCamera, markup: boardMarkup, getBoard: board, getArea: viewport, getSection: section,
+    getState: viewState, lanes, onDrawn() {
+      updateSave();
+      placePlaying();
+      if (!overview) autoplay();
+    } });
+  const gestures = createBoardGestures({ root, camera: boardCamera, boardView, getBoard: board, getArea: viewport, getSection: section,
+    getTools: () => ({ hand, space, connecting }), accepts: () => data && !listMode && !(dialog.open && dialogID !== 'library'),
+    getSelection: () => selection, setSelection: ids => { selection = ids; }, edit, render, announce,
+    focusSection, focusAt, selectCard, selectLink, unselectLink, writeNote, openCard: card => void openFocus3d(card),
+    connectObjects, armArrow, moveGate, onPan: trackCamera,
+    onEnd: () => { if (refreshDeferred) queueMicrotask(refreshHeaders); } });
 
   function focusPhase(stage) {
     if (!stage || stage === activeStage()) return;
@@ -1096,7 +1102,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     board().stage = stage;
     selection = selectedByStage.get(stage) || new Set();
     gestures.forgetPointer();
-    markActive();
+    boardView.markActive();
     enqueueSave(250);
   }
 
@@ -1105,24 +1111,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     focusPhase(node.dataset.sbSection);
   }
 
-  function markActive() {
-    for (const node of host.querySelectorAll('[data-sb-section]')) {
-      node.classList.toggle('is-active', node.dataset.sbSection === activeStage());
-    }
-  }
-
-  function stageAt(clientY) {
-    if (!viewport() || !boardCamera.view) return activeStage();
-    const y = boardCamera.worldY(clientY);
-    const phases = [...phaseLayout.entries()];
-    const phase = phases.find(([, item]) => y < item.bottom) || phases.at(-1);
-    if (!phase?.[1].folded) return phase?.[0];
-    const index = phases.indexOf(phase);
-    return phases.slice(index + 1).find(([, item]) => !item.folded)?.[0] ||
-      phases.slice(0, index).reverse().find(([, item]) => !item.folded)?.[0];
-  }
-
-  function focusAt(clientY) { focusPhase(stageAt(clientY)); }
+  function focusAt(clientY) { focusPhase(boardView.stageAt(clientY)); }
 
   function trackCamera() {
     const rect = viewport()?.getBoundingClientRect();
@@ -1131,75 +1120,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     gestures.forgetPointer();
   }
 
-  function layoutPhases(stages) {
-    let top = 0;
-    return new Map(stages.map(stage => {
-      const source = board().frames[stage];
-      const folded = !!(source.collapsed && activeApproval(source));
-      const minY = Math.min(0, ...source.cards.map(card => card.y - headroom(source)));
-      const y = top + 154 - minY;
-      const maxY = Math.max(0, ...source.cards.map(card => card.y + (card.h || 145) + (card.kind === 'note' ? 0 : 55)));
-      // A person can make a field taller. It never gets shorter than its cards, or than the empty state's buttons.
-      const least = source.cards.length ? y + maxY + 32 - top : EMPTY_FIELD;
-      const height = source.height ? Math.max(least, source.height) : source.cards.length ? least : 430;
-      const bottom = top + (folded ? 72 : height);
-      const layout = { top, y, bottom, folded, least };
-      top = bottom;
-      return [stage, layout];
-    }));
-  }
-
   function render(reveal) {
     finishFold(host);
     gestures.cancelArrow();
     if (mapActive) { stopPlaying(); renderMap(); return; }
     if (!data) return;
-    const old = viewport();
-    const same = old?.dataset.board === board().id;
-    const previous = old?.querySelector('.sb-work.is-active')?.dataset.sbSection;
-    const prevLayout = phaseLayout;
-    const animateFold = foldAnimation && same && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const foldingContent = animateFold && new Map([...old.querySelectorAll('.sb-phase-content')].map(node => [node.parentElement.dataset.sbSection, node]));
     if (boardCamera.boardId !== board().id) focusBoard();
     if (frame().collapsed) frame().collapsed = false;
     const stages = stageKeys(board()).filter(stage => !locked(stage));
-    phaseLayout = layoutPhases(stages);
-    host.innerHTML = boardMarkup.menuBar() + (overview ? boardMarkup.overviewMarkup() : boardMarkup.canvasMarkup(stages));
-    updateSave();
-    placePlaying();
-    if (overview) return;
-    autoplay();
-    markActive();
-    const usedLegacy = boardCamera.restore();
-    if (same && previous === activeStage() && !reveal) {
-      const shift = (prevLayout.get(previous)?.y || 0) - (phaseLayout.get(previous)?.y || 0);
-      if (shift) boardCamera.shift(shift);
-    }
-    boardCamera.apply();
-    if (!usedLegacy && (reveal ?? (same && previous && previous !== activeStage()))) boardCamera.reveal(activeStage());
-    if (animateFold) {
-      const area = viewport();
-      for (const [stage, item] of phaseLayout) {
-        const before = prevLayout.get(stage);
-        if (before && before.top !== item.top) section(stage)?.animate?.([
-          {translate: `0 ${before.top - item.top}px`}, {translate: '0 0'},
-        ], {duration: 210, easing: 'ease-out'});
-        if (before?.folded && !item.folded) section(stage)?.querySelector('.sb-phase-content')?.animate?.([
-          {opacity: .15, transform:'rotateX(85deg)'}, {opacity: 1, transform:'rotateX(0deg)'},
-        ], {duration: 180, easing: 'ease-out'});
-        const content = foldingContent.get(stage);
-        if (item.folded && content?.animate) {
-          content.style.top = `${before.y - before.top}px`;
-          content.inert = true;
-          content.setAttribute('aria-hidden', 'true');
-          section(stage).append(content);
-          const animation = content.animate([{opacity:1, transform:'rotateX(0deg)'}, {opacity:0, transform:'rotateX(-85deg)'}],
-            {duration: 140, easing: 'ease-out', fill: 'forwards'});
-          animation.onfinish = () => content.remove();
-        }
-      }
-      area.querySelector('.sb-board-links')?.animate?.([{opacity: 0}, {opacity: 1}], {duration: 220});
-    }
+    boardView.render(stages, { reveal, animateFold: foldAnimation });
     foldAnimation = false;
   }
 
@@ -2328,7 +2257,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       focusPhase(available[index + 1] || available[index - 1]);
     }
     enqueueSave();
-    render(active && phaseLayout.get(stage).top * boardCamera.view.z + boardCamera.view.y < -50);
+    render(active && boardView.layout.get(stage).top * boardCamera.view.z + boardCamera.view.y < -50);
   }
 
   function focusCard(card) {
@@ -3080,40 +3009,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (action === 'load-remote') { closeDialog(); boardHistory.clear(); saves.discard(); await load(); }
   }
 
-  function paintShapes(cards) {
-    const stage = activeStage();
-    const layer = section()?.querySelector('.sb-shapes');
-    const laneLayer = section()?.querySelector('.sb-lanes');
-    if (laneLayer) laneLayer.outerHTML = lanes({...frame(), cards});
-    if (layer && (frame().groups?.length || frame().links?.length)) {
-      layer.outerHTML = shapesMarkup({...frame(), cards: visibleCards({...frame(), cards})}, stage,
-        {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined});
-    }
-    if (board().gates || board().links?.length) {
-      const links = viewport()?.querySelector('.sb-board-links');
-      if (links) links.outerHTML = boardMarkup.boardLinks(cards);
-    }
-  }
-
-  function paintResized(card, changed) {
-    const node = section().querySelector(`[data-sb-card="${CSS.escape(card.id)}"]`);
-    node.style.cssText = position(changed);
-    const visual = node.querySelector('.sb-preview') || node;
-    visual.style.height = changed.h + 'px';
-    paintShapes(currentCards().map(item => item === card ? changed : item));
-  }
-
   function moveGate(stage, to) {
     edit(() => gates.moveGate(board(), stage, to), `${detailsFor(stage).label} moved`);
-  }
-
-  // Follow a resize without redrawing the cards.
-  function placeFields() {
-    phaseLayout = layoutPhases([...phaseLayout.keys()]);
-    for (const [stage, {top}] of phaseLayout) section(stage).style.top = `${top}px`;
-    host.querySelector('.sb-field-end').style.top = `${[...phaseLayout.values()].at(-1).bottom}px`;
-    const links = viewport().querySelector('.sb-board-links');
-    if (links) links.outerHTML = boardMarkup.boardLinks();
   }
 
   root.addEventListener('dragover', (event) => {
