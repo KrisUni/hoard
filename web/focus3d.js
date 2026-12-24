@@ -89,7 +89,7 @@ const OVERLAYS = [
 ];
 const MODES = [['slider', 'Slider'], ['side', 'Side by side'], ['overlay', 'Overlay'], ['difference', 'Difference'], ['ab', 'A/B']];
 const VIEWS = [['perspective', 'Persp', '5'], ['front', 'Front', '1'], ['right', 'Right', '3'], ['top', 'Top', '7']];
-const MINT = 0x8ef0b9, CORAL = 0xff6b73, AMBER = 0xffdb70, BACKGROUND = 0x161c1c;
+const MINT = 0x8ef0b9, CORAL = 0xff6b73, AMBER = 0xffdb70;
 const COLORS = [['#ff6b73', 'Red'], ['#ffdb70', 'Yellow'], ['#8ef0b9', 'Mint'], ['#78baff', 'Blue'], ['#ffffff', 'White'], ['#171b1b', 'Black']];
 const MASK_COLORS = { modify: '#79baff', preserve: '#83e7a5', remove: '#f7757e' };
 // Blender's axis colours. Three's Y is Blender's Z (up) and Three's Z is Blender's −Y.
@@ -213,6 +213,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   const engine = sharedEngine();  // throws a friendly error without WebGL
   const { renderer, canvas } = engine;
   const doc = root.ownerDocument;
+  const BACKGROUND = doc.documentElement.classList.contains('black') ? 0x161616 : 0x161c1c;
   const dialog = doc.createElement('dialog');
   dialog.className = 'hoard-focus hoard-focus3d';
   dialog.setAttribute('aria-label', '3D Focus');

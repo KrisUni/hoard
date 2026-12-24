@@ -21,6 +21,10 @@ Object.assign(globalThis, {
     return {ok:true,json:async()=>structuredClone(responses[path])};
   },
 });
+const storage = {};
+Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
+  getItem:key=>storage[key] ?? null, setItem(key,value){storage[key]=value;},
+}});
 window.HTMLElement.prototype.scrollIntoView = () => {};
 // Linkedom provides a getter but no setter for the kind filter.
 Object.defineProperty(window.HTMLSelectElement.prototype,'value',{
@@ -31,6 +35,16 @@ assert.ok(!q('link[href$="/paper.css"]'));
 assert.equal(q('#app .workspace-head h1').textContent,'Animations');
 await import('../web/studio.js');
 await import('../web/proposals.js');
+const theme = () => {
+  assert.equal(document.documentElement.className,q('#themeSelect').value);
+  return q('#themeSelect').value;
+};
+const pickTheme = name => {
+  assert.ok(q('#themeSelect option[value="'+name+'"]'));
+  q('#themeSelect').value = name;
+  q('#themeSelect').dispatchEvent(new window.Event('change'));
+};
+assert.equal(theme(),'green');
 // The tab shell and unrendered study cards don't use Three.js.
 const library = source('library.js').replace(/^import .*?;/gm,'');
 await import('data:text/javascript;base64,'+Buffer.from(library).toString('base64'));
@@ -60,11 +74,21 @@ for (const tab of tabs) {
 await go('proposals');
 assert.ok(q('#lbDetail').hidden);
 assert.ok(q('#propView .workspace-empty'));
-q('#themeBtn').click();
+pickTheme('light');
 await go('collections');
 assert.equal(q('.hc-top h1').textContent,'Library');
 assert.equal(document.querySelectorAll('.hc-tile').length,items.length);
-assert.ok(document.documentElement.classList.contains('light'));
-q('#themeBtn').click();
-assert.ok(!document.documentElement.classList.contains('light'));
+assert.equal(theme(),'light');
+// Each import runs studio.js again, like a reload. 'dark' is what green was saved as before black was added.
+let reloads = 0;
+const reload = () => import('../web/studio.js?reload='+ ++reloads);
+for (const name of ['black','green','light']) {
+  pickTheme(name);
+  assert.equal(theme(),name);
+  await reload();
+  assert.equal(theme(),name);
+}
+storage.hoardWorkspaceTheme = 'dark';
+await reload();
+assert.equal(theme(),'green');
 console.log('PASS shared workspace theme, tab routing, item inspector and empty proposals');
