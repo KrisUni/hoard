@@ -48,7 +48,10 @@ export function createBoardHistory() {
     return true;
   }
 
-  return { push, clear, withdraw,
+  // Puts work that arrived from outside in every step, so undo and redo cannot take it out.
+  function amend(change) { for (const snapshot of [...undos, ...redos]) change(snapshot); }
+
+  return { push, clear, withdraw, amend,
     undo: current => step(undos, redos, current),
     redo: current => step(redos, undos, current),
     latest: () => undos.at(-1),

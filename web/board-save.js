@@ -3,7 +3,40 @@
 export const ENDPOINT = '/api/workspace/boards';
 const recoveryKey = 'hoard-pending-board-save';
 
-export function createBoardSave({ getData, onStatus, onSaved }) {
+const cardsAt = (document, { board, stage }) => document.boards.find((entry) => entry.id === board)?.frames[stage]?.cards;
+export function addChatWork(document, { boards, drafts }) {
+  document.boards.push(...structuredClone(boards));
+  for (const draft of drafts) cardsAt(document, draft)?.push(structuredClone(draft.card));
+}
+
+// The server returns object keys in another order.
+const sortKeys = (key, value) => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.keys(value).sort().map((name) => [name, value[name]])) : value;
+const same = (one, other) => JSON.stringify(one, sortKeys) === JSON.stringify(other, sortKeys);
+
+// What server_runs.py saved for paired chats between two copies: linked boards, and drafts on the boards that were there.
+// Null when anything else changed too. A board made in another tab also changes activeBoard, so that stays a conflict.
+function chatWork(before, after) {
+  const rest = structuredClone(after);
+  const boards = rest.boards.filter(({ id }) => !before.boards?.some((entry) => entry.id === id));
+  rest.boards = rest.boards.filter((entry) => !boards.includes(entry));
+  const drafts = [];
+  for (const { id: board, frames } of rest.boards) {
+    for (const [stage, frame] of Object.entries(frames)) {
+      const known = cardsAt(before, { board, stage });
+      frame.cards = frame.cards.filter((card) => {
+        const added = card.revisions?.length === 1 && card.revisions[0].kind === 'Agent draft' && card.revisions[0].jobId
+          && !known?.some((entry) => entry.id === card.id);
+        if (added) drafts.push({ board, stage, card });
+        return !added;
+      });
+    }
+  }
+  return same(before, rest) ? { boards, drafts } : null;
+}
+
+// onChatWork(work) puts it on the live document with addChatWork. The save then continues.
+export function createBoardSave({ getData, onStatus, onSaved, onChatWork }) {
   let committed, revision, timer, saving, error;
   let editSerial = 0;
   const waiters = [];
@@ -56,6 +89,17 @@ export function createBoardSave({ getData, onStatus, onSaved }) {
   async function post(snapshot) {
     const response = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, data: snapshot }) });
     if (response.status === 409) {
+      const { current } = await response.json();
+      const work = current && chatWork(committed, current.data);
+      // A draft for a board or gate that was removed here has no place to go, so that stays a conflict.
+      if (work?.drafts.every((draft) => cardsAt(snapshot, draft) && cardsAt(getData(), draft))) {
+        addChatWork(snapshot, work);
+        onChatWork(work);
+        revision = current.revision;
+        committed = current.data;
+        rememberLocal();
+        return post(snapshot);
+      }
       const conflict = new Error('This workspace changed in another tab.');
       conflict.conflict = true;
       throw conflict;

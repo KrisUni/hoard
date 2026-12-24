@@ -15,7 +15,7 @@ import { groupCards, ungroup, linkCards, unlink, pruneShapes,
 import { STAGES, RECIPES, stageKeys } from './board-stages.js';
 import { icon, esc, button, preview, setPreviews, mediaURL, modelURL, drawable, moves, position, MODEL_FILE } from './board-elements.js';
 import { createBoardMarkup, inline } from './board-markup.js';
-import { createBoardSave, ENDPOINT } from './board-save.js';
+import { addChatWork, createBoardSave, ENDPOINT } from './board-save.js';
 import { createBoardHistory } from './board-history.js';
 import { ZOOM_STEP } from './camera.js';
 import { createBoardCamera } from './board-camera.js';
@@ -178,6 +178,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const saves = createBoardSave({ getData: () => data, onStatus: updateSave, onSaved() {
     clearTimeout(previewTimer);
     previewTimer = setTimeout(refreshPreviews, 1500);  // new 3D drafts are discovered after a save
+  }, onChatWork(work) {
+    addChatWork(data, work);
+    boardHistory.amend(snapshot => addChatWork(snapshot, work));
+    // Drawing the board again takes the caret out of a note, so leave it alone when only other boards changed.
+    // The selected card also lists the boards made from it.
+    if (mapActive || work.drafts.some(draft => draft.board === board().id) || work.boards.some(item => item.parent?.boardId === board().id)) {
+      refreshDeferred = true;
+      refreshHeaders();
+    }
   } });
   const { enqueueSave, persisted } = saves;
   const boardCamera = createBoardCamera({ getBoard: board, getLayout: () => boardView.layout, getArea: viewport, enqueueSave, onScroll: trackCamera });

@@ -39,7 +39,7 @@ globalThis.fetch=async(path,opt={})=>{
       if(held){ holdSave=null; held.arrived.resolve(body); await held.open.promise; }
       if(offline) throw new Error('Connection lost');
       if(refuses?.(body.data)) return {ok:false,status:423,json:async()=>({error:'Tower is locked.'})};
-      if(body.revision!==state.revision) return {ok:false,status:409,json:async()=>({})};
+      if(body.revision!==state.revision) return {ok:false,status:409,json:async()=>({current:structuredClone(state)})};
       state={revision:state.revision+1,data:body.data};
     }
     data=structuredClone(state);
@@ -206,5 +206,49 @@ await settled();
 assert.deepEqual(state.data.boards.map(b=>b.id).sort(),['knight','other','spare']);
 refuses=null;
 
-console.log('PASS delayed saves, a run on another board, remote drafts, conflicts, lost connection, refused deletions');
+// A draft or a linked board that a paired chat saved in the meantime joins the unsaved edits. Undo takes back only the edit.
+const chatSaves=change=>{
+  // The server sorts the keys of what it returns.
+  state=JSON.parse(JSON.stringify(state,(key,value)=>value?.constructor===Object?Object.fromEntries(Object.entries(value).sort()):value));
+  state.revision++; change();
+};
+const chatDraft=(id,board)=>chatSaves(()=>{
+  const draft=card(id,`/${id}.png`);
+  Object.assign(draft.revisions[0],{kind:'Agent draft',jobId:'job-'+id});
+  saved(board).frames.concept.cards.push(draft);
+});
+const has=(board,id)=>saved(board).frames.concept.cards.some(c=>c.id===id);
+await open('spare'); await settled();
+const {pick,approvalId}=saved('knight').frames.concept;
+chatDraft('C1','knight'); chatDraft('C2','spare');
+chatSaves(()=>state.data.boards.push({...plain('linked'),parent:{boardId:'knight',stage:'concept',cardId:'A',revisionId:'A-1'}}));
+chatDraft('C4','linked');
+note('With the chat drafts');
+await until(()=>has('spare','C2')&&notes('spare').includes('With the chat drafts'),'both are saved');
+await settled();
+assert.ok(root.querySelector('[data-sb-card=C2]'),'the draft on the open board is drawn');
+assert.ok(has('knight','C1')&&has('linked','C4'));
+assert.deepEqual([saved('knight').frames.concept.pick,saved('knight').frames.concept.approvalId,saved('spare').frames.concept.pick],[pick,approvalId,null]);
+q('[data-sb-action=undo]').click(); await settled();
+assert.ok(!notes('spare').includes('With the chat drafts'));
+assert.ok(has('spare','C2')&&has('knight','C1')&&has('linked','C4'));
+
+// The same draft next to another tab's edit is still a conflict, and so is one for a board that was removed here.
+const refusedBy=async(change,what)=>{
+  chatDraft('C3-'+what,'other');
+  const theirs=change()||state.revision;
+  await until(()=>status()==='error',what);
+  assert.equal(state.revision,theirs,what+' saves nothing');
+  q('[data-sb-action=save-conflict]').click();
+  assert.match(root.querySelector('dialog').textContent,/changed in another tab/);
+  q('dialog [data-sb-action=load-remote]').click();
+  await until(()=>root.querySelector('.sb-status'),'the latest boards open');
+  await settled();
+};
+await refusedBy(()=>{ saved('knight').title='Renamed elsewhere'; note('Next to a rename'); },'an edit in another tab');
+await refusedBy(()=>{ state.data.boards.push(plain('theirs')); state.data.activeBoard='theirs'; note('Next to a new board'); },'a board made in another tab');
+await refusedBy(()=>{ editor.goToMap(); remove('other'); },'a removed board');
+assert.ok(saved('other'));
+
+console.log('PASS delayed saves, a run on another board, remote drafts, chat drafts, conflicts, lost connection, refused deletions');
 process.exit(0);
