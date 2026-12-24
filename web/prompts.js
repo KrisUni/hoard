@@ -17,7 +17,7 @@ export const PROMPTS = {
   sockets: 'This is the sockets and parts step: named attachment points and separate pieces on the approved asset. Keep its look unchanged. Return one GLB.',
   variants: 'This is the variants step: a changed version of the approved asset that still belongs to the same family. Return one GLB.',
   materials: 'This is the materials step: a named material with base color, roughness and metallic for each surface, using the approved colors. Do not change the shape or names. Return one GLB.',
-  texturing: 'This is the texturing: texture images for the approved mesh, using the approved colors. Do not paint light into them or change the shape. Return one GLB with the images inside.',
+  texturing: 'This is the texturing: base color, normal, and packed occlusion, roughness and metallic images for the approved mesh, using the approved colors. Wear the edges that get touched and put dirt in corners. Do not paint light into them or change the shape. Return one GLB with the images inside.',
   lighting: 'This is the lighting check: the approved asset in neutral, moody and strong back light from one camera. Do not change the asset. Return one image.',
   collision: 'This is the collision: simple shapes around the approved asset, each named UCX_ plus the mesh name. Do not change the visible mesh. Return one GLB.',
   optimization: 'This is the optimization: a cheaper asset with no visible change at game distance. Keep the silhouette, part names and skeleton. Return one GLB.',
