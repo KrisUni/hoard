@@ -660,7 +660,7 @@ def main():
     ap.add_argument("--open", action="store_true", help="Open this instance in a new browser tab")
     args = ap.parse_args()
     if args.demo:
-        cfg = Config(None, {"name":"Archtree demo", "libraries":[
+        cfg = Config(None, {"name":"Hoard demo", "libraries":[
             {"id":"examples", "label":"Bridge concepts", "path":str(WEB / "storyboard-art"), "kind":"files"}]},
             base=WEB / "storyboard-art")
     else:
