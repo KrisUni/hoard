@@ -172,6 +172,43 @@ assert.equal(confirmed, 2);
 assert.equal(detailsOpened, true);
 assert.deepEqual(legacy.paths[0].points, [[.3, .4]]);
 
+await start({ strokes: { width: 1000, height: 750, paths: [{ width: .02, color: '#ffffff', points: [[.3, .4]] }] } });
+const position = () => [q('.hf-sheet').style.left, q('.hf-sheet').style.top].map(Number.parseFloat);
+const isSelected = () => layers()[0].getAttribute('aria-pressed') === 'true';
+const wheel = (props) => dispatch(q('.hf-stage'), 'wheel', { deltaX: 0, deltaY: 0, clientX: 500, clientY: 300, ...props });
+const size = Number.parseFloat(q('.hf-sheet').style.width);
+layers()[0].click();
+assert.equal(isSelected(), true);
+gesture([.8, .8]);
+assert.equal(isSelected(), false, 'clicking an empty part clears the selection');
+assert.deepEqual(position(), [500, 300]);
+gesture([.8, .8], [.7, .8]);
+assert.ok(Math.abs(position()[0] - (500 - size * .1)) < .01, 'dragging an empty part moves the image');
+assert.equal(position()[1], 300);
+assert.equal(action('undo').disabled, true);
+action('fit').click();
+gesture([.3, .4], [.4, .4]);
+assert.deepEqual(position(), [500, 300], 'dragging an annotation leaves the image in place');
+assert.equal(isSelected(), true);
+assert.equal(action('undo').disabled, false);
+choose('move');
+gesture([.8, .8], [.7, .8]);
+assert.deepEqual(position(), [500, 300], 'the Move tool does not pan');
+
+wheel({ deltaX: 30, deltaY: 20 });
+assert.deepEqual(position(), [470, 280]);
+wheel({ deltaY: 20, shiftKey: true });
+assert.deepEqual(position(), [450, 280]);
+assert.equal(q('.hf-zoom-label').textContent, '100%');
+action('fit').click();
+for (const modifier of ['ctrlKey', 'metaKey']) {
+  wheel({ deltaY: -100, clientX: 600, [modifier]: true });
+  assert.equal(q('.hf-zoom-label').textContent, '122%');
+  assert.ok(Math.abs(position()[0] - (600 - 100 * Math.exp(.2))) < .01, 'zoom keeps the point under the pointer');
+  action('fit').click();
+}
+action('close').click();
+
 let promptMarkup;
 await start({ strokes: markup, onAsk(value) { promptMarkup = value; } });
 layers().find((row) => row.textContent === 'Move mask').click();
@@ -181,5 +218,5 @@ action('ask').click();
 await wait();
 assert.deepEqual(promptMarkup.layers.map(({ type }) => type), ['draw', 'arrow', 'note', 'erase']);
 assert.equal(markup.layers.length, 6);
-assert.equal(confirmed, 2);
+assert.equal(confirmed, 3);
 console.log('Focus gestures, revision save, comparison, and Agent handoff passed.');
