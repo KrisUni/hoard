@@ -2746,6 +2746,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       // The job may exist even though its answer was lost; then keep waiting for it.
       const found = starting.get(id) === 'launching' && await fetch(`/api/jobs/${id}`, { cache: 'no-store' }).then((response) => response.ok).catch(() => false);
       if (!found) update({ error: error.message || 'Hoard could not start this step.' });
+      // Cancelled before that job was found: stop it too.
+      else if (!update({})) await cancelJob(id).catch(() => {});
     } finally {
       starting.delete(id);
     }
