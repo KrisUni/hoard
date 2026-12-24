@@ -109,16 +109,8 @@
 .sb-build { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0 0 14px; color: var(--sb-dim); font-size: 12px; }
 .sb-empty .sb-build select { pointer-events: auto; }
 .sb-spinner { width: 26px; height: 26px; border: 3px solid var(--sb-line); border-top-color: var(--sb-mint); border-radius: 50%; animation: sb-spin .9s linear infinite; }
-.sb-empty:has(.sb-live-state.is-stopped) .sb-spinner { animation-play-state: paused; }
 @keyframes sb-spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .sb-spinner { animation-duration: 6s; } }
-.sb-live { margin: 0 0 14px; font-size: 12px; text-align: left; }
-.sb-live-state { display: flex; justify-content: space-between; color: var(--sb-dim); font-variant-numeric: tabular-nums; }
-.sb-live-state.is-working span:first-child { color: var(--sb-mint); }
-.sb-live img { display: block; width: 100%; margin-top: 8px; border-radius: 8px; }
-.sb-live ol { margin: 8px 0 0; padding: 0; list-style: none; color: var(--sb-dim); }
-.sb-live li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sb-live li:last-child { color: var(--sb-text); white-space: normal; }
 .sb-live-line { max-width: 34ch; overflow: hidden; text-overflow: ellipsis; display: inline-block; }
 .sb-nav { position: absolute; z-index: 2; bottom: 13px; left: 13px; display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--sb-line); border-radius: 9px; background: #1a2121f5; box-shadow: 0 3px 12px #0f141450; cursor: default; }
 .sb-nav .sb-btn { min-width: 29px; min-height: 29px; padding: 4px; }
