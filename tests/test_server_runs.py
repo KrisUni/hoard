@@ -64,9 +64,6 @@ class BrowserFreeTests(unittest.TestCase):
         card = frame["cards"][0]
         self.assertEqual(card["id"], result["presentation"]["card"])
         self.assertFalse(card["revisions"][0].get("earlier"))
-        self.state.connections.companion.editor("feedback", dict(result["presentation"], id="msg", text="Faster"))
-        self.assertFalse(self.codex.call("check_feedback", {})["feedback"])
-        self.assertEqual(self.claude.call("check_feedback", {})["feedback"][0]["text"], "Faster")
 
     def test_reject_stale_and_private_sources(self):
         with self.assertRaises(ValueError):

@@ -14,7 +14,7 @@ import { groupCards, ungroup, linkCards, unlink, pruneShapes,
   linkPhases, prunePhaseLinks } from './shapes.js';
 import { STAGES, RECIPES, stageKeys } from './board-stages.js';
 import { icon, esc, button, preview, setPreviews, mediaURL, modelURL, drawable, moves, position, MODEL_FILE } from './board-elements.js';
-import { createBoardMarkup, inline, originatingJob } from './board-markup.js';
+import { createBoardMarkup, inline } from './board-markup.js';
 import { createBoardSave, ENDPOINT } from './board-save.js';
 import { createBoardHistory } from './board-history.js';
 import { ZOOM_STEP } from './camera.js';
@@ -703,7 +703,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
   function runFields(stage, revise = false) {
     const gate = board().gates?.find(g => g.id === stage);
-    return stepFields({gate, revise, buildChoice: buildChoice(stage)});
+    return stepFields({gate, revise, canStartOver: revise && !missingInput(stage), buildChoice: buildChoice(stage)});
   }
   function chooseBuild(event) {
     if (!event.target.matches?.('[data-sb-build]')) return;
@@ -1782,7 +1782,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const nextLabel = next && detailsFor(next).label.toLowerCase();
     let handoff = '';
     if (busy) {
-      handoff = `<p>A ${esc(nextLabel)} job is already running. Approval will keep that job and its original inputs. Use Redo afterwards to generate from this approval.</p>`;
+      handoff = `<p>A ${esc(nextLabel)} job is already running. Approval will keep that job and its original inputs. Afterwards use Revise and tick Start over to generate from this approval.</p>`;
     } else if (newTake) {
       handoff = `<p>Generate a new ${esc(nextLabel)} from this approval using your connected agent. Existing drafts stay on the board. Choose Approve only to skip generation.</p>${buildChoice(next)}`;
     } else if (canGenerate) {
@@ -2009,16 +2009,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   // The prompt is read and changed here, between the button and the job.
-  function openStart(stage, redo = false) {
+  function openStart(stage) {
     if (!board().gates) return startTake(stage);
     if (stage !== activeStage()) activate(stage);
     const { label, verb } = detailsFor(stage);
     const reason = cannotStart(stage) || missingInput(stage);
     if (reason) return announce(reason);
-    const action = redo ? 'Redo' : verb;
-    modal({ title: `${action} ${inline(label)}`, description: redo ? 'Makes another take from the approved work. This one stays on the board.' : 'The agent uses your selected inputs, notes and arrows.',
+    modal({ title: `${verb} ${inline(label)}`, description: 'The agent uses your selected inputs, notes and arrows.',
       body: runFields(stage),
-      footer: submitButton(action),
+      footer: submitButton(verb),
       onSubmit(values) {
         savePrompt(stage, values);
         return startTake(stage, {note: trim(values.get('note'))});
@@ -2030,14 +2029,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const card = pickedCard();
     if (!card) return;
     const action = board().gates ? 'Alternate' : 'Revise';
-    modal({ title: `${action} ${inline(detailsFor(stage).label)}`, description: board().gates ? 'Makes a changed version next to this one, from your notes and 3D edits. This one stays as it is.' : 'Starts from this version with your notes and 3D edits. The current version stays in the card’s history.',
+    modal({ title: `${action} ${inline(detailsFor(stage).label)}`, description: board().gates ? 'Makes another version next to this one, from your notes and 3D edits. This one stays as it is.' : 'Starts from this version with your notes and 3D edits. The current version stays in the card’s history.',
       body: runFields(stage, true),
       footer: submitButton(action),
       onSubmit(values) {
         const note = trim(values.get('note'));
         savePrompt(stage, values);
         closeDialog();
-        void makeStep(stage, { card, note });
+        void makeStep(stage, { card: values.has('fresh') ? null : card, note });
       } });
   }
 
@@ -2080,12 +2079,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       else if (target.mode!=='asset' && !gates.clipCompatible(detailsFor(stage,target).kind,activeRevision(added).url,activeRevision(added).modelStats))
         pauseFlow(target,'Unexpected file type. Review the returned draft.');
       else advance(target);
-    }
-    if (run.paired && added && !earlier && board() === target) {
-      const presentation = {board: boardId, stage, card: added.id, revision: added.revisionId, job: job.id};
-      void persisted().then(() => board() === target && fetch('/api/companion/result', {
-        method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(presentation)
-      })).catch(() => {}); // The saved card remains available even if follow is offline.
     }
     if (earlier) announce('The inputs changed. The previous result remains available for review.', true);
   }
@@ -2814,7 +2807,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     redo: () => redo(),
 
     // Looking around
-    map: () => goToMap(),
     stage(value) { closeDialog(); activate(value); },
     fold: value => toggleFold(value),
     overview() { resetTools(); boardCamera.save(); overview = !overview; render(); },
@@ -2869,7 +2861,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       if (stepEmpty(value) || (board().gates && !frame().pick)) await openStart(value);
     },
     'revise-step': value => openRevise(value),
-    'redo-step': value => openStart(value, true),
     async 'retry-step'(value) {
       const { stage, phase } = boardRuns.find(value) || {}, run = findRun(phase, value);
       if (run) {
@@ -3118,7 +3109,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function visible() { return !!data && !host.inert && root.getClientRects().length > 0 && !root.closest('[hidden]'); }
   function typing(target) { return !!target.closest?.('input, textarea, select, [contenteditable=true]'); }
-  function otherDialog() { return document.querySelector('dialog[open]:not(.sb-dialog), .cp-feedback[open]'); }
+  function otherDialog() { return document.querySelector('dialog[open]:not(.sb-dialog)'); }
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && gestures.escape()) { event.preventDefault(); return; }
     if (!visible() || dialog.open || otherDialog() || gestures.active || typing(event.target) || event.defaultPrevented || mapActive) return;
@@ -3257,31 +3248,20 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     showAddedCard(card);
   }
 
-  // Companion links refer to an immutable revision. Looking back must never
-  // move the pick, replace a card's active revision or show newer source bytes.
+  // What the agent's link or message points at. Null when the card or that version is gone.
   function companionTarget(link) {
-    if (!data || (!link && (mapActive || overview))) return null;
-    const owner = link ? data.boards.find(b => b.id === link.board) : board();
-    const stage = link ? link.stage : activeStage();
-    const phase = owner?.frames[stage];
-    const card = link ? phase?.cards?.find(c => c.id === link.card)
-      : selectedCards().find(c => c.kind !== 'note') || pickedCard() || candidates().at(-1);
-    if (!card || card.kind === 'note') return null;
-    const current = activeRevision(card);
-    const revision = link?.revision ? card.revisions.find(r => r.id === link.revision) : current;
-    if (!revision) return null;
-    const older = revision !== current;
-    const media = older ? historicalRevision(card, revision, revision.approvalId, phase) : liveRevision(revision);
-    const model = !media.unverified && modelURL(media);
-    const approval = decisionFor(owner, stage, card.id);
-    return {
-      board: owner.id, stage, card: card.id, revision: revision.id, job: originatingJob(card, revision),
-      title: owner.title, gate: detailsFor(stage, owner).label, caption: card.caption,
-      control: owner.control ?? 'all', versions: card.revisions.map(r => r.id), older,
-      approved: approval?.cardId === card.id && approval.revisionId === revision.id,
-      inspect: model ? 'Inspect 3D' : !older && drawable(media) ? 'Mark up' : '',
-      model, html: media.unverified ? '' : preview(media, { controls: true, label: card.caption }),
-    };
+    const phase = data?.boards.find(b => b.id === link.board)?.frames[link.stage];
+    const card = phase?.cards.find(c => c.id === link.card && c.kind !== 'note');
+    const index = card ? card.revisions.findIndex(r => r.id === link.revision) : -1;
+    if (index < 0) return null;
+    return { caption: card.caption || 'Untitled draft', version: index + 1, older: link.revision !== card.revisionId };
+  }
+
+  // What is open here, so a paired agent knows which card "this one" is.
+  function viewing() {
+    if (!data || mapActive || overview) return null;
+    const card = selectedCards().find(c => c.kind !== 'note') || pickedCard();
+    return { board: board().id, stage: activeStage(), ...(card && { card: card.id, revision: card.revisionId }) };
   }
 
   function companionBusy() {
@@ -3318,12 +3298,5 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     render();
   }
 
-  function inspectCompanion(link) {
-    if (board().id !== link.board || activeStage() !== link.stage || mapActive || dialog.open || otherDialog()) return;
-    const card = named(link.card);
-    const revision = card?.revisions?.find(r => r.id === link.revision);
-    if (revision) return openFocus3d(card, { revision });
-  }
-
-  return { addItem, goToMap, reveal, syncBoards, companionTarget, companionBusy, inspectCompanion, refresh() { if (visible() && !mapActive && !boardCamera.view) boardCamera.fit(false); void refreshAssets(); } };
+  return { addItem, goToMap, reveal, syncBoards, companionTarget, companionBusy, viewing, noticeRun, refresh() { if (visible() && !mapActive && !boardCamera.view) boardCamera.fit(false); void refreshAssets(); } };
 }

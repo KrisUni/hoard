@@ -45,7 +45,7 @@ const q=s=>{const e=root.querySelector(s);assert.ok(e,'missing '+s);return e};
 const camera=()=>q('.sb-world').dataset.camera.split(',').map(Number);
 const near=(actual,expected,message)=>actual.forEach((n,i)=>assert.ok(Math.abs(n-expected[i])<1e-6,`${message}: ${actual} instead of ${expected}`));
 const click=async action=>{q(`[data-sb-action="${action}"]`).click();await wait();};
-const open=async id=>{if(root.querySelector('.sb-viewport')) await click('map');q(`[data-map-board="${id}"]`).click();await wait();};
+const open=async id=>{if(root.querySelector('.sb-viewport')) {editor.goToMap();await wait();}q(`[data-map-board="${id}"]`).click();await wait();};
 const wheel=(dx,dy,extra={})=>dispatch(q('.sb-viewport'),'wheel',{deltaX:dx,deltaY:dy,...extra});
 const drag=(el,dx,dy,release='pointerup')=>{
   for(const [type,x,y] of [['pointerdown',100,100],['pointermove',100+dx,100+dy],[release,100+dx,100+dy]])
@@ -53,10 +53,11 @@ const drag=(el,dx,dy,release='pointerup')=>{
 };
 const onServer=id=>state.data.boards.find(b=>b.id===id);
 // A reload: a new editor on what the server has.
+let editor;
 async function mount(){
   root?.remove();
   root=document.createElement('main'); document.body.append(root);
-  await mountStoryboard(root); await wait();
+  editor=await mountStoryboard(root); await wait();
 }
 async function start(){
   await wait(500);  // nothing from the previous editor may reach the next one

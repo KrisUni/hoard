@@ -36,5 +36,3 @@
 }
 .sb-moving-map .hm-canvas, .sb-moving-map .hm-viewport { overflow:visible; }
 .sb-moving-map .sb-lid { transform-origin:50% 100%; }
-.sb .sb-map-back { flex-shrink:0; }
-@media (max-width: 700px) { .sb-map-back span { display:none; } }

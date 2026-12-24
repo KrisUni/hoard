@@ -46,16 +46,21 @@ const pickTheme = name => {
 };
 assert.equal(theme(),'green');
 // The tab shell and unrendered study cards don't use Three.js.
+globalThis.markTab = (await import('../web/tabs.js')).markTab;
 const library = source('library.js').replace(/^import .*?;/gm,'');
 await import('data:text/javascript;base64,'+Buffer.from(library).toString('base64'));
 const tick = () => new Promise(resolve=>setTimeout(resolve,0));
 await tick();
 const go = async tab => {
-  q('#tabbar [data-tab="'+tab+'"]').click();
+  q('nav [data-tab="'+tab+'"]').click();
   await tick();
   assert.equal(document.body.dataset.tab,tab);
   assert.equal(document.querySelectorAll('.page:not([hidden])').length,1);
-  assert.equal(q('#tabbar .on').dataset.tab,tab);
+  // The Library's tabs have their own row, and keep Library lit in the main bar.
+  const inLibrary = tab !== 'proposals';
+  assert.equal(q('#tabbar .on').dataset.tab,inLibrary ? 'collections' : tab);
+  assert.equal(q('#libraryTabs').hidden,!inLibrary);
+  if (inLibrary) assert.equal(q('#libraryTabs .on').dataset.tab,tab);
 };
 for (const tab of tabs) {
   await go(tab);

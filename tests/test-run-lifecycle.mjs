@@ -6,7 +6,7 @@ import * as gates from '../web/gates.js';
 const {window,document}=parseHTML('<html><body><main></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 globalThis.FormData=class{
-  constructor(form){this.values=[...form.querySelectorAll('[name]')].map(e=>[e.getAttribute('name'),e.value]);}
+  constructor(form){this.values=[...form.querySelectorAll('[name]')].filter(e=>e.type!=='checkbox'||e.checked).map(e=>[e.getAttribute('name'),e.value]);}
   get(k){return this.values.find(v=>v[0]===k)?.[1]??null}
   getAll(k){return this.values.filter(v=>v[0]===k).map(v=>v[1])}
   has(k){return this.values.some(v=>v[0]===k)}
@@ -67,7 +67,7 @@ const polled=async()=>{const n=polls; await until(()=>polls>n+1,'the job list is
 const q=s=>{const e=root.querySelector(s);assert.ok(e,'missing '+s);return e};
 const saved=()=>state.data.boards[0].frames.geometry;
 const settled=()=>until(()=>q('.sb-status').dataset.state==='saved','the board is saved');
-const open=async id=>{ if(!root.querySelector('.hm')) q('[data-sb-action=map]').click(); q(`[data-map-board="${id}"]`).click(); await wait(); };
+const open=async id=>{ if(!root.querySelector('.hm')) editor.goToMap(); q(`[data-map-board="${id}"]`).click(); await wait(); };
 const from=job=>saved().cards.filter(c=>c.revisions?.some(r=>r.jobId===job));
 const act=(action,job)=>q(`[data-sb-action="${action}"][data-sb-value="${job}"]`).click();
 const select=id=>{ for(const type of ['pointerdown','pointerup']) q(`[data-sb-card="${id}"]`).dispatchEvent(Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),{clientX:125,clientY:100,pointerId:7,button:0,detail:1})); };
@@ -207,7 +207,7 @@ await until(()=>notices().length===2,'both notices show on the other board');
 await wait(100);
 const gate=gates.definition(knight,'geometry',{}).label;
 assert.deepEqual(words().sort(),[`Death Knight · ${gate} failed | Usage limit reached.`,`Death Knight · ${gate} ready`]);
-q('[data-sb-action=map]').click(); await wait();
+editor.goToMap(); await wait();
 assert.equal(notices().length,2,'they stay on the map');
 act('open-notice',good); await until(()=>state.data.activeBoard==='knight','the notice opens its board');
 assert.ok(q('[data-sb-section=geometry]').classList.contains('is-active'));

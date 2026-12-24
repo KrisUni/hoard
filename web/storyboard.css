@@ -361,7 +361,7 @@ div.sb-warning p { margin: 4px 0; }
 /* Runs that finished or failed, on any board and on the map. The page's theme colors apply, in light and dark. */
 .sb-notices { position: absolute; z-index: 31; bottom: 72px; right: 14px; display: grid; gap: 8px; width: min(calc(100% - 28px), 340px); max-height: calc(100% - 180px); overflow-y: auto; }
 @media (min-width: 800px) { .sb-watch:not([hidden]) ~ .sb-notices { right: 428px; } }
-.sb-notices:empty, .is-companion .sb-notices { display: none; }
+.sb-notices:empty { display: none; }
 .sb-notice { --sb-text: var(--text); --sb-dim: var(--dim); display: flex; align-items: flex-start; border: 1px solid var(--accent-border); border-radius: 10px; background: var(--panel2); color: var(--text); font-size: 13px; }
 .sb-notice.is-error { border-color: var(--danger); }
 .sb-notice > [data-sb-action=open-notice] { flex: 1; display: grid; gap: 2px; min-width: 0; padding: 9px 4px 9px 13px; border: 0; background: none; color: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }

@@ -1,6 +1,6 @@
 // The text of the Canvas shortcuts dialog.
 export const shortcutsMarkup = `<dl class="sb-details-list">
-  <dt>Fold to map</dt><dd>Press Escape to fold this board back into the map.</dd>
+  <dt>Back to the map</dt><dd>Click Storyboard in the top bar, or press Escape.</dd>
   <dt>Delete a storyboard</dt><dd>On the map, swipe it left and press Delete, or keep swiping past the middle. Undo brings it back.</dd>
   <dt>Focus</dt><dd>Double-click an image to draw, add notes and move masked areas.</dd>
   <dt>3D Focus</dt><dd>Click 3D · Parts to browse individual parts. Scale the selection or the whole model. Delete or Backspace removes a selected part. Save revision keeps the edited model as a new draft. 1, 3 and 7 give front, right and top views. 5 switches perspective and orthographic.</dd>

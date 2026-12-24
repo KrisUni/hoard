@@ -3,11 +3,10 @@ import {mountCompanion} from './companion.js';
 import {mountStoryboard} from './storyboard.js';
 import {mountCollections} from './collections.js';
 import {openAgent, runAgent} from './agents.js';
-import {openEvidence} from './evidence.js';
-import './feedback.js';
+import {markTab} from './tabs.js';
 
 const $ = id => document.getElementById(id);
-const tabs = [...document.querySelectorAll('#tabbar [data-tab]')];
+const tabs = [...document.querySelectorAll('nav [data-tab]')];
 const query = new URLSearchParams(location.search);
 let board, companion, catalogue, viewer, active, lastScan;
 
@@ -51,7 +50,7 @@ async function openOnBoard(placement) {
 async function navigate(tab) {
   if (!tabs.some(t => t.dataset.tab === tab)) tab = 'board';
   active = tab;
-  document.body.dataset.tab = tab;
+  markTab(tab);
   $('boardPage').hidden = tab !== 'board';
   $('collectionsPage').hidden = tab !== 'collections';
   if (window.__library) window.__library.setTab(tab);
@@ -62,10 +61,6 @@ async function navigate(tab) {
     const url = new URL(location.href);
     url.searchParams.set('tab',tab);
     history.replaceState(null,'',url);
-  }
-  for (const t of tabs) {
-    t.classList.toggle('on', t.dataset.tab === tab);
-    t.setAttribute('aria-pressed', String(t.dataset.tab === tab));
   }
   if (tab === 'board') {
     board ??= mountStoryboard($('boardRoot'), {openAgent, runAgent, demo:query.get('demo') === '1'});
@@ -88,7 +83,6 @@ tabs.forEach(t => t.onclick = () => {
   return navigate(t.dataset.tab).catch(warn);
 });
 $('connectionsBtn').onclick = () => openConnections();
-$('evidenceBtn').onclick = () => openEvidence();
 window.addEventListener('hoard-legacy-ready', () => window.__library.setTab(active));
 window.hoardBoardItem = async (id, info) => {
   try {
@@ -116,7 +110,7 @@ window.hoardArchive = async ids => {
   } catch (e) { warn(e); }
 };
 setInterval(async () => {
-  if (active !== 'board' || !board || document.hidden || document.body.classList.contains('is-companion')) return;
+  if (active !== 'board' || !board || document.hidden) return;
   try { await (await board).syncBoards(); }
   catch { /* Retry after a local server restart. */ }
 }, 2000);

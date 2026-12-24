@@ -58,7 +58,7 @@ const q=s=>{const e=root.querySelector(s);assert.ok(e,'missing '+s);return e};
 const saved=id=>state.data.boards.find(b=>b.id===id);
 const status=()=>q('.sb-status').dataset.state;
 const settled=()=>until(()=>status()==='saved','the board is saved');
-const open=async id=>{ if(!root.querySelector('.hm')) q('[data-sb-action=map]').click(); q(`[data-map-board="${id}"]`).click(); await wait(); };
+const open=async id=>{ if(!root.querySelector('.hm')) editor.goToMap(); q(`[data-map-board="${id}"]`).click(); await wait(); };
 // Adds a note with this text and returns once it is on the board. It is saved after the usual delay.
 const note=text=>{
   q('[data-sb-action=note]').click();
@@ -175,7 +175,7 @@ assert.deepEqual(saved('knight').gates.map(g=>g.id),knight.gates.map(g=>g.id));
 assert.equal(saved('knight').removedGates.length,0);
 assert.ok(notes('knight').includes('While the gate is refused'));
 
-q('[data-sb-action=map]').click();
+editor.goToMap();
 refuses=d=>!d.boards.some(b=>b.id==='spare');
 refused=holdSave=hold();
 q('[data-map-board=spare]').dispatchEvent(Object.assign(new window.Event('keydown',{bubbles:true,cancelable:true}),{key:'Delete'}));
@@ -195,7 +195,7 @@ assert.deepEqual(state.data.boards.map(b=>b.id),['knight','other','spare']);
 assert.equal(saved('knight').gates.length,knight.gates.length);
 
 // Two deletions in one refused save both come back: the server does not say which one it refused.
-if(!root.querySelector('.hm')) q('[data-sb-action=map]').click();
+if(!root.querySelector('.hm')) editor.goToMap();
 const remove=id=>{
   q(`[data-map-board="${id}"]`).dispatchEvent(Object.assign(new window.Event('keydown',{bubbles:true,cancelable:true}),{key:'Delete'}));
   q('.hm-delete').click();

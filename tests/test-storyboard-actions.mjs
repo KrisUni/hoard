@@ -41,7 +41,7 @@ const toast=()=>q('.sb-toast');
 await mountStoryboard(root);
 await act('undo'); await act('library'); await act('map');
 assert.equal(q('dialog').open,undefined); assert.match(root.textContent,/Could not load boards/);
-await act('help'); assert.ok(q('dialog').open); assert.match(q('dialog').textContent,/Canvas shortcuts.*Fold to map/s); q('dialog').close();
+await act('help'); assert.ok(q('dialog').open); assert.match(q('dialog').textContent,/Canvas shortcuts.*Back to the map/s); q('dialog').close();
 offline=false; await click('[data-sb-action=load]');
 await click('[data-map-board=one]');
 assert.equal(root.querySelectorAll('.sb-work').length,2);

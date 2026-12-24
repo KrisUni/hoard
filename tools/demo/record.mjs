@@ -76,8 +76,8 @@ try {
   });
   await page.goto(`${origin}/?tab=board`);
   await page.waitForTimeout(2500);
-  for (const tab of await page.$$eval('#tabbar button[data-tab]', (l) => l.map((b) => b.dataset.tab))) {
-    await page.evaluate((t) => document.querySelector(`#tabbar button[data-tab="${t}"]`).click(), tab);
+  for (const tab of await page.$$eval('nav button[data-tab]', (l) => l.map((b) => b.dataset.tab))) {
+    await page.evaluate((t) => document.querySelector(`nav button[data-tab="${t}"]`).click(), tab);
     await page.waitForTimeout(1500);
   }
   await page.evaluate(() => document.querySelector('#tabbar button[data-tab="board"]')?.click());
