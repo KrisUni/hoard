@@ -96,9 +96,21 @@ export function createBoardCamera({ getBoard, getLayout, getArea, enqueueSave, o
     area.querySelector('.sb-zoom').textContent = `${Math.round(z * 100)}%`;
   }
 
+  // An invisible wall on the left edge of the screen, so the cards cannot slide out of sight there. They stop at the
+  // edge, or, when they are wider than half the screen, once their right side is at its middle. A centered fit always
+  // passes. A view already past the wall stays, but goes no further. The right edge has no wall.
+  function stopAtLeftEdge(x, z) {
+    const width = getArea()?.clientWidth;
+    const cards = [...getLayout()].flatMap(([stage, layout]) => layout.folded ? [] : getBoard().frames[stage].cards);
+    if (!width || !view || !cards.length) return x;
+    const left = Math.min(...cards.map(card => card.x)), right = Math.max(...cards.map(card => card.x + card.w));
+    const wall = Math.min(width / 2, (right - left) * z + 26, view.x + right * view.z);
+    return Math.max(x, wall - right * z);
+  }
+
   // Shows a view without saving it. A finished drag calls remember().
   function moveTo(next) {
-    view = next;
+    view = {...next, x: stopAtLeftEdge(next.x, next.z)};
     apply();
   }
 
@@ -227,7 +239,7 @@ export function createBoardCamera({ getBoard, getLayout, getArea, enqueueSave, o
       return;
     }
     const target = wheelTarget || view;
-    wheelTarget = {...view, x: target.x - dx, y: Math.min(0, target.y - dy)};
+    wheelTarget = {...view, x: stopAtLeftEdge(target.x - dx, view.z), y: Math.min(0, target.y - dy)};
     const current = ++animation;
     const start = view;
     const started = performance.now();
@@ -246,9 +258,9 @@ export function createBoardCamera({ getBoard, getLayout, getArea, enqueueSave, o
 
   // For drags that scroll at an edge. False when the board cannot move that way any more.
   function panBy(dx, dy) {
-    const y = Math.min(0, view.y - dy);
-    if (y === view.y && !dx) return false;
-    moveTo({...view, x: view.x - dx, y});
+    const x = stopAtLeftEdge(view.x - dx, view.z), y = Math.min(0, view.y - dy);
+    if (x === view.x && y === view.y) return false;
+    moveTo({...view, x, y});
     remember();
     return true;
   }
