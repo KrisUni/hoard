@@ -30,9 +30,9 @@ MIB = 1024 * 1024
 MAX_INPUT = draft_review.LIMIT
 MAX_RESULT = 16 * MIB
 MAX_CHUNK = 256 * 1024
-MAX_JOB_REFERENCES = 12
-MAX_JOB_INPUTS = 16
+# Size decides how much a job can share. The count only stops a runaway list.
 MAX_SHARED_BYTES = 128 * MIB
+MAX_JOB_INPUTS = 64
 JOB_ID = re.compile(r"[a-f0-9]{32}")
 TOKEN = re.compile(r"[a-zA-Z0-9_-]{20,128}")
 INPUT_ROUTES = ("/thumb/", "/file/", "/storyboard-art/")
@@ -231,13 +231,18 @@ class Jobs:
         return brief
 
     def _snapshots(self, job_id, inputs):
-        if not isinstance(inputs, list) or len(inputs) > MAX_JOB_INPUTS:
-            raise ValueError(f"Share up to {MAX_JOB_INPUTS} inputs with a job.")
+        """Required files must all fit. Background files take what room is left, in order, or are listed by name only."""
+        if not isinstance(inputs, list):
+            raise ValueError("Shared inputs must be a list.")
         snapshots = []
+        shared = 0
         total_bytes = 0
-        references = 0
         has_original = False
-        for index, item in enumerate(inputs):
+
+        def is_background(item):
+            return isinstance(item, dict) and item.get("background") is True and item.get("role") is None
+
+        for index, item in sorted(enumerate(inputs), key=lambda entry: is_background(entry[1])):
             if not isinstance(item, dict):
                 raise ValueError("Each shared input requires a name and a Hoard reference.")
             name = _text(item.get("name"), "Input name", 240)
@@ -247,10 +252,6 @@ class Jobs:
                 raise ValueError("Unknown shared input role.")
             if role == "spatial-data" and not (url.startswith("/drafts/") and url.endswith(".json")):
                 raise ValueError("Spatial data must be a JSON file saved in Hoard.")
-            if role is None:
-                references += 1
-                if references > MAX_JOB_REFERENCES:
-                    raise ValueError(f"Share up to {MAX_JOB_REFERENCES} references with a job.")
             if role == "spatial-original":
                 if has_original:
                     raise ValueError("Choose one original image for a spatial brief.")
@@ -268,12 +269,22 @@ class Jobs:
                 if record.get("unavailable"):
                     raise ValueError(f"{name} could not be shared. {record['unavailable']}")
                 record["role"] = role
-            if not record.get("unavailable"):
-                total_bytes += record["bytes"]
-                if total_bytes > MAX_SHARED_BYTES:
-                    raise ValueError("Share at most 128 MiB of files with a job.")
+            size = 0 if record.get("unavailable") else record["bytes"]
+            too_many = shared >= MAX_JOB_INPUTS
+            too_large = total_bytes + size > MAX_SHARED_BYTES
+            if is_background(item) and (record.get("unavailable") or too_many or too_large):
+                (self.root / job_id / "inputs" / str(index)).unlink(missing_ok=True)
+                record = {"name": name, "index": index, "sha256": None, "bytes": 0, "textOnly": True,
+                          "unavailable": record.get("unavailable") or "Left out because this job is full."}
+            elif too_many:
+                raise ValueError(f"Share up to {MAX_JOB_INPUTS} files with a job.")
+            elif too_large:
+                raise ValueError("Share at most 128 MiB of files with a job.")
+            else:
+                shared += 1
+                total_bytes += size
             snapshots.append(record)
-        return snapshots
+        return sorted(snapshots, key=lambda record: record["index"])
 
     def _snapshot(self, job_id, index, url, *, image=False):
         path = urlsplit(url)
@@ -442,7 +453,7 @@ class Jobs:
                     shutil.rmtree(self.root / request_id, ignore_errors=True)
                     raise
                 input_origin = request_id
-                if payload.get("_serverRun") and any(item.get("unavailable") for item in snapshots):
+                if payload.get("_serverRun") and any(item.get("unavailable") and not item.get("textOnly") for item in snapshots):
                     shutil.rmtree(self.root / request_id, ignore_errors=True)
                     raise ValueError("A pinned file is unavailable. Reconnect its source before running.")
             now = _stamp()

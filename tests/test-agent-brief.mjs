@@ -1,6 +1,5 @@
 // No browser required. A brief is a snapshot of a specific job, independent of the current selection.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { buildAgentBrief } from '../web/agent-brief.js';
 
 const draft = id => ({ id, kind: 'draft', caption: id, revisionId: id + '-1',
@@ -33,17 +32,19 @@ assert.deepEqual(result.route.notes, ['widen']);
 assert.deepEqual(result.route.globalNotes, ['all']);
 assert.match(result.context, /widen/);
 assert.doesNotMatch(result.context, /private-text|main-only|old-text/);
-assert.deepEqual(result.inputs.map(input => input.url), ['/tower.png', '/ice.png', ...references.slice(0, 6).map(c => c.revisions[0].url)]);
+assert.deepEqual(result.inputs.map(input => input.url), ['/tower.png', '/ice.png', ...references.map(c => c.revisions[0].url)]);
+assert.deepEqual(result.inputs.map(input => !!input.background), [false, false, ...references.map(() => true)], 'the server may leave out linked references');
 assert.equal(buildAgentBrief(config).inputs.length, 2);
 const fresh = buildAgentBrief({ ...config, selected: null });
 assert.equal(fresh.revision, 'stage:keep:build');
 assert.equal(fresh.route.card, '');
 assert.match(fresh.context, /main-only/);
 assert.doesNotMatch(fresh.context, /widen|private-text/);
-// A long thread fills the brief to exactly what the server accepts, never past it.
-const thread = Array.from({ length: 13 }, (_, i) => ({ boardId: 'keep', stage: 'concept', title: 'step' + i, revision: draft('step' + i).revisions[0] }));
-const serverLimit = Number(readFileSync(new URL('../jobs.py', import.meta.url), 'utf8').match(/^MAX_JOB_REFERENCES = (\d+)$/m)[1]);
-assert.equal(buildAgentBrief({ ...config, upstream: [], thread, includeApproved: true }).inputs.length, serverLimit);
+// The whole thread travels. Pinned sources are required, and linked references come before the rest of the thread.
+const thread = Array.from({ length: 30 }, (_, i) => ({ boardId: 'keep', stage: 'concept', title: 'step' + i, revision: draft('step' + i).revisions[0] }));
+const long = buildAgentBrief({ ...config, upstream: thread.slice(0, 1), thread, includeApproved: true }).inputs;
+assert.deepEqual(long.filter(input => !input.background).map(input => input.url), ['/tower.png', '/ice.png', '/step0.png']);
+assert.equal(long.length, 2 + thread.length);
 selected.revisions[0].markup.paths[0].color = 'red';
 assert.equal(result.spatial.markup.paths[0].color, 'blue');
-console.log('PASS isolated brief, note visibility through links and frames, annotations and input limits');
+console.log('PASS isolated brief, note visibility through links and frames, annotations and required inputs');

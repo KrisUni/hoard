@@ -134,8 +134,12 @@ def brief(workspace, document, board, command):
         label = card.get("caption") or rev.get("title") or "Reference"
         context.append(f"{owner['title']} / {pin['stage']} / {label}")
         url = rev.get("url") or (rev.get("asset") or {}).get("url")
-        if url and not any(i["url"] == url for i in inputs):
-            inputs.append(dict(name=label[:240], url=url))
+        shared = next((i for i in inputs if i["url"] == url), None)
+        if url and not shared:
+            # Hoard may leave a background file out when the job is full.
+            inputs.append(dict(name=label[:240], url=url, **({} if pinned else {"background": True})))
+        elif shared and pinned:
+            shared.pop("background", None)
         detail = {k:rev[k] for k in ("notes", "time", "cues", "markup", "spatial3d", "lighting") if k in rev}
         if detail and pinned:
             reviews.append(dict(source=pin, **detail))
