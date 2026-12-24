@@ -61,35 +61,48 @@ MIME = {"mp4": "video/mp4", "webm": "video/webm", "zip": "application/zip", "png
 BROWSER_IMAGES = ("png", "jpg", "jpeg", "webp", "bmp")
 
 
-def make_thumb(cfg, lib, item, size):
-    """A JPEG preview of a loose image, made once by vipsthumbnail (ffmpeg for formats vips can't read) and cached in
-    <cache>/thumbs. Small browser-readable images are served as they are."""
-    kind, path = lib.path_of(item["id"])
-    if kind is None:
-        return None
-    if kind == "zip" or (item["ext"] in BROWSER_IMAGES and item["size"] < 400_000):
-        return lib.read_file(item["id"]), MIME.get(item["ext"], "image/png")
+def shrink(cfg, path, size, ext="jpg"):
+    """A smaller copy of an image, made once by vipsthumbnail (ffmpeg for formats vips can't read) and cached in
+    <cache>/thumbs. None when neither tool could make it."""
     thumbs = cfg.cache / "thumbs"
     st = path.stat()
     key = hashlib.sha1(f"{path}|{st.st_size}|{st.st_mtime}|{size}".encode()).hexdigest()
-    out = thumbs / f"{key}.jpg"
+    out = thumbs / f"{key}.{ext}"
     if not out.exists():
         thumbs.mkdir(parents=True, exist_ok=True)
-        tmp = thumbs / f"{key}.{threading.get_ident()}.part.jpg"
+        tmp = thumbs / f"{key}.{threading.get_ident()}.part.{ext}"
         try:
             r = shutil.which("vipsthumbnail") and subprocess.run(["vipsthumbnail", str(path), "-s", f"{size}x{size}", "-o", f"{tmp}[Q=85]"],
                                capture_output=True, timeout=60)
-            if not r or r.returncode != 0 or not tmp.exists():
-                if not shutil.which("ffmpeg"):
-                    return (lib.read_file(item["id"]), MIME[item["ext"]]) if item["ext"] in BROWSER_IMAGES else None
+            if (not r or r.returncode != 0 or not tmp.exists()) and shutil.which("ffmpeg"):
+                pixels = ",format=yuvj420p" if ext == "jpg" else ""  # a PNG keeps its transparency
                 subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(path), "-vf",
-                                f"scale='min({size},iw)':-2,format=yuvj420p", "-frames:v", "1", str(tmp)],
+                                f"scale='min({size},iw)':-2{pixels}", "-frames:v", "1", str(tmp)],
                                capture_output=True, timeout=60)
             if tmp.exists():
                 tmp.replace(out)
         finally:
             tmp.unlink(missing_ok=True)
-    return (out.read_bytes(), "image/jpeg") if out.exists() else None
+    return out if out.exists() else None
+
+
+def make_thumb(cfg, lib, item, size):
+    """A JPEG preview of a loose image. Small browser-readable images are served as they are."""
+    kind, path = lib.path_of(item["id"])
+    if kind is None:
+        return None
+    if kind == "zip" or (item["ext"] in BROWSER_IMAGES and item["size"] < 400_000):
+        return lib.read_file(item["id"]), MIME.get(item["ext"], "image/png")
+    out = shrink(cfg, path, size)
+    if out:
+        return out.read_bytes(), "image/jpeg"
+    if item["ext"] in BROWSER_IMAGES and not shutil.which("ffmpeg"):
+        return lib.read_file(item["id"]), MIME[item["ext"]]
+    return None
+
+
+def thumb_size(query):
+    return max(64, min(4096, int(parse_qs(query).get("s", ["256"])[0] or 256)))
 
 
 class State:
@@ -181,7 +194,7 @@ class State:
         if not item:
             return None
         if thumb and item.get("thumb"):
-            size = max(64, min(4096, int(parse_qs(parts.query).get("s", ["256"])[0] or 256)))
+            size = thumb_size(parts.query)
             if "ue" in item:
                 return self.lib.thumb_bytes(item["id"])
             return make_thumb(self.cfg, self.lib, item, size)
@@ -394,7 +407,11 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(self.state.previews.get(path[14:]))
         if path.startswith("/drafts/"):
             f = self.state.workspace.draft(path[8:])
-            return self.send_bytes(f.read_bytes(), MIME.get(path.rsplit(".",1)[-1], "application/octet-stream"), "private, max-age=31536000, immutable")
+            ext = path.rsplit(".",1)[-1]
+            # Only still images shrink. A GIF or WebP could lose its animation.
+            if "s" in parse_qs(url.query) and ext in ("png", "jpg", "jpeg"):
+                f = shrink(cfg, f, thumb_size(url.query), "png" if ext == "png" else "jpg") or f
+            return self.send_bytes(f.read_bytes(), MIME.get(ext, "application/octet-stream"), "private, max-age=31536000, immutable")
         if path.startswith("/api/jobs/") and path.endswith("/live.glb"):
             return self.send_bytes(self.state.jobs.live_model(path.split("/")[3]), MIME["glb"])
         if path.startswith("/api/jobs/") and path.endswith("/log"):

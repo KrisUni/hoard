@@ -141,7 +141,7 @@ assert.equal(concept().branches[0].collapsed,true);
 assert.equal(root.querySelector(`[data-sb-card="${copy.id}"]`),null,'collapsed cards are not drawn');
 assert.ok(q('.sb-stack').textContent.includes('Ancient stone'));
 assert.ok(q('.sb-stack small').textContent.includes('4 cards'),q('.sb-stack small').textContent);
-assert.ok(q('.sb-stack img').getAttribute('src').endsWith('pillar-2.png'));
+assert.ok(q('.sb-stack img').getAttribute('src').endsWith('pillar-2.png?s=1024'));
 q('.sb-stack').click();
 await wait(250);
 assert.equal(concept().branches[0].collapsed,false);

@@ -58,13 +58,19 @@ const check=()=>{
   originals.forEach((card,i)=>assert.equal(host.querySelector('[data-sb-card="'+i+'"]'),card));
   for (const node of [world,world.parentNode,...world.querySelectorAll('.sb-work')]) assert.ok(!node.style.opacity);
 };
+// Changing anything but opacity and transform repaints every gate on every frame, which made the fold flicker.
+const painted=()=>[...world.querySelectorAll('.sb-work, .sb-work div, .sb-work canvas')].map(node=>
+  (node.getAttribute('style')||'').replace(/(^|;)\s*(opacity|transform):[^;]*/g,''));
 foldMap(host,project());
 assert.ok(isFolding(host));
 const poses=[];
 let lastScale=0;
+const drawnOnce=painted();
+assert.equal(world.querySelectorAll('.sb-fold-light').length,heights.length);
 for (const t of [50,400,900,plan.flat,plan.duration-1]){
   tick(t);
   check();
+  assert.deepEqual(painted(),drawnOnce);
   assert.match(world.style.transform,/perspective/);
   const scale=Number(world.style.transform.match(/scale3d\(([^,]+)/)[1]);
   assert.ok(scale>=lastScale && scale<=.800001, 'No zoom-out or overshoot');
@@ -84,6 +90,7 @@ for (const t of [50,400,900,plan.flat,plan.duration-1]){
 }
 tick(plan.duration);
 check();
+assert.equal(world.querySelector('[class*="sb-fold-"]'),null);
 assert.equal(world.style.transform,camera);
 assert.ok(!isFolding(host));
 assert.ok(!host.querySelector('.hm'));

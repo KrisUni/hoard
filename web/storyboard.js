@@ -13,7 +13,7 @@ import { decisionOn, fitsPath, followPath } from './paths.js';
 import { groupCards, ungroup, linkCards, unlink, pruneShapes,
   linkPhases, prunePhaseLinks } from './shapes.js';
 import { STAGES, RECIPES, stageKeys } from './board-stages.js';
-import { icon, esc, button, preview, setPreviews, mediaURL, modelURL, drawable, moves, position, MODEL_FILE } from './board-elements.js';
+import { icon, esc, button, preview, setPreviews, mediaURL, tileURL, modelURL, drawable, moves, position, MODEL_FILE } from './board-elements.js';
 import { createBoardMarkup, inline } from './board-markup.js';
 import { addChatWork, createBoardSave, ENDPOINT } from './board-save.js';
 import { createBoardHistory } from './board-history.js';
@@ -112,7 +112,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const candidates = () => currentCards().filter((card) => card.kind !== 'note');
   const pickedCard = () => named(frame().pick);
   const selectedCards = () => currentCards().filter((card) => selection.has(card.id));
-  const laneThumb = (card) => { const rev = liveRevision(activeRevision(card)); return drawable(rev) ? safeURL(mediaURL(rev)) || '' : ''; };
+  const laneThumb = (card) => { const rev = liveRevision(activeRevision(card)); return drawable(rev) ? tileURL(rev) : ''; };
   const lanes = (source) => lanesMarkup(source, { thumb: laneThumb, icon: (name) => icon(name, 14) });
   const activeStage = () => board().stage;
   const section = (stage = activeStage()) => host.querySelector(`[data-sb-section="${stage}"]`);
