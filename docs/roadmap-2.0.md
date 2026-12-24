@@ -17,7 +17,7 @@ Hoard needs to understand what an asset is, where it came from, which version yo
 | 1.25 | Unreal camera capture and QA | Usable, pending real Unreal Editor verification |
 | 1.26 | Staged application and recovery | Usable, pending real Blender UI and Unreal Editor verification |
 | 2.0 | Integration testing, optimization and polish | In progress, continues in 2.1 |
-| 2.1 | Storyboard refactor: separate owners for saving, undo and agent runs | Current version, in progress |
+| 2.1 | Storyboard refactor: separate owners for saving, undo, agent runs, camera, gestures and rendering | Done |
 
 ## Design principles
 
