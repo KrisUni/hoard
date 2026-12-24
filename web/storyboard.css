@@ -357,3 +357,15 @@ div.sb-warning p { margin: 4px 0; }
 .sb-watch form[hidden] { display: none; }
 .sb-watch textarea { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--sb-line); border-radius: 7px; background: #181e1e; color: var(--sb-text); font-size: 13px; resize: none; }
 .sb-watch textarea:focus { border-color: var(--sb-mint); }
+
+/* Runs that finished or failed, on any board and on the map. The page's theme colors apply, in light and dark. */
+.sb-notices { position: absolute; z-index: 31; bottom: 72px; right: 14px; display: grid; gap: 8px; width: min(calc(100% - 28px), 340px); max-height: calc(100% - 180px); overflow-y: auto; }
+@media (min-width: 800px) { .sb-watch:not([hidden]) ~ .sb-notices { right: 428px; } }
+.sb-notices:empty, .is-companion .sb-notices { display: none; }
+.sb-notice { --sb-text: var(--text); --sb-dim: var(--dim); display: flex; align-items: flex-start; border: 1px solid var(--accent-border); border-radius: 10px; background: var(--panel2); color: var(--text); font-size: 13px; }
+.sb-notice.is-error { border-color: var(--danger); }
+.sb-notice > [data-sb-action=open-notice] { flex: 1; display: grid; gap: 2px; min-width: 0; padding: 9px 4px 9px 13px; border: 0; background: none; color: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.sb-notice > [data-sb-action=open-notice]:hover strong { text-decoration: underline; }
+.sb-notice > [data-sb-action=open-notice]:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; border-radius: 10px; }
+.sb-notice.is-error strong { color: var(--danger); }
+.sb-notice span { color: var(--dim); }
