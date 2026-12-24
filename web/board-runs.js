@@ -1,13 +1,19 @@
-// Runs one agent job per pending entry on a board: launch, cancel and lost answers, one instance per mounted editor.
-// What may start, and how it looks, stays in the editor. Work is found by its IDs after every wait, because undo
-// and a refresh replace the board objects.
+// The agent jobs started from the boards: launch, cancel, lost answers and handing each result over once.
+// One instance per mounted editor. What may start, where a draft goes and how a run looks stay in the editor.
+// Work is found by its IDs after every wait, because undo and a refresh replace the board objects.
 import { createRunMonitor } from './run-monitor.js';
 import { dropRun, failRun, findRun, runsOf, setRuns } from './runs.js';
 
-export function createBoardRuns({ getData, saves, runAgent, render, applyUpdates }) {
+// The editor passes these for the results:
+//   paused()            true while a canvas gesture must not be interrupted
+//   onPoll(jobs, next)  wraps each poll; jobs is null when Hoard did not answer, and next() handles the updates
+//   onJob(id, job)      what the server says about a pending run, before anything else happens to it
+//   prepare(job, run)   the drafts with their previews; it may wait
+//   deliver(result)     puts the drafts on the board; it must not wait, or the run could be cancelled in between
+export function createBoardRuns({ getData, saves, runAgent, render, paused, onPoll, onJob, prepare, deliver }) {
   // Jobs that have no answer from the executor yet: 'saving', then 'launching'. The monitor leaves them alone.
   const starting = new Map();
-  const watch = createRunMonitor(pending, applyUpdates);
+  const watch = createRunMonitor(pending, (jobs, updates) => onPoll(jobs, () => collect(updates)));
 
   const phases = () => getData().boards.flatMap((target) => Object.entries(target.frames).map(([stage, phase]) => ({ target, stage, phase })));
   const phaseOf = (boardId, stage) => getData().boards.find((entry) => entry.id === boardId)?.frames[stage];
@@ -63,6 +69,32 @@ export function createBoardRuns({ getData, saves, runAgent, render, applyUpdates
     changed();
     // While its board is being saved there is no job yet, and launch() stops before making one.
     if (starting.get(id) !== 'saving' && !(await cancelJob(id)).ok) throw new Error('Hoard could not cancel this run.');
+  }
+
+  async function collect(updates) {
+    for (const { boardId, stage, jobId, job } of updates) {
+      if (paused()) break;
+      // An earlier result may have waited for a preview while the user cancelled or retried this one.
+      const waiting = () => {
+        const run = findRun(phaseOf(boardId, stage), jobId);
+        return run && !run.error ? run : null;
+      };
+      if (!waiting()) continue;
+      onJob(jobId, job);
+      if (job?.status === 'queued' || job?.status === 'working') continue;
+      if (job?.status === 'ready' && job.results?.length) {
+        const drafts = await prepare(job, waiting());
+        const run = waiting();
+        if (!run) continue;
+        dropRun(phaseOf(boardId, stage), jobId);
+        deliver({ boardId, stage, job, run, drafts });
+      } else {
+        failRun(phaseOf(boardId, stage), jobId, job?.status === 'ready'
+          ? 'The agent finished without a draft. Retry to generate one.'
+          : job?.message || 'This run was interrupted. Try again.');
+        changed();
+      }
+    }
   }
 
   return { launch, cancel, cancelJob, watch, phases, phaseOf, find, isStarting: () => starting.size > 0 };

@@ -6,7 +6,7 @@ import {demoProjects, populateExample} from './demo.js';
 import { forkBranch } from './branches.js';
 import { arrowObject, endpoint, startArrow } from './arrows.js';
 import { createBoardRuns } from './board-runs.js';
-import { dropRun, failRun, findRun, runsOf } from './runs.js';
+import { dropRun, findRun, runsOf } from './runs.js';
 import { openWatch, paintWatch } from './watch.js';
 import { decisionOn, fitsPath, followPath, offPath, stringsMarkup } from './paths.js';
 import { dragVertically, nearestLine } from './fields.js';
@@ -2678,7 +2678,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     openAgent(agentBrief(focusedCard));
   }
 
-  const boardRuns = createBoardRuns({ getData: () => data, saves, runAgent, render, applyUpdates: applyRunUpdates });
+  const boardRuns = createBoardRuns({ getData: () => data, saves, runAgent, render, paused: () => !!gesture,
+    onPoll: showPoll, onJob: showJob, prepare: prepareDrafts, deliver: addStepDrafts });
 
   function clearLiveRun(id) {
     const url = live.get(id)?.shot?.url;
@@ -2773,19 +2774,23 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     } catch { /* The 3D card still works without a still image. */ }
   }
 
-  async function addStepDraft(boardId, stage, job) {
+  async function prepareDrafts(job, { lighting }) {
+    live.set(job.id, { status: 'ready' });
+    paintRuns();
     const drafts = [];
-    const lighting = findRun(boardRuns.phaseOf(boardId, stage), job.id)?.lighting;
-    for (const result of job.results) drafts.push({ ...result, lighting, preview: await snapshotDraft(result.url, lighting), jobId: job.id, sourceRevision: job.revision, dependencies: job.dependencies });
+    try {
+      for (const result of job.results) drafts.push({ ...result, lighting, preview: await snapshotDraft(result.url, lighting), jobId: job.id, sourceRevision: job.revision, dependencies: job.dependencies });
+    } finally { live.delete(job.id); }
+    return drafts;
+  }
+
+  function addStepDrafts({ boardId, stage, job, run, drafts }) {
     const phase = boardRuns.phaseOf(boardId, stage);
-    const run = findRun(phase, job.id);
-    if (!run) return;
     const card = phase.cards.find((entry) => entry.id === run.card);
     // A person changed the card meanwhile: their version stays in front and this one joins its history.
     const target = data.boards.find(b=>b.id===boardId);
     const changed = run.sourceKey && run.sourceKey !== sourceKey(stage,target,job.dependencies);
     const earlier = !!changed || (!target.gates && !!card && activeRevision(card)?.id !== job.route?.revision);
-    dropRun(phase, job.id);
     createCandidates(drafts.map((draft) => ({ ...draft, earlier })), { toBoard: target, toStage: stage, [target.gates ? 'alternativeOf' : 'revisionCardId']: card?.id });
     const added = phase.cards.find((entry) => entry.revisions?.some((revision) => revision.jobId === job.id));
     if (added && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { phase.pick = added.id; enqueueSave(); render(); }
@@ -2811,36 +2816,18 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (added && board().id === boardId) announce(card ? `Revision ready · ${card.caption}` : `${detailsFor(stage).label} ready · ${added.caption}`, true);
   }
 
-  async function applyRunUpdates(jobs, updates) {
+  async function showPoll(jobs, collect) {
     answering = !!jobs;
     updateUsage(jobs);
-    for (const { boardId, stage, jobId, job } of updates) {
-      if (gesture) break;
-      // A previous result may have awaited a thumbnail while the user cancelled or retried.
-      const phase = boardRuns.phaseOf(boardId, stage);
-      const run = findRun(phase, jobId);
-      if (!run || run.error) continue;
-      if (job?.status === 'queued' || job?.status === 'working') {
-        live.set(job.id, Object.assign(live.get(job.id) || {}, { progress: job.progress, status: job.status, reviewStatus:job.reviewStatus }));
-        if (job.progress?.model) void shootModel(job.id, job.progress.model);
-        continue;
-      }
-      clearLiveRun(jobId);
-      if (job?.status === 'ready' && job.results?.length) {
-        live.set(jobId, { status: 'ready' });
-        paintRuns();
-        try { await addStepDraft(boardId, stage, job); }
-        finally { live.delete(jobId); }
-      } else {
-        failRun(phase, jobId, job?.status === 'ready'
-          ? 'The agent finished without a draft. Retry to generate one.'
-          : job?.message || 'This run was interrupted. Try again.');
-        enqueueSave();
-        render();
-      }
-    }
+    await collect();
     paintRuns();
     void refreshWatch();
+  }
+
+  function showJob(id, job) {
+    if (job?.status !== 'queued' && job?.status !== 'working') return clearLiveRun(id);
+    live.set(id, Object.assign(live.get(id) || {}, { progress: job.progress, status: job.status, reviewStatus:job.reviewStatus }));
+    if (job.progress?.model) void shootModel(id, job.progress.model);
   }
 
   function briefMedia(revision) {
