@@ -124,6 +124,22 @@ await wait(500); assert.equal(posts.length,0);
 drag(q('.sb-viewport'),90,-70);
 near(camera(),[held[0]+90,held[1]-70,.8],'dragged');
 
+// The cards stop 26 px from the left edge of the screen. Nothing stops them on the right.
+await start(); await open('saved');
+wheel(5000,0); near(camera(),[26,-40,.8],'scrolled to the left edge');
+wheel(-10,0); near(camera(),[36,-40,.8],'and straight back');
+drag(q('.sb-viewport'),-900,0); near(camera(),[26,-40,.8],'dragged to the left edge');
+wheel(-9000,0); near(camera(),[9026,-40,.8],'no wall on the right');
+await click('fit'); near([300*camera()[2]+camera()[0]],[1280-camera()[0]],'a fit is still centered');
+// Cards wider than half the 1280 px screen can be scrolled through, until their right side is at the middle.
+await start(); state.data.boards[0].frames.concept.cards.push(card('far',1700,0)); await mount(); await open('saved');
+wheel(9000,0); near([2000*camera()[2]+camera()[0]],[640],'wide cards');
+// A view already past the wall does not jump, but goes no further.
+await start(); state.data.boards[0].viewport={x:-200,y:0,z:1}; await mount(); await open('saved');
+assert.deepEqual(camera(),[-200,0,1]);
+wheel(50,0); assert.deepEqual(camera(),[-200,0,1]);
+wheel(-50,0); assert.deepEqual(camera(),[-150,0,1]);
+
 // Undo and redo take back the edit and leave the camera on screen where it is.
 await start(); await open('saved');
 drag(q('[data-sb-card=s]'),80,0); await wait(300);
@@ -164,5 +180,5 @@ reduced=true;
 await open('fresh'); step(1000);
 near(camera(),fitted,'the next board');
 await open('saved'); near(camera(),[120,-148,.8],'the board that was scrolling');
-console.log('PASS camera from the board, from an older phase or fitted; switching, reload, undo, one save per move, cancelled pan, smooth scroll');
+console.log('PASS camera from the board, from an older phase or fitted; switching, reload, undo, one save per move, cancelled pan, smooth scroll, left edge');
 process.exit(0);
