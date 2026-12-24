@@ -73,6 +73,18 @@ class JobQueueTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "JSON"):
                 self.workspace.upload("review.json", bad)
 
+    def test_reference_limit_leaves_room_for_spatial_files(self):
+        url = self.workspace.upload("view.png", b"view")["url"]
+        reference = {"name": "View", "url": url}
+        spatial = [{**reference, "role": "spatial-attachment"}] * 4
+        job = self.jobs.handle("POST", "/api/jobs", brief(inputs=[reference] * 12 + spatial))
+        self.assertEqual(len(job["inputs"]), 16)
+        for inputs, message in (([reference] * 13, "up to 12 references"),
+                                ([reference] * 12 + spatial + spatial[:1], "up to 16 inputs")):
+            with self.assertRaisesRegex(ValueError, message):
+                self.jobs.handle("POST", "/api/jobs", brief(inputs=inputs))
+        self.assertEqual(len(self.jobs.handle("GET", "/api/jobs")["jobs"]), 1)
+
     def test_a_message_reaches_only_a_listening_run_and_stays_with_its_prompt(self):
         job = self.jobs.handle("POST", "/api/jobs", brief())
         with self.assertRaisesRegex(ValueError, "no longer take messages"):

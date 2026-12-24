@@ -108,6 +108,25 @@ class BrowserFreeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Choose a concept"):
             server_runs.brief(self.ws, doc, board, dict(gate="palette"))
 
+    def test_a_late_gate_runs_with_a_file_from_every_earlier_gate(self):
+        doc = self.ws.load("boards")
+        board = doc["data"]["boards"][0]
+        # The character preset in web/gates.js, up to Lighting.
+        kinds = ["concept", "palette", "style_sheet", "whitebox", "geometry", "uv", "materials", "texturing", "skinning"]
+        board["gates"] = [dict(id=kind, kind=kind, label=kind) for kind in [*kinds, "lighting"]]
+        board["frames"] = {"lighting": dict(cards=[])}
+        for kind in kinds:
+            revision = dict(self.ws.upload(kind + ".png", kind.encode()), id=kind, title=kind)
+            board["frames"][kind] = dict(pick=kind, cards=[dict(id=kind, caption=kind, revisionId=kind, revisions=[revision])])
+        rev = self.ws.save("boards", doc["revision"], doc["data"], reconcile=True)["revision"]
+        started = self.claude.call("gate_command", dict(board="test", revision=rev, gate="lighting", action="run", request_id="late"))
+        job = dict(job_id=started["job_id"])
+        inputs = self.claude.call("claim", job)["inputs"]
+        self.assertCountEqual([item["name"] for item in inputs], kinds)
+        for index, item in enumerate(inputs):
+            chunk = self.claude.call("read", dict(job, index=index))
+            self.assertEqual(base64.b64decode(chunk["data"]), item["name"].encode())
+
     def test_classic_board_lock_and_input_change(self):
         doc = self.ws.load("boards")
         board = doc["data"]["boards"][0]

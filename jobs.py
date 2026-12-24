@@ -30,7 +30,7 @@ MIB = 1024 * 1024
 MAX_INPUT = draft_review.LIMIT
 MAX_RESULT = 16 * MIB
 MAX_CHUNK = 256 * 1024
-MAX_JOB_REFERENCES = 8
+MAX_JOB_REFERENCES = 12
 MAX_JOB_INPUTS = 16
 MAX_SHARED_BYTES = 128 * MIB
 JOB_ID = re.compile(r"[a-f0-9]{32}")
@@ -250,7 +250,7 @@ class Jobs:
             if role is None:
                 references += 1
                 if references > MAX_JOB_REFERENCES:
-                    raise ValueError("Share up to eight references with a job.")
+                    raise ValueError(f"Share up to {MAX_JOB_REFERENCES} references with a job.")
             if role == "spatial-original":
                 if has_original:
                     raise ValueError("Choose one original image for a spatial brief.")
