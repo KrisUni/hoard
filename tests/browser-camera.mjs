@@ -33,7 +33,11 @@ try {
     revisions: [{ id: `${id}-1`, title: id, url: '/storyboard-art/span.jpg', kind: 'Concept art' }] });
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.concept = frame([card('a', 20, 10), card('b', 360, 10), card('c', 700, 10)]);
-  const boards = { activeBoard: 'cam', boards: [{ id: 'cam', title: 'Camera', recipe: 'location', stage: 'concept', brief: '', frames }] };
+  // A board from before the camera was kept on the board: it has one on the phase only.
+  const older = structuredClone(frames);
+  older.concept.viewport = { x: 90, y: -12, z: .7 };
+  const boards = { activeBoard: 'cam', boards: [{ id: 'cam', title: 'Camera', recipe: 'location', stage: 'concept', brief: '', frames },
+    { id: 'older', title: 'Older', recipe: 'location', stage: 'concept', brief: '', frames: older }] };
   const api = async (path, body) => (await fetch(`${origin}${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined)).json();
   const current = await api('/api/workspace/boards');
   await api('/api/workspace/boards', { revision: current.revision, data: boards });
@@ -117,8 +121,31 @@ try {
   await page.click('[data-sb-action="zoom-in"]');
   assert.ok(Math.abs((await camera())[2] / z0 - 1.5) < 1e-6, 'reduced motion jumps straight to the target');
 
+  // 7. The camera comes back after another board and after a reload.
+  await wheel([[14, 60]]);
+  const left = await camera();
+  const open = async (id) => {
+    await page.click(`[data-map-board="${id}"]`);
+    await page.waitForSelector(`.sb-viewport[data-board="${id}"] .sb-world[data-camera]`, { state: 'attached' });
+    await settle();
+  };
+  await page.click('[data-sb-action="map"]');
+  await open('older');
+  const [olderX, , olderZ] = await camera();
+  assert.deepEqual([olderX, olderZ], [90, .7], 'the older phase camera is used');
+  // It was measured inside its phase, so the card at y = 10 is drawn at -12 + 10 * .7.
+  const cardTop = await page.evaluate(() => document.querySelector('[data-sb-card="a"]').getBoundingClientRect().top - document.querySelector('.sb-viewport').getBoundingClientRect().top);
+  assert.ok(Math.abs(cardTop - (-12 + 10 * .7)) < 1, `older phase camera drew the card at ${cardTop}`);
+  await page.click('[data-sb-action="map"]');
+  await open('cam');
+  assert.deepEqual(await camera(), left, 'switching boards and back');
+  await page.waitForFunction(() => document.querySelector('.sb-status')?.dataset.state === 'saved');
+  await page.reload();
+  await open('cam');
+  assert.deepEqual(await camera(), left, 'after a reload');
+
   assert.deepEqual(errors, []);
-  console.log('PASS browser camera: axis lock, diagonal and horizontal pans, pinch and button zoom');
+  console.log('PASS browser camera: axis lock, diagonal and horizontal pans, pinch and button zoom, restored after a switch and a reload');
 } finally {
   await browser?.close();
   server.kill();

@@ -16,7 +16,8 @@ import { shapesMarkup, arrowHandle, groupCards, ungroup, linkCards, unlink, prun
 import { markupLayer } from './markup.js';
 import { createBoardSave, ENDPOINT } from './board-save.js';
 import { createBoardHistory } from './board-history.js';
-import { createWheelLock, wheelZoomFactor, ZOOM_STEP } from './camera.js';
+import { ZOOM_STEP } from './camera.js';
+import { createBoardCamera } from './board-camera.js';
 import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
 import { openFocus } from './focus.js';
@@ -37,7 +38,6 @@ import { canMake, stepRequest } from './steps.js';
 
 const ITEM_MIME = 'application/x-hoard-item';
 const EMPTY_FIELD = 370;
-const DEFAULT_VIEW = { x: 0, y: 0, z: 1 };
 const DRAFT_FORMATS = '.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.glb,.fbx,.obj,.blend,.zip';
 const ICONS = {
   pen: '<path d="m4 16 12-12 4 4-12 12H4v-4zm10-10 4 4M3 22h18"/>',
@@ -214,15 +214,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const watchPanel = root.querySelector('.sb-watch');
   const notices = createNotices(root.querySelector('.sb-notices'), { button, esc });
   let data, toastTimer, dialogSubmit, dialogID;
-  let view = null;
-  let cameraBoard;
-  let legacyView;
   let phaseLayout = new Map();
-  let cameraAnimation = 0;
-  let wheelTarget, zoomTarget;
-  const wheelLock = createWheelLock();
   let foldAnimation = false;
-  let viewportMoved = false;
   let selection = new Set();
   let overview = false;
   let mapActive = true, disposeMap;
@@ -240,7 +233,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   let gesture;
   let pointer;
   let libraryMount;
-  let saveViewTimer;
   const boardHistory = createBoardHistory();
 
   const board = () => data.boards.find((b) => b.id === data.activeBoard) || data.boards[0];
@@ -306,13 +298,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function focusBoard() {
     resetTools();
-    if (cameraBoard === board().id) return;
-    stopCamera();
-    selectedByStage.clear();
-    cameraBoard = board().id;
-    view = board().viewport ? { ...board().viewport } : null;
-    legacyView = view ? null : frame().viewport;
-    viewportMoved = false;
+    if (boardCamera.focus()) selectedByStage.clear();
   }
 
   function updateSave() {
@@ -330,6 +316,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     previewTimer = setTimeout(refreshPreviews, 1500);  // new 3D drafts are discovered after a save
   } });
   const { enqueueSave, persisted } = saves;
+  const boardCamera = createBoardCamera({ getBoard: board, getLayout: () => phaseLayout, getArea: viewport, enqueueSave, onScroll: trackCamera });
   // Closing or reloading the page while changes are unsaved asks the browser to confirm.
   window.addEventListener('beforeunload', (event) => {
     if (!root.isConnected || saves.settled()) return;
@@ -338,7 +325,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   });
 
   function edit(change, message = '') {
-    saveViewport();
+    boardCamera.save();
     const before = duplicate(data);
     change();
     if (JSON.stringify(before) === JSON.stringify(data)) return;
@@ -369,7 +356,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const result = await response.json();
       data = Array.isArray(result.data?.boards) && result.data.boards.length ? result.data :
         demo ? demoProjects(() => sampleData().boards[0], STAGES, result.demoModels) : sampleData();
-      cameraBoard = null;
+      boardCamera.forget();
       // A freshly paired demo must be discoverable before the first manual edit.
       const unsavedDemo = demo && result.demoModels && !result.revision;
       saves.accept(result.revision, unsavedDemo ? result.data : data);
@@ -385,13 +372,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     } catch (error) {
       host.innerHTML = `<div class="sb-loading"><h1>${esc(error.message)}</h1>${button('load', 'Retry')}</div>`;
     }
-  }
-
-  function saveViewport() {
-    if (!view || !viewportMoved || !data || cameraBoard !== board().id) return;
-    board().viewport = { ...view };
-    viewportMoved = false;
-    enqueueSave(220);
   }
 
   function activate(stage) {
@@ -488,8 +468,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function goToMap() {
     if (mapActive || !data) return;
     cancelArrow();
-    stopCamera();
-    saveViewport();
+    boardCamera.stop();
+    boardCamera.save();
     resetTools();
     selection.clear();
     selectedByStage.clear();
@@ -513,7 +493,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   function showBoard(id) {
     if (!data.boards.some((entry) => entry.id === id)) return;
-    saveViewport();
+    boardCamera.save();
     leaveMap();
     data.activeBoard = id;
     overview = false;
@@ -1571,9 +1551,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   function stageAt(clientY) {
-    const rect = viewport()?.getBoundingClientRect();
-    if (!rect || !view) return activeStage();
-    const y = (clientY - rect.top - view.y) / view.z;
+    if (!viewport() || !boardCamera.view) return activeStage();
+    const y = boardCamera.worldY(clientY);
     const phases = [...phaseLayout.entries()];
     const phase = phases.find(([, item]) => y < item.bottom) || phases.at(-1);
     if (!phase?.[1].folded) return phase?.[0];
@@ -1618,7 +1597,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const prevLayout = phaseLayout;
     const animateFold = foldAnimation && same && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const foldingContent = animateFold && new Map([...old.querySelectorAll('.sb-phase-content')].map(node => [node.parentElement.dataset.sbSection, node]));
-    if (cameraBoard !== board().id) focusBoard();
+    if (boardCamera.boardId !== board().id) focusBoard();
     if (frame().collapsed) frame().collapsed = false;
     const stages = stageKeys(board()).filter(stage => !locked(stage));
     phaseLayout = layoutPhases(stages);
@@ -1628,22 +1607,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (overview) return;
     autoplay();
     markActive();
-    let usedLegacy = false;
-    if (!view && legacyView && phaseLayout.has(activeStage())) {
-      view = { ...legacyView, y: legacyView.y - phaseLayout.get(activeStage()).y * legacyView.z };
-      legacyView = null;
-      usedLegacy = true;
-    }
-    if (!view) view = fittedView(activeStage(), viewport()) || {...DEFAULT_VIEW};
+    const usedLegacy = boardCamera.restore();
     if (same && previous === activeStage() && !reveal) {
       const shift = (prevLayout.get(previous)?.y || 0) - (phaseLayout.get(previous)?.y || 0);
-      if (shift) {
-        view = {...view, y: view.y + shift * view.z};
-        rememberView();
-      }
+      if (shift) boardCamera.shift(shift);
     }
-    applyView();
-    if (!usedLegacy && (reveal ?? (same && previous && previous !== activeStage()))) revealStage(activeStage());
+    boardCamera.apply();
+    if (!usedLegacy && (reveal ?? (same && previous && previous !== activeStage()))) boardCamera.reveal(activeStage());
     if (animateFold) {
       const area = viewport();
       for (const [stage, item] of phaseLayout) {
@@ -1670,196 +1640,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     foldAnimation = false;
   }
 
-  function applyView() {
-    const area = viewport();
-    const layer = area?.querySelector('.sb-world');
-    if (!area || !layer || !view) return;
-    view = {...view, y: Math.min(0, view.y)};
-    const {x, y, z} = view;
-    area.style.setProperty('--sb-inverse', String(clamp(1/z, .5, 5)));
-    area.style.setProperty('--sb-chrome-scale', String(1/z));
-    area.style.setProperty('--sb-chrome-left', `${-x/z}px`);
-    area.style.setProperty('--sb-screen-width', `${area.clientWidth}px`);
-    area.classList.toggle('is-distant', z < .62);
-    area.classList.toggle('is-miniature', z < .25);
-    area.style.setProperty('--sb-mini-scale', String(Math.min(1, z * 4)));
-    area.classList.toggle('is-midzoom', z < .86);
-    layer.dataset.camera = [x,y,z].join(',');
-    layer.style.transform = `translate(${x}px, ${y}px) scale(${z})`;
-    const dots = Math.max(10, 22 * z);
-    area.style.setProperty('--sb-dots', `${dots}px`);
-    area.style.setProperty('--sb-dot-x', `${x % dots}px`);
-    area.style.setProperty('--sb-dot-y', `${y % dots}px`);
-    area.querySelector('.sb-zoom').textContent = `${Math.round(z * 100)}%`;
-  }
-
-  function fittedView(stage, area) {
-    const layout = phaseLayout.get(stage);
-    if (!layout || !area?.clientWidth || !area?.clientHeight) return;
-    const cards = board().frames[stage].cards;
-    if (!cards.length) return { x: 45, y: 22 - layout.top, z: 1 };
-    const inset = board().frames[stage].groups?.length || board().frames[stage].branches?.length ? 26 : 0;
-    const left = Math.min(...cards.map(card => card.x)) - inset;
-    const right = Math.max(...cards.map(card => card.x + card.w)) + inset;
-    const bottom = Math.max(...cards.map(card => layout.y + card.y + (card.h || 145) + (card.kind === 'note' ? 0 : 55)));
-    const pad = Math.min(42, area.clientWidth * .06);
-    const z = clamp(Math.min((area.clientWidth - pad * 2) / Math.max(1, right - left),
-      (area.clientHeight - 64) / Math.max(1, bottom - layout.top), 1.12), .12, 2.8);
-    return { x: (area.clientWidth - (right - left) * z) / 2 - left * z,
-      y: 22 - layout.top * z, z };
-  }
-
-  function fitAll() {
-    const area = viewport();
-    const cards = [...phaseLayout].flatMap(([stage, layout]) => layout.folded ? [] : board().frames[stage].cards);
-    const left = cards.length ? Math.min(...cards.map(card => card.x)) - 24 : 0;
-    const right = cards.length ? Math.max(...cards.map(card => card.x + card.w)) + 24 : 800;
-    const height = [...phaseLayout.values()].at(-1).bottom;
-    const z = clamp(Math.min((area.clientWidth - 32)/(right-left), (area.clientHeight - 60)/height), .01, 1);
-    stopCamera();
-    view = {x:(area.clientWidth - (left + right) * z)/2, y:0, z};
-    applyView();
-    rememberView();
-  }
-
-  function fitView(remember = true) {
-    const fitted = fittedView(activeStage(), viewport());
-    if (!fitted) return;
-    stopCamera();
-    view = fitted;
-    applyView();
-    if (remember) rememberView();
-  }
-
-  function rememberView() {
-    viewportMoved = true;
-    clearTimeout(saveViewTimer);
-    saveViewTimer = setTimeout(saveViewport, 160);
-  }
-
-  function stopCamera() {
-    cameraAnimation++;
-    wheelTarget = null;
-    zoomTarget = null;
-  }
-
-  function revealStage(stage) {
-    const phase = phaseLayout.get(stage);
-    if (!view || !phase) return;
-    if (view.z < .25) {
-      const fitted = fittedView(stage, viewport());
-      if (fitted) view = {...fitted, y:view.y};
-    }
-    const destination = Math.min(0, 22 - phase.top * view.z);
-    const start = view.y;
-    const area = viewport();
-    stopCamera();
-    const animation = cameraAnimation;
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || Math.abs(destination - start) < 3) {
-      view = {...view, y: destination};
-      applyView();
-      rememberView();
-      return;
-    }
-    const started = performance.now();
-    function step(time) {
-      // A redraw of this board, as when a run starts, must not stop the move.
-      if (animation !== cameraAnimation || area?.dataset.board !== viewport()?.dataset.board) return;
-      const progress = clamp((time - started) / 240, 0, 1);
-      view = {...view, y: start + (destination - start) * (1 - (1 - progress) ** 3)};
-      applyView();
-      rememberView();
-      if (progress < 1) requestAnimationFrame(step);
-    }
-    requestAnimationFrame(step);
-  }
-
-  function zoomAt(factor, clientX, clientY, animate = false) {
-    const rect = viewport()?.getBoundingClientRect();
-    if (!rect || !view) return;
-    const x = clientX === undefined ? rect.width / 2 : clientX - rect.left;
-    const y = clientY === undefined ? rect.height / 2 : clientY - rect.top;
-    // Repeated button or key presses build on the zoom still animating, not on the frame shown.
-    const from = zoomTarget && zoomTarget.x === x && zoomTarget.y === y ? zoomTarget.z : view.z;
-    const zoom = clamp(from * factor, Math.min(view.z, .12), 5);
-    stopCamera();
-    const start = view;
-    const at = (z) => ({ x: x - (x - start.x) * (z / start.z), y: y - (y - start.y) * (z / start.z), z });
-    if (!animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || Math.abs(zoom / start.z - 1) < .01) {
-      view = at(zoom);
-      applyView();
-      rememberView();
-      return;
-    }
-    zoomTarget = { x, y, z: zoom };
-    const animation = cameraAnimation;
-    const area = viewport();
-    const started = performance.now();
-    function step(time) {
-      if (animation !== cameraAnimation || area !== viewport()) return;
-      const progress = 1 - (1 - clamp((time - started) / 140, 0, 1)) ** 3;
-      view = at(start.z * (zoom / start.z) ** progress);
-      applyView();
-      rememberView();
-      if (progress < 1) requestAnimationFrame(step);
-      else zoomTarget = null;
-    }
-    requestAnimationFrame(step);
-  }
-
-  function scrollCamera(dx, dy, smooth) {
-    const area = viewport();
-    if (!smooth || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-      stopCamera();
-      view = {...view, x: view.x - dx, y: view.y - dy};
-      applyView();
-      trackCamera();
-      rememberView();
-      return;
-    }
-    const target = wheelTarget || view;
-    wheelTarget = {...view, x: target.x - dx, y: Math.min(0, target.y - dy)};
-    const animation = ++cameraAnimation;
-    const start = view;
-    const started = performance.now();
-    function step(time) {
-      if (animation !== cameraAnimation || area !== viewport()) return;
-      const progress = 1 - (1 - clamp((time - started) / 135, 0, 1)) ** 3;
-      view = {...start, x: start.x + (wheelTarget.x - start.x) * progress,
-        y: start.y + (wheelTarget.y - start.y) * progress};
-      applyView();
-      trackCamera();
-      rememberView();
-      if (progress < 1) requestAnimationFrame(step);
-      else wheelTarget = null;
-    }
-    requestAnimationFrame(step);
-  }
-
-  function worldPoint(clientX, clientY, stage = activeStage()) {
-    const rect = viewport()?.getBoundingClientRect();
-    const active = view || DEFAULT_VIEW;
-    if (!rect) return { x: 0, y: 0 };
-    return { x: Math.round((clientX - rect.left - active.x) / active.z),
-      y: Math.round((clientY - rect.top - active.y) / active.z - (phaseLayout.get(stage)?.y || 0)) };
-  }
-
-  function showAddedCard(card) {
-    const area = viewport();
-    const layout = phaseLayout.get(activeStage());
-    if (!area || !view || !layout || listMode) return;
-    const {x, y, z} = view;
-    const width = area.clientWidth, height = area.clientHeight;
-    const left = card.x * z + x, top = (card.y + layout.y) * z + y;
-    const right = left + card.w * z, bottom = top + (card.h + (card.kind === 'note' ? 0 : 55)) * z;
-    const dx = Math.max(26 - left, Math.min(0, width - 26 - right));
-    const dy = Math.max(26 - top, Math.min(0, height - 50 - bottom));
-    if (!dx && !dy) return;
-    stopCamera();
-    view = {...view, x: x + dx, y: y + dy};
-    applyView();
-    rememberView();
-  }
+  function showAddedCard(card) { if (!listMode) boardCamera.showCard(card); }
 
   function placement(target = frame(), index = 0) {
     const right = target.cards.reduce((max, card) => Math.max(max, card.x + card.w + 23), 0);
@@ -2338,7 +2119,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         closeDialog();
         selection = new Set([card.id]);
         moveCardKeyboard(dx, dy);
-        fitView();
+        boardCamera.fit();
       },
     });
   }
@@ -2624,7 +2405,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         card.id = restored.cardId;
         card.caption = restored.snapshot.caption;
         currentCards().push(card);
-        view = null;
+        boardCamera.refit();
       }
       if (!card.revisions.some(r => r.id === restored.revisionId)) card.revisions.push(duplicate(restored.snapshot.revision));
       card.revisionId = restored.revisionId;
@@ -2976,7 +2757,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (target.collapsed) { activate(stage); return; }
     const available = stageKeys(board()).filter(k => !locked(k) && !board().frames[k].collapsed);
     if (available.length < 2) return announce('Keep one stage open. Use History to see every decision.');
-    saveViewport();
+    boardCamera.save();
     target.collapsed = true;
     foldAnimation = true;
     const active = activeStage() === stage;
@@ -2985,7 +2766,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       focusPhase(available[index + 1] || available[index - 1]);
     }
     enqueueSave();
-    render(active && phaseLayout.get(stage).top * view.z + view.y < -50);
+    render(active && phaseLayout.get(stage).top * boardCamera.view.z + boardCamera.view.y < -50);
   }
 
   function focusCard(card) {
@@ -3507,15 +3288,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     announce('Choose any card, note or frame in an open phase. Esc cancels.');
   }
 
-  function arrowPan(dx,dy) {
-    const y=Math.min(0,view.y-dy);
-    if (y===view.y && !dx) return false;
-    view={...view,x:view.x-dx,y};
-    applyView();
-    rememberView();
-    return true;
-  }
-
   function deleteLink(id, stage = activeStage()) {
     selectedLink = null;
     edit(() => unlink(stage ? board().frames[stage] : board(), id), 'Arrow removed');
@@ -3635,7 +3407,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (action === 'close') closeDialog();
     else if (action === 'undo') undo();
     else if (action === 'redo') redo();
-    else if (action === 'overview') { resetTools(); saveViewport(); overview = !overview; render(); }
+    else if (action === 'overview') { resetTools(); boardCamera.save(); overview = !overview; render(); }
     else if (action === 'upload') openUpload();
     else if (action === 'sample-blockout') {
       closeDialog();
@@ -3676,10 +3448,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (action === 'replace-main') openReplace(value ? [value] : [...selection]);
     else if (action === 'replace-recheck') { const [lane, list] = value.split('|'); closeDialog(); openReplace(list.split(','), lane); }
     else if (action === 'remove-one') { closeDialog(); selection = new Set([value]); removeCards(); }
-    else if (action === 'fit-all') fitAll();
-    else if (action === 'fit') fitView();
-    else if (action === 'zoom-in') zoomAt(ZOOM_STEP, undefined, undefined, true);
-    else if (action === 'zoom-out') zoomAt(1 / ZOOM_STEP, undefined, undefined, true);
+    else if (action === 'fit-all') boardCamera.fitAll();
+    else if (action === 'fit') boardCamera.fit();
+    else if (action === 'zoom-in') boardCamera.zoomAt(ZOOM_STEP, undefined, undefined, true);
+    else if (action === 'zoom-out') boardCamera.zoomAt(1 / ZOOM_STEP, undefined, undefined, true);
     else if (action === 'hand') { hand = !hand; render(); }
     else if (action === 'list') { resetTools(); listMode = !listMode; render(); }
     else if (action === 'select-list') selectCard(value, event.shiftKey || event.ctrlKey || event.metaKey);
@@ -3751,7 +3523,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function resizeCard(event, dx, dy) {
     const {source, resize} = gesture;
     const west = resize.includes('w'), north = resize.includes('n');
-    const z = view?.z || 1;
+    const z = boardCamera.view?.z || 1;
     const width = clamp(Math.round(source.w + (west ? -dx : dx)/z), 134, 6000);
     const minH = source.kind === 'note' ? 100 : 60;
     const height = clamp(Math.round(event.shiftKey ? source.h * width / source.w :
@@ -3766,19 +3538,17 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     paintShapes(currentCards().map(item => item === source ? changed : item));
   }
 
-  const worldY = (clientY) => (clientY - viewport().getBoundingClientRect().top - view.y) / view.z;
-
   // Move a gate by its name. The dotted line where it would land lights up.
   function startGateDrag(area, stage, event) {
-    const from = stageKeys(board()).indexOf(stage), start = worldY(event.clientY);
+    const from = stageKeys(board()).indexOf(stage), start = boardCamera.worldY(event.clientY);
     const lines = [...phaseLayout.values()].map(layout => layout.top).concat([...phaseLayout.values()].at(-1).bottom);
     const node = section(stage), grip = node.querySelector('[data-gate-grip]');
     let to = from;
-    const drag = dragVertically(area, {worldY, pan: arrowPan, paint(y) {
+    const drag = dragVertically(area, {worldY: boardCamera.worldY, pan: boardCamera.panBy, paint(y) {
       const line = nearestLine(lines, y, gates.startsWithConcept(board()) ? 1 : 0);
       to = line > from ? line - 1 : line;
       node.classList.add('is-moving-gate');
-      grip.style.translate = `0 ${(y - start) * view.z}px`;
+      grip.style.translate = `0 ${(y - start) * boardCamera.view.z}px`;
       area.querySelectorAll('.sb-phase-chrome').forEach((chrome, index) => chrome.classList.toggle('is-drop-line', to !== from && index === line));
     }});
     return {begin: () => gates.assertNoFlow(board()), move: drag.move, finish(commit) {
@@ -3787,21 +3557,20 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       grip.style.translate = '';
       area.querySelector('.is-drop-line')?.classList.remove('is-drop-line');
       if (!commit || to === from) return;
-      const camera = view;
+      const held = boardCamera.view;
       edit(() => gates.moveGate(board(), stage, to), `${detailsFor(stage).label} moved`);
       // render() follows the active gate. After a drag the board stays put, so the gate is where it was dropped.
-      view = camera;
-      applyView();
-      rememberView();
+      boardCamera.moveTo(held);
+      boardCamera.remember();
     }};
   }
 
   function startFieldResize(area, stage, event) {
     const source = board().frames[stage], before = source.height;
     const {top, bottom, least} = phaseLayout.get(stage);
-    const grab = bottom - worldY(event.clientY);
+    const grab = bottom - boardCamera.worldY(event.clientY);
     const resize = (height) => { if (height) source.height = height; else delete source.height; };
-    const drag = dragVertically(area, {worldY, pan: arrowPan, paint(y) {
+    const drag = dragVertically(area, {worldY: boardCamera.worldY, pan: boardCamera.panBy, paint(y) {
       // Back at its cards, the field follows them again.
       const height = Math.max(least, Math.round(y + grab - top));
       resize(source.cards.length && height === least ? 0 : height);
@@ -3844,7 +3613,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (gesture.wire) { gesture.wire.move(event); return; }
     if (gesture.resize) { resizeCard(event, dx, dy); return; }
     if (gesture.box) {
-      const p = worldPoint(event.clientX,event.clientY);
+      const p = boardCamera.worldPoint(event.clientX,event.clientY);
       const start = gesture.box;
       const left = Math.min(start.x,p.x), top = Math.min(start.y,p.y);
       const right = Math.max(start.x,p.x), bottom = Math.max(start.y,p.y);
@@ -3858,12 +3627,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       return;
     }
     if (gesture.pan) {
-      view = { x: gesture.view.x + dx, y: gesture.view.y + dy, z: gesture.view.z };
       viewport()?.classList.add('is-grabbing');
-      applyView();
+      boardCamera.moveTo({ x: gesture.view.x + dx, y: gesture.view.y + dy, z: gesture.view.z });
       return;
     }
-    const scale = view?.z || 1;
+    const scale = boardCamera.view?.z || 1;
     const slides = gesture.dragging;
     for (const card of slides) {
       const node = section().querySelector(`[data-sb-card="${CSS.escape(card.id)}"]`);
@@ -3897,7 +3665,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       return;
     }
     if (cancel) {
-      if (done.pan) view = done.view;
+      if (done.pan) boardCamera.moveTo(done.view);
       render();
       return;
     }
@@ -3930,10 +3698,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     }
     if (done.pan) {
       trackCamera();
-      rememberView();
+      boardCamera.remember();
       return;
     }
-    const scale = view?.z || 1;
+    const scale = boardCamera.view?.z || 1;
     const dx = Math.round((event.clientX - done.clientX) / scale);
     const dy = Math.round((event.clientY - done.clientY) / scale);
     edit(() => {
@@ -3952,7 +3720,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const grip = !connecting && !hand && !space && event.button === 0 && event.target.closest('[data-gate-grip], [data-field-line]');
     if (!data || !area || listMode || (!handle && !grip && event.target.closest('button, input, video, .sb-nav, .sb-empty, .sb-prompt-text')) || (event.button !== 0 && event.button !== 1)) return;
     if (gesture || (dialog.open && dialogID !== 'library')) return;
-    stopCamera();
+    boardCamera.stop();
     if (grip) {
       const {gateGrip, fieldLine: line} = grip.dataset;
       gesture = {pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY, moved: false,
@@ -3976,7 +3744,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       if (connecting) return connectObjects(connecting,endpoint(object));
       const from=endpoint(object);
       gesture={pointerId:event.pointerId,clientX:event.clientX,clientY:event.clientY,
-        from,wire:startArrow(area,object,arrowPan),moved:false};
+        from,wire:startArrow(area,object,boardCamera.panBy),moved:false};
       area.setPointerCapture(event.pointerId);
       return;
     }
@@ -3999,9 +3767,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       !source || selection.has(source.id) ? new Set(selection) : multi ? new Set([...selection, source.id]) : new Set([source.id]);
     const dragging = pan ? [] : currentCards().filter(card => nextSelection.has(card.id) || nextSelection.has(card.pin?.cardId));
     gesture = { pointerId: event.pointerId, source: pan ? null : source, header: !!event.target.closest('.sb-note-kicker'), pan, dragging, group, resize, selection: nextSelection, multi,
-      view: { ...(view || DEFAULT_VIEW) }, clientX: event.clientX, clientY: event.clientY, moved: false };
+      view: boardCamera.view, clientX: event.clientX, clientY: event.clientY, moved: false };
     if (box) {
-      gesture.box = worldPoint(event.clientX,event.clientY);
+      gesture.box = boardCamera.worldPoint(event.clientX,event.clientY);
       gesture.marquee = document.createElement('div');
       gesture.marquee.className = 'sb-marquee';
       section()?.querySelector('.sb-phase-content')?.append(gesture.marquee);
@@ -4029,24 +3797,18 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   window.addEventListener('blur',cancelArrow);
   root.addEventListener('wheel', (event) => {
     if ((event.target.closest('.sb-prompt-text') || (event.target === document.activeElement && event.target.matches('.sb-note-body'))) && !event.ctrlKey && !event.metaKey) return;
-    if (!view || (gesture && !gesture.wire) || listMode || !event.target.closest('.sb-viewport') || (dialog.open && dialogID !== 'library')) return;
+    if (!boardCamera.view || (gesture && !gesture.wire) || listMode || !event.target.closest('.sb-viewport') || (dialog.open && dialogID !== 'library')) return;
     event.preventDefault();
     const mode = event.deltaMode || 0;
     const multiplier = mode === 1 ? 18 : mode === 2 ? viewport().clientHeight : 1;
     const dx = (event.deltaX || 0) * multiplier;
     const dy = (event.deltaY || 0) * multiplier;
     if (gesture?.wire) {
-      arrowPan(dx,dy);
+      boardCamera.panBy(dx,dy);
       gesture.wire.refresh();
       return;
     }
-    if (event.ctrlKey || event.metaKey) {
-      zoomAt(wheelZoomFactor(event.deltaY || 0, mode), event.clientX, event.clientY);
-    } else {
-      const sideways = event.shiftKey && !dx;
-      const locked = wheelLock(sideways ? dy : dx, sideways ? 0 : dy, event.timeStamp || performance.now());
-      if (locked.dx || locked.dy) scrollCamera(locked.dx, locked.dy, mode > 0);
-    }
+    boardCamera.wheel(event, dx, dy);
   }, { passive: false });
 
   root.addEventListener('dragover', (event) => {
@@ -4071,7 +3833,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const phase = event.target.closest('[data-sb-section]');
     if (phase && !phase.classList.contains('is-folded')) focusSection(phase);
     else focusPhase(stageAt(event.clientY));
-    const point = worldPoint(event.clientX, event.clientY);
+    const point = boardCamera.worldPoint(event.clientX, event.clientY);
     if (encoded) {
       try {
         const dropped = JSON.parse(encoded);
@@ -4158,15 +3920,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if ((event.metaKey || event.ctrlKey) && key === 'g') { event.preventDefault(); groupSelection(); }
     else if ((event.metaKey || event.ctrlKey) && key === 'd' && !event.shiftKey) { event.preventDefault(); openAlternative(); }
     else if (key === 'escape' && (connecting || selectedLink)) { event.preventDefault(); resetTools(); render(); }
-    else if (event.shiftKey && event.code === 'Digit1') { event.preventDefault(); saveViewport(); overview = true; render(); }
+    else if (event.shiftKey && event.code === 'Digit1') { event.preventDefault(); boardCamera.save(); overview = true; render(); }
     else if ((event.metaKey || event.ctrlKey) && key === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); }
     else if ((event.metaKey || event.ctrlKey) && key === 'y') { event.preventDefault(); redo(); }
     else if (event.metaKey || event.ctrlKey || event.altKey) return;
-    else if (key === 'n') { event.preventDefault(); addNote(pointer && worldPoint(pointer.x, pointer.y)); }
+    else if (key === 'n') { event.preventDefault(); addNote(pointer && boardCamera.worldPoint(pointer.x, pointer.y)); }
     else if (key === ' ' && !event.target.closest('button')) { event.preventDefault(); space = true; }
-    else if (key === 'f') { event.preventDefault(); fitView(); }
-    else if (key === '+' || key === '=') { event.preventDefault(); zoomAt(ZOOM_STEP, undefined, undefined, true); }
-    else if (key === '-') { event.preventDefault(); zoomAt(1 / ZOOM_STEP, undefined, undefined, true); }
+    else if (key === 'f') { event.preventDefault(); boardCamera.fit(); }
+    else if (key === '+' || key === '=') { event.preventDefault(); boardCamera.zoomAt(ZOOM_STEP, undefined, undefined, true); }
+    else if (key === '-') { event.preventDefault(); boardCamera.zoomAt(1 / ZOOM_STEP, undefined, undefined, true); }
     else if (key === 'escape' && selection.size) { selection.clear(); render(); }
     else if (key === 'escape') { event.preventDefault(); goToMap(); }
     else if (key === 'enter' && event.target.matches('[data-sb-card]')) {
@@ -4194,7 +3956,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     event.preventDefault();
     const id = board().id, stage = activeStage();
     const area = viewport()?.getBoundingClientRect();
-    const point = pointer ? worldPoint(pointer.x, pointer.y) : area && worldPoint(area.left+area.width/2,area.top+area.height/2);
+    const point = pointer ? boardCamera.worldPoint(pointer.x, pointer.y) : area && boardCamera.worldPoint(area.left+area.width/2,area.top+area.height/2);
     if (point) { point.x -= 140; point.y -= 90; }
     const results = await Promise.allSettled(files.map(readUpload));
     const added = results.filter(r => r.status === 'fulfilled').map(r => r.value);
@@ -4207,8 +3969,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   window.addEventListener('hoard-library-changed', () => { if (data) void refreshAssets(); });
   new ResizeObserver(() => {
     if (visible() && !mapActive && !overview && !gesture && !isFolding(host)) {
-      if (!view) fitView(false);
-      else applyView();
+      if (!boardCamera.view) boardCamera.fit(false);
+      else boardCamera.apply();
     }
   }).observe(root);
   await load();
@@ -4349,5 +4111,5 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (revision) return openFocus3d(card, { revision });
   }
 
-  return { addItem, goToMap, reveal, syncBoards, companionTarget, companionBusy, inspectCompanion, refresh() { if (visible() && !mapActive && !view) fitView(false); void refreshAssets(); } };
+  return { addItem, goToMap, reveal, syncBoards, companionTarget, companionBusy, inspectCompanion, refresh() { if (visible() && !mapActive && !boardCamera.view) boardCamera.fit(false); void refreshAssets(); } };
 }
