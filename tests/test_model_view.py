@@ -1,5 +1,7 @@
+import struct
 import tempfile
 import unittest
+import zlib
 from pathlib import Path
 
 from model_view import BACKGROUND, HEIGHT, INSIDE_OUT, VIEWS, WIDTH, _png, render
@@ -39,6 +41,32 @@ class ViewTests(unittest.TestCase):
         self.assertNotEqual(self.look(path, focus=["Banner"])[0], BACKGROUND)
         with self.assertRaisesRegex(ValueError, "No part named Sword. This model has: Banner"):
             self.look(path, focus=["Sword"])
+
+    def test_maps_are_lit(self):
+        def strip(name, normal=None, orm=None, mirrored=False):
+            pixel = lambda color: b"\x89PNG\r\n\x1a\n" + b"".join(chunk(kind, data) for kind, data in (
+                (b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)), (b"IDAT", zlib.compress(b"\0" + bytes(color)))))
+            model, u = Model(), int(mirrored)
+            model.mesh(name, [(-.1, -1, 0), (.1, -1, 0), (.1, 1, 0), (-.1, 1, 0)], [(0, 1, 2), (0, 2, 3)],
+                       uv=[(u, 1), (1 - u, 1), (1 - u, 0), (u, 0)], color=(.5, .5, .5, 1), metallic=1 if orm else 0)
+            material = model.doc["materials"][0]
+            for color, holder, key in ((normal, material, "normalTexture"),
+                                       (orm, material["pbrMetallicRoughness"], "metallicRoughnessTexture")):
+                if color:
+                    holder[key] = {"index": 0}
+                    model.doc["images"] = [dict(bufferView=model._view(pixel(color)), mimeType="image/png")]
+                    model.doc["textures"] = [dict(source=0)]
+            model.save(self.root / "strip.glb")
+            return self.look(self.root / "strip.glb")[0][0]
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+        left, right, up, down = (40, 128, 220), (215, 128, 220), (128, 215, 220), (128, 40, 220)
+        self.assertGreater(strip("Left", left), strip("Right", right) + 20)  # the light comes from the upper left
+        self.assertGreater(strip("Up", up), strip("Down", down) + 20)
+        self.assertGreater(strip("Mirrored", right, mirrored=True), strip("Mirrored", left, mirrored=True) + 20)
+        self.assertNotAlmostEqual(strip("Polished", orm=(255, 20, 255)), strip("Rough", orm=(255, 255, 255)), delta=10)
+        self.assertNotAlmostEqual(strip("Metal", orm=(255, 20, 255)), strip("Plastic", orm=(255, 20, 0)), delta=10)
 
 
 if __name__ == "__main__":

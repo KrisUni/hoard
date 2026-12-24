@@ -4,9 +4,11 @@
     render("output/model.glb", "head.png", focus=["Helmet", "Visor"])  # the same views, close up on these parts
 
 A front view looks at the side that faces +Z. Views have no perspective, so sizes compare between pictures.
-Red faces are inside out. Colors come from plain materials and PNG color maps; normal, roughness and metal maps
-are not shown.
+Red faces are inside out. A model with PNG normal, roughness, metal or occlusion maps is lit with them: a key light from
+the upper left and a bright sky, so gloss, relief and wear show. Any other model gets plain shading. JPEG maps are not
+shown, so check with PNG maps. The first picture of a script reads the maps, about 7 seconds for each 4096 px map.
 """
+from functools import lru_cache
 import json
 import math
 from pathlib import Path
@@ -65,6 +67,7 @@ def _join(m, n):
             for row in m]
 
 
+@lru_cache(maxsize=12)  # one script often takes several close-ups of the same maps
 def _png(data):
     """(width, height, bytes per pixel, pixels) of an ordinary 8-bit PNG, or None for any other picture."""
     if data[:8] != b"\x89PNG\r\n\x1a\n":
@@ -135,20 +138,75 @@ def _parts(doc, binary):
 
 
 def _materials(doc, binary):
-    """Material number -> (color, color map or None, seen from both sides)."""
-    pictures, found = {}, {None: ((205, 205, 205), None, False)}
+    """Material number -> (color, color map or None, seen from both sides, surface). The surface is None in a model
+    without other maps, else (normal map, its scale, roughness and metal map, roughness, metal, occlusion map, its strength)."""
+    def picture(info):
+        source = doc["textures"][info["index"]].get("source") if info else None
+        if source is None:
+            return None
+        view = doc["bufferViews"][doc["images"][source]["bufferView"]]
+        start = view.get("byteOffset", 0)
+        return _png(bytes(binary[start:start + view["byteLength"]]))
+
+    found, lit = {None: ((205, 205, 205), None, False, (None, 1, None, .8, 0, None, 1))}, False
     for index, material in enumerate(doc.get("materials", [])):
         pbr = material.get("pbrMetallicRoughness", {})
         color = [255 * min(1, max(0, v)) ** (1 / 2.2) for v in pbr.get("baseColorFactor", (1, 1, 1, 1))[:3]]
-        source = None
-        if "baseColorTexture" in pbr:
-            source = doc["textures"][pbr["baseColorTexture"]["index"]].get("source")
-        if source is not None and source not in pictures:
-            view = doc["bufferViews"][doc["images"][source]["bufferView"]]
-            start = view.get("byteOffset", 0)
-            pictures[source] = _png(bytes(binary[start:start + view["byteLength"]]))
-        found[index] = color, pictures.get(source), material.get("doubleSided", False)
-    return found
+        bumps, gloss, shadow = material.get("normalTexture"), pbr.get("metallicRoughnessTexture"), material.get("occlusionTexture")
+        normal, orm, occlusion = picture(bumps), picture(gloss), picture(shadow)
+        rough, metal = pbr.get("roughnessFactor", 1), pbr.get("metallicFactor", 1)
+        if gloss and not orm:  # its factors only make sense together with the map
+            rough, metal = .8, 0
+        lit = lit or bool(normal or orm or occlusion)
+        found[index] = (color, picture(pbr.get("baseColorTexture")), material.get("doubleSided", False),
+                        (normal, (bumps or {}).get("scale", 1), orm, rough, metal, occlusion, (shadow or {}).get("strength", 1)))
+    return found if lit else {index: (*values[:3], None) for index, values in found.items()}
+
+
+def _texel(texture, u, v):
+    width, height, n, data = texture
+    at = (int(v % 1 * height) % height * width + int(u % 1 * width) % width) * n
+    return data[at:at + 3] if n > 2 else data[at:at + 1] * 3
+
+
+def _unit(x, y, z):
+    length = math.sqrt(x * x + y * y + z * z) or 1
+    return x / length, y / length, z / length
+
+
+def _tangents(points, uvs):
+    """The directions on a triangle in which its normal map runs right and up."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = points
+    (au, av), (bu, bv), (cu, cv) = uvs
+    s, t, p, q = bu - au, bv - av, cu - au, cv - av
+    side = 1 if s * q - p * t > 0 else -1
+    right = [side * (q * (b - a) - t * (c - a)) for a, b, c in ((ax, bx, cx), (ay, by, cy), (az, bz, cz))]
+    up = [side * (p * (b - a) - s * (c - a)) for a, b, c in ((ax, bx, cx), (ay, by, cy), (az, bz, cz))]
+    return _unit(*right), _unit(*up)
+
+
+def _lit(base, normal, eye, light, rough, metal, shadow):
+    """The color of one point, 0 to 255: soft light from the sky, one key light and what the surface mirrors of both."""
+    nx, ny, nz = normal
+    facing = max(.05, nx * eye[0] + ny * eye[1] + nz * eye[2])
+    key = max(0, nx * light[0] + ny * light[1] + nz * light[2])
+    hx, hy, hz = _unit(*(a + b for a, b in zip(eye, light)))
+    a2 = max(.08, rough) ** 4
+    spread = max(0, nx * hx + ny * hy + nz * hz) ** 2 * (a2 - 1) + 1
+    k = (rough + 1) ** 2 / 8
+    glint = a2 / (4 * spread * spread * (facing * (1 - k) + k) * (key * (1 - k) + k)) * key
+    # A mirrored horizon: sharp on polished metal, a soft gradient on rough metal.
+    sky = min(1, max(0, .5 + (2 * facing * ny - eye[1]) / (.3 + 2 * rough)))
+    mirrored = (.06 + .8 * sky * sky * (3 - 2 * sky)) * shadow
+    edge = (1 - facing) ** 5 * (1 - rough)
+    color = []
+    for value in base:
+        value = (value / 255) ** 2.2
+        shine = .04 + (value - .04) * metal
+        shine += (1 - shine) * edge
+        light_out = value * (1 - metal) * (.75 * key + (.22 + .12 * ny) * shadow) + shine * (glint + mirrored)
+        color.append(int(255 * min(1, light_out) ** (1 / 2.2)))
+    return color
 
 
 def _draw(picture, left, stride, parts, materials, angle, box):
@@ -159,7 +217,7 @@ def _draw(picture, left, stride, parts, materials, angle, box):
     # One scale for every view, so the model does not change size between them.
     scale = min((WIDTH - 24) / (math.hypot(high[0] - low[0], high[2] - low[2]) or 1),
                 (HEIGHT - 24) / (high[1] - low[1] or 1))
-    light = (-.4 * cos + .65 * sin, .65, .4 * sin + .65 * cos)
+    light, eye = (-.4 * cos + .65 * sin, .65, .4 * sin + .65 * cos), (sin, 0, cos)
     depth = [-math.inf] * (WIDTH * HEIGHT)
     for _, triangles in parts:
         for points, normals, uvs, number in triangles:
@@ -171,16 +229,20 @@ def _draw(picture, left, stride, parts, materials, angle, box):
             y1, y2 = max(0, math.ceil(min(ay, by, cy) - .5)), min(HEIGHT - 1, math.floor(max(ay, by, cy) - .5))
             if not area or x1 > x2 or y1 > y2:
                 continue
-            color, texture, both = materials[number]
+            color, texture, both, surface = materials[number]
             back = area > 0  # y runs down in a picture
             if back and not both:
-                color, texture = INSIDE_OUT, None
+                color, texture, surface = INSIDE_OUT, None, None
             if not normals:
                 (px, py, pz), (qx, qy, qz), (rx, ry, rz) = points
                 ux, uy, uz, vx, vy, vz = qx - px, qy - py, qz - pz, rx - px, ry - py, rz - pz
                 normals = [(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx)] * 3
             la, lb, lc = [.3 + .7 * max(0, (-1 if back else 1) * (nx * light[0] + ny * light[1] + nz * light[2])
                                         / (math.sqrt(nx * nx + ny * ny + nz * nz) or 1)) for nx, ny, nz in normals]
+            if surface:
+                bumps, bump_scale, orm, rough, metal, occlusion, strength = surface
+                if bumps and uvs:
+                    right, up = _tangents(points, uvs)
             for y in range(y1, y2 + 1):
                 for x in range(x1, x2 + 1):
                     b = ((x + .5 - ax) * (cy - ay) - (y + .5 - ay) * (cx - ax)) / area
@@ -191,15 +253,24 @@ def _draw(picture, left, stride, parts, materials, angle, box):
                     if z <= depth[y * WIDTH + x]:
                         continue
                     depth[y * WIDTH + x] = z
-                    shade, found = la + b * (lb - la) + c * (lc - la), None
-                    if texture and uvs:
-                        width, height, n, data = texture
+                    if uvs:
                         u, v = (p + b * (q - p) + c * (r - p) for p, q, r in zip(*uvs))
-                        at = (int(v % 1 * height) % height * width + int(u % 1 * width) % width) * n
-                        found = data[at:at + 3] if n > 2 else data[at:at + 1] * 3
+                    found = _texel(texture, u, v) if texture and uvs else (255, 255, 255)
                     at = (y * stride + left + x) * 3
-                    picture[at:at + 3] = [min(255, int(f * shade * t / 255))
-                                          for f, t in zip(color, found or (255, 255, 255))]
+                    if not surface:
+                        shade = la + b * (lb - la) + c * (lc - la)
+                        picture[at:at + 3] = [min(255, int(f * shade * t / 255)) for f, t in zip(color, found)]
+                        continue
+                    normal = _unit(*(p + b * (q - p) + c * (r - p) for p, q, r in zip(*normals)))
+                    if bumps and uvs:
+                        i, j, k = (t / 127.5 - 1 for t in _texel(bumps, u, v))
+                        normal = _unit(*(bump_scale * (i * p + j * q) + k * r for p, q, r in zip(right, up, normal)))
+                    if back:
+                        normal = [-value for value in normal]
+                    _, g, m = _texel(orm, u, v) if orm and uvs else (0, 255, 255)
+                    dark = _texel(occlusion, u, v)[0] / 255 if occlusion and uvs else 1
+                    picture[at:at + 3] = _lit([f * t / 255 for f, t in zip(color, found)], normal, eye, light,
+                                              rough * g / 255, metal * m / 255, 1 + strength * (dark - 1))
 
 
 def render(path, picture, focus=()):
