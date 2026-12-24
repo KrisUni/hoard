@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
+import {createBoardSave} from '../web/board-save.js';
 import * as gates from '../web/gates.js';
 const {window,document}=parseHTML('<html><body><main></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
@@ -66,6 +67,25 @@ const note=text=>{
   field.dispatchEvent(new window.Event('input',{bubbles:true}));
 };
 const notes=id=>Object.values(saved(id).frames).flatMap(f=>f.cards).filter(c=>c.kind==='note').map(c=>c.text);
+
+// An edit that is taken back while a save is in flight leaves nothing else to save. Its caller is answered by that save.
+{
+  const before=state, live=structuredClone(state.data);
+  const saves=createBoardSave({getData:()=>live,onStatus(){},onSaved(){}});
+  saves.accept(state.revision,live);
+  const edit=id=>{ live.activeBoard=id; saves.enqueueSave(0); };
+  const held=holdSave=hold();
+  edit('other');
+  await held.arrived.promise;
+  edit('spare'); edit('other');
+  const answer=saves.persisted().then(()=>'saved');
+  await wait();  // The delay runs out while the save is still in flight.
+  held.open.resolve();
+  assert.equal(await Promise.race([answer,wait().then(()=>'still waiting')]),'saved');
+  assert.ok(saves.settled());
+  assert.equal(state.revision,before.revision+1,'nothing is saved twice');
+  state=before;
+}
 
 const editor=await mountStoryboard(root,{runAgent:async(brief,request,id)=>{
   launched.push(brief);

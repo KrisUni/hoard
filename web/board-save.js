@@ -82,7 +82,8 @@ export function createBoardSave({ getData, onStatus, onSaved }) {
       await post(structuredClone(getData()));
       onSaved();
       rememberLocal(!unsaved());
-      settleWaiters(serial);
+      // Newer edits that were taken back leave nothing to save, so no later save would answer their callers.
+      settleWaiters(unsaved() ? serial : editSerial);
     } catch (failure) {
       error = failure;
       settleWaiters(serial, failure);
