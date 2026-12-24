@@ -9,11 +9,12 @@ import { createBoardRuns } from './board-runs.js';
 import { dropRun, findRun, runsOf } from './runs.js';
 import { openWatch, paintWatch } from './watch.js';
 import { createNotices } from './notices.js';
-import { decisionOn, fitsPath, followPath, offPath, stringsMarkup } from './paths.js';
-import { shapesMarkup, arrowHandle, groupCards, ungroup, linkCards, unlink, pruneShapes,
-  linkPhases, phaseLinksMarkup, prunePhaseLinks } from './shapes.js';
+import { decisionOn, fitsPath, followPath } from './paths.js';
+import { shapesMarkup, groupCards, ungroup, linkCards, unlink, pruneShapes,
+  linkPhases, prunePhaseLinks } from './shapes.js';
 import { STAGES, RECIPES, stageKeys } from './board-stages.js';
-import { icon, esc, button, preview, setPreviews, mediaURL, modelURL, matchMedia, drawable, moves, position, MODEL_FILE } from './board-elements.js';
+import { icon, esc, button, preview, setPreviews, mediaURL, modelURL, drawable, moves, position, MODEL_FILE } from './board-elements.js';
+import { createBoardMarkup, inline, originatingJob } from './board-markup.js';
 import { createBoardSave, ENDPOINT } from './board-save.js';
 import { createBoardHistory } from './board-history.js';
 import { ZOOM_STEP } from './camera.js';
@@ -23,7 +24,6 @@ import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
 import { openFocus } from './focus.js';
 import { normalizeSpatial3d, spatial3dSummary } from './spatial3d.js';
-import { historyMarkup } from './history.js';
 import { cardTimeline, timelineMarkup, restoredDraft, versionOf, relatedCards } from './timeline.js';
 import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollapsed, pruneBranches, visibleCards,
   laneCards, laneLabel, nextLetter, lanesMarkup, headroom, branchOf, branchById, mainName, MAIN, laneOf, laneNotes, lanePlacement } from './alternatives.js';
@@ -112,7 +112,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const candidates = () => currentCards().filter((card) => card.kind !== 'note');
   const pickedCard = () => named(frame().pick);
   const selectedCards = () => currentCards().filter((card) => selection.has(card.id));
-  const shownCards = (source = frame()) => visibleCards(source);
   const laneThumb = (card) => { const rev = liveRevision(activeRevision(card)); return drawable(rev) ? safeURL(mediaURL(rev)) || '' : ''; };
   const lanes = (source) => lanesMarkup(source, { thumb: laneThumb, icon: (name) => icon(name, 14) });
   const activeStage = () => board().stage;
@@ -413,39 +412,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       .then(result => updateUsage(result?.jobs)).catch(() => {});
   }
 
-  // The stage can be off screen or folded while its job is running.
-  function runBar(stage) {
-    return runsOf(board().frames[stage]).map(run => runMarkup(stage, run)).join('');
-  }
-  function runMarkup(stage, run) {
-    const name = detailsFor(stage).label;
-    const label = [run.agentName, run.card ? (board().gates ? `Alternate of ${name}` : `Revising ${name}`) : name].filter(Boolean).join(' · ');
-    const action = { value: run.job, css: 'sb-quiet' };
-    return `<div class="sb-run-bar${run.error ? ' is-error' : ''}" data-run-stage="${esc(stage)}">
-      ${run.error ? '' : '<i class="sb-spinner" aria-hidden="true"></i>'}
-      ${button('stage', label, 'down', { ...action, value: stage, title: `Show ${name}` })}
-      ${run.error
-        ? `<span role="alert" title="${esc(run.error)}">${esc(run.error)}</span>${button('watch-step','Log','list',action)}${button('retry-step','Retry','sparkle',action)}${button('dismiss-step','Dismiss','close',{...action, iconOnly:true})}`
-        : `<span role="status" data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run,true)}</span>${button('watch-step','Watch','list',action)}${button('cancel-step','Cancel','close',action)}`}
-    </div>`;
-  }
-
-  function flowBar() {
-    const target = board(), flow = target.flow;
-    if (!flow) return target.runMessage ? `<div class="sb-run-bar"><span role="status">${esc(target.runMessage)}</span>${button('clear-run','Dismiss','close')}</div>` : '';
-    const stage = flow.path[0];
-    const next = flow.path.find(id=>gates.pauseAt(target,id,flow)) || flow.path.at(-1);
-    const text = [flow.reason || 'Running', 'Next stop · '+detailsFor(next).label,
-      flow.client && (flow.client+(flow.paired?' · MCP':' · CLI')),flow.budget+' jobs left'].filter(Boolean).join(' · ');
-    return `<div class="sb-run-bar">${button('stage',detailsFor(stage).label,'down',{value:stage})}
-      <span role="status">${esc(text)}</span>${frameRunning(target.frames[stage]) ? '' : button('flow-resume','Continue')}
-      ${button('flow-stop','Stop run','close')}</div>`;
-  }
-  function suggestionBar({id,after,label,reason}) {
-    const place = board().gates.find(g=>g.id===after)?.label;
-    return `<div class="sb-run-bar sb-suggestion"><span role="status"><b>Suggested gate: ${esc(label)}</b>${place ? ' after '+esc(place) : ''}. ${esc(reason)}</span>
-      ${button('accept-gate','Accept','check',{value:id})}${button('dismiss-gate','Dismiss','close',{value:id})}</div>`;
-  }
   const frameRunning = f => f?.run && !f.run.error;
   function missingInput(stage,card) {
     const target = board();
@@ -613,19 +579,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     show();
   }
 
-  function linkedBoards(card,stage) {
-    const children = data.boards.filter(b=>b.parent?.boardId===board().id && b.parent.stage===stage && b.parent.cardId===card.id);
-    return children.map(child=>{
-      const gate = child.gates?.at(-1)?.id || child.stage;
-      const result = gates.output(child,gate);
-      const status = child.parent.revisionId !== card.revisionId ? 'Source changed' :
-        child.flow ? 'In progress' : result ? 'Result ready' : 'Draft';
-      const source = card.revisions.findIndex(r=>r.id===child.parent.revisionId)+1;
-      const label = child.title+' · '+(gates.modes[child.mode] || 'Board')+' · v'+source+' · '+status;
-      return button('open-board',label,'arrow',{value:child.id,css:'sb-quiet'});
-    }).join('');
-  }
-
 
   function clipCues(card) {
     const rev = activeRevision(card);
@@ -669,71 +622,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       paint();
     };
     paint();
-  }
-
-
-  function menuBar() {
-    const compact = { css: 'sb-quiet', compact: true };
-    return `<header class="sb-command" aria-label="Storyboard tools"><div class="sb-actions">
-      ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !boardHistory.canUndo })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !boardHistory.canRedo })}
-      ${button('overview', 'History', 'history', { ...compact, pressed: overview })}
-      ${gates.modeFor(board().recipe) ? button('gates','Gates','list',compact) : ''}
-      ${board().gates && !board().flow ? button('gate-run','Run…','sparkle',compact) : ''}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button>
-      </div><div class="sb-actions">${button('tokens', usageLabel(), '', { css:'sb-quiet', title:'View token usage for this board' })}<span class="sb-status" role="status"></span>
-      ${button('map', 'Fold to map', 'map', {css:'sb-quiet sb-map-back'})}</div></header>${flowBar()}${(board().suggestedGates || []).map(suggestionBar).join('')}${stageKeys(board()).map(runBar).join('')}`;
-  }
-
-  // The exact prompt behind the version on show. The job keeps it, so older versions have it too.
-  // A version that a person saved, like a 3D review, shows the prompt of the version it came from.
-  function originatingJob(card, revision) {
-    for (let depth = 0; revision && depth < card.revisions.length; depth++) {
-      if (revision.jobId) return revision.jobId;
-      revision = card.revisions.find(r => r.id === revision.parent);
-    }
-  }
-
-  function promptSticker(card, revision) {
-    const { request: text, messages = [] } = usageJobs.get(originatingJob(card, revision)) || {};
-    if (!text) return '';
-    // What the person asked for comes first. The gate's own prompt is the same on every version.
-    const [standard, change] = text.split(/\n\n(?=Change this: )/);
-    const asked = [change, ...messages.map(message => `Sent while it worked: ${message}`)].filter(Boolean);
-    const toggle = `<button type="button" data-sb-action="toggle-prompt" data-sb-value="${esc(card.id)}" aria-expanded="${!!card.promptOpen}" title="${card.promptOpen ? 'Fold the prompt away' : 'Show the prompt behind this version'}">Prompt${card.promptOpen ? icon('close', 13) : ''}</button>`;
-    return `<aside class="sb-prompt${card.promptOpen ? ' is-open' : ''}">${toggle}${card.promptOpen ? `<div class="sb-prompt-text" tabindex="0" aria-label="Prompt for ${esc(card.caption)}">${asked.length ? `<strong>${esc(asked.join('\n\n'))}</strong>` : ''}${esc(standard)}</div>` : ''}</aside>`;
-  }
-
-  function cardMarkup(card, stage) {
-    const source = board().frames[stage];
-    const chosen = source.pick === card.id;
-    const selected = stageSelection(stage).has(card.id);
-    const accepted = decisionFor(board(), stage, card.id);
-    const approved = accepted?.cardId === card.id && accepted.revisionId === card.revisionId;
-    const revision = liveRevision(activeRevision(card));
-    const online = !revision?.asset?.offline;
-    const archived = revision?.asset?.archived;
-    const css = `sb-card${selected ? ' is-selected' : ''}${chosen ? ' is-picked' : ''}${approved ? ' is-approved' : ''}${branchOf(source, card) ? ' is-alternative' : ''}${board().gates && offPath(board(), stage, card) ? ' is-off-path' : ''}`;
-    const resize = selected && stageSelection(stage).size === 1 ?
-      ['nw','ne','se','sw'].map(dir => `<span data-resize="${dir}" class="sb-resize" title="Drag to resize · Shift keeps proportions"></span>`).join('') : '';
-    const open = `<article class="${css}${card.kind === 'note' ? ' sb-note' : ''}" style="${position(card)}${card.kind === 'note' ? ';height:'+Number(card.h || 150)+'px' : ''}" data-sb-card="${esc(card.id)}" tabindex="0" aria-label="${esc(card.caption)}${chosen ? ', preferred' : ''}${approved ? (stale(accepted) ? ', needs review' : ', approved') : ''}">`;
-    if (card.kind === 'note') {
-      return `${open}<span class="sb-note-kicker">${esc(card.caption || 'Note')}</span><textarea class="sb-note-body" aria-label="Note text" placeholder="Write a note…" maxlength="1200" tabindex="-1">${esc(card.text || '')}</textarea>${card.pin ? `<span class="sb-pin">${icon('pin', 12)}${esc(source.cards.find(item => item.id === card.pin.cardId)?.caption || 'Pinned revision')}${card.pin.from ? ` · from v${Number(card.pin.from.version) || '?'} of the source` : ''}</span>` : ''}${resize}${arrowHandle}</article>`;
-    }
-    const run = runsOf(source).find(run => run.card === card.id);
-    const activity = !run ? '' : run.error
-      ? `<div class="sb-revising is-error" role="alert" title="${esc(run.error)}"><strong>${board().gates ? 'Alternate' : 'Revision'} failed</strong><span>${esc(run.error)}</span></div>`
-      : `<div class="sb-revising" role="status" aria-label="${board().gates ? 'Making an alternate' : 'Revising'}"><i class="sb-spinner" aria-hidden="true"></i></div>`;
-    const engineNote = board().gates && ['integration','anim_integration','vfx_integration','in_game','optimization','collision'].includes(detailsFor(stage).kind) && !revision.unreal
-      ? '<span class="sb-chip sb-amber">Not checked in Unreal</span>' : '';
-    const missing = gates.missingParts(board(), revision, source);
-    const missingNote = missing.length ? `<span class="sb-chip sb-amber sb-missing" title="${esc(`In the model this was made from, but missing or renamed here: ${missing.join(', ')}`)}">${missing.length > 1 ? `${missing.length} parts missing` : `Missing: ${esc(missing[0])}`}</span>` : '';
-    const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
-    return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}${activity}<div class="sb-overlays">${chip}${engineNote}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? `${moves(revision) ? `<button type="button" class="sb-chip sb-3d" data-sb-action="play-card" data-sb-value="${esc(card.id)}" title="Play the movement, or bend the bones of a rig, on this card">Play</button>` : ''}<button type="button" class="sb-chip sb-3d" data-sb-action="focus3d" data-sb-value="${esc(card.id)}" title="Inspect parts in 3D Focus">3D · Parts</button>` : ''}${missingNote}</div><div class="sb-caption">
-      ${branchOf(source, card) ? `<span class="sb-option is-branch" title="${esc(laneLabel(source, card))}">${esc(branchOf(source, card).letter)}</span>` : card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div></div>${promptSticker(card, revision)}${resize}${arrowHandle}</article>`;
-  }
-
-  function listMarkup(stage) {
-    const source = board().frames[stage];
-    return `<div class="sb-list"><div>${source.cards.map((card) => `<button type="button" class="sb-list-row${stageSelection(stage).has(card.id) ? ' is-selected' : ''}" data-sb-action="select-list" data-sb-value="${esc(card.id)}">${preview(activeRevision(card), { fallback: card.kind === 'note' ? 'Note' : undefined })}<span class="sb-list-title"><strong>${esc(card.caption)}</strong><span class="sb-card-type">${esc(card.kind === 'note' ? card.text : activeRevision(card)?.kind || 'Draft')}</span></span>${source.pick === card.id ? '<span class="sb-chip sb-mint">Pick</span>' : ''}</button>`).join('')}</div></div>`;
   }
 
   function parentRevision(parent) {
@@ -957,131 +845,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     } catch { /* The next version is tried again. */ }
   }
 
-  // Lower case inside a sentence, but UVs and QA stay as written.
-  const inline = (label) => /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label;
-  function stepMarkup(stage) {
-    const { run } = board().frames[stage];
-    const label = inline(detailsFor(stage).label);
-    const verb = detailsFor(stage).verb || 'Make';
-    const wait = cannotStart(stage);
-    const working = run && !run.error, active = runsOf(board().frames[stage]).filter(run => !run.error).length, several = active > 1;
-    const by = several ? ` · ${active} runs` : run?.agentName ? ` · ${run.agentName}` : '';
-    const copy = several ? 'Each one is listed at the top of the board.' : working ? 'It runs until it is done or you cancel it. You can keep working on the board.'
-      : run ? run.error : wait ? `${wait}. You can add your own file or ask an agent that has its own tools.` : 'Uses the selected inputs, shared notes and arrows.';
-    return `<div class="sb-dropzone is-step${run ? ' has-run' : ''}"><div class="sb-empty"><div class="sb-empty-icon">${working ? '<span class="sb-spinner"></span>' : icon('sparkle', 23)}</div><h2${working ? ' role="status"' : ''}>${working ? `${verb === 'Check' ? 'Checking' : 'Making'} ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} job stopped` : `${verb} the ${esc(label)}`}</h2><p>${esc(copy)}</p>${several ? '' : working ? `<div class="sb-live" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</div>` : board().gates ? '' : buildChoice(stage)}<div class="sb-inline">${working ? (several ? '' : button('watch-step', 'Watch', 'list', { value: run.job, css: 'sb-primary' }) + button('cancel-step', 'Cancel', 'close', { value: run.job })) +
-        (wait || board().flow ? '' : button('open-step', 'Make another', 'sparkle', { value: stage }))
-      : wait ? button('upload', 'Use my own file', 'upload', { css: 'sb-primary' }) + button('agent', 'Ask agent', 'sparkle')
-      : button(run ? 'retry-step' : 'open-step', run ? 'Retry' : `${verb} ${label}`, 'sparkle', { css: 'sb-primary', value: run ? run.job : stage }) + button('upload', 'Use my own file', 'upload', { css: 'sb-quiet' })}</div></div></div>`;
-  }
-
-  function emptyMarkup(stage) {
-    if (board().frames[stage].cards.length) return '';
-    if (stage === 'review') return `<div class="sb-dropzone"><div class="sb-empty"><div class="sb-empty-icon">${icon('check', 23)}</div><h2>Review draft handoff</h2><p>Inspect the saved decisions and export the review manifest.</p>${button('review', 'Open review', 'arrow', { css: 'sb-primary' })}</div></div>`;
-    if (canStart(stage)) return stepMarkup(stage);
-    const title = detailsFor(stage).empty;
-    const copy = stage === 'concept' ? 'Drop a library asset or attach a local image to start exploring.' : 'Drop a file or select a draft from the library.';
-    return `<div class="sb-dropzone"><div class="sb-empty"><div class="sb-empty-icon">${icon(stage === 'concept' ? 'image' : 'cube', 23)}</div><h2>${esc(title)}</h2><p>${esc(copy)}</p><div class="sb-inline">${button('upload', detailsFor(stage).add, 'upload', { css: 'sb-primary' })}${button('agent', 'Ask agent', 'sparkle')}</div></div></div>`;
-  }
-
-  function zoomMarkup() {
-    return `<div class="sb-nav" aria-label="Canvas view">${button('hand', 'Hand tool', 'hand', { css: 'sb-quiet', iconOnly: true, pressed: hand })}<span class="sb-separator"></span>${button('zoom-out', 'Zoom out', 'minus', { css: 'sb-quiet', iconOnly: true })}<span class="sb-zoom">100%</span>${button('zoom-in', 'Zoom in', 'plus', { css: 'sb-quiet', iconOnly: true })}${button('fit', 'Fit to view', 'expand', { css: 'sb-quiet', iconOnly: true })}<span class="sb-separator"></span>${button('fit-all', 'Fit all', '', {css:'sb-quiet'})}${button('list', 'List view', 'list', { css: 'sb-quiet', iconOnly: true, pressed: listMode })}</div>`;
-  }
-
-  function footerMarkup(stage) {
-    const target = board();
-    const source = target.frames[stage];
-    const chosen = source.cards.find(card => card.id === source.pick);
-    const revision = activeRevision(chosen);
-    const chosenIds = stageSelection(stage);
-    const next = stageKeys(target)[stageKeys(target).indexOf(stage) + 1];
-    const selected = source.cards.filter(card => chosenIds.has(card.id));
-    const newPick = selected.length === 1 && selected[0].kind !== 'note' && selected[0].id !== source.pick ? selected[0] : null;
-    const count = source.cards.filter(card => card.kind !== 'note').length;
-    const noun = stage === 'concept' ? 'concept' : 'draft';
-    const label = runsStep(next) && !stepEmpty(next) ? `Approve & open ${detailsFor(next).label.toLowerCase()}`
-      : stage === 'concept' && next === 'whitebox' ? 'Open whitebox'
-      : runsStep(next) ? `Approve & generate ${detailsFor(next).label.toLowerCase()}` : detailsFor(stage).accept;
-    const approved = activeApproval(source);
-    const current = approved && !stale(approved) && approved.revisionId === revision?.id && approved.cardId === source.pick;
-    const olderPinned = approved && !current;
-    const hasMissing = !!revision && detailsFor(stage).checks.some((check) => !source.evidence[revision.id]?.[check]);
-    let progress = stage === 'review' ? button('review', 'Open review', 'arrow', { css: 'sb-primary' }) : '';
-    if (target.gates && count && stage !== 'review') {
-      const queued = target.flow?.path[0] === stage;
-      progress = revision && (!current || queued)
-        ? button('approval',queued ? 'Approve & continue' : detailsFor(stage).accept,'check',{css:'sb-primary'})
-        : current ? '<span class="sb-chip sb-mint">Approved</span>' : '<span class="sb-progress-reason">Choose a card to continue.</span>';
-    }
-    else if (current) progress = next ? button(!target.gates && runsStep(next) && stepEmpty(next) ? 'open-step' : 'stage', `Open ${detailsFor(next).label.toLowerCase()}`, 'down', { css: 'sb-primary', value: next }) : '<span class="sb-chip sb-mint">Approved</span>';
-    else if (count && stage !== 'review') {
-      progress = revision ? button('approval', label, 'down', { css: 'sb-primary' }) : '<span class="sb-progress-reason">Choose a card to continue.</span>';
-      if (olderPinned) progress = `<span class="sb-progress-reason">${stale(approved) ? 'Approved inputs changed.' : 'Earlier approval is pinned.'}</span>${progress}`;
-      else if (hasMissing) progress = `<span class="sb-progress-reason">Required checks are missing.</span>${progress}`;
-    }
-    if (selected.length > 1 && stage !== 'review' && !current) {
-      progress = '<span class="sb-progress-reason">Select one draft to review.</span>';
-    }
-    if (newPick && stage !== 'review') progress = button('pick', stage === 'concept' ? 'Choose this concept' : 'Choose this draft', 'check', { css: 'sb-primary', value: newPick.id });
-    const single = selected.length === 1 ? selected[0] : null;
-    const compact = {css:'sb-quiet', compact:true};
-    const tools = [];
-    if (single && single.kind !== 'note' && target.gates) {
-      tools.push(linkedBoards(single,stage));
-      if (target.mode === 'asset' && isMesh(activeRevision(single))) {
-        tools.push(button('link-animation','Animation','plus',{...compact,value:single.id}),
-          button('link-effect','VFX','plus',{...compact,value:single.id}));
-      }
-      if (target.mode === 'animation_layered') tools.push(button('link-effect','VFX','plus',{...compact,value:single.id}));
-      if (matchMedia(activeRevision(single)?.url || '',/\.(mp4|webm)$/i))
-        tools.push(button('clip-cues','Cues','film',{...compact,value:single.id}));
-    }
-    if (single) tools.push(button('card',single.kind === 'note' ? 'Note settings' : 'Details','dots',{...compact,value:single.id}));
-    if (!listMode && selected.length > 1) tools.push(button('group','Frame','group',compact));
-    const alternate = target.gates && canStart(stage) && !cannotStart(stage) && selected.length === 1;
-    if (!listMode && stage !== 'review' && !alternate && selected.some(card => card.kind !== 'note')) tools.push(button('alternative','Alternative','branch',{...compact, title:'Create a tracked alternative (Ctrl or Cmd + D)'}));
-    else if (!listMode && stage !== 'review' && !selected.length && count) tools.push(button('alternative','Alternative layout','branch',{...compact, title:'Branch this phase into an alternative layout'}));
-    if (selected.length === 2 && selected.every(card => card.kind !== 'note')) tools.push(button('compare','Compare','compare',compact));
-    const selectedDrafts = selected.filter(card => card.kind !== 'note');
-    if (stage !== 'review' && selectedDrafts.length && source.branches?.length && new Set(selectedDrafts.map(card => laneOf(source, card))).size === 1) {
-      const fromMain = laneOf(source, selectedDrafts[0]) === MAIN;
-      tools.push(button('replace-main', fromMain ? 'Replace in alternative' : 'Replace in Main','check',{...compact, title: fromMain ? 'Swap these cards into an alternative. The cards they replace move to Main.' : 'Swap these cards into the main direction, or another lane. The cards they replace move to this lane.'}));
-    }
-    if (selected.length) tools.push(button('remove','Remove from board','close',{css:'sb-quiet sb-danger',iconOnly:true}));
-    if (approved && !current && stage !== 'review') {
-      tools.push(button('history','Approved version','history',compact));
-    }
-    const metric = gates.measurements[detailsFor(stage).kind];
-    if (metric && (single || chosen)?.kind !== 'note' && (single || chosen)) {
-      const item = single || chosen;
-      const result = activeRevision(item)?.assessment;
-      tools.push(button('measure-gate',result?.summary || metric.title+' · Unverified','',
-        {value:item.id,css:result?.passed===false?'sb-warning':'sb-quiet'}));
-    }
-    const blocked = stage !== 'review' && count && !newPick && earlierBlocker(stage);
-    if (blocked) progress = button('stage',`Review ${detailsFor(blocked).label}`,'history',{value:blocked,css:'sb-warning'});
-    if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) {
-      progress = button('review-parent','Review parent reference','history',{css:'sb-warning'});
-    }
-    let openStep = '';
-    if (canStart(stage) && !cannotStart(stage) && !count && source.cards.length) {
-      // Notes remain on the canvas after removing the last draft.
-      progress = button('open-step', `${detailsFor(stage).verb || 'Make'} ${inline(detailsFor(stage).label)}`, 'sparkle', { value: stage, css: 'sb-primary' });
-    }
-    if (target.gates && count && !source.pick && !selected.length && canStart(stage) && !cannotStart(stage) &&
-        !source.cards.some(card => card.kind !== 'note' && fitsPath(target, stage, card))) {
-      progress = openStep = button('open-step', `${detailsFor(stage).verb || 'Make'} ${inline(detailsFor(stage).label)}`, 'sparkle', { value: stage, css: 'sb-primary', title: 'This path has none yet' });
-    }
-    if (canStart(stage) && count) {
-      const { run } = source, active = runsOf(source).filter(run => !run.error);
-      const change = revision && !newPick && selected.length < 2 && !cannotStart(stage) && !(target.flow && active.length)
-        ? `${target.gates ? button('revise-step', 'Alternate', 'branch', { value: stage, title: 'Make a changed version next to this one' }) : button('revise-step', 'Revise', 'pen', { value: stage, title: 'Change this draft and keep your edits' })}${button('redo-step', 'Redo', 'sparkle', { value: stage, title: 'Make another take from the approved work. This one stays on the board.' })}` : '';
-      if (active.length > 1) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${active.length} versions</span>${change || openStep}`;
-      else if (active.length) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${run.card ? (target.gates ? 'an alternate' : 'a revision') : 'another take'}${run.agentName ? `<span class="sb-run-agent"> · ${esc(run.agentName)}</span>` : ''}</span><span class="sb-stat sb-live-line" data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run, true)}</span>${button('cancel-step', 'Cancel', 'close', { css: 'sb-quiet', value: run.job })}${change || openStep}`;
-      else if (change) progress = `${run ? `<span class="sb-progress-reason" title="${esc(run.error)}">${esc(run.error)}</span>${button('retry-step', 'Retry', 'sparkle', { value: run.job })}` : ''}${change}${progress}`;
-    }
-    return `<footer class="sb-footer"><div class="sb-actions"><span class="sb-stat">${selected.length ? selected.length+' selected' : count+' '+noun+(count === 1 ? '' : 's')}</span>${tools.join('')}</div><div class="sb-actions sb-progress">${progress}</div></footer>`;
-  }
-
   function earlierBlocker(stage, target = board()) {
     if (target.gates) return inputsFor(stage,target).find(item => item.boardId===target.id && stale(item.result))?.stage;
     const keys = stageKeys(target);
@@ -1089,38 +852,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const decision = activeApproval(target.frames[key]);
       return !decision || stale(decision);
     });
-  }
-
-  // The dotted line under a field. Dragging it makes that field taller or shorter.
-  const fieldLine = (stage) => phaseLayout.get(stage).folded ? '' :
-    `<span class="sb-field-line" data-field-line="${esc(stage)}" title="Drag to resize ${esc(detailsFor(stage).label)}"></span>`;
-
-  function stageMarkup(stage) {
-    const source = board().frames[stage];
-    const details = detailsFor(stage);
-    const accepted = activeApproval(source);
-    const draftChanged = accepted && (source.pick !== accepted.cardId ||
-      source.cards.find(card => card.id === source.pick)?.revisionId !== accepted.revisionId);
-    const approvedLabel = accepted?.id === 'example-'+stage ? 'Demo approval' : 'Approved';
-    const status = source.passed ? (stale(source.passed) || !gates.output(board(),stage) ? 'Needs review' : 'Used without approval') : accepted ? (stale(accepted) ? 'Needs review' : draftChanged ? 'Approval pinned · Draft changed' : approvedLabel) : source.cards.some(c=>c.kind!=='note') ? '' : cannotStart(stage);
-    const layout = phaseLayout.get(stage);
-    const folded = layout.folded;
-    const ref = inheritedReference(stage);
-    const reference = ref ? `<button type="button" class="sb-lock" data-sb-action="inherited" title="Open inherited reference: ${esc(ref.title)}">${preview(ref.revision, { label: ref.title })}<span class="sb-lock-label">${esc(ref.title)}</span>${icon('lock', 12)}</button>` : '';
-    const title = accepted ? `<button type="button" class="sb-btn sb-quiet sb-fold-title" data-sb-action="fold" data-sb-value="${stage}" aria-expanded="${!folded}" title="${folded ? 'Expand' : 'Collapse'} ${esc(details.label)}">${icon(folded ? 'chevron' : 'down', 14)}${esc(details.label)}</button>` : `<span class="sb-phase-label">${esc(details.label)}</span>`;
-    const inbox = [
-      ['blender', 'Blender', blenderSends(stage).length],
-      ['captures', 'Unreal', captures(stage).length],
-      ['plans', 'Plans', plans(stage).filter(job => ['waiting', 'applying', 'failed', 'stopped', 'partial'].includes(planState(job))).length],
-    ].map(([kind, label, count]) => count ? button(`overview-${kind}`, `${label} · ${count}`, '', { compact: true, value: stage, css: 'sb-overview-work' }) : '').join('');
-    const order = [...phaseLayout.keys()];
-    const above = order[order.indexOf(stage) - 1];
-    const movable = board().gates?.length > 1 && !(above === undefined && gates.startsWithConcept(board()));
-    const crease = `<div class="sb-divider">${above ? fieldLine(above) : ''}<div class="sb-phase-heading">${movable ? `<span class="sb-gate-grip" data-gate-grip="${esc(stage)}" title="Drag to move ${esc(details.label)}">${title}</span>` : title}${board().gates?.find(g=>g.id===stage)?.locked ? button('gate-lock','Unlock '+details.label,'lock',{value:stage,iconOnly:true,css:'sb-quiet'}) : ''}${board().gates ? button('gate-add','Add gate','plus',{css:'sb-quiet',iconOnly:true,value:stage,title:'Insert a gate below'}) : ''}${movable ? button('remove-gate','Remove '+details.label,'close',{css:'sb-quiet',iconOnly:true,value:stage}) : ''}${inbox}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
-    return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" data-sheet-height="${layout.bottom - layout.top}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
-      <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><div class="sb-actions">${reference}${blenderButton(stage)}${captureButton(stage)}${applyButton(stage)}${source.approvals?.length || canStart(stage) ? button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true }) : ''}${details.action === 'review' && ref && isMesh(ref.revision) ? button('use-model','Use model','cube',{compact:true}) : ''}
-      ${canStart(stage) ? '' : button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
-      ${folded ? '' : `<div class="sb-phase-content">${lanes(source)}${shapesMarkup({...source, cards: shownCards(source)}, stage, {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined})}${shownCards(source).map(card => cardMarkup(card, stage)).join('')}</div>`}</section>`;
   }
 
   // Canvas 1.22: drafts and cameras the Blender extension sent to this board wait here until someone adds them.
@@ -1132,10 +863,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     render();
   }
   const blenderSends = (stage) => pendingSends(blenderJobs, board()).filter((send) => !stage || send.stage === stage);
-  function blenderButton(stage) {
-    const count = blenderSends(stage).length;
-    return count ? button('blender-sends', `From Blender · ${count}`, 'upload', { compact: true, value: stage, title: 'Drafts and cameras sent from Blender. Nothing is added until you choose Add.' }) : '';
-  }
   async function refreshBlenderSends() {
     if (demo || !data || document.visibilityState === 'hidden') return;
     const request = ++refreshNumber;
@@ -1204,15 +931,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   // Canvas 1.25: captures requested from Unreal wait here: for Unreal, then as images until someone adds them.
   let captureJobs = [];
   const captures = (stage) => captureEntries(captureJobs, board()).filter((entry) => !stage || entry.stage === stage);
-  function captureButton(stage) {
-    const list = captures(stage);
-    const counts = ['ready', 'failed', 'waiting'].map(state => {
-      const count = list.filter(entry => entry.state === state).length;
-      return count ? `${count} ${state}` : '';
-    }).filter(Boolean).join(' · ');
-    const request = stage === 'game' ? button('capture-request', 'Capture in Unreal', 'camera', { compact: true, value: stage, title: 'Ask Unreal for a capture of a board camera' }) : '';
-    return `${list.length ? button('captures', `Unreal · ${counts}`, 'camera', { compact: true, value: stage, title: 'Captures requested from Unreal. Nothing is added until you choose Add.' }) : ''}${request}`;
-  }
   function openCaptures(stage) {
     const list = captures(stage);
     if (!list.length) { closeDialog(); announce('No Unreal captures are waiting'); return; }
@@ -1292,13 +1010,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   let applyStage = '';
   let applyTool = 'blender';
   const plans = (stage) => planEntries(applyJobs, board(), stage);
-  function applyButton(stage) {
-    const list = plans(stage);
-    if (!list.length && !reviewSteps(board(), [stage]).length) return '';
-    const waiting = list.filter((job) => ['waiting', 'applying'].includes(planState(job))).length;
-    return button('apply', waiting ? `Stage changes · ${waiting} waiting` : 'Stage changes', 'check', { compact: true, value: stage, css: waiting ? '' : 'sb-quiet',
-      title: 'Stage saved 3D reviews to apply in Blender or Unreal, and see what was applied' });
-  }
   function openApply(stage) {
     applyStage = stage;
     const owner = board();
@@ -1374,31 +1085,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     blenderJobs = blenderJobs.map((job) => job.id === jobId ? { ...job, dismissed: true } : job);
   }
 
-  function canvasMarkup(stages) {
-    return `<div class="sb-viewport${connecting ? ' is-connecting' : ''}${hand ? ' is-hand' : ''}${listMode ? ' is-list' : ''}" data-board="${esc(board().id)}" tabindex="0" aria-label="Storyboard canvas">
-      <div class="sb-world">${stages.map(stageMarkup).join('')}<div class="sb-phase-chrome sb-field-end" style="top:${phaseLayout.get(stages.at(-1)).bottom}px">${fieldLine(stages.at(-1))}</div>${boardLinks()}</div>
-      ${listMode ? `<div class="sb-list-pane">${listMarkup(activeStage())}${footerMarkup(activeStage())}</div>` : ''}${zoomMarkup()}</div>`;
-  }
-
-  function boardLinks(changedCards) {
-    const stages = new Map();
-    for (const [stage, layout] of phaseLayout) {
-      if (layout.folded) continue;
-      const source = board().frames[stage];
-      const cards = visibleCards({...source, cards: stage === activeStage() && changedCards ? changedCards : source.cards});
-      stages.set(stage, { y: layout.y, cards, groups:source.groups });
-    }
-    return phaseLinksMarkup(board().links, stages, selectedLink?.stage === null ? selectedLink.id : undefined, board().gates && stringsMarkup(board(), stages));
-  }
-
-  function overviewMarkup() {
-    const target = board();
-    const cards = historyMarkup({board:target, stages:stageKeys(target),
-      labels:labelsFor(target),
-      locked, stale, preview, esc});
-    const children = data.boards.filter((item) => item.parent?.boardId === target.id);
-    return `<section class="sb-overview"><div class="sb-overview-header"><div><h1>${esc(target.title)}</h1><p>${esc(RECIPES[target.recipe]?.label || 'Storyboard')}</p></div><div class="sb-inline">${button('fork','Duplicate branch','branch')}${button('stage', 'Open current stage', 'arrow', { css: 'sb-primary', value: target.stage })}</div></div>${cards}<div class="sb-brief"><div class="sb-inline"><strong>Board brief</strong>${button('brief', 'Edit brief', '', { css: 'sb-quiet' })}</div><p>${esc(target.brief || 'Add references, requirements and constraints for this board.')}</p></div>${children.length ? `<div class="sb-related"><strong>Child storyboards</strong><div class="sb-inline">${children.map((child) => button('open-board', child.title, 'arrow', { value: child.id })).join('')}</div></div>` : ''}${target.parent ? `<div class="sb-related"><strong>Parent storyboard</strong><div class="sb-inline">${button('open-board', data.boards.find((b) => b.id === target.parent.boardId)?.title || 'Open parent', 'arrow', { value: target.parent.boardId })}</div></div>` : ''}</section>`;
-  }
+  const boardMarkup = createBoardMarkup({ getData: () => data, getBoard: board, getLayout: () => phaseLayout,
+    getState: () => ({ overview, listMode, hand, connecting, selectedLink }), getSelection: stageSelection, history: boardHistory,
+    getJob: id => usageJobs.get(id), usageLabel, liveMarkup, blenderSends, captures, plans, buildChoice, lanes, detailsFor, labelsFor, isMesh,
+    stale, locked, liveRevision, decisionFor, parentRevision, inheritedReference, earlierBlocker, frameRunning, runsStep, canStart, cannotStart, stepEmpty });
 
   function focusPhase(stage) {
     if (!stage || stage === activeStage()) return;
@@ -1474,7 +1164,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (frame().collapsed) frame().collapsed = false;
     const stages = stageKeys(board()).filter(stage => !locked(stage));
     phaseLayout = layoutPhases(stages);
-    host.innerHTML = menuBar() + (overview ? overviewMarkup() : canvasMarkup(stages));
+    host.innerHTML = boardMarkup.menuBar() + (overview ? boardMarkup.overviewMarkup() : boardMarkup.canvasMarkup(stages));
     updateSave();
     placePlaying();
     if (overview) return;
@@ -3401,7 +3091,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     }
     if (board().gates || board().links?.length) {
       const links = viewport()?.querySelector('.sb-board-links');
-      if (links) links.outerHTML = boardLinks(cards);
+      if (links) links.outerHTML = boardMarkup.boardLinks(cards);
     }
   }
 
@@ -3423,7 +3113,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     for (const [stage, {top}] of phaseLayout) section(stage).style.top = `${top}px`;
     host.querySelector('.sb-field-end').style.top = `${[...phaseLayout.values()].at(-1).bottom}px`;
     const links = viewport().querySelector('.sb-board-links');
-    if (links) links.outerHTML = boardLinks();
+    if (links) links.outerHTML = boardMarkup.boardLinks();
   }
 
   root.addEventListener('dragover', (event) => {
