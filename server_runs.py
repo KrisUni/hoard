@@ -1,5 +1,6 @@
 """Single-gate requests from paired chats. No provider launch and no browser required."""
 import json
+from contextlib import suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -61,8 +62,8 @@ def ensure_workflow(workspace, body):
     raise ValueError("Board changed. Inspect the gates again.")
 
 
-def upstream(board, stage):
-    """Use the current accepted or picked path, including the linked source."""
+def thread(board, stage):
+    """The accepted or picked card of every earlier gate, nearest first, then the linked source."""
     gates = gate_control.stages(board)
     index = next(i for i, g in enumerate(gates) if g["id"] == stage)
     choices = []
@@ -86,6 +87,14 @@ def upstream(board, stage):
         parent = board["parent"]
         pin = {k: parent[k] for k in ("boardId", "stage", "cardId", "revisionId")}
         choices.append((None, dict(pin, cardOnly=True), parent.get("snapshot") or {}))
+    return choices
+
+
+def upstream(board, stage):
+    """The part of the thread a job is pinned to: when it changes, the result needs review."""
+    gates = gate_control.stages(board)
+    index = next(i for i, g in enumerate(gates) if g["id"] == stage)
+    choices = thread(board, stage)
 
     # Match web/gates.js sources. A palette is a reference, never a base model.
     def first(kind):
@@ -115,12 +124,12 @@ def brief(workspace, document, board, command):
     inputs, pins, reviews, route = [], [], [], {}
     revision_id = command.get("revision_id") or f"stage:{board['id']}:{stage}"
 
-    def include(pin, direct=False):
+    def include(pin, direct=False, pinned=True):
         owner, card, rev = source(document, pin["boardId"], pin["stage"], pin["cardId"], pin["revisionId"])
         if direct:
             route.update(card=card["id"], revision=rev["id"], cardName=card.get("caption", ""),
                          lane=card.get("branch") or "@main")
-        elif pin not in pins:
+        elif pinned and pin not in pins:
             pins.append(pin)
         label = card.get("caption") or rev.get("title") or "Reference"
         context.append(f"{owner['title']} / {pin['stage']} / {label}")
@@ -128,13 +137,26 @@ def brief(workspace, document, board, command):
         if url and not any(i["url"] == url for i in inputs):
             inputs.append(dict(name=label[:240], url=url))
         detail = {k:rev[k] for k in ("notes", "time", "cues", "markup", "spatial3d", "lighting") if k in rev}
-        if detail:
+        if detail and pinned:
             reviews.append(dict(source=pin, **detail))
 
     if command.get("card"):
         include(dict(boardId=board["id"], stage=stage, cardId=command["card"], revisionId=revision_id), True)
-    for pin in upstream(board, stage):
+    behind = upstream(board, stage)
+    # Match missingInput in web/storyboard.js: without a chosen concept these would run on its file name alone.
+    if gate["kind"] in ("palette", "style_sheet") and not any(kind == "concept" for kind, _, _ in thread(board, stage)):
+        concept = next((g["id"] for g in gate_control.stages(board) if g["kind"] == "concept"), None)
+        if concept and any(c.get("kind") != "note" for c in board["frames"][concept]["cards"]):
+            raise ValueError("Choose a concept on the board first.")
+    for pin in behind:
         include(pin)
+    # The rest of the thread is reference only, so an outdated one is left out instead of stopping the run.
+    for _, pin, _ in thread(board, stage):
+        if pin not in behind:
+            with suppress(ValueError):
+                include(pin, pinned=False)
+    if len(inputs) > 1:
+        context.append("Build on the first input. The others are the rest of its thread, as reference.")
     for ref in command.get("references", []):
         include(dict(boardId=ref["board"], stage=ref["stage"], cardId=ref["card"],
                      revisionId=ref["revision_id"], cardOnly=True))

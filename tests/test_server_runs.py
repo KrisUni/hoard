@@ -6,6 +6,7 @@ import unittest
 
 import test_gate_control as gates
 import demo_knight
+import server_runs
 
 
 class BrowserFreeTests(unittest.TestCase):
@@ -92,6 +93,20 @@ class BrowserFreeTests(unittest.TestCase):
         self.assertEqual(brief["route"]["notes"], ["public"])
         self.assertNotIn("private note", json.dumps(brief))
         self.assertNotIn("other direction", json.dumps(brief))
+
+    def test_brief_shares_the_whole_thread_but_pins_only_what_it_is_built_from(self):
+        doc = self.ws.load("boards")
+        board = doc["data"]["boards"][0]
+        for at, kind in enumerate(("concept", "palette")):
+            board["gates"].insert(at, dict(id=kind, kind=kind, label=kind))
+            revision = dict(self.ws.upload(kind + ".png", kind.encode()), id=kind, title=kind)
+            board["frames"][kind] = dict(pick=kind, cards=[dict(id=kind, caption=kind, revisionId=kind, revisions=[revision])])
+        brief = server_runs.brief(self.ws, doc, board, dict(gate="geometry"))
+        self.assertEqual([item["name"] for item in brief["inputs"]], ["concept", "palette"])
+        self.assertEqual([pin["stage"] for pin in brief["dependencies"]], ["concept"])
+        board["frames"]["concept"]["pick"] = None
+        with self.assertRaisesRegex(ValueError, "Choose a concept"):
+            server_runs.brief(self.ws, doc, board, dict(gate="palette"))
 
     def test_classic_board_lock_and_input_change(self):
         doc = self.ws.load("boards")

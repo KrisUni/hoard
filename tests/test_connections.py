@@ -200,6 +200,22 @@ class ConnectionTest(unittest.TestCase):
                     time.sleep(.025)
                 self.assertEqual(run.call_args.args[5], blender)
 
+    def test_direct_runs_do_not_wait_for_each_other(self):
+        together = threading.Barrier(3)
+        def fake_run(*_):
+            together.wait(5)  # breaks, and fails the run, unless all three are here at once
+            return [("draft.png", b"draft")]
+        with patch("connections.executable", return_value="/fake/client"), patch("jobs.executable", return_value="/fake/client"), \
+                patch("cli_runner.run_client", side_effect=fake_run):
+            self.connect("codex")
+            tasks = [self.request("jobs", self.brief(launch=True))["id"] for _ in range(3)]
+            for _ in range(240):
+                done = [self.request("jobs/" + task)["status"] for task in tasks]
+                if not {"queued", "working"} & set(done):
+                    break
+                time.sleep(.025)
+            self.assertEqual(done, ["ready"] * 3)
+
     def test_shutdown_marks_direct_run_failed_without_replaying(self):
         started = threading.Event()
         def fake_run(exe, job, inputs, cancelled, progress, blender):
