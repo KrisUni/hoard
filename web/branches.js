@@ -1,3 +1,5 @@
+import { setRuns } from './runs.js';
+
 function remapPins(record, ids) {
   if (!record || typeof record !== 'object') return;
 
@@ -50,7 +52,7 @@ export function forkBranch(data, boardId, title) {
     if (board.control !== '') delete board.control;
     delete board.suggestedGates;
     delete board.runMessage;
-    for (const frame of Object.values(board.frames || {})) delete frame.run;
+    for (const frame of Object.values(board.frames || {})) setRuns(frame, []);
   }
   // Record each copy's source so the asset registry can keep card identities across branches.
   for (const board of boards) board.forkedFrom = [...ids].find(([, copy]) => copy === board.id)[0];

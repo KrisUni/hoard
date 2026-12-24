@@ -107,7 +107,6 @@ class Jobs:
         )}
         self.tools["antigravity"] |= shutil.which("antigravity") is not None
         self.connections = None
-        self._direct_lock = threading.Lock()
         self._direct = {}
         self._progress = {}  # job ID -> what its direct run is doing now
         self._logs = {}  # job ID -> what a finished direct run said and did, until Hoard closes
@@ -939,41 +938,40 @@ class Jobs:
 
         try:
             from cli_runner import run_client
-            with self._direct_lock:
-                if cancelled():
+            if cancelled():
+                return
+            if self.connections.route(agent, True) != requested["_pair"]:
+                raise ValueError("Pairing changed before launch. Submit the request again.")
+            with self._connect(write=True) as db:
+                job = self._get(db, job_id)
+                if job["status"] != "queued":
                     return
-                if self.connections.route(agent, True) != requested["_pair"]:
-                    raise ValueError("Pairing changed before launch. Submit the request again.")
-                with self._connect(write=True) as db:
-                    job = self._get(db, job_id)
-                    if job["status"] != "queued":
-                        return
-                    self._state(db, job, "working", "Running the selected CLI in a temporary directory.")
-                inputs = []
-                for item in job["inputs"]:
-                    if item.get("textOnly"):
-                        continue
-                    if not item.get("sha256") or item.get("unavailable"):
-                        raise ValueError("A selected file is unavailable or too large. Deselect it or use a smaller file.")
-                    path = (self.workspace.draft(item["draft"]) if item.get("draft") else
-                            self.root / job["inputOrigin"] / "inputs" / str(item["index"]))
-                    with path.open("rb") as file:
-                        content = file.read(MAX_INPUT + 1)
-                    if len(content) > MAX_INPUT or _digest(content) != item["sha256"]:
-                        raise ValueError("A selected snapshot changed. Save a new brief.")
-                    inputs.append((item["name"], content))
-                progress = self._progress[job_id] = Progress()
-                blender = self.blender if job.get("buildWith") == "blender" else None
-                results = run_client(executable(agent), job, inputs, cancelled, progress, blender)
-                if not results:
-                    raise ValueError("No draft returned. Check client permissions and sign-in.")
-                with self._connect(write=True) as db:
-                    current = self._get(db, job_id)
-                    if current["status"] != "working" or self._stop.is_set():
-                        return
-                    for name, raw in results:
-                        self._attach(db, current, name, raw)
-                    self._finish(db, current)
+                self._state(db, job, "working", "Running the selected CLI in a temporary directory.")
+            inputs = []
+            for item in job["inputs"]:
+                if item.get("textOnly"):
+                    continue
+                if not item.get("sha256") or item.get("unavailable"):
+                    raise ValueError("A selected file is unavailable or too large. Deselect it or use a smaller file.")
+                path = (self.workspace.draft(item["draft"]) if item.get("draft") else
+                        self.root / job["inputOrigin"] / "inputs" / str(item["index"]))
+                with path.open("rb") as file:
+                    content = file.read(MAX_INPUT + 1)
+                if len(content) > MAX_INPUT or _digest(content) != item["sha256"]:
+                    raise ValueError("A selected snapshot changed. Save a new brief.")
+                inputs.append((item["name"], content))
+            progress = self._progress[job_id] = Progress()
+            blender = self.blender if job.get("buildWith") == "blender" else None
+            results = run_client(executable(agent), job, inputs, cancelled, progress, blender)
+            if not results:
+                raise ValueError("No draft returned. Check client permissions and sign-in.")
+            with self._connect(write=True) as db:
+                current = self._get(db, job_id)
+                if current["status"] != "working" or self._stop.is_set():
+                    return
+                for name, raw in results:
+                    self._attach(db, current, name, raw)
+                self._finish(db, current)
         except Exception as exc:
             with self._connect(write=True) as db:
                 job = self._get(db, job_id)
