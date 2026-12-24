@@ -746,8 +746,7 @@ class Jobs:
             job["presentation"] = dict(board=job["board"], stage=job["stage"], card=card["id"],
                                        revision=card["revisionId"], job=job["id"])
             if not card["revisions"][0].get("earlier"):
-                self.connections.companion._publish((job["agent"], job["_pair"], job["_worker"]),
-                                                    target=job["presentation"])
+                self.connections.companion.finished(job["presentation"])
         job["results"].append(result)
         if len(job["results"]) >= job["maxVariants"] and job["status"] != "cancelled":
             self._state(db, job, "ready")

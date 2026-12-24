@@ -4,6 +4,10 @@ import {mountCompanion} from '../web/companion.js';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 const {window,document} = parseHTML('<html><body data-tab="board"><main id="boardRoot"></main></body></html>');
 const location = {href:'http://localhost/?tab=board&demo=1&board=b&stage=concept&card=first&revision=a&seq=3'};
+let focused = true, hidden = false;
+document.hasFocus = () => focused;
+window.matchMedia = () => ({matches:true}); // no fold animation
+Object.defineProperty(document,'hidden',{get:()=>hidden});
 Object.assign(globalThis, {window,document,location,CustomEvent:window.CustomEvent,
   history:{replaceState:(_,__,url)=>location.href=url.href},CSS:{escape:s=>s},
   ResizeObserver:class {observe(){} disconnect(){}},
@@ -32,7 +36,7 @@ globalThis.fetch = async (url,options={})=>{
     if(options.method==='POST') db={revision:db.revision+1,data:JSON.parse(options.body).data};
     return result(db);
   }
-  if(url==='/api/companion') { sent = JSON.parse(options.body); return result(state); }
+  if(url==='/api/companion') { sent = JSON.parse(options.body); return result({drafts:[],...state}); }
   if(url==='/api/catalogue'||url==='/api/workspace/library')return result({items:[],data:{}});
   throw Error('Unexpected request '+url);
 };
@@ -51,7 +55,8 @@ assert.equal(selected(),'first');
 assert.match(toasts.pop(),/version 1 of first/);
 assert.equal(new URL(location.href).search,'?tab=board&demo=1');
 await poll();
-assert.deepEqual(sent,{after:3,viewing:{board:'b',stage:'concept',card:'first',revision:'b'}});
+assert.ok(sent.used>0);
+assert.deepEqual(sent,{after:3,used:sent.used,viewing:{board:'b',stage:'concept',card:'first',revision:'b'}});
 // A card the agent shows waits for the person's gesture, dialog or save.
 busy = true;
 state = {seq:4, target:next};
@@ -61,11 +66,38 @@ busy = false;
 await poll();
 assert.equal(selected(),'second');
 assert.equal(toasts.length,0);
-// A finished draft only gets a notice.
-state = {seq:5, target:{...next, card:'first', job:'origin'}};
+// Finished drafts only get a notice, one each. One that these boards do not have yet waits for them.
+state = {seq:5, drafts:[{...next, card:'first', job:'origin'}, {...next, card:'late', job:'late'}], target:{...next, card:'late'}};
+controller.syncBoards = async () => false;
 await poll();
 assert.equal(selected(),'second');
 assert.match(q('[data-sb-notice=origin]').textContent,/Desk · Concept.* ready/);
+assert.equal(q('[data-sb-notice=late]'),null);
+assert.equal(toasts.length,0);
+await wait(300); // the page's own saves are done
+db = {revision:db.revision+1,data:structuredClone(db.data)};
+db.data.boards[0].frames.concept.cards.push(card('late','b'));
+delete controller.syncBoards;
+await poll();
+assert.ok(q('[data-sb-notice=late]'));
+assert.equal(selected(),'late');
+// A note holds the page only while the person is in this window.
+const note = document.createElement('textarea');
+q('main').append(note);
+Object.defineProperty(document,'activeElement',{configurable:true,get:()=>note});
+state = {seq:5.5, target:next};
+await poll();
+assert.equal(selected(),'late');
+focused = false;
+await poll();
+assert.equal(selected(),'second');
+delete document.activeElement;
+note.remove();
+// The last pick is reported as the page hides.
+sent = null; hidden = true;
+document.dispatchEvent(new window.Event('visibilitychange'));
+assert.equal(sent.viewing.card,'second');
+hidden = false;
 const panel = q('.companion-preview');
 assert.ok(panel.hidden);
 state = {seq:6, preview:{text:'<img> working',url:'/api/companion/preview/p.png'}};
@@ -84,6 +116,10 @@ editor.goToMap();
 await poll();
 assert.equal(sent.viewing,null);
 await wait(300);
+// A drag on the map holds the page too.
+assert.ok(!editor.companionBusy());
+q('.hm-viewport').classList.add('is-dragging');
+assert.ok(editor.companionBusy());
 assert.equal(db.data.boards[0].frames.concept.pick,'second');
 assert.equal(db.data.boards[0].frames.concept.cards[0].revisionId,'b');
 console.log('PASS agent links, shown cards, notices, previews and the open card');

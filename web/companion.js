@@ -13,9 +13,9 @@ export function mountCompanion(editor) {
   root.querySelector('.sb-notices').prepend(panel);
   const media = panel.querySelector('.cp-media');
   const url = new URL(location.href);
-  let seq = Number(url.searchParams.get('seq')) || 0;
-  let pending = null, mediaURL, polling = false;
-  const busy = () => editor.companionBusy() || !!document.activeElement?.closest('#boardRoot textarea, #boardRoot input');
+  let seq = 0, pending = null, drafts = [], used = Date.now(), mediaURL, polling = false;
+  // A field keeps the focus after the person has moved to another window, so that alone is not typing.
+  const busy = () => editor.companionBusy() || (document.hasFocus() && !!document.activeElement?.closest('#boardRoot textarea, #boardRoot input'));
 
   function picture(src) {
     const img = document.createElement('img');
@@ -46,33 +46,43 @@ export function mountCompanion(editor) {
   function show(target) {
     const found = editor.companionTarget(target);
     if (!found) window.__hoardToast?.('The card your agent shared is unavailable.');
-    else if (target.job) editor.noticeRun({boardId:target.board, stage:target.stage, job:target.job});
     else {
       editor.reveal(target);
       if (found.older) window.__hoardToast?.(`Your agent means version ${found.version} of ${found.caption}. Open Details to see it.`);
     }
   }
 
+  const ask = () => fetch('/api/companion', {
+    method:'POST', headers:{'Content-Type':'application/json'}, keepalive:true, body:JSON.stringify({after:seq, used, viewing:editor.viewing()})
+  });
+
   async function poll() {
     if (polling || document.hidden || document.body.dataset.tab !== 'board') return;
     polling = true;
     try {
-      const response = await fetch('/api/companion', {
-        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({after:seq, viewing:editor.viewing()})
-      });
+      const response = await ask();
       if (!response.ok) return;
       const state = await response.json();
       if (state.seq !== seq) {
-        // The first answer can hold a card from before this page opened. Only its own link opens that one.
-        if (seq && state.target) pending = state.target;
+        // The first answer holds news from before this page opened. Only its own link opens a card then.
+        if (seq) {
+          pending = state.target || pending;
+          drafts.push(...state.drafts);
+        }
         seq = state.seq;
         showPreview(state.preview);
       }
       // Never move the canvas during a gesture, a dialog, a save or typing.
-      if (!pending || busy()) return;
-      // The card can be on a board this tab has never loaded.
-      await editor.syncBoards();
+      if (!(pending || drafts.length) || busy()) return;
+      // The card can be newer than this page's boards. They cannot load during a local run, so it waits until they do.
+      const latest = await editor.syncBoards();
       if (busy()) return;
+      drafts = drafts.filter(draft => {
+        const found = editor.companionTarget(draft);
+        if (found) editor.noticeRun({boardId:draft.board, stage:draft.stage, job:draft.job});
+        return !found && !latest;
+      });
+      if (!pending || !(latest || editor.companionTarget(pending))) return;
       const target = pending;
       pending = null;
       show(target);
@@ -84,8 +94,15 @@ export function mountCompanion(editor) {
   // A reload should not jump back to a card the person has left.
   for (const k of [...keys, 'companion', 'seq']) url.searchParams.delete(k);
   history.replaceState(null, '', url);
-  window.addEventListener('focus', poll);
-  document.addEventListener('visibilitychange', poll);
+  const touch = () => { used = Date.now(); };
+  window.addEventListener('pointerdown', touch, true);
+  window.addEventListener('keydown', touch, true);
+  window.addEventListener('focus', () => { touch(); void poll(); });
+  document.addEventListener('visibilitychange', () => {
+    // The last pick may be newer than the last poll, and a hidden page does not poll.
+    if (document.hidden && document.body.dataset.tab === 'board') ask().catch(() => {});
+    else void poll();
+  });
   setInterval(poll, 1800)?.unref?.();
   void poll();
 }

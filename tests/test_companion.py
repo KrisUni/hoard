@@ -25,9 +25,9 @@ class CompanionTest(unittest.TestCase):
         workspace = self.state.workspace
         workspace.save("boards", workspace.load("boards")["revision"], {"boards": [self.board]}, reconcile=True)
 
-    def browser(self, after=0, viewing=None):
+    def browser(self, after=0, viewing=None, used=0):
         """One poll of the open page."""
-        data = json.dumps({"after": after, "viewing": viewing}).encode()
+        data = json.dumps({"after": after, "viewing": viewing, "used": used}).encode()
         url = self.state.connections.endpoint + "/api/companion"
         with urlopen(Request(url, data, {"Content-Type": "application/json"}), timeout=5) as response:
             return json.load(response)
@@ -45,7 +45,7 @@ class CompanionTest(unittest.TestCase):
                 client.call("show_in_hoard", target)
         shown = self.codex.call("show_in_hoard", self.target)
         params = parse_qs(urlsplit(shown["url"]).query)
-        self.assertEqual(params, {k: [v] for k, v in dict(self.target, tab="board", seq=str(shown["seq"])).items()})
+        self.assertEqual(params, {k: [v] for k, v in dict(self.target, tab="board").items()})
         self.assertEqual(self.browser()["target"], self.target)
         self.assertEqual(self.browser(shown["seq"]), {"seq": shown["seq"]})
         self.assertEqual(self.state.workspace.load("boards"), before)
@@ -65,14 +65,35 @@ class CompanionTest(unittest.TestCase):
         self.browser()  # back on the map
         self.assertIsNone(self.codex.call("gates", {})["viewing"])
 
-    def test_a_finished_draft_reaches_the_open_page(self):
+    def test_the_page_used_last_says_what_is_open(self):
+        self.browser(viewing=self.target, used=2)
+        self.browser(used=1)  # another page, still on the map
+        self.assertEqual(self.codex.call("gates", {})["viewing"], self.target)
+        self.browser(used=3)
+        self.assertIsNone(self.codex.call("gates", {})["viewing"])
+
+    def test_every_finished_draft_reaches_a_page_that_was_hidden(self):
+        before = self.browser()["seq"]
+        jobs = [self.finish(name) for name in ("first", "second")]
+        shown = self.codex.call("show_in_hoard", self.target)["seq"]
+        news = self.browser(before)
+        self.assertEqual([draft["job"] for draft in news["drafts"]], jobs)
+        self.assertEqual(news["target"], self.target)
+        # A later draft does not open the shown card again.
+        jobs = [self.finish("third")]
+        news = self.browser(shown)
+        self.assertEqual([draft["job"] for draft in news["drafts"]], jobs)
+        self.assertIsNone(news["target"])
+
+    def finish(self, name):
         started = self.codex.call("gate_command", dict(
             board="test", gate="whitebox", revision=self.codex.call("gates", {})["revision"],
-            request_id="draft", action="run", note="Taller"))
+            request_id=name, action="run", note="Taller"))
         job = dict(job_id=started["job_id"])
         self.codex.call("claim", job)
         self.codex.call("submit", dict(job, name="tower.png", data=base64.b64encode(b"draft").decode()))
-        self.assertEqual(self.browser()["target"]["job"], job["job_id"])
+        self.codex.call("finish", job)
+        return job["job_id"]
 
     def test_only_claimant_can_preview_and_media_expires_on_cancel(self):
         job = self.job()

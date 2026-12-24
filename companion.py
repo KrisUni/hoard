@@ -1,4 +1,5 @@
 """What paired agents show in the open board, and what is open there. Nothing here is saved."""
+from collections import deque
 from pathlib import Path
 import secrets
 import threading
@@ -44,6 +45,8 @@ class Companion:
         self.lock = threading.RLock()
         self.seq = time.time_ns() // 1000000
         self.target = self.progress = self.media = self.owner = self.open = None
+        self.shown = self.used = 0
+        self.drafts = deque(maxlen=50)
 
     def _boards(self):
         return {b["id"]: b for b in shared_boards(self.jobs.workspace.load("boards"))}
@@ -52,7 +55,14 @@ class Companion:
         with self.lock:
             self.seq += 1
             self.owner, self.target, self.progress, self.media = owner, target, progress, media
+            self.shown = self.seq
             return self.seq
+
+    def finished(self, draft):
+        """Every finished draft is kept, since a hidden page asks for news only when the person returns."""
+        with self.lock:
+            self.seq += 1
+            self.drafts.append((self.seq, draft))
 
     def _working(self, owner, job_id):
         client, pairing, worker = owner
@@ -66,7 +76,10 @@ class Companion:
 
     def poll(self, body):
         """The open board reports what it shows and asks for news."""
-        self.open = body["viewing"]
+        with self.lock:
+            # With several pages open, the one the person used last says what is open.
+            if body["used"] >= self.used:
+                self.used, self.open = body["used"], body["viewing"]
         return self.state(body["after"])
 
     def viewing(self):
@@ -89,7 +102,8 @@ class Companion:
                     self._publish(None)
             if self.seq == after:
                 return {"seq": self.seq}
-            return {"seq": self.seq, "target": self.target, "preview": self.progress}
+            return {"seq": self.seq, "target": self.target if self.shown > after else None, "preview": self.progress,
+                    "drafts": [draft for seq, draft in self.drafts if seq > after]}
 
     def preview(self, path):
         with self.lock:
@@ -122,5 +136,5 @@ class Companion:
             raise ValueError("Choose a shared board.")
         target = dict(board=body["board"], stage=body["stage"], card=body["card"], revision=_resolve(board, body))
         seq = self._publish(owner, target=target)
-        query = urlencode(dict(tab="board", seq=seq, **target))
+        query = urlencode(dict(tab="board", **target))
         return {"url": self.connections.endpoint + "/?" + query, "seq": seq, **target}

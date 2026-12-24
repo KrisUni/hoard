@@ -3265,9 +3265,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   function companionBusy() {
-    return !data || gestures.active || dialog.open || otherDialog() || isFolding(host) || !saves.settled();
+    return !data || gestures.active || host.querySelector('.hm-viewport.is-dragging') || dialog.open || otherDialog() || isFolding(host) || !saves.settled();
   }
 
+  // True when the page then holds the latest saved boards.
   async function syncBoards() {
     const changed = await fetch('/api/board-events', {cache:'no-store'});
     if (!changed.ok) return;
@@ -3284,7 +3285,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         };
       }
     }
-    if (!revision || revision <= saves.revision || companionBusy()) return;
+    if (!revision || revision <= saves.revision) return true;
+    if (companionBusy()) return;
     const response = await fetch(ENDPOINT, {cache:'no-store'});
     if (!response.ok) return;
     const latest = await response.json();
@@ -3296,6 +3298,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     boardHistory.clear();
     focusBoard();
     render();
+    return true;
   }
 
   return { addItem, goToMap, reveal, syncBoards, companionTarget, companionBusy, viewing, noticeRun, refresh() { if (visible() && !mapActive && !boardCamera.view) boardCamera.fit(false); void refreshAssets(); } };
