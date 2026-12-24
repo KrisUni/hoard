@@ -1,4 +1,6 @@
-/* Shared workspace. Keep neutral backgrounds behind rendered media. */
+/* Shared workspace. Keep neutral backgrounds behind rendered media.
+   studio.js puts the theme on <html> as black, green or light (shown as White).
+   Green is the base palette, here and in the other stylesheets. */
 :root {
   color-scheme: dark;
   --bg:#191e1e; --panel:#171b1b; --panel2:#202727; --card:#242d2d; --stage:#141918;
@@ -9,21 +11,28 @@
   --nav-height:48px; --gutter:clamp(14px,2.45vw,36px); --rail:clamp(210px,18vw,268px);
   --inspector:clamp(290px,25vw,390px);
 }
+:root.black {
+  --bg:#000; --panel:#0d0d0d; --panel2:#1c1c1c; --card:#161616; --stage:#0a0a0a;
+  --line:#2e2e2e; --line2:#575757; --text:#f4f4f4; --dim:#b3b3b3; --grid-dot:#333;
+  --accent-soft:#262626; --accent-border:#666;
+}
 :root.light {
   color-scheme:light;
   --bg:#eff4f1; --panel:#fafcfb; --panel2:#e8f0eb; --card:white; --stage:#dce5e1;
   --line:#d3dfd8; --line2:#8b9f94; --text:#182921; --dim:#52655c;
   --accent:#176040; --accent-fg:#fff; --accent-soft:#daefe1; --accent-border:#83ae94;
   --pick:#90500b; --pick-soft:#fae9c9; --danger:#aa3529; --ok:#20663c; --ok-soft:#dbf0e2;
-  --hover:#2149350c;
+  --hover:#2149350c; --grid-dot:#b8c8c0;
 }
 body {font:14px/1.5 Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
 #tabbar {padding-inline:var(--gutter); background:#151b1b; border-color:#303b39;
   --panel2:#222b2b; --dim:#adbdb9; --accent:#bcf3cd; --line:#303b39; --text:#f2f6f3;
   --accent-soft:#283e35; --accent-border:#496653; --hover:#ffffff0d; --pick:#ffe3a8; --ok:#89dcad}
 #tabbar button[data-tab] {font-size:13px; font-weight:600}
+.black #tabbar {background:var(--panel); border-color:#2e2e2e;
+  --panel2:#1c1c1c; --dim:#b3b3b3; --line:#2e2e2e; --text:#f4f4f4; --accent-soft:#262626; --accent-border:#666}
 #tabbar .themebtn {margin-left:3px; min-height:32px}
-#tabbar #themeBtn {font-size:17px; padding:2px 8px; line-height:1}
+#tabbar #themeSelect {color-scheme:dark; padding-inline:6px}
 #tabbar .live {margin-inline:8px}
 #tabbar :focus-visible, .workspace-head :focus-visible, .page:not(#boardPage) button:focus-visible {
   outline:2px solid var(--accent); outline-offset:2px;
@@ -108,26 +117,125 @@ body {font:14px/1.5 Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",
 .hc .hc-error {color:var(--danger)}
 .hc .hc-detail {max-height:45%; overflow:auto}
 
-/* The optional light theme keeps the same controls and focused media stage. */
-.light .sb-viewport, .light .sb-overview {
+/* Black and white draw every tool from the palette above. :where() adds no weight, so the
+   selected, hover and error states in each tool's own stylesheet still win. */
+:is(.black,.light) .sb {
   --sb-text:var(--text); --sb-dim:var(--dim); --sb-soft:var(--dim);
   --sb-mint:var(--accent); --sb-mint-ink:var(--accent-fg); --sb-bg:var(--bg);
-  --sb-panel:var(--panel); --sb-lift:var(--panel2); --sb-line:var(--line);
-  color-scheme:light; color:var(--text); background-color:var(--bg);
+  --sb-panel:var(--panel); --sb-lift:var(--panel2); --sb-line:var(--line); color-scheme:inherit;
 }
-.light .sb-viewport {background-image:radial-gradient(circle,#b8c8c0 1px, transparent 1.2px)}
-.light .sb-viewport .sb-work::before {background:radial-gradient(circle,#b8c8c0 1px,transparent 1.2px) center / 22px 22px,var(--bg)}
-.light .sb-phase-heading, .light .sb-divider .sb-footer > .sb-actions:not(:empty) {background:var(--bg)}
+:is(.black,.light) .hm {
+  --hm-base:var(--bg); --hm-surface:var(--panel2); --hm-line:var(--line);
+  --hm-text:var(--text); --hm-muted:var(--dim); --hm-mint:var(--accent); color-scheme:inherit;
+}
+:is(.black,.light) .hoard-agent {
+  --agent-bg:var(--panel); --agent-panel:var(--panel2); --agent-input:var(--bg); --agent-line:var(--line);
+  --agent-text:var(--text); --agent-muted:var(--dim); --agent-mint:var(--accent); --agent-warn:var(--pick);
+  color-scheme:inherit;
+}
+
+/* Storyboard */
+:where(.black,.light) .sb-viewport {background-color:var(--bg); background-image:radial-gradient(circle,var(--grid-dot) 1px,transparent 1.2px)}
+:where(.black,.light) .sb-unfolding .sb-work::before {background:radial-gradient(circle,var(--grid-dot) 1px,transparent 1.2px) center / 22px 22px,var(--bg)}
+:where(.black,.light) .sb-phase-heading, :where(.black,.light) .sb-divider .sb-footer > .sb-actions:not(:empty) {background:var(--bg)}
+:where(.black,.light) .sb-card:not(.sb-note), :where(.black,.light) .sb-nav, :where(.black,.light) .sb-empty {background:var(--card)}
+:where(.black,.light) .sb-caption .sb-option, :where(.black,.light) .sb-caption .sb-option.is-branch,
+:where(.black,.light) .sb-lane-letter, :where(.black,.light) .sb-stack-caption b, :where(.black,.light) .sb-group-header {background:var(--panel2)}
+:where(.black,.light) .sb-card-type {color:var(--dim)}
+:where(.black,.light) .sb-step-status {color:var(--accent)}
+:where(.black,.light) .sb-btn:hover:not(:disabled), :where(.black,.light) .sb-lock:hover,
+:where(.black,.light) .sb-dialog, :where(.black,.light) .sb-empty {border-color:var(--line2)}
+:where(.black,.light) .sb-toast {background:var(--card); border-color:var(--line2)}
+:where(.black,.light) .sb-run-bar {background:var(--accent-soft); border-color:var(--accent-border)}
+:where(.black,.light) .sb-revising.is-error {background:var(--card); color:var(--danger); border-color:var(--danger)}
+:where(.black,.light) .sb-watch textarea, :where(.black,.light) .sb-production-approval {background:var(--bg)}
+:where(.black,.light) .sb-production-canvas {
+  background:radial-gradient(circle,var(--grid-dot) .65px,transparent .9px) center / 10px 10px,var(--bg); border-color:var(--line);
+}
+:where(.black,.light) .sb-production-stage:has(.sb-stagecard.is-active) .sb-production-step {background:var(--accent-soft); border-color:var(--accent-border)}
+:where(.black,.light) .sb-production-frame:has(.sb-stagecard.is-active), :where(.black,.light) .sb-production-approval.is-pinned {border-color:var(--accent-border)}
+
+/* Map. The paper strips keep their own colors. */
+:where(.black,.light) .hm-header {background:var(--panel); border-color:var(--line)}
+:where(.black,.light) .hm:not(.sb-moving-map) .hm-viewport {
+  background-color:var(--bg); background-image:radial-gradient(circle,var(--grid-dot) 1px,transparent 1.3px);
+}
+:where(.black,.light) .hm-version::before {background:var(--dim)}
+:where(.black,.light) .hm-tools {background:var(--card)}
+:where(.black,.light) .hm-btn:hover:not(:disabled) {color:var(--text); background:var(--panel2); border-color:var(--line2)}
+:where(.black,.light) .hm-btn[aria-pressed=true], :where(.black,.light) .hm-tools .hm-btn[aria-pressed=true] {background:var(--accent-soft); border-color:var(--accent-border)}
+:where(.black,.light) .hm-btn.hm-primary {color:var(--accent-fg); background:var(--accent); border-color:var(--accent)}
+:where(.black,.light) .hm-zoom output {color:var(--dim)}
+:where(.black,.light) .hm-search {border-color:var(--line2)}
+:where(.black,.light) .hm-search-box:focus-within {outline-color:var(--accent-border)}
+:where(.black,.light) .hm-search-results button:hover {background:var(--hover)}
+:where(.black,.light) .hm-links path {stroke:var(--accent)}
+:where(.black,.light) .hm-links circle {fill:var(--accent)}
+:where(.black,.light) .hm-unlink {background:var(--card); border-color:var(--line2)}
+:where(.black,.light) .hm-unlink:hover, :where(.black,.light) .hm-note-head button:hover {color:var(--text)}
+:where(.black,.light) .hm-note {color:var(--text); background:var(--card); border-color:var(--line2)}
+:where(.black,.light) .hm-note-head button {color:var(--dim)}
+:where(.black,.light) .hm-note-head button:hover {background:var(--panel2)}
+:where(.black,.light) .hm-note textarea {background:var(--bg); border-color:var(--line)}
+:where(.black,.light) .hm-note textarea::placeholder {color:var(--dim)}
+
+/* Library, agent panel and Review files. The last two load their stylesheets after this one, so
+   their rules use :is(), which does add weight. */
+:where(.black,.light) .hc .hc-art .hc-fallback {color:var(--dim)}
+:where(.black,.light) .hc .ha-state {background:var(--card)}
+:is(.black,.light) .hoard-agent .agent-primary {color:var(--accent-fg)}
+:is(.black,.light) .hoard-agent textarea::placeholder {color:var(--dim)}
+:is(.black,.light) .hoard-agent .agent-status[data-status="ready"] {border-color:var(--accent-border)}
+:is(.black,.light) dialog.hoard-evidence {color-scheme:inherit; color:var(--text); background:var(--panel); border-color:var(--line2)}
+:is(.black,.light) .hoard-evidence h2 {color:var(--text)}
+:is(.black,.light) .hoard-evidence h3, :is(.black,.light) .hoard-evidence summary {color:var(--accent)}
+:is(.black,.light) .hoard-evidence button {color:var(--text); background:var(--panel2); border-color:var(--line2)}
+:is(.black,.light) .hoard-evidence button:hover, :is(.black,.light) .hoard-evidence button[aria-pressed=true] {background:var(--accent-soft); border-color:var(--accent)}
+:is(.black,.light) .hoard-evidence button:focus-visible {outline-color:var(--accent)}
+:is(.black,.light) .hoard-evidence .ev-muted, :is(.black,.light) .hoard-evidence header p, :is(.black,.light) .hoard-evidence .ev-line span {color:var(--dim)}
+:is(.black,.light) .hoard-evidence .ev-section {border-color:var(--line)}
+:is(.black,.light) .hoard-evidence .ev-file {background:var(--card); border-color:var(--line)}
+:is(.black,.light) .hoard-evidence .ev-badge:not(.ev-blocked,.ev-warning) {background:var(--accent-soft); color:var(--accent)}
+
+/* Black only: neutral grey for the remaining green tints, Focus included. */
+.black .hoard-focus {
+  --hf-canvas:#000; --hf-panel:#0d0d0d; --hf-control:#1c1c1c; --hf-line:#2e2e2e;
+  --hf-text:#f4f4f4; --hf-dim:#b3b3b3; --hf-active:#262626;
+}
+:root.black dialog::backdrop {background:#000a}
+:where(.black) .hoard-focus :is(.hf-button,.hf-tool,.hf-layer):not(:disabled):hover {background:#2b2b2b}
+:where(.black) .hoard-focus :is(.hf-button,.hf-tool,.hf-layer)[aria-pressed='true'], :where(.black) .hoard-focus3d .f3-primary {border-color:var(--accent-border)}
+:where(.black) .hf-stage:not(.f3-stage) {background-image:radial-gradient(circle,var(--grid-dot) .7px,transparent .9px)}
+:where(.black) .hf-sheet, :where(.black) .f3-phase-view {background:#1c1c1c}
+:where(.black) .sb-card:not(.sb-note, .is-selected, .is-picked, .is-approved), :where(.black) .sb-group,
+:where(.black) .sb-lane, :where(.black) .sb-link > .sb-shape-remove {border-color:var(--line2)}
+:where(.black) .sb-card:not(.sb-note):hover, :where(.black) .sb-shape-remove:hover,
+:where(.black) .sb-lane:has(.sb-lane-header:hover, .sb-lane-header:focus-within) {border-color:var(--dim)}
+/* The tinted shadows would glow green on pure black. */
+:where(.black) .sb-card, :where(.black) .sb-card.sb-note:not(.is-selected) {box-shadow:0 7px 18px #000}
+:where(.black) .hm .hm-cover {box-shadow:0 2px #878271, 0 4px #efe8d8, 0 5px #8b826c, 0 7px #d4ccb7, 0 8px #625a4b, 0 10px #e8dfc7}
+:where(.black) .sb-stack-sheet, :where(.black) .sb-stack-face {background:var(--card); border-color:var(--line2)}
+:where(.black) .sb-lane, :where(.black) .sb-group {background:#ffffff0a}
+:where(.black) .sb-lane.is-main {border-color:var(--accent-border); background:#ffffff12}
+:where(.black) .sb-link, :where(.black) .sb-strings {color:var(--dim)}
+:where(.black) .sb-preview, :where(.black) .sb-production-tile, :where(.black) .sb-production-tile .sb-preview {background:#232323}
+:where(.black) .sb-production-tile {border-color:var(--line2)}
+:where(.black) .sb-preview.is-sample {background:linear-gradient(140deg,#2b2b2b,#131313)}
+:where(.black) .sb-preview-placeholder svg {color:var(--dim)}
+:where(.black) .sb-stagecard .sb-preview, :where(.black) .sb-cue-clip, :where(.black) .sb-capture-image, :where(.black) .cp-media {background:var(--stage)}
+:where(.black) .sb-chip:not(.sb-mint,.sb-amber), :where(.black) .hc .hc-badge {background:#161616e8}
+:where(.black) .sb-chip.sb-3d:hover {background:#333}
+
+/* White only: warnings, errors and hovers need darker colors than on a dark page. */
 .light .sb-work .sb-divider::before, .light .sb-field-end .sb-field-line:not(:hover)::before {border-color:var(--line2)}
-.light .sb-viewport .sb-card:not(.sb-note), .light .sb-nav, .light .sb-empty {background:var(--card)}
-.light .sb-caption .sb-option, .light .sb-group-header {background:var(--panel2)}
-.light .sb-viewport .sb-step-status {color:var(--accent)}
-.light .sb-viewport .sb-danger, .light .sb-viewport .sb-step-status.is-stale, .light .sb-stagecard-status.is-stale {color:var(--danger)}
-.light .sb-viewport .sb-preview-placeholder {color:#dae6df}
-.light .sb-viewport .sb-btn.sb-primary:hover {background:#205137; border-color:#205137}
-.light .hm:not(.sb-moving-map) .hm-viewport {
-  background-color:var(--bg); background-image:radial-gradient(circle,#b8c8c0 1px,transparent 1.3px);
-}
+.light .sb :is(.sb-danger, .sb-error, .sb-step-status.is-stale, .sb-stagecard-status.is-stale, [data-sb-action=gate-remove], [data-sb-action=lane-discard]:hover) {color:var(--danger)}
+.light .sb :is(.sb-warning, .sb-tl-badge.is-stale, .sb-asset-status[data-status="changes_pending"], .sb-asset-status[data-status="needs_review"], .sb-capture-findings li[data-status]),
+.light .hc .ha-state:is([data-status="changes_pending"], [data-status="needs_review"]), .light .hc [data-ha-form] [role=alert] {color:var(--pick)}
+.light .sb .sb-run-bar.is-error {background:#fbe9e6; color:var(--danger); border-color:#e3b1a9}
+.light .sb-preview .sb-preview-placeholder {color:#dae6df}
+.light .sb .sb-btn.sb-primary:hover, .light .hm .hm-btn.hm-primary:hover:not(:disabled) {color:#fff; background:#205137; border-color:#205137}
+.light .hoard-evidence .ev-blocked {background:#fbe9e6; color:var(--danger)}
+.light .hoard-evidence .ev-warning {background:var(--pick-soft); color:var(--pick)}
 .light .chip.open {background:var(--pick-soft); color:var(--pick)}
 .light .card .star {color:#ffe3a8}
 

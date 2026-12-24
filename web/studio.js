@@ -13,20 +13,15 @@ let board, companion, catalogue, viewer, active, lastScan;
 
 // Keep the same palette as users move between tools.
 function initTheme() {
-  const button = $('themeBtn');
-  let light = false;
-  try { light = localStorage.getItem('hoardWorkspaceTheme') === 'light'; } catch { /* Storage is optional. */ }
-  function apply() {
-    document.documentElement.classList.toggle('light', light);
-    button.textContent = light ? '☾' : '☀';
-    button.title = light ? 'Switch to dark theme' : 'Switch to light theme';
-    button.setAttribute('aria-label', button.title);
-  }
-  apply();
-  button.onclick = () => {
-    light = !light;
-    apply();
-    try { localStorage.setItem('hoardWorkspaceTheme', light ? 'light' : 'dark'); } catch { /* Session only. */ }
+  const select = $('themeSelect');
+  let theme;
+  try { theme = localStorage.getItem('hoardWorkspaceTheme'); } catch { /* Storage is optional. */ }
+  // Green is the default. It was saved as 'dark' before black was added.
+  if (!['black', 'light'].includes(theme)) theme = 'green';
+  document.documentElement.className = select.value = theme;
+  select.onchange = () => {
+    document.documentElement.className = select.value;
+    try { localStorage.setItem('hoardWorkspaceTheme', select.value); } catch { /* Session only. */ }
   };
 }
 initTheme();
