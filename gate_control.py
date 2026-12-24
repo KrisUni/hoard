@@ -80,12 +80,14 @@ def _summary(board, db, worker, progress):
             cards.append(entry)
         revision = next((c["revision_id"] for c in cards if c["id"] == f.get("pick")), None)
         visible = visible_run(run.get("job") or active.get(g["id"]))
+        others = [visible_run(other.get("job")) for other in f.get("otherRuns", [])]
         return {"id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],
                 "review": g.get("review") or bool(board.get("finalReview") and g == gates[-1]),
                 "picked": f.get("pick"), "approval": f.get("approvalId"),
                 "drafts": len(cards), "cards": cards, "revision_id": revision,
                 "busy": g["id"] in active or bool(run and not run.get("error")),
-                "job": visible and visible["id"], "run": visible, "failed": bool(run.get("error"))}
+                "job": visible and visible["id"], "run": visible, "otherRuns": [o for o in others if o],
+                "failed": bool(run.get("error"))}
 
     flow = board.get("flow") or {}
     parent = board.get("parent") or {}

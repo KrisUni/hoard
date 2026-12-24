@@ -55,7 +55,7 @@ PAIRED_TOOLS = {
         "board": {"type":"string"}, "revision":{"type":"integer"}, "stage":{"type":"string"},
         "card":{"type":"string"}, "revision_id":{"type":"string"},
         "mode":{"type":"string","enum":["animation_layered","vfx_layered"]}}),
-    "inspect_gates": ("gates", "Discover all non-private boards, linked sources, cards, formats and revision IDs, and what a gate's current run was asked and is doing. No private notes.", {}),
+    "inspect_gates": ("gates", "Discover all non-private boards, linked sources, cards, formats and revision IDs, and what each run in a gate was asked and is doing. No private notes.", {}),
     "gate_command": ("gate_command", "Request a run for this client, move a gate, change its review setting "
                      "or suggest a new gate. Single runs need no browser. Ranges and edits need the open editor. Use only on user direction, except suggest: it adds nothing "
                      "until the designer accepts it on the board. A run defaults to one gate and one job. "
