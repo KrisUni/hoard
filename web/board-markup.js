@@ -28,7 +28,7 @@ export function originatingJob(card, revision) {
 //   getState()                          {overview, listMode, hand, connecting, selectedLink}: how the board is shown
 //   getSelection(stage)                 the ids of the selected cards of a phase
 //   history                             from createBoardHistory, for the undo and redo buttons
-//   getJob(id), usageLabel(), liveMarkup(run, short)  what is known about agent jobs
+//   getJob(id), usageLabel(), liveMarkup(run)  what is known about agent jobs
 //   blenderSends(stage), captures(stage), plans(stage)  what waits for a phase
 //   buildChoice(stage), lanes(frame)    markup that dialogs or a drag use too
 // The rest answers questions about the board: details, inputs, approvals and what can start.
@@ -78,7 +78,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       ${button('stage', label, 'down', { ...action, value: stage, title: `Show ${name}` })}
       ${run.error
         ? `<span role="alert" title="${esc(run.error)}">${esc(run.error)}</span>${button('watch-step','Log','list',action)}${button('retry-step','Retry','sparkle',action)}${button('dismiss-step','Dismiss','close',{...action, iconOnly:true})}`
-        : `<span role="status" data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run,true)}</span>${button('watch-step','Watch','list',action)}${button('cancel-step','Cancel','close',action)}`}
+        : `<span role="status" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</span>${button('watch-step','Watch','list',action)}${button('cancel-step','Cancel','close',action)}`}
     </div>`;
   }
 
@@ -159,13 +159,15 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     const label = inline(detailsFor(stage).label);
     const verb = detailsFor(stage).verb || 'Make';
     const wait = cannotStart(stage);
-    const working = run && !run.error, active = runsOf(getBoard().frames[stage]).filter(run => !run.error).length, several = active > 1;
-    const by = several ? ` · ${active} runs` : run?.agentName ? ` · ${run.agentName}` : '';
-    const copy = several ? 'Each one is listed at the top of the board.' : working ? 'It runs until it is done or you cancel it. You can keep working on the board.'
-      : run ? run.error : wait ? `${wait}. You can add your own file or ask an agent that has its own tools.` : 'Uses the selected inputs, shared notes and arrows.';
-    return `<div class="sb-dropzone is-step${run ? ' has-run' : ''}"><div class="sb-empty"><div class="sb-empty-icon">${working ? '<span class="sb-spinner"></span>' : icon('sparkle', 23)}</div><h2${working ? ' role="status"' : ''}>${working ? `${verb === 'Check' ? 'Checking' : 'Making'} ${esc(label)}${esc(by)}` : run ? `The ${esc(label)} job stopped` : `${verb} the ${esc(label)}`}</h2><p>${esc(copy)}</p>${several ? '' : working ? `<div class="sb-live" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</div>` : getBoard().gates ? '' : buildChoice(stage)}<div class="sb-inline">${working ? (several ? '' : button('watch-step', 'Watch', 'list', { value: run.job, css: 'sb-primary' }) + button('cancel-step', 'Cancel', 'close', { value: run.job })) +
-        (wait || getBoard().flow ? '' : button('open-step', 'Make another', 'sparkle', { value: stage }))
-      : wait ? button('upload', 'Use my own file', 'upload', { css: 'sb-primary' }) + button('agent', 'Ask agent', 'sparkle')
+    if (run && !run.error) {
+      const active = runsOf(getBoard().frames[stage]).filter(run => !run.error).length, several = active > 1;
+      const by = several ? ` · ${active} runs` : run.agentName ? ` · ${run.agentName}` : '';
+      return `<div class="sb-dropzone is-step has-run"><div class="sb-empty is-row"><h2 role="status">${verb === 'Check' ? 'Checking' : 'Making'} ${esc(label)}${esc(by)}</h2><div class="sb-inline">${several ? '' : button('watch-step', 'Watch', 'list', { value: run.job, css: 'sb-primary' }) + button('cancel-step', 'Cancel', 'close', { value: run.job })}${
+        wait || getBoard().flow ? '' : button('open-step', 'Make another', 'sparkle', { value: stage })}</div></div></div>`;
+    }
+    const copy = run ? run.error : wait ? `${wait}. You can add your own file or ask an agent that has its own tools.` : 'Uses the selected inputs, shared notes and arrows.';
+    return `<div class="sb-dropzone is-step${run ? ' has-run' : ''}"><div class="sb-empty"><div class="sb-empty-icon">${icon('sparkle', 23)}</div><h2>${run ? `The ${esc(label)} job stopped` : `${verb} the ${esc(label)}`}</h2><p>${esc(copy)}</p>${getBoard().gates ? '' : buildChoice(stage)}<div class="sb-inline">${
+      wait ? button('upload', 'Use my own file', 'upload', { css: 'sb-primary' }) + button('agent', 'Ask agent', 'sparkle')
       : button(run ? 'retry-step' : 'open-step', run ? 'Retry' : `${verb} ${label}`, 'sparkle', { css: 'sb-primary', value: run ? run.job : stage }) + button('upload', 'Use my own file', 'upload', { css: 'sb-quiet' })}</div></div></div>`;
   }
 
@@ -260,7 +262,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       const change = revision && !newPick && selected.length < 2 && !cannotStart(stage) && !(target.flow && active.length)
         ? `${target.gates ? button('revise-step', 'Alternate', 'branch', { value: stage, title: 'Make another version next to this one' }) : button('revise-step', 'Revise', 'pen', { value: stage, title: 'Change this draft and keep your edits' })}` : '';
       if (active.length > 1) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${active.length} versions</span>${change || openStep}`;
-      else if (active.length) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${run.card ? (target.gates ? 'an alternate' : 'a revision') : 'another take'}${run.agentName ? `<span class="sb-run-agent"> · ${esc(run.agentName)}</span>` : ''}</span><span class="sb-stat sb-live-line" data-sb-live="${esc(run.job)}" data-short>${liveMarkup(run, true)}</span>${button('cancel-step', 'Cancel', 'close', { css: 'sb-quiet', value: run.job })}${change || openStep}`;
+      else if (active.length) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${run.card ? (target.gates ? 'an alternate' : 'a revision') : 'another take'}${run.agentName ? `<span class="sb-run-agent"> · ${esc(run.agentName)}</span>` : ''}</span><span class="sb-stat sb-live-line" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</span>${button('cancel-step', 'Cancel', 'close', { css: 'sb-quiet', value: run.job })}${change || openStep}`;
       else if (change) progress = `${run ? `<span class="sb-progress-reason" title="${esc(run.error)}">${esc(run.error)}</span>${button('retry-step', 'Retry', 'sparkle', { value: run.job })}` : ''}${change}${progress}`;
     }
     return `<footer class="sb-footer"><div class="sb-actions"><span class="sb-stat">${selected.length ? selected.length+' selected' : count+' '+noun+(count === 1 ? '' : 's')}</span>${tools.join('')}</div><div class="sb-actions sb-progress">${progress}</div></footer>`;

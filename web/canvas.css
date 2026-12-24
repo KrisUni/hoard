@@ -141,12 +141,12 @@
 .sb-viewport.is-distant .sb-progress :is(.sb-run-agent, .sb-live-line),
 .sb-viewport.is-distant .sb-dropzone { display: none; }
 .sb-viewport.is-distant:not(.is-miniature) .sb-dropzone.is-step { display: flex; padding: 4px; }
-/* The panel keeps its screen size while its field shrinks, so zoomed out it is only a row of buttons. */
-.sb-viewport.is-midzoom .sb-empty { display: flex; align-items: center; gap: 10px; width: auto; max-width: 100%; padding: 4px 8px; }
+/* The panel keeps its screen size while its field shrinks, so zoomed out it is only a row of buttons. A running gate always is. */
+.sb-viewport .sb-empty.is-row, .sb-viewport.is-midzoom .sb-empty { display: flex; align-items: center; gap: 10px; width: auto; max-width: 100%; padding: 4px 8px; }
 .sb-viewport.is-midzoom .sb-empty > :not(.sb-inline, .sb-btn, h2),
 .sb-viewport.is-midzoom .sb-dropzone:not(.has-run) h2 { display: none; }
-.sb-viewport.is-midzoom .sb-empty h2 { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
-.sb-viewport.is-midzoom .sb-empty .sb-inline { flex: none; flex-wrap: nowrap; }
+.sb-viewport .sb-empty.is-row h2, .sb-viewport.is-midzoom .sb-empty h2 { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.sb-viewport .sb-empty.is-row .sb-inline, .sb-viewport.is-midzoom .sb-empty .sb-inline { flex: none; flex-wrap: nowrap; }
 .sb-viewport.is-distant .sb-phase-heading,
 .sb-viewport.is-distant .sb-gate-grip,
 .sb-viewport.is-distant .sb-fold-title { min-height: 24px; }
@@ -190,6 +190,10 @@
   .sb-footer .sb-actions .sb-label-sm { display: none; }
   .sb-footer .sb-quiet { padding-inline: 8px; }
   .sb-framehead .sb-actions .sb-label-sm { display: none; }
+}
+@media (max-width: 540px) {
+  /* The title goes above the buttons. Further out there is no room for that. */
+  .sb-viewport:not(.is-distant) .sb-empty.is-row { flex-wrap: wrap; justify-content: center; gap: 4px; padding-inline: 4px; }
 }
 @media (max-width: 680px) {
   .sb-divider { gap: 4px 8px; }

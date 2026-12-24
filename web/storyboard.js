@@ -738,20 +738,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     if (!progress) return status === 'working' ? 'Working' : 'Starting';
     return progress.idle < 30 ? 'Working' : `No activity for ${progress.idle} s`;
   }
-  function liveMarkup(run, short) {
-    const { progress, shot } = live.get(run.job) || {};
-    const lines = progress?.lines || [];
-    if (short) {
-      const state = runState(run);
-      const detail = state === 'Working' ? lines.at(-1)?.text : '';
-      const tokens = usageJobs.get(run.job)?.tokens;
-      return `${clock(run)} · ${esc(state)}${tokens ? ' · ' + esc(tokenLabel(tokens)) : ''}${detail ? ' · ' + esc(detail) : ''}`;
-    }
-    return `<div class="sb-live-state${runState(run) === 'Working' ? ' is-working' : ''}${answering ? '' : ' is-stopped'}"><span>${esc(runState(run))}</span><span>${clock(run)}</span></div>${shot?.url ? `<img src="${shot.url}" alt="The model so far">` : ''}<ol>${lines.slice(-4).map((line) => `<li>${esc(line.text)}</li>`).join('')}</ol>`;
+  function liveMarkup(run) {
+    const state = runState(run);
+    const detail = state === 'Working' ? live.get(run.job)?.progress?.lines?.at(-1)?.text : '';
+    const tokens = usageJobs.get(run.job)?.tokens;
+    return `${clock(run)} · ${esc(state)}${tokens ? ' · ' + esc(tokenLabel(tokens)) : ''}${detail ? ' · ' + esc(detail) : ''}`;
   }
   function paintRuns() {
     for (const run of boardRuns.phases().flatMap(({ phase }) => runsOf(phase))) {
-      for (const element of !run.error ? root.querySelectorAll(`[data-sb-live="${run.job}"]`) : []) element.innerHTML = liveMarkup(run, 'short' in element.dataset);
+      for (const element of !run.error ? root.querySelectorAll(`[data-sb-live="${run.job}"]`) : []) element.innerHTML = liveMarkup(run);
     }
   }
   // The run whose live view is open. It stays open on other boards and after the run ends.
