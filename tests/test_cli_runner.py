@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cli_runner
+import parts
 from jobs import MAX_INPUT
 from progress import Progress
 
@@ -103,7 +104,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
                 inputs = [("../../Source.PNG", b"source"), ("Tower", b"webp original"),
                           ("mask-preserve.png", b"preserve this area")]
                 with patch.dict(os.environ, HOARD_TEST_SECRET="local credential"):
-                    drafts = cli_runner.run_client(client, job, inputs, lambda: False)
+                    drafts, _ = cli_runner.run_client(client, job, inputs, lambda: False)
                 self.assertEqual(drafts, [("alternate.blend", b"second variant"), ("crossing.png", b"first variant")])
 
     def test_ignores_unsafe_outputs_and_respects_variant_limit(self):
@@ -127,7 +128,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
             (output / "valid.png").write_bytes(b"valid")
             (output / "other.png").write_bytes(b"other")
         """)
-        drafts = cli_runner.run_client(client, {**self.job, "maxVariants": 1, "model": ""}, [], lambda: False)
+        drafts, _ = cli_runner.run_client(client, {**self.job, "maxVariants": 1, "model": ""}, [], lambda: False)
         self.assertIn(drafts, [[("valid.png", b"valid")], [("other.png", b"other")]])
         self.assertEqual(original.read_bytes(), b"outside the draft")
 
@@ -233,8 +234,8 @@ class LocalAgentRunnerTest(unittest.TestCase):
                 seen.touch()
             return False
         with patch.object(cli_runner, "MODEL_INTERVAL", 0):
-            drafts = cli_runner.run_client(client, {**self.job, "agent": "claude"}, [("Bell tower", b"\x89PNG\r\n\x1a\n")],
-                                           cancelled, progress)
+            drafts, _ = cli_runner.run_client(client, {**self.job, "agent": "claude"}, [("Bell tower", b"\x89PNG\r\n\x1a\n")],
+                                              cancelled, progress)
         self.assertEqual(drafts, [("deck.glb", progress.model)])
         public = progress.public()
         self.assertEqual([line["text"] for line in public["lines"]],
@@ -265,7 +266,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
                 told.append(progress.tell("Make it green."))
                 self.assertTrue(progress.log()[-1]["waiting"])
             return False
-        drafts = cli_runner.run_client(client, {**self.job, "agent": "claude"}, [], cancelled, progress)
+        drafts, _ = cli_runner.run_client(client, {**self.job, "agent": "claude"}, [], cancelled, progress)
         self.assertEqual(drafts, [("word.png", b"Make it green.")])
         self.assertEqual([(line["text"], line["waiting"]) for line in progress.log()], [("Make it green.", False)])
         with self.assertRaisesRegex(ValueError, "no longer take messages"):
@@ -295,11 +296,16 @@ class LocalAgentRunnerTest(unittest.TestCase):
             assert "./blender --python work/build.py" in prompt and "hoard-parts-v1" not in prompt
             subprocess.run(["./blender", "--python", "work/build.py"], check=True)
             from pathlib import Path
+            Path("work/build.py").write_text("spikes = 8")
+            Path("work/shapes.py").write_text("bevel = 2")
+            Path("work/scene.blend").write_bytes(b"large")
+            Path("work/linked.py").symlink_to(Path("brief.json"))
             assert Path("output/args.txt").read_text().split() == [
                 "--background", "--factory-startup", "--disable-autoexec", "--python", "work/build.py"]
         """)
-        drafts = cli_runner.run_client(client, {**self.job, "agent": "claude"}, [], lambda: False, None, str(blender))
+        drafts, scripts = cli_runner.run_client(client, {**self.job, "agent": "claude"}, [], lambda: False, None, str(blender))
         self.assertEqual(drafts, [("deck.glb", b"glTF-model")])
+        self.assertEqual(scripts, [("build.py", b"spikes = 8"), ("shapes.py", b"bevel = 2")])
 
     def test_python_model(self):
         client = self.fixture("""
@@ -312,10 +318,46 @@ class LocalAgentRunnerTest(unittest.TestCase):
             subprocess.run(["./python-model"], check=True)
             assert Path("view.png").read_bytes().startswith(b"\\x89PNG")
         """)
-        drafts = cli_runner.run_client(client, {**self.job,"agent":"claude","buildWith":"python"}, [], lambda: False)
+        drafts, scripts = cli_runner.run_client(client, {**self.job,"agent":"claude","buildWith":"python"}, [], lambda: False)
+        self.assertEqual([name for name, _ in scripts], ["build.py"])
         self.assertEqual(len(drafts), 1)
         self.assertEqual(drafts[0][0], "tile.glb")
         self.assertEqual(drafts[0][1][:4], b"glTF")
+
+    def test_a_revision_gets_the_scripts_of_its_input_and_the_edited_model(self):
+        client = self.fixture("""
+            import json, sys
+            from pathlib import Path
+            guide, brief = sys.stdin.read().split("Hoard brief:\\n", 1)
+            brief = json.loads(brief)
+            Path("output/seen.png").write_text(json.dumps([brief["inputs"], "editedSinceScripts" in guide]))
+            for entry in brief["inputs"]:
+                for script in entry.get("scripts", []):
+                    assert Path(script).read_text() == "spikes = 8"
+            assert not Path("outside.py").exists()
+        """)
+        part = {"name": "Spike", "shape": "box", "position": [0, 0, 0], "size": [1, 1, 1]}
+        model = parts.build_glb({"format": parts.FORMAT, "parts": [part]})
+        moved = {"object": "Spike", "proposed": {"location": [0, 0, 5], "euler": [0, 0, 0], "scale": [1, 1, 1]}}
+        review = json.dumps({"model": {"file": "/drafts/mace.glb"}, "transforms": [moved]}).encode()
+
+        def seen(edited, inputs, name="build.py"):
+            kept = {"edited": edited, "files": {name: "spikes = 8"}}
+            records = [{"name": "Mace", "draft": "mace.glb", "scripts": kept}, {"name": "Sword", "draft": "sword.glb"},
+                       {"name": "Review", "role": "spatial-data"}][:len(inputs)]
+            drafts, _ = cli_runner.run_client(client, {**self.job, "inputs": records}, inputs, lambda: False)
+            return json.loads(drafts[0][1])
+
+        inputs = [("Mace", model), ("Sword", b"glTF-sword")]
+        (mace, sword), guided = seen(False, inputs)
+        self.assertTrue(guided)
+        self.assertEqual(mace["scripts"], ["inputs/input-1-scripts/build.py"])
+        self.assertNotIn("editedSinceScripts", mace)
+        self.assertNotIn("scripts", sword)
+        self.assertTrue(seen(True, inputs)[0][0]["editedSinceScripts"])
+        moved_by_hand = seen(False, [*inputs, ("Review", review)])[0][0]
+        self.assertTrue(moved_by_hand["editedSinceScripts"] and moved_by_hand["editsApplied"])
+        self.assertEqual(seen(False, inputs, "../../outside.py")[0][0]["scripts"], ["inputs/input-1-scripts/outside.py"])
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_bridge import PairedBridge
 from config import Config
+from parts import FORMAT, build_glb
 from server import build_server
 from workspace_backup import export_workspace
 
@@ -157,7 +158,7 @@ class ConnectionTest(unittest.TestCase):
         with self.assertRaises(HTTPError):
             self.request("jobs",self.brief(launch=True))
         with patch("connections.executable",return_value="/fake/client"), patch("jobs.executable",return_value="/fake/client"), \
-                patch("cli_runner.run_client",return_value=[("draft.png",b"draft")]) as run:
+                patch("cli_runner.run_client",return_value=([("draft.png",b"draft")], [])) as run:
             bridge = self.connect("codex")
             inputs, files = self.spatial_inputs()
             request = self.brief(launch=True, model="example", inputs=inputs, context="Compare the draft to Tower.")
@@ -185,7 +186,7 @@ class ConnectionTest(unittest.TestCase):
 
     def test_blender_is_used_only_when_chosen_and_found(self):
         with patch("connections.executable", return_value="/fake/client"), patch("jobs.executable", return_value="/fake/client"), \
-                patch("cli_runner.run_client", return_value=[("draft.png", b"draft")]) as run:
+                patch("cli_runner.run_client", return_value=([("draft.png", b"draft")], [])) as run:
             self.connect("claude")
             jobs = self.httpd.RequestHandlerClass.state.jobs
             jobs.blender = None
@@ -200,11 +201,43 @@ class ConnectionTest(unittest.TestCase):
                     time.sleep(.025)
                 self.assertEqual(run.call_args.args[5], blender)
 
+    def test_scripts_stay_with_their_draft_and_its_hand_edited_copy(self):
+        model = build_glb({"format": FORMAT, "parts": [
+            {"name": name, "shape": "box", "position": [0, 0, 0], "size": [1, 1, 1]} for name in ("Head", "Handle")]})
+        with patch("connections.executable", return_value="/fake/client"), patch("jobs.executable", return_value="/fake/client"), \
+                patch("cli_runner.run_client", return_value=([("mace.glb", model)], [("build.py", b"spikes = 8")])) as run:
+            self.connect("claude")
+
+            def finish(*inputs):
+                brief = self.brief(agent="claude", launch=True, buildWith="python",
+                                   inputs=[{"name": "Model", "url": url} for url in inputs])
+                task = self.request("jobs", brief)
+                for _ in range(120):
+                    if (task := self.request("jobs/" + task["id"]))["status"] in ("failed", "ready"):
+                        break
+                    time.sleep(.025)
+                self.assertEqual(task["status"], "ready", task)
+                self.assertNotIn("spikes", json.dumps(task))
+                return task, [item.get("scripts") for item in run.call_args.args[1]["inputs"]]
+
+            task, _ = finish()
+            self.assertEqual([result["name"] for result in task["results"]], ["mace.glb"])
+            made = task["results"][0]["url"]
+            edited = self.request("model-edit", {"url": made, "changes": [{"node": 0, "remove": True}]})["url"]
+            other = self.httpd.RequestHandlerClass.state.workspace.upload("sword.glb", build_glb({"format": FORMAT, "parts": [
+                {"name": "Blade", "shape": "box", "position": [0, 0, 0], "size": [1, 1, 1]}]}))["url"]
+            self.stop()
+            self.start()
+            original, changed, unrelated = finish(made, edited, other)[1]
+            self.assertEqual(original, {"job": task["id"], "edited": False, "files": {"build.py": "spikes = 8"}})
+            self.assertEqual(changed, {**original, "edited": True})
+            self.assertIsNone(unrelated)
+
     def test_direct_runs_do_not_wait_for_each_other(self):
         together = threading.Barrier(3)
         def fake_run(*_):
             together.wait(5)  # breaks, and fails the run, unless all three are here at once
-            return [("draft.png", b"draft")]
+            return [("draft.png", b"draft")], []
         with patch("connections.executable", return_value="/fake/client"), patch("jobs.executable", return_value="/fake/client"), \
                 patch("cli_runner.run_client", side_effect=fake_run):
             self.connect("codex")
@@ -222,7 +255,7 @@ class ConnectionTest(unittest.TestCase):
             started.set()
             while not cancelled():
                 time.sleep(.01)
-            return []
+            return [], []
         with patch("connections.executable", return_value="/fake/client"), patch("jobs.executable", return_value="/fake/client"), \
                 patch("cli_runner.run_client", side_effect=fake_run) as run:
             self.connect("codex")
