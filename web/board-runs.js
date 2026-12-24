@@ -10,7 +10,8 @@ import { dropRun, failRun, findRun, runsOf, setRuns } from './runs.js';
 //   onJob(id, job)      what the server says about a pending run, before anything else happens to it
 //   prepare(job, run)   the drafts with their previews; it may wait
 //   deliver(result)     puts the drafts on the board; it must not wait, or the run could be cancelled in between
-export function createBoardRuns({ getData, saves, runAgent, render, paused, onPoll, onJob, prepare, deliver }) {
+//   onEnd(run)          a run finished, or failed when it has an error; a cancelled one is not reported
+export function createBoardRuns({ getData, saves, runAgent, render, paused, onPoll, onJob, prepare, deliver, onEnd }) {
   // Jobs that have no answer from the executor yet: 'saving', then 'launching'. The monitor leaves them alone.
   const starting = new Map();
   const watch = createRunMonitor(pending, (jobs, updates) => onPoll(jobs, () => collect(updates)));
@@ -52,7 +53,11 @@ export function createBoardRuns({ getData, saves, runAgent, render, paused, onPo
       // The job may exist even though its answer was lost; then keep waiting for it.
       const found = starting.get(id) === 'launching' && await fetch(`/api/jobs/${id}`, { cache: 'no-store' }).then((response) => response.ok).catch(() => false);
       if (current()) {
-        if (!found) failRun(phaseOf(boardId, stage), id, error.message || 'Hoard could not start this step.');
+        if (!found) {
+          const reason = error.message || 'Hoard could not start this step.';
+          failRun(phaseOf(boardId, stage), id, reason);
+          onEnd({ boardId, stage, job: id, error: reason });
+        }
       } else if (found) await cancelJob(id).catch(() => {});
     } finally {
       starting.delete(id);
@@ -88,11 +93,15 @@ export function createBoardRuns({ getData, saves, runAgent, render, paused, onPo
         if (!run) continue;
         dropRun(phaseOf(boardId, stage), jobId);
         deliver({ boardId, stage, job, run, drafts });
+        onEnd({ boardId, stage, job: jobId });
       } else {
-        failRun(phaseOf(boardId, stage), jobId, job?.status === 'ready'
+        const reason = job?.status === 'ready'
           ? 'The agent finished without a draft. Retry to generate one.'
-          : job?.message || 'This run was interrupted. Try again.');
+          : job?.message || 'This run was interrupted. Try again.';
+        failRun(phaseOf(boardId, stage), jobId, reason);
         changed();
+        // Cancelled from the header, another tab or by removing the connection.
+        if (job?.status !== 'cancelled') onEnd({ boardId, stage, job: jobId, error: reason });
       }
     }
   }

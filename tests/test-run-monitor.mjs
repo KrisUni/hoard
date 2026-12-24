@@ -66,14 +66,15 @@ const frame = { run: { job: 'a', card: 'horns' }, otherRuns: [{ job: 'b', card: 
 const data = { boards: [{ id: 'knight', frames: { geometry: frame } }] };
 let jobs = [{ id: 'a', status: 'ready', results: [{}] }, { id: 'b', status: 'ready', results: [{}, {}] }];
 let gesture = true, saveFails = false, preview;
-const delivered = [], launched = [];
+const delivered = [], launched = [], ended = [];
 globalThis.fetch = async () => response(jobs);
 const board = createBoardRuns({
   getData: () => data, render() {}, paused: () => gesture, onPoll: (_, next) => next(), onJob() {},
   saves: { enqueueSave() {}, persisted: async () => { if (saveFails) throw Error('Not saved'); } },
   runAgent: async (brief, request, id) => { launched.push(id); return { agentName: 'Agent' }; },
   prepare: async job => { if (job.id === 'a') await new Promise(resolve => { preview = resolve; }); return job.results; },
-  deliver: ({ job, run, drafts }) => delivered.push([job.id, run.card, drafts.length])
+  deliver: ({ job, run, drafts }) => delivered.push([job.id, run.card, drafts.length]),
+  onEnd: ({ job, error }) => ended.push([job, error])
 });
 await board.watch();
 assert.deepEqual(delivered, [], 'results wait for a canvas gesture');
@@ -86,6 +87,7 @@ jobs = [];
 preview();
 await collecting;
 assert.deepEqual(delivered, [['b', 'cloak', 2]]);
+assert.deepEqual(ended, [['b', undefined]], 'several drafts are one result, and a replaced run is not one');
 assert.equal(frame.run.job, 'c');
 assert.equal(frame.otherRuns, undefined);
 frame.run = { job: 'd', error: 'Failed' };
@@ -93,6 +95,7 @@ saveFails = true;
 await board.launch({ boardId: 'knight', stage: 'geometry', run: {}, retry: 'd' });
 assert.equal(launched.length, 0, 'an unsaved run is not started');
 assert.match(frame.run.error, /Not saved/);
+assert.match(ended.at(-1)[1], /Not saved/);
 saveFails = false;
 await board.launch({ boardId: 'knight', stage: 'geometry', run: {} });
 assert.equal(frame.run.job, launched[0]);

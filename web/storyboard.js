@@ -8,6 +8,7 @@ import { arrowObject, endpoint, startArrow } from './arrows.js';
 import { createBoardRuns } from './board-runs.js';
 import { dropRun, findRun, runsOf } from './runs.js';
 import { openWatch, paintWatch } from './watch.js';
+import { createNotices } from './notices.js';
 import { decisionOn, fitsPath, followPath, offPath, stringsMarkup } from './paths.js';
 import { dragVertically, nearestLine } from './fields.js';
 import { shapesMarkup, arrowHandle, groupCards, ungroup, linkCards, unlink, pruneShapes, groupIds,
@@ -205,12 +206,13 @@ function position(card) { return `left:${Number(card.x)}px;top:${Number(card.y)}
 
 export async function mountStoryboard(root, { openAgent, runAgent, demo = false, project = 'Hoard', loadLive3d = () => import('./live3d.js'), loadFocus3d = () => import('./focus3d.js') } = {}) {
   root.classList.add('sb');
-  root.innerHTML = '<div class="sb-host"></div><dialog class="sb-dialog"></dialog><aside class="sb-watch" aria-label="Agent run" hidden></aside><div class="sb-toast" role="status" hidden></div>';
+  root.innerHTML = '<div class="sb-host"></div><dialog class="sb-dialog"></dialog><aside class="sb-watch" aria-label="Agent run" hidden></aside><div class="sb-toast" role="status" hidden></div><div class="sb-notices" role="log" aria-label="Agent results"></div>';
   const host = root.querySelector('.sb-host');
   host.style.cssText = 'display:flex;flex-direction:column;flex:1;min-height:0;min-width:0';
   const dialog = root.querySelector('.sb-dialog');
   const toast = root.querySelector('.sb-toast');
   const watchPanel = root.querySelector('.sb-watch');
+  const notices = createNotices(root.querySelector('.sb-notices'), { button, esc });
   let data, toastTimer, dialogSubmit, dialogID;
   let view = null;
   let cameraBoard;
@@ -2679,7 +2681,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   const boardRuns = createBoardRuns({ getData: () => data, saves, runAgent, render, paused: () => !!gesture,
-    onPoll: showPoll, onJob: showJob, prepare: prepareDrafts, deliver: addStepDrafts });
+    onPoll: showPoll, onJob: showJob, prepare: prepareDrafts, deliver: addStepDrafts, onEnd: noticeRun });
 
   function clearLiveRun(id) {
     const url = live.get(id)?.shot?.url;
@@ -2813,7 +2815,21 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       })).catch(() => {}); // The saved card remains available even if follow is offline.
     }
     if (earlier) announce('The inputs changed. The previous result remains available for review.', true);
-    else if (added && board().id === boardId) announce(card ? `Revision ready · ${card.caption}` : `${detailsFor(stage).label} ready · ${added.caption}`, true);
+  }
+
+  function noticeRun({ boardId, stage, job, error }) {
+    const target = data.boards.find((entry) => entry.id === boardId);
+    notices.add({ job, boardId, stage, error, title: `${target.title} · ${detailsFor(stage, target).label} ${error ? 'failed' : 'ready'}` });
+  }
+
+  function openNotice(job) {
+    const { boardId, stage } = notices.placeOf(job);
+    notices.close(job);
+    const target = data.boards.find((entry) => entry.id === boardId);
+    if (!target || !stageKeys(target).includes(stage)) return announce('This gate is no longer on its storyboard.');
+    closeDialog();
+    showBoard(boardId);
+    activate(stage);
   }
 
   async function showPoll(jobs, collect) {
@@ -3571,10 +3587,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     else if (action === 'redo-step') await openStart(value, true);
     else if (action === 'retry-step') {
       const { stage, phase } = boardRuns.find(value) || {}, run = findRun(phase, value);
-      if (run) await startTake(stage, { card: phase.cards.find((card) => card.id === run.card), note: run.note, retry: value });
+      if (run) {
+        notices.close(value);
+        await startTake(stage, { card: phase.cards.find((card) => card.id === run.card), note: run.note, retry: value });
+      }
     }
     else if (action === 'cancel-step') await cancelStep(value);
     else if (action === 'watch-step') await watchStep(value);
+    else if (action === 'open-notice') openNotice(value);
+    else if (action === 'close-notice') notices.close(value);
     else if (action === 'close-watch') { watched = null; watchPanel.hidden = true; }
     else if (action === 'cancel-watched') {
       await cancelStep(watched.job);
@@ -3583,6 +3604,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const { phase } = boardRuns.find(value) || {};
       if (!findRun(phase, value)?.error) return;
       dropRun(phase, value);
+      notices.close(value);
       enqueueSave();
       render();
     }

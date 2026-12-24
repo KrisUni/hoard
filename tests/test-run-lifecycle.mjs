@@ -193,6 +193,42 @@ act('cancel-step',orphan); await wait();
 held.open.resolve();
 await until(()=>jobs.find(j=>j.id===orphan)?.status==='cancelled','the accepted job is cancelled');
 
+// Notices: two runs that end together while another board is open each get one, which opens its own board and gate.
+const notices=()=>[...root.querySelectorAll('.sb-notice')];
+const words=()=>notices().map(n=>[...n.querySelectorAll('strong,span')].map(e=>e.textContent).filter(Boolean).join(' | '));
+const dismissAll=()=>notices().forEach(n=>n.querySelector('[data-sb-action=close-notice]').click());
+assert.ok(!words().some(text=>/cancelled/i.test(text)));
+dismissAll(); assert.equal(notices().length,0);
+const good=await launch(), bad=await launch();
+await open('other');
+finish(good,'good.png');
+Object.assign(jobs.find(j=>j.id===bad),{status:'failed',message:'Usage limit reached.'});
+await until(()=>notices().length===2,'both notices show on the other board');
+await wait(100);
+const gate=gates.definition(knight,'geometry',{}).label;
+assert.deepEqual(words().sort(),[`Death Knight · ${gate} failed | Usage limit reached.`,`Death Knight · ${gate} ready`]);
+q('[data-sb-action=map]').click(); await wait();
+assert.equal(notices().length,2,'they stay on the map');
+act('open-notice',good); await until(()=>state.data.activeBoard==='knight','the notice opens its board');
+assert.ok(q('[data-sb-section=geometry]').classList.contains('is-active'));
+assert.deepEqual(words(),[`Death Knight · ${gate} failed | Usage limit reached.`]);
+act('dismiss-step',bad); await settled();
+assert.equal(notices().length,0,'dismissing the failed run clears its notice');
+
+// A run cancelled here, or on the server from the header or another tab, is not news.
+const mine=await launch(), elsewhere=await launch();
+act('cancel-step',mine);
+Object.assign(jobs.find(j=>j.id===elsewhere),{status:'cancelled',message:'Cancelled.'});
+await until(()=>saved().run?.error,'the gate shows the server cancel'); await wait(100);
+assert.equal(notices().length,0);
+
+// Reopening Hoard does not announce old runs again.
+await settled();
+const reopened=document.createElement('main'); document.body.append(reopened);
+await mountStoryboard(reopened,{}); await wait(100);
+assert.equal(reopened.querySelectorAll('.sb-notice').length,0);
+reopened.remove();
+
 // A draft the server attached while no editor had the run is shown once.
 await wait(200); await settled();
 state=structuredClone(state); state.revision++;
@@ -203,5 +239,5 @@ globalThis.fetch=async(path,opt)=>path==='/api/board-events'?{ok:true,json:async
 await editor.syncBoards(); await wait(100);
 assert.equal(root.querySelectorAll('[data-sb-card=chat]').length,1);
 assert.equal(from('f00d').length,1);
-console.log('PASS cancel before, during and after launch, lost answers, late thumbnails, other boards, undo, retry and earlier inputs');
+console.log('PASS cancel before, during and after launch, lost answers, late thumbnails, other boards, undo, retry, earlier inputs and notices');
 process.exit(0);
