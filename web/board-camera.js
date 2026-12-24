@@ -1,6 +1,6 @@
 // Where the canvas looks: the view, its animations, and saving it on the board after a move.
-// One instance per mounted editor. The layout, the selection and rendering stay in the editor and gestures in board-gestures.js,
-// which read `view` and change it only through these functions. camera.js has the pure wheel and zoom rates.
+// One instance per mounted editor. The editor, board-gestures.js and board-view.js read `view` and change it only
+// through these functions. camera.js has the pure wheel and zoom rates.
 import { createWheelLock, wheelZoomFactor } from './camera.js';
 
 const DEFAULT_VIEW = { x: 0, y: 0, z: 1 };

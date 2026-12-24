@@ -1,6 +1,6 @@
 // What the pointer does on the canvas: drag, resize and select cards, pan, draw arrows, move gates and resize fields.
 // One instance per mounted editor. It owns the gesture in progress and where the pointer last was on the canvas.
-// The selection, the tools, the layout and rendering stay in the editor. board-camera.js moves the view.
+// The selection and the tools stay in the editor. board-camera.js moves the canvas and board-view.js draws what a drag changes.
 import { visibleCards, laneCards } from './alternatives.js';
 import { arrowObject, endpoint, startArrow } from './arrows.js';
 import { dragVertically, nearestLine } from './fields.js';
@@ -10,8 +10,8 @@ import { groupIds } from './shapes.js';
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 
 // The editor passes:
-//   camera                              from createBoardCamera
-//   getBoard(), getLayout(), getArea()  as for the camera
+//   camera, boardView                   from createBoardCamera and createBoardView
+//   getBoard(), getArea()               as for the camera
 //   getSection(stage)                   the element of a phase, the active one by default
 //   getTools()                          {hand, space, connecting}: the tools that change what a press does
 //   accepts()                           false while a list or a dialog covers the canvas
@@ -21,12 +21,11 @@ const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 //   selectCard(id, multi, focus), selectLink(link), unselectLink()
 //   writeNote(card), openCard(card)     a click on a note, a double click on a card
 //   connectObjects(from, to), armArrow(from), moveGate(stage, to)
-//   paintShapes(cards), paintResized(card, changed), placeFields()  follow a drag without a render
 //   onPan()                             after a drag moved the canvas
 //   onEnd()                             after a gesture was finished or cancelled
-export function createBoardGestures({ root, camera, getBoard, getLayout, getArea, getSection, getTools, accepts,
+export function createBoardGestures({ root, camera, boardView, getBoard, getArea, getSection, getTools, accepts,
   getSelection, setSelection, edit, render, announce, focusSection, focusAt, selectCard, selectLink, unselectLink,
-  writeNote, openCard, connectObjects, armArrow, moveGate, paintShapes, paintResized, placeFields, onPan, onEnd }) {
+  writeNote, openCard, connectObjects, armArrow, moveGate, onPan, onEnd }) {
   let gesture = null;
   let pointer = null;
   let lastTap = null;
@@ -44,13 +43,13 @@ export function createBoardGestures({ root, camera, getBoard, getLayout, getArea
       source.h + (north ? -dy : dy)/z), minH, 6000);
     gesture.newSize = {w:width, h:height,
       x:source.x + (west ? source.w-width : 0), y:source.y + (north ? source.h-height : 0)};
-    paintResized(source, {...source, ...gesture.newSize});
+    boardView.paintResized(source, {...source, ...gesture.newSize});
   }
 
   // Move a gate by its name. The dotted line where it would land lights up.
   function startGateDrag(area, stage, event) {
     const from = getBoard().gates.findIndex(gate => gate.id === stage), start = camera.worldY(event.clientY);
-    const layouts = [...getLayout().values()];
+    const layouts = [...boardView.layout.values()];
     const lines = layouts.map(layout => layout.top).concat(layouts.at(-1).bottom);
     const node = getSection(stage), grip = node.querySelector('[data-gate-grip]');
     let to = from;
@@ -77,21 +76,21 @@ export function createBoardGestures({ root, camera, getBoard, getLayout, getArea
 
   function startFieldResize(area, stage, event) {
     const source = getBoard().frames[stage], before = source.height;
-    const {top, bottom, least} = getLayout().get(stage);
+    const {top, bottom, least} = boardView.layout.get(stage);
     const grab = bottom - camera.worldY(event.clientY);
     const resize = (height) => { if (height) source.height = height; else delete source.height; };
     const drag = dragVertically(area, {worldY: camera.worldY, pan: camera.panBy, paint(y) {
       // Back at its cards, the field follows them again.
       const height = Math.max(least, Math.round(y + grab - top));
       resize(source.cards.length && height === least ? 0 : height);
-      placeFields();
+      boardView.placeFields();
     }});
     return {move: drag.move, finish(commit) {
       drag.stop();
       const height = source.height;
       resize(before);
       if (commit) edit(() => resize(height));
-      else placeFields();
+      else boardView.placeFields();
     }};
   }
 
@@ -138,7 +137,7 @@ export function createBoardGestures({ root, camera, getBoard, getLayout, getArea
       const node = getSection().querySelector(`[data-sb-card="${CSS.escape(card.id)}"]`);
       if (node) node.style.translate = `${dx / scale}px ${dy / scale}px`;
     }
-    paintShapes(frame().cards.map(item => slides.includes(item) ? {...item, x:item.x+dx/scale, y:item.y+dy/scale} : item));
+    boardView.paintShapes(frame().cards.map(item => slides.includes(item) ? {...item, x:item.x+dx/scale, y:item.y+dy/scale} : item));
     if (gesture.source?.kind === 'note' && slides.length === 1 && document.elementsFromPoint) {
       const stack = document.elementsFromPoint(event.clientX, event.clientY);
       const target = stack.map((el) => el.closest('[data-sb-card]')).find((el) =>
