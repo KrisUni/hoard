@@ -918,6 +918,12 @@ class Jobs:
                 raise ValueError("This job is unavailable to this connection.")
             return self._operate(db, job, body)
 
+    def _keep_run(self, job_id, content, scripts, report=""):
+        """Keep the scripts and the closing report of a direct run with the draft it made."""
+        if scripts or report:
+            self._save_scripts(_digest(content), {"job": job_id, "edited": False, "files": {
+                script: text.decode("utf-8", "replace") for script, text in scripts}, **({"report": report} if report else {})})
+
     def _save_scripts(self, digest, kept):
         folder = self.root / "scripts"
         with suppress(OSError):  # the model is worth more than its scripts, so this never fails a run or a save
@@ -927,7 +933,7 @@ class Jobs:
             os.replace(pending, folder / f"{digest}.json")
 
     def _scripts(self, digest):
-        """The scripts of the direct run that built this draft, or None. "edited" means a person changed the model since."""
+        """The scripts and report of the direct run that built this draft, or None. "edited" means a person changed the model since."""
         try:
             return json.loads((self.root / "scripts" / f"{digest}.json").read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -968,7 +974,7 @@ class Jobs:
                 return self._get(db, job_id)["status"] in TERMINAL
 
         try:
-            from cli_runner import run_client
+            from cli_runner import UNFINISHED, UnfinishedRun, run_client
             if cancelled():
                 return
             if self.connections.route(agent, True) != requested["_pair"]:
@@ -1004,15 +1010,21 @@ class Jobs:
                     return
                 for name, raw in results:
                     self._attach(db, current, name, raw)
-                    if scripts:
-                        self._save_scripts(_digest(raw), {"job": job_id, "edited": False, "files": {
-                            script: text.decode("utf-8", "replace") for script, text in scripts}})
+                    self._keep_run(job_id, raw, scripts, progress.report)
                 self._finish(db, current)
         except Exception as exc:
             with self._connect(write=True) as db:
                 job = self._get(db, job_id)
                 if job["status"] not in TERMINAL:
                     message = str(exc) if isinstance(exc, ValueError) else "Agent run failed. Check CLI setup and sign-in."
+                    if isinstance(exc, UnfinishedRun):
+                        with suppress(OSError, ValueError):  # the run still has to end as failed
+                            # Not through _attach: a full job would become ready, and a flow would build on this draft.
+                            job["results"].append({**self.workspace.upload(UNFINISHED, exc.model), "earlier": False,
+                                                   "created": _stamp()})
+                            self._keep_run(job_id, exc.model, exc.scripts)
+                            message += (" Its last complete model is kept. To use it, open the settings of this gate, "
+                                        "choose Custom agent request and add it to the board.")
                     self._state(db, job, "failed", message)
         finally:
             self._direct.pop(job_id, None)

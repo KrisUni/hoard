@@ -17,6 +17,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_bridge import PairedBridge
+from cli_runner import UnfinishedRun
 from config import Config
 from parts import FORMAT, build_glb
 from server import build_server
@@ -232,6 +233,38 @@ class ConnectionTest(unittest.TestCase):
             self.assertEqual(original, {"job": task["id"], "edited": False, "files": {"build.py": "spikes = 8"}})
             self.assertEqual(changed, {**original, "edited": True})
             self.assertIsNone(unrelated)
+
+    def test_a_report_stays_with_its_draft_and_a_failed_run_keeps_its_model(self):
+        model = build_glb({"format": FORMAT, "parts": [
+            {"name": "Head", "shape": "box", "position": [0, 0, 0], "size": [1, 1, 1]}]})
+        def done(exe, job, inputs, cancelled, progress, blender):
+            progress.report = "The eyes are a guess."
+            return [("mace.glb", model)], []
+        failed = UnfinishedRun("Your usage limit is reached.", model + b"more", [("build.py", b"stage = 1")])
+        with patch("connections.executable", return_value="/fake/client"), patch("jobs.executable", return_value="/fake/client"), \
+                patch("cli_runner.run_client", ) as run:
+            self.connect("claude")
+
+            def finish(outcome, *inputs):
+                run.side_effect = outcome
+                task = self.request("jobs", self.brief(agent="claude", launch=True, buildWith="python",
+                                                       inputs=[{"name": "Model", "url": url} for url in inputs]))
+                for _ in range(120):
+                    if (task := self.request("jobs/" + task["id"]))["status"] in ("failed", "ready"):
+                        break
+                    time.sleep(.025)
+                return task, [item.get("scripts") for item in run.call_args.args[1]["inputs"]]
+
+            made, _ = finish(done)
+            self.stop()
+            self.start()
+            stopped, (seen,) = finish(failed, made["results"][0]["url"])
+            self.assertEqual(seen["report"], "The eyes are a guess.")
+            self.assertEqual(stopped["status"], "failed")
+            self.assertRegex(stopped["message"], "usage limit is reached.*last complete model is kept")
+            self.assertEqual([result["name"] for result in stopped["results"]], ["unfinished-draft.glb"])
+            _, (seen,) = finish(done, stopped["results"][0]["url"])
+            self.assertEqual(seen["files"], {"build.py": "stage = 1"})
 
     def test_direct_runs_do_not_wait_for_each_other(self):
         together = threading.Barrier(3)

@@ -324,6 +324,46 @@ class LocalAgentRunnerTest(unittest.TestCase):
         self.assertEqual(drafts[0][0], "tile.glb")
         self.assertEqual(drafts[0][1][:4], b"glTF")
 
+    def test_a_failed_run_hands_over_its_last_complete_model(self):
+        client = self.fixture("""
+            import struct, sys, time
+            from pathlib import Path
+            if "glb" in sys.stdin.readline():
+                Path("build.py").write_text("stage = 1")
+                model = b"glTF" + struct.pack("<II", 2, 16) + b"mesh"
+                Path("output/knight.glb").write_bytes(model)
+                time.sleep(.5)
+                Path("output/knight.glb").write_bytes(model[:14])  # the limit was reached while it was saving stage 2
+            print("You've hit your 5-hour limit")
+            sys.exit(1)
+        """)
+        job = {**self.job, "agent": "claude", "buildWith": "python"}
+        with patch.object(cli_runner, "MODEL_INTERVAL", 0):
+            with self.assertRaisesRegex(cli_runner.UnfinishedRun, "usage limit is reached") as failure:
+                cli_runner.run_client(client, job, [], lambda: False)
+        self.assertEqual(failure.exception.model[-4:], b"mesh")
+        self.assertEqual(failure.exception.scripts, [("build.py", b"stage = 1")])
+
+    def test_a_report_reaches_the_next_agent_without_scripts(self):
+        progress = Progress()
+        for event in ({"result": "The web lines are a guess."}, {"result": "Made it darker, as you asked."},
+                      {"result": "You've hit your limit", "is_error": True}):
+            progress.feed(json.dumps({"type": "result", **event}).encode() + b"\n")
+        self.assertEqual(progress.report, "The web lines are a guess.\n\nMade it darker, as you asked.")
+        client = self.fixture("""
+            import json, sys
+            from pathlib import Path
+            guide, brief = sys.stdin.read().split("Hoard brief:\\n", 1)
+            Path("output/seen.png").write_text(json.dumps([json.loads(brief)["inputs"], "input with a report" in guide]))
+        """)
+        records = [{"name": "Sheet", "scripts": {"edited": False, "files": {}, "report": progress.report}}, {"name": "Plain"}]
+        inputs = [("Sheet", b"sheet"), ("Plain", b"plain")]
+        drafts, _ = cli_runner.run_client(client, {**self.job, "inputs": records}, inputs, lambda: False)
+        (sheet, plain), guided = json.loads(drafts[0][1])
+        self.assertTrue(guided)
+        self.assertEqual(sheet, {"name": "Sheet", "file": "inputs/input-1", "report": progress.report})
+        self.assertNotIn("report", plain)
+
     def test_a_revision_gets_the_scripts_of_its_input_and_the_edited_model(self):
         client = self.fixture("""
             import json, sys
