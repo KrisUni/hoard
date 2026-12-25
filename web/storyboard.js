@@ -251,6 +251,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       boards:data.boards, project, stages:STAGES, recipes:RECIPES,
       layout:data.map || {}, preview, esc, status:'Saved', stale,
       newBoard:() => openNewBoard(),
+      renameBoard,
       deleteBoard,
       addDemo: data.boards.some(item => item.walkthrough) ? null : async () => {
         const response = await fetch('/api/demo', { method: 'POST' }).catch(() => null);
@@ -1455,6 +1456,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       },
     });
     dialog.querySelector('[name=name]').select?.();
+  }
+
+  function renameBoard(id) {
+    const target = data.boards.find(item => item.id === id);
+    openRename('Rename storyboard', target.title, 100, name => { target.title = name; });
   }
 
   function openBrief() {
@@ -2980,10 +2986,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       const gate = board().gates.find(g => g.id === value);
       openRename('Rename gate', gate.label, 60, name => { gate.label = name; });
     },
-    'rename-board'() {
-      const target = board();
-      openRename('Rename storyboard', target.title, 100, name => { target.title = name; });
-    },
+    'rename-board': () => renameBoard(board().id),
     'remove-gate': value => removeGate(value),
     'accept-gate': value => edit(() => gates.answerSuggestion(board(), value, true), 'Gate added'),
     'dismiss-gate': value => edit(() => gates.answerSuggestion(board(), value, false), 'Suggestion dismissed'),

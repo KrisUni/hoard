@@ -39,13 +39,14 @@ const stages = {concept: {label: 'Concept'}, whitebox: {label: 'Whitebox'}, buil
 const recipes = {location: {label: 'Location or mesh', stages: ['concept', 'whitebox', 'build']}};
 let saved;
 let created = false;
-const opened = [];
+const opened = [], renamed = [];
 const mount = (boards, layout) => mountMap(root, {
   boards, layout, project: 'Archtree', stages, recipes, esc,
   preview: revision => revision ? `<img src="${esc(revision.url)}">` : '',
   stale: approval => approval.id === 'review',
   openBoard: (id, rect) => opened.push({id, rect}),
   newBoard: () => { created = true; },
+  renameBoard: id => renamed.push(id),
   onChange: state => { saved = state; },
 });
 
@@ -60,6 +61,10 @@ assert.equal(action('link').disabled, true);
 cover('east').click();
 assert.equal(opened[0].id, 'east');
 assert.equal(opened[0].rect.width, 1280);
+const name = (id) => cover(id).querySelector('.hm-name strong');
+name('east').click();
+assert.deepEqual(renamed, ['east'], 'A click on the name renames');
+assert.equal(opened.length, 1, 'and does not open the storyboard');
 action('new').click();
 assert.equal(created, true);
 
@@ -97,7 +102,8 @@ assert.ok(saved.camera.x < 0);
 action('link').click();
 cover('east').click();
 assert.ok(cover('east').classList.contains('is-link-source'));
-cover('west').click();
+name('west').click();
+assert.deepEqual(renamed, ['east'], 'While connecting, the name is part of the cover');
 assert.deepEqual(saved.links, [{from: 'east', to: 'west'}]);
 const previousPath = q('.hm-links path').getAttribute('d');
 gesture(cover('west'), 74, -180);
@@ -105,8 +111,9 @@ assert.deepEqual(saved.positions.west,{x:0,y:0});
 assert.deepEqual(saved.positions.east,{x:0,y:176});
 assert.equal(cover('west').querySelector('.hm-sheet').textContent,'01');
 assert.notEqual(q('.hm-links path').getAttribute('d'), previousPath);
-dispatch(cover('west'), 'click', {detail: 1});
+dispatch(name('west'), 'click', {detail: 1});
 assert.equal(opened.length, 1, 'Dragging a cover should not open it');
+assert.deepEqual(renamed, ['east'], 'or rename it');
 
 const source = structuredClone(saved);
 dispose();
