@@ -154,7 +154,7 @@ function slopeMaterial() {
 }
 
 // Each Focus works on its own copy: shared geometry, cloned materials. The cached model is never altered.
-function cloneModel(source) {
+export function cloneModel(source) {
   const model = movingCopy(source);
   model.traverse((node) => {
     if (!node.isMesh) return;
@@ -166,7 +166,7 @@ function cloneModel(source) {
   model.updateMatrixWorld(true);
   return model;
 }
-function disposeClone(model) {
+export function disposeClone(model) {
   model?.traverse((node) => { for (const material of [node.userData?.base].flat().filter(Boolean)) material.dispose(); });
   model?.parent?.remove(model);
 }
@@ -181,6 +181,31 @@ function objectsOf(model) {
   const seen = new Set();
   model.traverse((node) => { if (node.isMesh) seen.add(objectOf(node, model)); });
   return [...seen];
+}
+const nameOf = (object) => object?.userData?.name || object?.name || 'Object';
+const nodeOf = (object) => Number.isInteger(object?.userData?.node) ? object.userData.node : null;
+const toVector = (list) => new THREE.Vector3(...list);
+// Place an object by its world transform (glTF space); its parent keeps its own.
+function setWorldMatrix(object, world) {
+  object.parent.updateWorldMatrix(true, false);
+  new THREE.Matrix4().copy(object.parent.matrixWorld).invert().multiply(world).decompose(object.position, object.quaternion, object.scale);
+  object.updateMatrixWorld(true);
+}
+function setWorld(object, zup) {
+  const { position, quaternion, scale } = C.transformFromZup(zup);
+  setWorldMatrix(object, new THREE.Matrix4().compose(toVector(position), new THREE.Quaternion(...quaternion), toVector(scale)));
+}
+// Place the objects of a model where a review proposed them, matched by glTF node, else by name. Returns how many matched.
+export function applyTransforms(target, transforms = []) {
+  const used = new Set();
+  for (const object of objectsOf(target)) {
+    const node = nodeOf(object);
+    const entry = transforms.find((item) => !used.has(item) && (item.node != null && node != null ? item.node === node : item.object === nameOf(object)));
+    if (!entry) continue;
+    used.add(entry);
+    setWorld(object, entry.proposed);
+  }
+  return used.size;
 }
 function describe(object) {
   let tris = 0;
@@ -207,7 +232,7 @@ function figure(color) {
 }
 
 export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras = [], others = [], phases = [], initialTool = 'select', spatial = null, lighting = null,
-  compareWith = '', unrealCameras = [], captures = {}, onCapture, onCameras, onDetails, onSave, onAsk, onClose } = {}) {
+  compareWith = '', unrealCameras = [], captures = {}, onCapture, onCameras, onDetails, onSave, onAsk, onClose, onStep } = {}) {
   const existing = root.querySelector('.hoard-focus3d[open]');
   if (existing) return existing.focus3d;
   const engine = sharedEngine();  // throws a friendly error without WebGL
@@ -1355,6 +1380,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         compare.id = '';
       }
     } else if (other) say(`Comparing with ${other.label}`);
+    syncMoving();
     syncCompare();
   }
   function syncCompare() {
@@ -1463,24 +1489,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
 
   // ----- spatial review: identity, transforms, drawings, notes and masks -----
-  const nameOf = (object) => object?.userData?.name || object?.name || 'Object';
-  const nodeOf = (object) => Number.isInteger(object?.userData?.node) ? object.userData.node : null;
-  const toVector = (list) => new THREE.Vector3(...list);
   function worldOf(object) {
     object.updateWorldMatrix(true, false);
     const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
     object.matrixWorld.decompose(position, quaternion, scale);
     return C.transformToZup({ position: position.toArray(), quaternion: quaternion.toArray(), scale: scale.toArray() });
-  }
-  // Place an object by its world transform (glTF space); its parent keeps its own.
-  function setWorldMatrix(object, world) {
-    object.parent.updateWorldMatrix(true, false);
-    new THREE.Matrix4().copy(object.parent.matrixWorld).invert().multiply(world).decompose(object.position, object.quaternion, object.scale);
-    object.updateMatrixWorld(true);
-  }
-  function setWorld(object, zup) {
-    const { position, quaternion, scale } = C.transformFromZup(zup);
-    setWorldMatrix(object, new THREE.Matrix4().compose(toVector(position), new THREE.Quaternion(...quaternion), toVector(scale)));
   }
   function captureOriginals() {
     originals.clear();
@@ -2069,18 +2082,6 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (isDirty() && !(await save())) return;
     exit(onAsk);
   }
-  // Place the objects of a model where a review proposed them, matched by glTF node, else by name. Returns how many matched.
-  function applyTransforms(target, transforms = []) {
-    const used = new Set();
-    for (const object of objectsOf(target)) {
-      const node = nodeOf(object);
-      const entry = transforms.find((item) => !used.has(item) && (item.node != null && node != null ? item.node === node : item.object === nameOf(object)));
-      if (!entry) continue;
-      used.add(entry);
-      setWorld(object, entry.proposed);
-    }
-    return used.size;
-  }
   // A review saved earlier: proposed transforms, notes, drawings, masks, measurements and its camera.
   function loadReview(value) {
     const review = normalizeSpatial3d(value);
@@ -2104,22 +2105,27 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   // ----- movement -----
   // A separate copy moves or shows its bones, so neither ever changes the model under review.
   let playing = false, bone = -1;  // bone: its place in the list, or -1 for all
-  let moving = null;  // { root, rigged, mixer, clock }
+  let moving = null;  // { root, other, rigged, mixers, clock }  other: the copy of model B in compare
   function syncMoving() {
     if (!model) return;
-    if (moving) { moving.root.removeFromParent(); if (moving.rigged) clearBones(moving.root); }
+    if (moving) { moving.root.removeFromParent(); moving.other?.removeFromParent(); if (moving.rigged) clearBones(moving.root); }
     moving = null;
     model.visible = true;  // a copy of a hidden model would be hidden too
+    if (compare.model) compare.model.visible = true;
     const rigged = tool === 'bones';
     if (playing || rigged) {
       const root = movingCopy(model), chosen = bonesOf(root)[bone] || null;
       const clip = playing ? root.animations[0] : chosen && bendClip(root, [chosen]);
       if (rigged) { colorByBone(root, chosen); showBones(root, chosen); }
-      moving = { root, rigged, mixer: clip && startClip(root, clip), clock: new THREE.Clock() };
+      const other = playing && compare.model?.animations.length ? movingCopy(compare.model) : null;
+      moving = { root, other, rigged, clock: new THREE.Clock(),
+        mixers: [clip && startClip(root, clip), other && startClip(other, other.animations[0])].filter(Boolean) };
       scenes.a.add(root);
+      if (other) { scenes.b.add(other); compare.model.visible = false; }
     }
     model.visible = !moving;
     const play = query('[data-f3-action="play"]');
+    play.hidden = !model.animations.length && !compare.model?.animations.length;
     play.textContent = playing ? 'Stop' : 'Play';
     play.setAttribute('aria-pressed', String(playing));
     for (const button of all('[data-f3-bone]')) button.setAttribute('aria-pressed', String(Number(button.dataset.f3Bone) === bone));
@@ -2130,7 +2136,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   function draw() {
     frameRequest = 0;
     if (closed || canvas.parentElement !== viewHost) return;
-    if (moving?.mixer) { moving.mixer.update(moving.clock.getDelta()); request(); }
+    if (moving?.mixers.length) {
+      const passed = moving.clock.getDelta();  // one clock, so A and B stay in step
+      for (const mixer of moving.mixers) mixer.update(passed);
+      request();
+    }
     const { width, height } = size();
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, width, height);
@@ -2262,7 +2272,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   function setTool(next) {
     if (!TOOLS.some(([key]) => key === next) || (next === 'bones' && query('[data-f3-tool="bones"]').hidden)) return;
     cancelSketch();
-    if (next !== 'bones') stopWalk();
+    if (next !== 'bones' && next !== 'compare') stopWalk();
     const bonesChanged = (tool === 'bones') !== (next === 'bones');
     tool = next;
     labelLight();
@@ -2536,6 +2546,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (command && event.key.toLowerCase() === 'z') { event.preventDefault(); if (event.shiftKey) redo(); else undo(); return; }
     if (command && event.key.toLowerCase() === 'y') { event.preventDefault(); redo(); return; }
     if (event.metaKey || event.ctrlKey || event.altKey) return;
+    const next = !sketch && !event.target.matches('input') && onStep?.(event.key);
+    if (next) { event.preventDefault(); exit(next); return; }
     const key = event.key.toLowerCase();
     const shortcut = TOOLS.find(([, , letter]) => letter.toLowerCase() === key);
     if (shortcut) { event.preventDefault(); setTool(shortcut[0]); return; }
@@ -2583,6 +2595,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   globalThis.addEventListener?.('beforeunload', beforeUnload);
   function finish() {
     if (closed) return;
+    draw();
+    const last = doc.createElement('canvas');  // the closing view shows this frame
+    last.className = canvas.className;
+    last.width = canvas.width; last.height = canvas.height;
+    last.getContext('2d').drawImage(canvas, 0, 0);
     closed = true;
     doc.removeEventListener('keydown', onDelete, true);
     exitAfter = null;
@@ -2604,7 +2621,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     canvas.removeEventListener('pointerup', onPointerUp);
     canvas.removeEventListener('pointermove', onPointerMove);
     canvas.removeEventListener('pointercancel', onPointerCancel);
-    if (canvas.parentElement === viewHost) canvas.remove();
+    if (canvas.parentElement === viewHost) canvas.replaceWith(last);
     renderer.setScissorTest(false);
     renderer.autoClear = true;
     for (const part of removed) disposeClone(part);
@@ -2618,7 +2635,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     for (const material of Object.values(materials)) material.dispose();
     if (dialog.open) dialog.close();
     dialog.remove();
-    onClose?.();
+    onClose?.(dialog);
   }
 
   function updateModelBounds() {

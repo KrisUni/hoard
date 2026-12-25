@@ -1,5 +1,5 @@
 // Optional end-to-end check of 3D Focus compare (stabilization of 1.17 and 1.18): revision and approval labels,
-// each revision's proposed transforms, and measuring on model B.
+// each revision's proposed transforms, measuring on model B, and two animations playing side by side.
 // Needs Playwright with Chromium: NODE_PATH=<global node_modules> node tests/browser-compare.mjs
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -51,7 +51,11 @@ try {
     { pick: 'kept', approvals: [{ id: 'ak', cardId: 'kept', revisionId: 'k-1', rationale: '', checks: {}, dependencies: [], created: '2026-12-01', snapshot: { caption: 'Kept', revision: kept, brief: '', notes: [] } }], approvalId: 'ak' });
   frames.concept = frame([{ id: 'lost', kind: 'draft', x: 20, y: 10, w: 400, h: 225, caption: 'Lost', revisionId: 'l-2', revisions: [{ id: 'l-2', title: 'Lost', url, kind: 'Draft' }] }],
     { pick: 'lost', approvals: [{ id: 'al', cardId: 'lost', revisionId: 'l-1', rationale: '', checks: {}, dependencies: [], created: '2026-12-01', snapshot: { caption: 'Lost', brief: '', notes: [], revision: { id: 'other' } } }], approvalId: 'al' });
-  const boards = { activeBoard: 'cmp', boards: [{ id: 'cmp', title: 'Compare', recipe: 'location', stage: 'whitebox', brief: '', frames }] };
+  const walks = await Promise.all([1, 2].map(async (slide) => (await (await fetch(`${origin}/api/upload?name=walk${slide}.glb`, { method: 'POST', body: glb([['Box', [-.5, -.5, 0], [.5, .5, 1], { slide }]]) })).json()).url));
+  const walkFrames = { ...Object.fromEntries(Object.keys(frames).map((stage) => [stage, frame()])), whitebox: frame(walks.map((walk, i) => (
+    { id: `walk${i}`, kind: 'draft', x: 20 + 450 * i, y: 10, w: 400, h: 225, caption: `Walk ${i}`, revisionId: `w-${i}`, revisions: [{ id: `w-${i}`, title: 'Walk', url: walk, kind: 'Draft' }] }))) };
+  const boards = { activeBoard: 'cmp', boards: [{ id: 'cmp', title: 'Compare', recipe: 'location', stage: 'whitebox', brief: '', frames },
+    { id: 'walks', title: 'Walks', recipe: 'location', stage: 'whitebox', brief: '', frames: walkFrames }] };
   const current = await (await fetch(`${origin}/api/workspace/boards`)).json();
   const saved = await fetch(`${origin}/api/workspace/boards`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: current.revision, data: boards }) });
   assert.ok(saved.ok, await saved.text());
@@ -184,8 +188,31 @@ try {
   assert.equal(stored.revisions[4].spatial3d.measurements.length, 2);
   await page.click('[data-f3-action="discard"]');
   await page.waitForFunction(() => !document.querySelector('.hoard-focus3d'));
+
+  // Two animations keep playing in Compare, and Stop holds both.
+  await page.goto(`${origin}/?tab=board`);
+  await page.waitForSelector('[data-map-board="walks"]', { state: 'attached' });
+  await page.evaluate(() => document.querySelector('[data-map-board="walks"]').click());
+  await page.dblclick('[data-sb-card="walk0"] .sb-preview');
+  await page.waitForFunction(() => /triangles/.test(document.querySelector('.f3-stats')?.textContent || ''));
+  await page.click('[data-f3-tool="compare"]');
+  await page.selectOption('[data-f3-input="compare"]', { label: 'Whitebox · Walk 1 · v1 draft' });
+  await page.waitForFunction(() => /Comparing with/.test(document.querySelector('.f3-status').textContent));
+  await page.click('[data-f3-mode="side"]');
+  const area = await page.$eval('.f3-stage canvas', (c) => c.getBoundingClientRect().toJSON());
+  const half = (side) => page.screenshot({ clip: { x: area.x + side * area.width / 2 + 40, y: area.y + 90, width: area.width / 2 - 80, height: area.height - 180 } });
+  const moves = async () => {
+    const before = [await half(0), await half(1)];
+    await page.waitForTimeout(300);
+    return [!before[0].equals(await half(0)), !before[1].equals(await half(1))];
+  };
+  await page.waitForTimeout(400);  // the new layout is drawn
+  assert.deepEqual(await moves(), [true, true], 'A and B both play');
+  await page.click('[data-f3-action="play"]');
+  await page.waitForTimeout(200);
+  assert.deepEqual(await moves(), [false, false], 'Stop holds both');
   assert.deepEqual(errors, []);
-  console.log('PASS browser compare: approval labels, per-revision transforms, measuring on B, exit protection');
+  console.log('PASS browser compare: approval labels, per-revision transforms, measuring on B, exit protection, animations');
 } finally {
   await browser?.close();
   server.kill();

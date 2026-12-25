@@ -226,7 +226,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     const alternate = target.gates && canStart(stage) && !cannotStart(stage) && (selected.length === 1 || (!selected.length && revision && !newPick));
     if (!listMode && stage !== 'review' && !alternate && selected.some(card => card.kind !== 'note')) tools.push(button('alternative','Alternative','branch',{...compact, title:'Create a tracked alternative (Ctrl or Cmd + D)'}));
     else if (!listMode && stage !== 'review' && !alternate && !selected.length && count) tools.push(button('alternative','Alternative layout','branch',{...compact, title:'Branch this phase into an alternative layout'}));
-    if (selected.length === 2 && selected.every(card => card.kind !== 'note')) tools.push(button('compare','Compare','compare',compact));
+    if (selected.length > 1 && selected.every(card => card.kind !== 'note')) tools.push(button('compare','Compare','compare',compact));
     const selectedDrafts = selected.filter(card => card.kind !== 'note');
     if (stage !== 'review' && selectedDrafts.length && source.branches?.length && new Set(selectedDrafts.map(card => laneOf(source, card))).size === 1) {
       const fromMain = laneOf(source, selectedDrafts[0]) === MAIN;

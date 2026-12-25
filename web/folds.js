@@ -1,5 +1,7 @@
 // The editable sections are the paper. Keep their local coordinates and camera
 // intact. Each lower hinge is the previous panel's transformed bottom edge.
+export const SETTLE = 650;         // ms from the closed strip to the working view
+export const RETURN_SPEED = 1.14;  // closing plays a little faster
 const running = new WeakMap();
 const unit = t => Math.max(0, Math.min(1,t));
 const ease = t => { t=unit(t); return t*t*(3-2*t); };
@@ -190,13 +192,13 @@ export function foldMap(host, cover, closing=false) {
   const epoch=performance.now();
   function draw(now) {
     if (done) return;
-    const ms=initial*plan.duration+(now-epoch)*(closing ? -1.14 : 1);
+    const ms=initial*plan.duration+(now-epoch)*(closing ? -RETURN_SPEED : 1);
     state.fraction=unit(ms/plan.duration);
     const {planes,height,spread,land}=sheetPose(plan,heights,ms);
     world.classList.toggle('is-flat',ms>=plan.flat);
     // One monotonic move from the closed strip to the saved working view.
     // Keep the first crease anchored even as the sheet grows past the window.
-    const settle=ease(ms/Math.min(650,plan.flat));
+    const settle=ease(ms/Math.min(SETTLE,plan.flat));
     const k=mix(fit,zoom,settle);
     const cx=mix(titleX,vx+center*zoom,settle);
     const startY=titleY+bounds.height-2;
