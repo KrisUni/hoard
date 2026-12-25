@@ -93,6 +93,8 @@ export function coverPosition(host, id) {
 
 export function finishFold(host) { running.get(host)?.finish(); }
 export function isFolding(host) { return running.has(host); }
+// Resolves when no fold is moving. Work that blocks the page waits for this.
+export async function foldEnd(host) { while (running.has(host)) await running.get(host).ended; }
 
 export function foldMap(host, cover, closing=false) {
   const prior=running.get(host);
@@ -136,8 +138,8 @@ export function foldMap(host, cover, closing=false) {
   const rows=[...map.querySelectorAll('[data-map-board]')];
   const selected=rows.indexOf(tile);
   const initial=prior?.id===cover.id ? prior.fraction : closing ? 1 : 0;
-  let raf, done=false;
-  const state={id:cover.id,finish,fraction:initial};
+  let raf, end, done=false;
+  const state={id:cover.id,finish,fraction:initial,ended:new Promise(resolve=>{ end=resolve; })};
   running.set(host,state);
 
   // The actual project strip is the last flap. It remains in the overview
@@ -185,6 +187,7 @@ export function foldMap(host, cover, closing=false) {
     world.classList.remove('is-flat');
     world.style.transform=camera;
     complete();
+    end();
   }
   for (const type of ['pointerdown','wheel','keydown']) host.addEventListener(type,finish,true);
   window.addEventListener('resize',finish);
