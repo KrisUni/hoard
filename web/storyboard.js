@@ -24,6 +24,8 @@ import { createBoardView } from './board-view.js';
 import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
 import { openFocus } from './focus.js';
+import { growCard, shrinkToCard } from './card-flight.js';
+import { compareMarkup, linkPictures } from './compare.js';
 import { normalizeSpatial3d, spatial3dSummary } from './spatial3d.js';
 import { cardTimeline, timelineMarkup, restoredDraft, versionOf, relatedCards } from './timeline.js';
 import { createAlternative, duplicateCards, promoteBranch, renameLane, setCollapsed, pruneBranches,
@@ -72,7 +74,8 @@ function sampleData() {
   return { activeBoard: board.id, boards: [board] };
 }
 
-export async function mountStoryboard(root, { openAgent, runAgent, demo = false, project = 'Hoard', loadLive3d = () => import('./live3d.js'), loadFocus3d = () => import('./focus3d.js') } = {}) {
+export async function mountStoryboard(root, { openAgent, runAgent, demo = false, project = 'Hoard', loadLive3d = () => import('./live3d.js'), loadFocus3d = () => import('./focus3d.js'),
+  loadCompare3d = () => import('./compare3d.js') } = {}) {
   root.classList.add('sb');
   root.innerHTML = '<div class="sb-host"></div><dialog class="sb-dialog"></dialog><aside class="sb-watch" aria-label="Agent run" hidden></aside><div class="sb-toast" role="status" hidden></div><div class="sb-notices" role="log" aria-label="Agent results"></div>';
   const host = root.querySelector('.sb-host');
@@ -1097,7 +1100,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const gestures = createBoardGestures({ root, camera: boardCamera, boardView, getBoard: board, getArea: viewport, getSection: section,
     getTools: () => ({ hand, space, connecting }), accepts: () => data && !listMode && !(dialog.open && dialogID !== 'library'),
     getSelection: () => selection, setSelection: ids => { selection = ids; }, edit, render, announce,
-    focusSection, focusAt, selectCard, selectLink, unselectLink, writeNote, openCard: card => void openFocus3d(card),
+    focusSection, focusAt, selectCard, selectLink, unselectLink, writeNote, openCard: openOrCompare,
     connectObjects, armArrow, moveGate, onPan: trackCamera,
     onEnd: () => { if (refreshDeferred) queueMicrotask(refreshHeaders); } });
 
@@ -1343,8 +1346,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     });
   }
 
+  let stopCompare = null;  // ends the live models of the Compare window
   function closeDialog() {
     if (dialog.open) dialog.close();
+    stopCompare?.();
+    stopCompare = null;
     libraryMount?.destroy();
     libraryMount = null;
     dialogID = null;
@@ -1621,10 +1627,20 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
 
   function compareCards(entries, { labels } = {}) {
-    if (entries.length !== 2 || entries.some(({ revision }) => !revision)) return;
-    const html = entries.map(({ card, revision, media }, i) => `<div class="sb-compare-tile">${preview(media || liveRevision(revision), { controls: true, label: card.caption, ...(media?.unverified && { fallback: 'Only the fingerprint of this version is kept' }) })}<h3>${labels ? esc(labels[i]) : `${esc(card.caption)}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}`}</h3><span class="sb-card-type">${esc(revision.kind)}</span>${button('compare-pick', 'Make preferred', 'check', { css: 'sb-primary', value: `${card.id}:${revision.id}` })}</div>`).join('');
-    modal({ title: 'Compare drafts', description: 'View both options at the same scale.', css: 'sb-wide', id: 'compare',
-      body: `<div class="sb-compare-grid">${html}</div><label class="sb-compare-zoom">Preview zoom<input name="zoom" type="range" min="1" max="3" value="1" step=".05"></label>` });
+    if (entries.length < 2 || entries.some(({ revision }) => !revision)) return;
+    const tiles = entries.map(({ card, revision, media }, i) => `<div class="sb-compare-tile">${preview(media || liveRevision(revision), { controls: true, label: card.caption, ...(media?.unverified && { fallback: 'Only the fingerprint of this version is kept' }) })}<h3>${labels ? esc(labels[i]) : `${esc(card.caption)}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}`}</h3><span class="sb-card-type">${esc(revision.kind)}</span>${button('compare-pick', 'Make preferred', 'check', { css: 'sb-primary', value: `${card.id}:${revision.id}` })}</div>`);
+    const models = entries.map(({ card, revision }) => focusEntry(board(), activeStage(), card, revision)).map((entry) => entry?.kind === 'model' ? entry : null);
+    modal({ title: 'Compare drafts', description: 'Every option at the same scale. Drag or scroll one to move them together.', css: 'sb-compare', id: 'compare',
+      body: compareMarkup(tiles, models.includes(null)) });
+    if (models.includes(null)) linkPictures(dialog);
+    const hosts = dialog.querySelectorAll('.sb-compare-tile .sb-preview');
+    const items = models.flatMap((entry, i) => entry ? [{ ...entry, host: hosts[i] }] : []);
+    if (items.length) {
+      let ended = false;
+      stopCompare = () => { ended = true; };
+      const failed = () => announce('Some models could not be shown live.');
+      loadCompare3d().then(({ compareModels }) => { if (!ended) stopCompare = compareModels(items, failed); }).catch(failed);
+    }
     const videos = [...dialog.querySelectorAll('video')];
     let syncing = false;
     const syncPlayback = (source, update) => {
@@ -1640,6 +1656,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       video.addEventListener('play', () => syncPlayback(video, (other) => { if (other.paused) void other.play().catch(() => {}); }));
       video.addEventListener('pause', () => syncPlayback(video, (other) => { if (!other.paused) other.pause(); }));
     }
+  }
+
+  const selectedDrafts = () => selectedCards().filter((card) => card.kind !== 'note');
+  function compareSelected() { compareCards(selectedDrafts().map((card) => ({ card, revision: activeRevision(card) }))); }
+  // A double click or Enter: one of several selected cards compares them all, any other card opens on its own.
+  function openOrCompare(card) {
+    render();
+    if (selection.has(card.id) && selectedDrafts().length > 1) compareSelected();
+    else void openFocus3d(card);
   }
 
   // ----- revision timeline (1.20) -----
@@ -2258,7 +2283,36 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     render(active && boardView.layout.get(stage).top * boardCamera.view.z + boardCamera.view.y < -50);
   }
 
-  function focusCard(card) {
+  const cardNode = (card) => section()?.querySelector(`[data-sb-card="${CSS.escape(card.id)}"]`);
+
+  // An arrow key in Focus: opens the nearest picture or model on that side of the card. Null without one.
+  function stepFrom(card, key) {
+    const side = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[key];
+    if (!side) return null;
+    const middle = (item) => {
+      const rect = cardNode(item)?.getBoundingClientRect();
+      return rect ? [rect.left + rect.width / 2, rect.top + rect.height / 2] : [NaN, NaN];
+    };
+    const [x, y] = middle(card);
+    let next = null, nearest = Infinity;
+    for (const item of candidates()) {
+      const media = liveRevision(activeRevision(item));
+      if (!drawable(media) && !modelURL(media)) continue;
+      const [dx, dy] = middle(item).map((value, axis) => value - [x, y][axis]);
+      const ahead = dx * side[0] + dy * side[1], aside = Math.abs(dx * side[1]) + Math.abs(dy * side[0]);
+      if (!(ahead > 0 && aside <= ahead && ahead + 2 * aside < nearest)) continue;
+      next = item;
+      nearest = ahead + 2 * aside;
+    }
+    return next && (() => {
+      selection = new Set([next.id]);
+      render();
+      boardCamera.showCard(next);
+      void openFocus3d(next, { flip: true });
+    });
+  }
+
+  async function focusCard(card, flip) {
     const source = activeRevision(card);
     const image = liveRevision(source);
     if (!drawable(image)) return openCard(card);
@@ -2277,13 +2331,21 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
         selection = new Set([card.id]);
       }, 'Focus edits saved as a new draft');
     }
-    openFocus({root, url:safeURL(mediaURL(image)), title:card.caption, strokes:duplicate(source.markup),
-      onSave:save, onDetails:() => openCard(card),
+    const flight = growCard(root, cardNode(card), '', flip);
+    if (flight) await flight.landed;
+    const view = openFocus({root, url:safeURL(mediaURL(image)), title:card.caption, strokes:duplicate(source.markup),
+      onSave:save, onDetails:() => openCard(card), onStep:(key) => stepFrom(card, key),
       onAsk(markup) {
         save(markup);
         selection = new Set([card.id]);
         openAgentForStage(card);
+      },
+      onClose(closed) {
+        const node = owner === board() && stage === activeStage() ? cardNode(card) : null;
+        node?.focus({ preventScroll: true });
+        shrinkToCard(root, closed, node);
       }});
+    flight?.handOver(view, view.ready);
   }
 
   // 3D Focus: inspect one model. Saved cameras belong to the board, in Blender's Z-up metres.
@@ -2381,7 +2443,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   // A is the active draft, or another revision from the timeline (read-only: reviews save from the active draft).
   // compareWith ({ card, revision }) opens Compare with that revision as B.
-  async function openFocus3d(card, { revision: chosen, compareWith } = {}) {
+  async function openFocus3d(card, { revision: chosen, compareWith, flip } = {}) {
     if (!card) return;
     const revision = chosen || activeRevision(card);
     const readOnly = revision !== activeRevision(card);
@@ -2389,13 +2451,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const media = readOnly ? historicalRevision(card, revision, revision.approvalId) : liveRevision(revision);
     if (media?.unverified) { announce('Only the fingerprint of this version is kept; its model has changed since.'); return; }
     const url = modelURL(media);
-    if (!url) { focusCard(card); return; }
+    if (!url) { await focusCard(card, flip); return; }
     const owner = board(), stage = activeStage();
     closeDialog();
     selection = new Set([card.id]);
     render();
+    const flight = growCard(root, cardNode(card), 'hoard-focus3d', flip);
     let module;
-    try { module = await loadFocus3d(); } catch { announce('3D Focus could not start.'); return; }
+    try { module = await loadFocus3d(); } catch { flight?.leave(); announce('3D Focus could not start.'); return; }
     const { others, phases } = focusTargets(owner, stage, card, revision);
     let compareId = '';
     if (compareWith) {
@@ -2409,9 +2472,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     // Canvas 1.25: cameras the Unreal editor script sent; 3D Focus offers them, and only Add puts one on the board.
     const unrealCameras = await fetch('/api/unreal-data/cameras', { cache: 'no-store' })
       .then((response) => response.ok ? response.json() : { levels: [] }).then((result) => result.levels || []).catch(() => []);
+    // Reading a large model blocks the page, so that starts after the movement.
+    if (flight) await flight.landed;
+    if (flight?.gone) return;
     let unconfirmed = null;  // a saved review revision the server has not accepted yet
     try {
-      module.openFocus3d(readOnlyFocus(readOnly, {
+      const view = module.openFocus3d(readOnlyFocus(readOnly, {
         root, url, title: card.caption, compareWith: compareId,
         initialTool: ({skinning:'bones',gameplay:'measure',lighting:'lighting',collision:'section'})[detailsFor(stage,owner).kind] || 'select',
         subtitle: `${detailsFor(stage)?.label || stage}${lane} · ${revisionLabel(owner, stage, card, revision)}${readOnly ? ' · read only' : ''}`,
@@ -2495,13 +2561,18 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
           openAgentForStage(card);
         },
         onDetails: () => openCard(card),
-        onClose() {
-          if (board() !== owner || activeStage() !== stage) return;
+        onStep: (key) => stepFrom(card, key),
+        onClose(closed) {
+          if (board() !== owner || activeStage() !== stage) { shrinkToCard(root, closed); return; }
           render();
-          section()?.querySelector(`[data-sb-card="${CSS.escape(card.id)}"]`)?.focus({ preventScroll: true });
+          const node = cardNode(card);
+          node?.focus({ preventScroll: true });
+          shrinkToCard(root, closed, node);
         },
       }));
+      flight?.handOver(view.dialog, view.ready);
     } catch (error) {
+      flight?.leave();
       announce(error?.message || '3D Focus could not start.');
     }
   }
@@ -2920,7 +2991,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     'unlink-phase': value => deleteLink(value, null),
 
     // Revisions
-    compare: () => compareCards(selectedCards().filter((card) => card.kind !== 'note').map((card) => ({ card, revision: activeRevision(card) }))),
+    compare: compareSelected,
     'compare-pick'(value) {
       closeDialog();
       pick(...value.split(':'));
@@ -3104,10 +3175,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const compareButton = dialog.querySelector('[data-sb-action="timeline-compare"]');
     if (compareButton) compareButton.disabled = timelineOrder.length !== 2;
   });
-  dialog.addEventListener('input', (event) => {
-    if (dialogID !== 'compare' || event.target.name !== 'zoom') return;
-    for (const media of dialog.querySelectorAll('.sb-compare-tile img, .sb-compare-tile video, .sb-compare-tile .sb-markup-layer')) media.style.transform = `scale(${Number(event.target.value)})`;
-  });
   dialog.addEventListener('close', () => { if (!dialog.open) closeDialog(); });
   dialog.addEventListener('cancel', (event) => { event.preventDefault(); if (!dialog.querySelector('form')?.inert) closeDialog(); });
 
@@ -3146,7 +3213,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       if (connecting) return connectObjects(connecting,endpoint(event.target));
       const card = named(event.target.dataset.sbCard);
       if (card?.kind === 'note') writeNote(card);
-      else void openFocus3d(card);
+      else openOrCompare(card);
     }
     else if (event.key.startsWith('Arrow') && selection.size) {
       event.preventDefault();

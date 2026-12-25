@@ -1,8 +1,9 @@
 // Test fixture: a GLB of named boxes, given in Hoard's Z-up metres and written Y-up as glTF requires.
 // Optional per box: { rotation: glTF quaternion [x, y, z, w], parentScale: glTF [x, y, z] } puts the box under a scaled parent;
+// slide: metres along X in one second, as an animation clip;
 // normal: glTF [x, y, z] writes that vertex normal everywhere instead of the face normals (smooth or wrong normals).
 export function glb(boxes) {
-  const chunks = [], accessors = [], views = [], meshes = [], nodes = [];
+  const chunks = [], accessors = [], views = [], meshes = [], nodes = [], animations = [];
   let offset = 0;
   const push = (array, target) => {
     const bytes = Buffer.from(array.buffer);
@@ -35,12 +36,18 @@ export function glb(boxes) {
     accessors.push({ bufferView: push(new Uint16Array(indices), 34963), componentType: 5123, count: indices.length, type: 'SCALAR' });
     meshes.push({ name, primitives: [{ attributes: { POSITION: accessors.length - 3, NORMAL: accessors.length - 2 }, indices: accessors.length - 1 }] });
     nodes.push({ name, mesh: meshes.length - 1, ...(options.rotation && { rotation: options.rotation }) });
+    if (options.slide) {
+      accessors.push({ bufferView: push(new Float32Array([0, 1])), componentType: 5126, count: 2, type: 'SCALAR', min: [0], max: [1] });
+      accessors.push({ bufferView: push(new Float32Array([0, 0, 0, options.slide, 0, 0])), componentType: 5126, count: 2, type: 'VEC3' });
+      animations.push({ name: 'Slide', samplers: [{ input: accessors.length - 2, output: accessors.length - 1 }],
+        channels: [{ sampler: 0, target: { node: nodes.length - 1, path: 'translation' } }] });
+    }
     if (options.parentScale) { nodes.push({ name: `${name}_parent`, scale: options.parentScale, children: [nodes.length - 1] }); }
     roots.push(nodes.length - 1);
   }
   const bin = Buffer.concat(chunks);
   const json = Buffer.from(JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: roots }],
-    nodes, meshes, accessors, bufferViews: views, buffers: [{ byteLength: bin.length }] }));
+    nodes, meshes, ...(animations.length && { animations }), accessors, bufferViews: views, buffers: [{ byteLength: bin.length }] }));
   const jsonPadded = Buffer.concat([json, Buffer.alloc((4 - json.length % 4) % 4, 0x20)]);
   const header = Buffer.alloc(12);
   header.writeUInt32LE(0x46546c67, 0);

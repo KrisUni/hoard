@@ -136,7 +136,10 @@ function slider(label, name, min, max, step) {
   return `<label class="hf-range"><span>${label}</span><output></output><input type="range" data-focus-input="${name}" min="${min}" max="${max}" step="${step}"></label>`;
 }
 
-export function openFocus({ root, url, title, strokes, initialTool = 'select', onSave, onDetails, onAsk }) {
+// The space Focus leaves around an image that fits the stage.
+export const stageInset = ({ width, height }) => Math.min(42, width * .08, height * .08);
+
+export function openFocus({ root, url, title, strokes, initialTool = 'select', onSave, onDetails, onAsk, onClose, onStep }) {
   const existing = root.querySelector('.hoard-focus[open]');
   if (existing) return existing;
   const doc = root.ownerDocument;
@@ -441,7 +444,7 @@ export function openFocus({ root, url, title, strokes, initialTool = 'select', o
   function setView() {
     if (!width || !height) return;
     const rect = stage.getBoundingClientRect();
-    const inset = Math.min(42, rect.width * .08, rect.height * .08);
+    const inset = stageInset(rect);
     const fit = Math.max(.001, Math.min((rect.width - 2 * inset) / width, (rect.height - 2 * inset) / height));
     const displayWidth = width * fit * zoom;
     const displayHeight = height * fit * zoom;
@@ -615,11 +618,16 @@ export function openFocus({ root, url, title, strokes, initialTool = 'select', o
     actions.side.setAttribute('aria-label', `${sideOpen ? 'Hide' : 'Show'} properties and layers`);
   }
 
+  function leave() {
+    dialog.close();
+    onClose?.(dialog);
+  }
+
   function closeFocus(afterClose) {
     if (busy) return;
     endEdit();
     if (committedMarkup() && !win.confirm('Discard unsaved Focus edits?')) return;
-    dialog.close();
+    leave();
     afterClose?.();
   }
 
@@ -635,7 +643,7 @@ export function openFocus({ root, url, title, strokes, initialTool = 'select', o
     try {
       if (action === 'save') await onSave(markup);
       else await onAsk(markup);
-      dialog.close();
+      leave();
     } catch (error) {
       saveStatus.textContent = error?.message || 'Could not save this revision.';
     } finally {
@@ -742,7 +750,11 @@ export function openFocus({ root, url, title, strokes, initialTool = 'select', o
       return;
     }
     if (event.altKey) return;
-    if (key === ' ' && event.target.tagName !== 'BUTTON') {
+    const next = !active && onStep?.(event.key);
+    if (next) {
+      event.preventDefault();
+      closeFocus(next);
+    } else if (key === ' ' && event.target.tagName !== 'BUTTON') {
       event.preventDefault();
       space = true;
       buttons();
@@ -834,6 +846,7 @@ export function openFocus({ root, url, title, strokes, initialTool = 'select', o
     render();
   });
   image.addEventListener('error', () => { stageMessage.textContent = 'Could not load this image.'; });
+  dialog.ready = new Promise((resolve) => { for (const type of ['load', 'error']) image.addEventListener(type, resolve, { once: true }); });
 
   root.append(dialog);
   dialog.showModal();

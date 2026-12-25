@@ -3,6 +3,8 @@ export const shortcutsMarkup = `<dl class="sb-details-list">
   <dt>Back to the map</dt><dd>Click Storyboard in the top bar, or press Escape.</dd>
   <dt>Delete a storyboard</dt><dd>On the map, swipe it left and press Delete, or keep swiping past the middle. Undo brings it back.</dd>
   <dt>Focus</dt><dd>Double-click an image to draw, add notes and move masked areas.</dd>
+  <dt>Flip through</dt><dd>In Focus and 3D Focus, the arrow keys open the nearest card on that side.</dd>
+  <dt>Compare</dt><dd>Select two or more cards, then double-click one of them. Drag and scroll move every picture together, and every model together.</dd>
   <dt>3D Focus</dt><dd>Click 3D · Parts to browse individual parts. Scale the selection or the whole model. Delete or Backspace removes a selected part. Save revision keeps the edited model as a new draft. 1, 3 and 7 give front, right and top views. 5 switches perspective and orthographic.</dd>
   <dt>3D review</dt><dd>Ctrl or Cmd + click toggles parts. Backspace deletes selected parts. F frames them. G, R and S move, rotate and scale them. L opens lighting. Scaling or deleting saves all current transforms into the new model. Moves and rotations alone stay as proposals. D draws, P pins a note and M marks a region. The original stays in history.</dd>
   <dt>Move around</dt><dd>Drag the background to pan. Scroll to move between phases.</dd>
