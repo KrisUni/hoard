@@ -532,7 +532,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (approved && stale(approved)) return pauseFlow(target,'Approved inputs changed. Review the draft.');
     if (revision.earlier || stale(revision) || assetChanged(revision) || liveRevision(revision).asset?.offline)
       return pauseFlow(target,'Source changed. Review the draft.');
-    if (target.mode==='asset' && action==='generate' && !isMesh(revision))
+    if (action==='generate' && !isMesh(revision))
       return pauseFlow(target,'Import a compatible mesh or approve this evidence manually.');
     if (revision.assessment?.passed === false) return pauseFlow(target,revision.assessment.summary);
     const needsEvidence = gates.measurements[info().kind] ? !revision.assessment?.passed :
@@ -1423,14 +1423,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       `<optgroup label="${label}"><option value="${key}"${key===preferred?' selected':''}>${label}</option>` +
       (key==='asset' ? '<option value="prop">Asset Build · Static prop</option><option value="character">Asset Build · Character</option>' : '') +
       templates.filter(t=>t.mode===key).map(t=>`<option value="${esc(t.id)}">${esc(t.title)}</option>`).join('') + '</optgroup>').join('');
-    modal({ title: parent ? 'Open as storyboard' : 'New storyboard', description: parent ? 'The new board inherits the selected reference and this board’s brief.' : 'Choose the production steps for this work.',
-      body: `<label>Name<input name="name" type="text" required maxlength="100" value="${esc(parentCard?.caption || '')}" autofocus></label><label>Mode and template<select name="recipe">${recipes}</select></label><label>Board brief<textarea name="brief" maxlength="4000">${esc(parent ? parentBoard.brief : '')}</textarea></label>`, footer: submitButton('Create storyboard'),
+    modal({ title: parent ? 'Open as storyboard' : 'New storyboard', description: parent ? 'The new board inherits the selected reference and this board’s brief.' : 'It starts with a concept. Open Gates to add recommended steps for assets, animation and VFX.',
+      body: `<label>Name<input name="name" type="text" required maxlength="100" value="${esc(parentCard?.caption || '')}" autofocus></label>${parent ? `<label>Mode and template<select name="recipe">${recipes}</select></label>` : ''}<label>Board brief<textarea name="brief" maxlength="4000">${esc(parent ? parentBoard.brief : '')}</textarea></label>`, footer: submitButton('Create storyboard'),
       onSubmit(values) {
         const title = trim(values.get('name'));
         if (!title) throw new Error('Enter a board name.');
-        const key = values.get('recipe') || 'asset';
+        const key = values.get('recipe');
         const custom = templates.find(t=>t.id===key);
-        const setup = custom ? gates.copyTemplate(custom,uid) : gates.template(key);
+        const setup = custom ? gates.copyTemplate(custom,uid) : key ? gates.template(key) : gates.starter();
         const record = gates.install({id:uid(),title,recipe:setup.mode,brief:trim(values.get('brief')),parent},setup);
         closeDialog();
         edit(() => {
@@ -1443,6 +1443,18 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         }, 'Storyboard created');
       },
     });
+  }
+
+  function openRename(title, current, maxlength, apply) {
+    modal({ title, body: `<label>Name<input name="name" type="text" maxlength="${maxlength}" autofocus required value="${esc(current)}"></label>`, footer: submitButton('Rename'),
+      onSubmit(values) {
+        const name = trim(values.get('name'));
+        if (!name) throw new Error('Enter a name.');
+        closeDialog();
+        edit(() => apply(name), 'Renamed');
+      },
+    });
+    dialog.querySelector('[name=name]').select?.();
   }
 
   function openBrief() {
@@ -2163,8 +2175,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         render();
       } else if (earlier || drafts.length > 1 || phase.pick !== added.id)
         pauseFlow(target,earlier ? 'Inputs changed. Review the earlier result.' : 'Choose one alternative to continue.');
-      else if (target.mode==='asset' && !isMesh(activeRevision(added))) pauseFlow(target,'A model is required. Review this result.');
-      else if (target.mode!=='asset' && !gates.clipCompatible(detailsFor(stage,target).kind,activeRevision(added).url,activeRevision(added).modelStats))
+      else if (gates.gateMode(target,stage)==='asset' && !isMesh(activeRevision(added))) pauseFlow(target,'A model is required. Review this result.');
+      else if (gates.gateMode(target,stage)!=='asset' && !gates.clipCompatible(detailsFor(stage,target).kind,activeRevision(added).url,activeRevision(added).modelStats))
         pauseFlow(target,'Unexpected file type. Review the returned draft.');
       else advance(target);
     }
@@ -2829,16 +2841,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   function renameAlternative(id) {
     const branch = id === MAIN ? null : branchById(frame(), id);
     if (id !== MAIN && !branch) return;
-    const current = branch ? branch.name : mainName(frame());
-    modal({title: branch ? `Rename alternative ${branch.letter}` : 'Rename main direction',
-      body: `<label>Name<input name="name" maxlength="60" autofocus required value="${esc(current)}"></label>`,
-      footer: submitButton('Rename'),
-      onSubmit(values) {
-        const name = trim(values.get('name'));
-        if (!name) throw new Error('Enter a name.');
-        closeDialog();
-        edit(() => renameLane(frame(), id, name), 'Renamed');
-      }});
+    openRename(branch ? `Rename alternative ${branch.letter}` : 'Rename main direction',
+      branch ? branch.name : mainName(frame()), 60, name => renameLane(frame(), id, name));
   }
 
   function discardAlternative(id) {
@@ -2972,6 +2976,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     },
 
     // Gates and runs through them
+    'rename-gate'(value) {
+      const gate = board().gates.find(g => g.id === value);
+      openRename('Rename gate', gate.label, 60, name => { gate.label = name; });
+    },
+    'rename-board'() {
+      const target = board();
+      openRename('Rename storyboard', target.title, 100, name => { target.title = name; });
+    },
     'remove-gate': value => removeGate(value),
     'accept-gate': value => edit(() => gates.answerSuggestion(board(), value, true), 'Gate added'),
     'dismiss-gate': value => edit(() => gates.answerSuggestion(board(), value, false), 'Suggestion dismissed'),

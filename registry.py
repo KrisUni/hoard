@@ -19,7 +19,7 @@ filename, caption or digest never merges two assets.
 """
 
 import json
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import threading
 from uuid import uuid4
 
@@ -139,6 +139,7 @@ TYPES = ("Environment", "Prop", "Character", "Material", "Texture", "Animation",
 RECIPE_TYPES = {"asset": "Prop", "animation_layered": "Animation", "vfx_layered": "VFX",
                 "location": "Environment", "concept": "Concept", "material": "Material",
                 "animation": "Animation", "effect": "VFX", "encounter": "Encounter"}
+KIND_MODES = json.loads(Path(__file__).with_name("workflow_defaults.json").read_text(encoding="utf-8"))["kindModes"]
 STAGES = {"concept": "Concept", "whitebox": "Whitebox", "detail": "Detail mesh",
           "base_color": "Base color", "textures": "Textures & materials",
           "anim_brief": "Brief & reference", "key_poses": "Key poses",
@@ -173,6 +174,16 @@ EXTENSION_ROLES = {
 IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp", "bmp", "tga", "exr", "tif", "tiff"}
 TAB_ROLES = {"textures": "texture", "materials": "material", "vfx": "vfx", "anim": "animation"}
 MAX_TEXT = 200
+
+
+def gate_mode(board, stage):
+    """Match gateMode in web/gates.js: a shared gate looks at the work before it."""
+    mode = board.get("mode")
+    for gate in board.get("gates") or []:
+        mode = KIND_MODES.get(gate.get("kind"), mode)
+        if gate.get("id") == stage:
+            break
+    return mode
 
 
 def _json(value):
@@ -537,7 +548,7 @@ class Registry:
                 board = boards.boards[board_id]
                 revision = next((r for r in card["revisions"] if isinstance(r, dict)), {})
                 name = (_text(card.get("caption")) or _text(revision.get("title")) or "Untitled asset")[:MAX_TEXT]
-                kind = RECIPE_TYPES.get(board.get("recipe"), "Other")
+                kind = RECIPE_TYPES.get(gate_mode(board, stage) or board.get("recipe"), "Other")
                 db.execute("INSERT INTO hoard_assets (id, name, type) VALUES (?, ?, ?)", (asset, name, kind))
                 created += 1
             bound[key] = asset

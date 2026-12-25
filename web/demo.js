@@ -4,7 +4,7 @@ const picture = name => ({url:'/storyboard-art/' + name + '.jpg'});
 
 // One character from concept to walk cycle. Without the models it stops at the style sheet.
 export function almosBoard(models = {}, id = 'demo-almos') {
-  const gates = ['concept', 'palette', 'style_sheet', 'whitebox', 'geometry', 'texturing', 'animation'].map(kind => instance('asset', kind));
+  const gates = ['concept', 'palette', 'style_sheet', 'whitebox', 'geometry', 'texturing', 'animation'].map(kind => instance(kind));
   const board = install({
     id, title:'Almos', recipe:'asset', walkthrough:!!models.walk,
     brief:'A wanderer of the Shadowlands. Keep the serpent ring, the plum scarf and the sword on his back.',

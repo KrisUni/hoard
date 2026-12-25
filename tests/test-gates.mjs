@@ -20,7 +20,7 @@ for (const mode of Object.keys(gates.modes)) {
   assert.equal(b.gates.filter(g=>gates.pauseAt(b,g.id,{})).length,mode==='asset' ? 3 : 2,'an asset also stops for its color palette');
   assert.throws(()=>gates.range(b,b.stage,b.stage,[b.stage]),/skipped/);
 }
-assert.throws(()=>gates.instance('asset','blocking'));
+assert.throws(()=>gates.instance('unknown'));
 assert.match(gates.modelFacts({triangles:2,materialCount:1,textureBytes:1048576}),/^2 triangles · 1 materials · 1\.0 MiB/);
 assert.equal(gates.modelFacts({error:'Could not verify this GLB.'}),'');
 {
@@ -46,12 +46,12 @@ for (const key of Object.keys(gates.presets)) {
   const b = gates.template(key), order = gates.library(b.mode).map(d=>d.kind);
   const all = order.filter(kind=>b.gates.some(g=>g.kind===kind));
   assert.deepEqual(b.gates.map(g=>g.kind),all,'Templates follow the working order');
-  for (const {kind} of gates.unused(b)) b.gates.splice(gates.unused(b).find(d=>d.kind===kind).at,0,gates.instance(b.mode,kind));
+  for (const {kind} of gates.unused(b)) b.gates.splice(gates.unused(b).find(d=>d.kind===kind).at,0,gates.instance(kind));
   assert.deepEqual(b.gates.map(g=>g.kind),order,'Every unused gate lands in its place');
   assert.deepEqual(gates.unused(b),[]);
 }
 for (const mode of Object.keys(gates.modes)) for (const {kind} of gates.library(mode)) {
-  const gate = gates.instance(mode,kind), prompt = gates.promptFor(gate);
+  const gate = gates.instance(kind), prompt = gates.promptFor(gate);
   assert.match(prompt,/^This is the .+\.$/,kind);
   assert.ok(prompt.length <= 300,`${kind}: a default only says what the step is`);
   gates.setPrompt(gate,' My own words. ');
@@ -76,7 +76,48 @@ for (const [mode,kind] of [['asset','uv'],['animation_layered','fairness'],['vfx
   for (const candidate of Object.keys(gates.modes))
     assert.equal(gates.library(candidate).some(g=>g.kind===kind),candidate===mode);
 }
-assert.throws(()=>gates.instance('vfx_layered','timing'));
+// One board can hold an asset with its animation and effects.
+{
+  const board = gates.install({id:'m'},gates.starter());
+  assert.deepEqual(board.gates.map(g=>g.kind),['concept']);
+  for (const key of ['asset','animation_layered','vfx_layered','asset']) gates.addSet(board,gates.template(key),crypto.randomUUID);
+  assert.deepEqual(board.gates.map(g=>g.kind),[...gates.presets.asset,...gates.presets.animation_layered,...gates.presets.vfx_layered],
+    'Sets stack in order, and adding one twice changes nothing');
+  assert.deepEqual(Object.keys(board.frames),board.gates.map(g=>g.id));
+  assert.deepEqual(['anim_gameplay','vfx_concept','vfx_timing'].map(id=>board.gates.find(g=>g.id===id).label),
+    ['Animation gameplay','VFX concept','VFX timing'],'A name that is taken says which mode it is from');
+  assert.equal(gates.modesLabel(board),'Asset Build · Animation · VFX');
+  gates.useGate(board,gates.instance('skinning'),crypto.randomUUID);
+  assert.equal(board.gates.findIndex(g=>g.kind==='skinning'),board.gates.findIndex(g=>g.kind==='lighting')-1,'An asset gate joins the asset gates');
+  gates.useGate(board,gates.instance('in_game'),crypto.randomUUID);
+  assert.equal(board.gates.at(-1).kind,'in_game');
+  assert.equal(gates.gateMode(board,'in_game'),'vfx_layered','A shared gate looks at the work before it');
+
+  const add = (stage,file) => {
+    board.frames[stage].cards = [{id:stage,revisionId:'r',revisions:[{id:'r',url:'/'+file}]}];
+    board.frames[stage].pick = stage;
+  };
+  const stages = id => gates.sources(board,id,r=>r.url.endsWith('.glb')).map(s=>s.stage);
+  for (const [stage,file] of [['concept','c.png'],['skinning','s.glb'],['lighting','l.png'],['anim_brief','a.png']]) add(stage,file);
+  assert.deepEqual(stages('key_poses'),['anim_brief','concept','skinning'],'Animation gets its reference and the rigged model');
+  add('refinement','walk.mp4');
+  add('vfx_concept','v.png');
+  assert.deepEqual(stages('shape'),['vfx_concept','concept','refinement','skinning'],'An effect also gets the motion it is made for');
+  assert.deepEqual(stages('materials'),['concept'],'Asset gates never see later work');
+  assert.match(gates.clipRequest(board,'blocking'),/^Animation/);
+  assert.match(gates.clipRequest(board,'shape'),/^VFX/);
+  assert.equal(gates.clipRequest(board,'geometry'),'');
+
+  // A saved template keeps the order a person gave it.
+  const saved = {mode:'asset',gates:['concept','texturing','geometry','geometry'].map((kind,i)=>gates.instance(kind,kind+i))};
+  const other = gates.install({id:'o'},gates.starter());
+  gates.addSet(other,saved,crypto.randomUUID,{keepOrder:true});
+  assert.deepEqual(other.gates.map(g=>g.kind),['concept','texturing','geometry','geometry']);
+  // A removed gate comes back with its work.
+  gates.removeGate(board,'skinning');
+  gates.addSet(board,gates.template('character'),crypto.randomUUID);
+  assert.equal(board.frames.skinning.cards.length,1);
+}
 const b = gates.install({id:'b',recipe:'asset',title:'Crossing',control:'codex',brief:'Keep the entrance visible.'},gates.template('asset'));
 const concept = b.frames.concept;
 concept.cards = [{id:'art',kind:'draft',caption:'Tower',x:0,y:0,w:300,h:150,revisionId:'r1',
@@ -124,7 +165,7 @@ const submit=async()=>{
   await wait();
   assert.ok(!root.querySelector('dialog .sb-error:not([hidden])'),root.querySelector('dialog .sb-error')?.textContent);
 };
-await mountStoryboard(root,{runAgent});
+const mounted=await mountStoryboard(root,{runAgent});
 q('[data-map-board="b"]').click();
 await wait();
 assert.equal(root.querySelectorAll('[data-sb-section]').length,8);
@@ -277,3 +318,30 @@ assert.equal(gates.blockedBy(locked,'geometry',()=>false).id,'whitebox');
 assert.equal(gates.blockedBy(locked,'whitebox',()=>false),undefined);
 assert.equal(gates.pauseAt(locked,'whitebox',{policy:'none'}),true);
 assert.equal(gates.copyTemplate(locked,crypto.randomUUID).gates.find(g=>g.id==='whitebox').locked,true);
+
+// A new storyboard asks for no type. Gates then adds sets, and a click on a name renames it.
+await mounted.goToMap();
+await wait(1000);
+q('[data-map-action=new]').click();
+assert.equal(root.querySelector('dialog [name=recipe]'),null);
+q('dialog [name=name]').value='Knight';
+await submit();
+const made=()=>state.data.boards.find(b=>b.id===state.data.activeBoard);
+assert.deepEqual(made().gates.map(g=>g.kind),['concept']);
+for (const key of ['character','animation_layered']) {
+  click('gates');
+  q('dialog [data-sb-action=gate-set][data-sb-value='+key+']').click();
+  await wait();
+}
+assert.equal(made().gates.length,16);
+assert.ok(q('dialog [data-sb-action=gate-set][data-sb-value=character]').disabled,'Nothing is left to add');
+click('rename-gate','[data-sb-section=blocking]');
+q('dialog [name=name]').value='Rough walk';
+await submit();
+assert.equal(made().gates.find(g=>g.id==='blocking').label,'Rough walk');
+click('overview');
+click('rename-board');
+q('dialog [name=name]').value='Death Knight';
+await submit();
+assert.equal(made().title,'Death Knight');
+console.log('PASS sets on one board, inputs by gate, and renaming');

@@ -1,4 +1,4 @@
-import {modes} from './gates.js';
+import {modesLabel} from './gates.js';
 const COVER = { width: 1080, height: 116 };
 const ROW = COVER.height + 60;
 const NOTE = { width: 238, height: 184 };
@@ -96,7 +96,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
         </svg>
         <span class="hm-sheet">${sheet}</span>
         <span class="hm-plate">${coverPreview(board, keys, preview)}</span>
-        <span class="hm-name"><strong>${esc(label(board))}</strong><small>${board.walkthrough ? 'Full demo' : esc(modes[board.mode] || type?.label || 'Storyboard')}</small></span>
+        <span class="hm-name"><strong>${esc(label(board))}</strong><small>${board.walkthrough ? 'Full demo' : esc(modesLabel(board) || type?.label || 'Storyboard')}</small></span>
         <span class="hm-stage">${esc(stage(board))}</span>
         <span class="hm-progress" aria-hidden="true">${progress.map(item => item.markup).join('')}</span>
         <span class="hm-open" aria-hidden="true">${icon('arrow', 23)}</span>

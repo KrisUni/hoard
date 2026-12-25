@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import test_gate_control as gates
 import parts
+import registry
 import server_runs
 
 
@@ -126,6 +127,30 @@ class BrowserFreeTests(unittest.TestCase):
             brief = server_runs.brief(self.ws, doc, board, dict(gate=gate, references=[reference]))
             self.assertEqual([pin["cardId"] for pin in brief["dependencies"]], expected)
             self.assertIn("old", brief["context"], "the picked card still travels with the job")
+
+    def test_a_mixed_board_pins_the_model_and_the_motion(self):
+        doc = self.ws.load("boards")
+        board = doc["data"]["boards"][0]
+        files = dict(concept="png", skinning="glb", lighting="png", anim_brief="png", refinement="mp4", vfx_concept="png")
+        kinds = ["concept", "skinning", "lighting", "anim_brief", "key_poses", "refinement", "vfx_concept", "shape", "in_game"]
+        board["gates"] = [dict(id=kind, kind=kind, label=kind) for kind in kinds]
+        board["frames"] = {kind: dict(cards=[]) for kind in kinds}
+        for kind, extension in files.items():
+            revision = dict(self.ws.upload(f"{kind}.{extension}", kind.encode()), id=kind, title=kind)
+            board["frames"][kind] = dict(pick=kind, cards=[dict(id=kind, caption=kind, revisionId=kind, revisions=[revision])])
+        # The same choices as sources in web/gates.js. See tests/test-gates.mjs.
+        pins = lambda stage: [pin["stage"] for pin in server_runs.upstream(board, stage)]
+        self.assertEqual(pins("key_poses"), ["anim_brief", "concept", "skinning"])
+        self.assertEqual(pins("shape"), ["vfx_concept", "concept", "refinement", "skinning"])
+        self.assertIn("Keep the pinned rig", server_runs.brief(self.ws, doc, board, dict(gate="key_poses"))["context"])
+        self.assertNotIn("Keep the pinned rig", server_runs.brief(self.ws, doc, board, dict(gate="shape"))["context"])
+        self.assertEqual(registry.gate_mode(board, "in_game"), "vfx_layered")
+        # A model that the request names replaces the picked one here too.
+        revision = dict(self.ws.upload("rig2.glb", b"rig2"), id="rig2", title="rig2")
+        board["frames"]["skinning"]["cards"].append(dict(id="rig2", caption="rig2", revisionId="rig2", revisions=[revision]))
+        reference = dict(board="test", stage="skinning", card="rig2", revision_id="rig2")
+        brief = server_runs.brief(self.ws, doc, board, dict(gate="key_poses", references=[reference]))
+        self.assertEqual([pin["cardId"] for pin in brief["dependencies"]], ["anim_brief", "concept", "rig2"])
 
     def late_gate(self):
         """A character board whose twelve earlier gates each hold one picked file, plus a walk clip nobody picked."""

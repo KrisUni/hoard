@@ -143,7 +143,7 @@ export function buildAgentBrief({target, stage, stages, labels, selected, relate
   const threadName = item => `${item.boardId === target.id ? labels[item.stage] : 'Linked board'}: ${item.title}`;
   const base = thread.find(item => item.revision.id === related?.revision?.id);
   let context = [target.brief,
-    target.gates && `Mode: ${gates.modes[target.mode]} · Gate: ${labels[stage]}`,
+    target.gates && `Mode: ${gates.modes[gates.gateMode(target, stage)]} · Gate: ${labels[stage]}`,
     sourceNotes,
     thread.length && `This step's thread, oldest first. ${base && !selected ? `Build on "${threadName(base)}". ` : ''}The rest is reference:\n${
       thread.toReversed().map(item => `- ${threadName(item)}`).join('\n')}`,
