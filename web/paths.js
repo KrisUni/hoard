@@ -15,6 +15,7 @@ export function decisionOn(frame, cardId) {
 
 // The cards in earlier gates that this one was made from. The first source that names any wins:
 // the draft's own pins, the path that was lit when a file was added, its approval, then arrows drawn by a person.
+// A path has one card per gate, so the last input from a gate wins: a run saves the references it was given last.
 function inputs(board, stage, card) {
   const order = board.gates.map(gate => gate.id);
   const active = card.revisions?.find(revision => revision.id === card.revisionId);
@@ -22,7 +23,7 @@ function inputs(board, stage, card) {
   for (const pins of [active?.dependencies, card.madeFrom, decisionOn(board.frames[stage], card.id)?.dependencies, arrows]) {
     const known = (pins || []).filter(pin => (!pin.boardId || pin.boardId === board.id) &&
       order.indexOf(pin.stage) < order.indexOf(stage) && find(board, pin));
-    if (known.length) return known;
+    if (known.length) return [...new Map(known.map(pin => [pin.stage, pin])).values()];
   }
   return [];
 }
