@@ -76,7 +76,7 @@ class ConnectionTest(unittest.TestCase):
         png = b"\x89PNG\r\n\x1a\n"
         workspace = self.httpd.RequestHandlerClass.state.workspace
         files = {name: png + name.encode() for name in ("annotated.png", "mask-move-source.png", "mask-move-destination.png")}
-        original = {"name": "Tower", "url": "/storyboard-art/tower.jpg", "role": "spatial-original"}
+        original = {"name": "Tower", "url": "/storyboard-art/concept.jpg", "role": "spatial-original"}
         attachments = [{**workspace.upload(name, data), "role": "spatial-attachment"} for name, data in files.items()]
         return [original, *attachments], files
 

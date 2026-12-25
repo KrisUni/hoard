@@ -34,10 +34,10 @@ try {
   const card = (id, caption, image, x) => ({ id, kind: 'draft', x, y: 10, w: 300, h: 190, caption, revisionId: `${id}-1`,
     revisions: [{ id: `${id}-1`, title: caption, url: `/storyboard-art/${image}`, kind: 'Concept art' }] });
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
-  frames.concept = frame([card('bridge', 'Bridge', 'span.jpg', 20), card('pillar', 'Pillar', 'stone.jpg', 360)]);
+  frames.concept = frame([card('bridge', 'Bridge', 'concept.jpg', 20), card('pillar', 'Pillar', 'palette.jpg', 360)]);
   const snap = (c) => ({ caption: c.caption, revision: c.revisions[0] });
   Object.assign(frames.concept, { pick: 'bridge', approvalId: 'ok', approvals: [{ id: 'ok', cardId: 'bridge', revisionId: 'bridge-1', rationale: '', checks: {}, dependencies: [], created: 't0', snapshot: snap(frames.concept.cards[0]) }] });
-  frames.whitebox = frame([card('wb', 'Blockout', 'whitebox.jpg', 20)]);
+  frames.whitebox = frame([card('wb', 'Blockout', 'style-sheet.jpg', 20)]);
   Object.assign(frames.whitebox, { pick: 'wb', approvalId: 'w1', approvals: [{ id: 'w1', cardId: 'wb', revisionId: 'wb-1', rationale: '', checks: {}, created: 't1', snapshot: snap(frames.whitebox.cards[0]),
     dependencies: [{ boardId: 'e2e', stage: 'concept', cardId: 'bridge', revisionId: 'bridge-1' }] }] });
   const boards = { activeBoard: 'e2e', boards: [{ id: 'e2e', title: 'E2E crossing', recipe: 'location', stage: 'concept', brief: '', frames }] };

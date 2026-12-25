@@ -39,7 +39,7 @@ try {
   const card = (id, caption, image, x) => ({ id, kind: 'draft', x, y: 10, w: 300, h: 190, caption, revisionId: `${id}-1`,
     revisions: [{ id: `${id}-1`, title: caption, url: `/storyboard-art/${image}`, kind: 'Concept art' }] });
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
-  frames.concept = frame([card('bridge', 'Bridge', 'span.jpg', 20), card('stone', 'Stone', 'stone.jpg', 360)]);
+  frames.concept = frame([card('bridge', 'Bridge', 'concept.jpg', 20), card('stone', 'Stone', 'palette.jpg', 360)]);
   const current = await api('/api/workspace/boards');
   await api('/api/workspace/boards', { revision: current.revision, data: { activeBoard: 'east', boards: [{ id: 'east', title: 'East Approach', recipe: 'location', stage: 'concept', brief: '', frames }] } });
   const concept = async () => (await api('/api/workspace/boards')).data.boards[0].frames.concept;

@@ -3,7 +3,7 @@
 // stores uploads in memory, and plays a demo agent that returns a draft a few seconds after a job is queued.
 (() => {
   const FIXTURES = /*FIXTURES*/null;
-  const STORE = 'hoard-demo-v1';
+  const STORE = 'hoard-demo-v2';
   const BASE = new URL('.', location.href);
   const STATIC = ['/storyboard-art/', '/thumb/', '/drafts/', '/file/', '/vendor/'];
   const realFetch = window.fetch.bind(window);
@@ -28,7 +28,7 @@
   const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', glb: 'model/gltf-binary', json: 'application/json', obj: 'text/plain' };
 
   function staticURL(path) {
-    // /thumb/examples%2Fspan.jpg -> thumb/examples/span.jpg beside this page
+    // /thumb/examples%2Fconcept.jpg -> thumb/examples/concept.jpg beside this page
     const clean = decodeURIComponent(path.replace(/[?#].*$/, '')).replace(/^\/+/, '');
     return new URL(clean, BASE).href;
   }
@@ -103,7 +103,7 @@
     return json({ url, sha256: digest, name });
   }
 
-  // The demo agent: queued -> working -> ready with one draft, the wide-deck model.
+  // The demo agent: queued -> working -> ready with one draft, the wide-cloak model.
   function advance(job) {
     const step = (status, message, extra = () => {}) => {
       const current = state.jobs.find((item) => item.id === job.id);
@@ -133,7 +133,7 @@
   }
 
   // The demo Blender (Canvas 1.22, 1.23): pairing the extension in Connections makes a stand-in Blender send the
-  // wide-deck model for Whitebox's Main Bridge and one camera a few seconds later, as the real extension would.
+  // wide-cloak model for Whitebox's Main Almos and one camera a few seconds later, as the real extension would.
   function connectionsSummary() {
     const agent = (id, name) => ({ id, name, kind: 'agent', detected: false, connected: false, live: false, automatic: false, managed: false, model: '',
       detail: 'Pairing an agent needs Hoard running on your computer.', serverName: '' });
@@ -147,19 +147,19 @@
         detail: state.unrealCode ? 'Editor script live: a stand-in Unreal is connected in this demo.' : 'Pair the Hoard editor script for Unreal to see where assets are used and bring cameras in.' }] };
   }
   // The demo Unreal (Canvas 1.24): pairing the editor script makes a stand-in Unreal send its open level a few
-  // seconds later: the Bridge actor and one CineCamera, as "Send level to Hoard" would. It never receives anything.
-  const UNREAL_BRIDGE = '/Game/EastApproach/SM_Bridge';
-  function bridgeAsset() {
-    return (state.assets || []).find((asset) => /bridge/i.test(asset.name || '')) || null;
+  // seconds later: the Almos actor and one CineCamera, as "Send level to Hoard" would. It never receives anything.
+  const UNREAL_ALMOS = '/Game/Shadowlands/SM_Almos';
+  function almosAsset() {
+    return (state.assets || []).find((asset) => /almos/i.test(asset.name || '')) || null;
   }
   function demoUnrealSend() {
-    state.unrealLevels = [{ level: '/Game/EastApproach/Maps/EastApproach', project: 'EastApproach', engine: '5.4.4', by: 'Stand-in Unreal', at: now(),
-      actors: [{ name: 'StaticMeshActor_12', label: 'Bridge_Main', class: 'StaticMeshActor', assets: [UNREAL_BRIDGE],
+    state.unrealLevels = [{ level: '/Game/Shadowlands/Maps/Shadowlands', project: 'Shadowlands', engine: '5.4.4', by: 'Stand-in Unreal', at: now(),
+      actors: [{ name: 'StaticMeshActor_12', label: 'Almos_Main', class: 'StaticMeshActor', assets: [UNREAL_ALMOS],
         unreal: { location: [0, -200, 0], rotation: [0, -90, 0], scale: [1, 1, 1] }, location: [0, 2, 0], rotation: [0.707107, 0, 0, 0.707107] }],
-      // Sent as location (0, 1400, 300) cm, rotation pitch -12°, yaw -90°, 35 mm on a 36 × 20.25 mm filmback.
-      cameras: [{ id: 'ue-5f1c0a9e2b7d4c31', name: 'Shot 010', projection: 'perspective', position: [0, -14, 3], rotation: [0.777146, 0.62932, 0, 0],
-        euler: [78, 0, 0], target: [0, -4.21852, 0.92088], lens: 35, sensor: 36, fov: 32.269, aspect: 1.777778, units: 'metres', axes: 'z-up',
-        created: now(), fromUnreal: { level: '/Game/EastApproach/Maps/EastApproach', actor: 'CineCameraActor_1' } }] }];
+      // Sent as location (0, 500, 190) cm, rotation pitch -12°, yaw -90°, 35 mm on a 36 × 20.25 mm filmback.
+      cameras: [{ id: 'ue-5f1c0a9e2b7d4c31', name: 'Shot 010', projection: 'perspective', position: [0, -5, 1.9], rotation: [0.777146, 0.62932, 0, 0],
+        euler: [78, 0, 0], target: [0, -0.10925, 0.86044], lens: 35, sensor: 36, fov: 32.269, aspect: 1.777778, units: 'metres', axes: 'z-up',
+        created: now(), fromUnreal: { level: '/Game/Shadowlands/Maps/Shadowlands', actor: 'CineCameraActor_1' } }] }];
     persist();
   }
   // 1.25: a capture request waits; when the stand-in Unreal is paired it "runs" it a few seconds later and sends back
@@ -170,12 +170,12 @@
     const cameras = (owner.cameras || []).filter((camera) => (body.cameras || []).includes(camera.id));
     if (!cameras.length) return { error: 'Choose a board camera.' };
     const card = body.card ? owner.frames[body.stage].cards.find((c) => c.id === body.card) : null;
-    const linked = body.source?.card === 'bridge' || /bridge/i.test(card?.caption || '');
+    const linked = body.source?.card === 'almos' || /almos/i.test(card?.caption || '');
     const jobs = cameras.map((camera) => {
       const job = { id: hex(), kind: 'capture', board: owner.id, stage: body.stage, revision: card?.revisionId || '', status: 'queued', created: now(), updated: now(),
         request: `Capture in Unreal from ${camera.name}.`, maxVariants: 1, inputs: [], dependencies: [], settings: {}, results: [],
         route: card ? { card: card.id, cardName: card.caption || 'Card', revision: card.revisionId || '' } : { cardName: '', revision: '' },
-        capture: { camera, resolution: body.resolution || [1920, 1080], paths: linked ? [UNREAL_BRIDGE] : [] },
+        capture: { camera, resolution: body.resolution || [1920, 1080], paths: linked ? [UNREAL_ALMOS] : [] },
         message: 'Waiting for Unreal: in the editor, choose Hoard, Run captures.', activity: [{ at: now(), status: 'queued', message: 'Capture requested.' }],
         cost: { amount: 0, currency: 'USD', scope: 'Hoard' }, bridgeKey: null };
       state.jobs.unshift(job);
@@ -191,13 +191,13 @@
     const name = job.capture.camera.name || 'Camera';
     const linked = job.capture.paths.length > 0;
     const findings = [{ status: 'ok', text: `Captured from ${name} as saved on the board.` },
-      ...(linked ? [{ status: 'ok', text: `${UNREAL_BRIDGE} is placed 1 time in EastApproach.` }, { status: 'ok', text: `${UNREAL_BRIDGE} has 3 direct dependencies.` }]
+      ...(linked ? [{ status: 'ok', text: `${UNREAL_ALMOS} is placed 1 time in Shadowlands.` }, { status: 'ok', text: `${UNREAL_ALMOS} has 3 direct dependencies.` }]
         : [{ status: 'info', text: "This card's asset is not linked to an Unreal path, so Hoard cannot tell whether it is in this level." }]),
       { status: 'check', text: 'The level uses auto exposure: the stand-in capture shows a fixed exposure. Compare brightness in the game.' },
       { status: 'info', text: "A scene capture uses the camera's view and post-process settings. Auto exposure, some lighting features, gameplay and performance are not reproduced: check them in the game." }];
     Object.assign(job, { status: 'ready', updated: now(), message: 'Captured in Unreal. Add it on the board to review it as a draft.',
-      results: [{ url: '/storyboard-art/whitebox.jpg', sha256: 'demo-capture', name: `${name} - EastApproach.png`, earlier: false, created: now() }],
-      source: { report: { level: '/Game/EastApproach/Maps/EastApproach', engine: '5.4.4', project: 'EastApproach', by: 'Stand-in Unreal', at: now(),
+      results: [{ url: '/storyboard-art/concept.jpg', sha256: 'demo-capture', name: `${name} - Shadowlands.png`, earlier: false, created: now() }],
+      source: { report: { level: '/Game/Shadowlands/Maps/Shadowlands', engine: '5.4.4', project: 'Shadowlands', by: 'Stand-in Unreal', at: now(),
         camera: { id: job.capture.camera.id, name }, size: [1920, 1080], findings } } });
     job.activity.push({ at: now(), status: 'ready', message: 'Captured in the stand-in Unreal.' });
     persist();
@@ -247,18 +247,18 @@
     const count = new Set(steps.flatMap((step) => step.objects.map((o) => o.object))).size;
     Object.assign(job, { status: 'ready', updated: now(), message: `Applied ${count} change${count === 1 ? '' : 's'}. Restore is available in the tool.`,
       applied: { format: 'hoard-plan-v1', tool: job.plan.tool, by: unreal ? 'Stand-in Unreal' : 'Stand-in Blender', at: now(),
-        file: unreal ? job.plan.target?.level || '/Game/EastApproach/Maps/EastApproach' : '/projects/east-approach/Bridge.blend', engine: unreal ? '5.4.4' : '5.2.6', steps, stopped: null } });
+        file: unreal ? job.plan.target?.level || '/Game/Shadowlands/Maps/Shadowlands' : '/projects/almos/Almos.blend', engine: unreal ? '5.4.4' : '5.2.6', steps, stopped: null } });
     job.activity.push({ at: now(), status: 'ready', message: `Applied in the stand-in ${unreal ? 'Unreal' : 'Blender'}.` });
     persist();
   }
   function unrealAsset(id) {
-    const linked = bridgeAsset()?.id === id;
+    const linked = almosAsset()?.id === id;
     const actors = linked ? (state.unrealLevels || []).flatMap((level) => level.actors.map((actor) => ({ level: level.level, at: level.at, ...actor }))) : [];
-    return { asset: id, paths: linked ? [UNREAL_BRIDGE] : [], projects: 0, levels: [], actors, scanned: '' };
+    return { asset: id, paths: linked ? [UNREAL_ALMOS] : [], projects: 0, levels: [], actors, scanned: '' };
   }
   function demoBlenderSend() {
-    const owner = state.boards.data.boards.find((b) => b.title === 'East Approach') || state.boards.data.boards[0];
-    const card = owner?.frames?.whitebox?.cards?.find((c) => c.kind !== 'note' && !c.branch && /bridge/i.test(c.caption || ''))
+    const owner = state.boards.data.boards.find((b) => b.title === 'Almos') || state.boards.data.boards[0];
+    const card = owner?.frames?.whitebox?.cards?.find((c) => c.kind !== 'note' && !c.branch && /almos/i.test(c.caption || ''))
       || owner?.frames?.whitebox?.cards?.find((c) => c.kind !== 'note');
     if (!card) return;
     const id = hex();
@@ -271,12 +271,12 @@
       title: review.title || '', by: 'Stand-in Blender', at: now(),
       objects: [{ object: change.object, before: change.original, after: change.proposed }], skipped: [] } : null;
     state.jobs.unshift({ id, kind: 'extension', board: owner.id, stage: 'whitebox', revision: card.revisionId, status: 'ready', created: now(), updated: now(),
-      request: 'Sent from Blender (Bridge.blend): Bridge.glb and 1 camera.', maxVariants: 1, inputs: [], dependencies: [], settings: {},
-      results: [{ url: FIXTURES.agentDraft, sha256: FIXTURES.agentDraft.slice(8, 72), name: 'Bridge.glb', earlier: false, created: now() }],
-      cameras: [{ name: 'Blender view', projection: 'perspective', position: [0, -14, 3], rotation: [0.766044, 0.642788, 0, 0], euler: [80, 0, 0],
-        target: [0, -0.21, 0.54], lens: 35, sensor: 36, fov: 32.269, aspect: 1.777778, units: 'metres', axes: 'z-up' }],
+      request: 'Sent from Blender (Almos.blend): Almos.glb and 1 camera.', maxVariants: 1, inputs: [], dependencies: [], settings: {},
+      results: [{ url: FIXTURES.agentDraft, sha256: FIXTURES.agentDraft.slice(8, 72), name: 'Almos.glb', earlier: false, created: now() }],
+      cameras: [{ name: 'Blender view', projection: 'perspective', position: [0, -5, 1.75], rotation: [0.766044, 0.642788, 0, 0], euler: [80, 0, 0],
+        target: [0, -0.07596, 0.88176], lens: 35, sensor: 36, fov: 32.269, aspect: 1.777778, units: 'metres', axes: 'z-up' }],
       route: { card: card.id, cardName: card.caption || 'Card', revision: card.revisionId },
-      source: { file: '/home/you/projects/east/Bridge.blend', objects: ['Deck', 'Pillar_4.5'], scope: 'selection', blender: '5.2.6 LTS', ...(applied && { applied }) },
+      source: { file: '/home/you/projects/almos/Almos.blend', objects: ['Cloak_Back', 'Satchel'], scope: 'selection', blender: '5.2.6 LTS', ...(applied && { applied }) },
       message: 'Sent from Blender. Add it on the board to review it as a draft.', activity: [{ at: now(), status: 'ready', message: 'Sent from Blender.' }],
       cost: { amount: 0, currency: 'USD', scope: 'Hoard' }, bridgeKey: null });
     persist();
@@ -367,7 +367,7 @@
     if (path === '/api/apply-data/plan' && method === 'POST') { const result = demoStagePlan(await jsonBody(init, request)); return json(result, result.error ? 400 : 200); }
     if (path === '/api/unreal-data/capture' && method === 'POST') return json(demoCaptureRequest(await jsonBody(init, request)));
     if (path === '/api/unreal-data/cameras') return json({ levels: state.unrealLevels || [] });
-    if (path === '/api/unreal-data/paths') return json({ paths: state.unrealLevels ? ['/Game/EastApproach/SM_Railing', '/Game/EastApproach/SM_Rock'] : [] });
+    if (path === '/api/unreal-data/paths') return json({ paths: state.unrealLevels ? ['/Game/Shadowlands/SM_Lantern', '/Game/Shadowlands/SM_Tree'] : [] });
     const unrealMatch = path.match(/^\/api\/unreal-data\/asset\/([^/]+)$/);
     if (unrealMatch) return json(unrealAsset(decodeURIComponent(unrealMatch[1])));
     if (path.startsWith('/api/unreal/')) return notHere('The Unreal editor script');

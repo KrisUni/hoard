@@ -22,12 +22,12 @@ const q = (selector) => {
 
 const digest = 'a'.repeat(64);
 const model = {id:'m1',modelStats:{clips:['Open']},title:'Bridge whitebox',url:`/drafts/${digest}.glb`,kind:'Whitebox',jobId:'job-agent-1'};
-const image = {id:'i1',title:'Bridge sketch',url:'/storyboard-art/tower.jpg',kind:'Concept art'};
+const image = {id:'i1',title:'Bridge sketch',url:'/storyboard-art/concept.jpg',kind:'Concept art'};
 const frame = () => ({question:'Bridge?',cards:[],pick:null,evidence:{},approvals:[],approvalId:null});
 const frames = Object.fromEntries(['concept','whitebox','build','surface','game','review'].map(k=>[k,frame()]));
 const buildModel = {id:'b1',title:'Bridge build',url:`/drafts/${'b'.repeat(64)}.glb`,kind:'Build draft'};
 Object.assign(frames.build,{cards:[{id:'build',kind:'draft',x:20,y:10,w:400,h:225,caption:'Bridge build',revisionId:buildModel.id,revisions:[buildModel]}]});
-const concept = {id:'c1',title:'Concept',url:'/storyboard-art/tower.jpg',kind:'Concept art'};
+const concept = {id:'c1',title:'Concept',url:'/storyboard-art/concept.jpg',kind:'Concept art'};
 const approval = {id:'ok',cardId:'art',revisionId:'c1',snapshot:{caption:'Concept',revision:structuredClone(concept)},dependencies:[]};
 Object.assign(frames.concept,{cards:[{id:'art',kind:'draft',x:20,y:10,w:400,h:225,caption:'Concept',revisionId:'c1',revisions:[concept]}],pick:'art',approvals:[approval],approvalId:'ok'});
 Object.assign(frames.whitebox,{cards:[

@@ -31,6 +31,7 @@ from apply_link import ApplyPlans
 from snapshots import snapshot
 import anims  # noqa: E402
 import discover  # noqa: E402
+from demo_almos import demo_models  # noqa: E402
 import library  # noqa: E402
 import proposals  # noqa: E402
 from parts import edit_glb
@@ -586,6 +587,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(self.state.asset_detail(result))
         if url.path.startswith("/api/previews/") and url.path.endswith("/retry") and url.path.count("/") == 4:
             return self.send_json(self.state.previews.retry(url.path.split("/")[3]))
+        if url.path == "/api/demo":
+            return self.send_json(demo_models(self.state.workspace))
         if url.path == "/api/snapshot":
             return self.send_json(snapshot(self.state, body["uid"], body.get("checkOnly", False)))
         if url.path == "/api/relink":
@@ -669,13 +672,14 @@ def main():
     ap.add_argument("folder", nargs="?")
     ap.add_argument("--config")
     ap.add_argument("--workspace", help="Private working directory outside the indexed project")
-    ap.add_argument("--demo", action="store_true", help="Try the bundled Death Knight and Archtree samples")
+    ap.add_argument("--demo", action="store_true", help="Try the bundled Almos character")
     ap.add_argument("--port", type=int, default=8765, help="Local port, or 0 for an available port")
     ap.add_argument("--open", action="store_true", help="Open this instance in a new browser tab")
     args = ap.parse_args()
     if args.demo:
+        # The default workspace is keyed by this folder. Moving it would hide the boards people already have.
         cfg = Config(None, {"name":"Hoard demo", "libraries":[
-            {"id":"examples", "label":"Bridge concepts", "path":str(WEB / "storyboard-art"), "kind":"files"}]},
+            {"id":"examples", "label":"Almos concepts", "path":str(WEB / "storyboard-art"), "kind":"files"}]},
             base=WEB / "storyboard-art")
     else:
         cfg = load_config(args)
@@ -690,7 +694,6 @@ def main():
     with instance as server:
         state = server.RequestHandlerClass.state
         if args.demo and not state.workspace.load("boards")["revision"]:
-            from demo_knight import demo_models
             state.demo_models = demo_models(state.workspace)
         print(f"Workspace: {state.workspace.root} ({len(state.items)} catalogue records)", flush=True)
         url = f"http://127.0.0.1:{server.server_port}/?tab=board&build={UI_PREFIX.split('/')[2]}"

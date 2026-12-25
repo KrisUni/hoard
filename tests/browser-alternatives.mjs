@@ -33,7 +33,7 @@ try {
   const card = (id, caption, image, x) => ({ id, kind: 'draft', x, y: 10, w: 300, h: 190, caption, revisionId: `${id}-1`,
     revisions: [{ id: `${id}-1`, title: caption, url: `/storyboard-art/${image}`, kind: 'Concept art' }] });
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
-  frames.concept = frame([card('bridge', 'Bridge', 'span.jpg', 20), card('pillar', 'Pillar', 'stone.jpg', 360)]);
+  frames.concept = frame([card('bridge', 'Bridge', 'concept.jpg', 20), card('pillar', 'Pillar', 'palette.jpg', 360)]);
   frames.concept.pick = 'bridge';
   const boards = { activeBoard: 'e2e', boards: [{ id: 'e2e', title: 'E2E crossing', recipe: 'location', stage: 'concept', brief: '', frames }] };
   const api = async (path, body) => (await fetch(`${origin}${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined)).json();

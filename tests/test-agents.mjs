@@ -83,7 +83,7 @@ globalThis.fetch = async (path, options = {}) => {
 };
 
 const selected = {name: 'Source painting', url: sourceURL};
-const reference = {name: 'Other reference', url: '/storyboard-art/causeway.jpg'};
+const reference = {name: 'Other reference', url: '/storyboard-art/concept.jpg'};
 const spatial = {...selected, markup: {width: 120, height: 80, layers: [
   {id: 'stay', type: 'mask', intent: 'preserve', points: [[0.35, 0.4]]},
   {id: 'cut', type: 'mask', intent: 'move', points: [[0.25, 0.5]]},

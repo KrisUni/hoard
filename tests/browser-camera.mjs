@@ -30,7 +30,7 @@ try {
   });
   const frame = (cards = []) => ({ question: '', cards, pick: null, evidence: {}, approvals: [], approvalId: null });
   const card = (id, x, y) => ({ id, kind: 'draft', x, y, w: 300, h: 190, caption: id, revisionId: `${id}-1`,
-    revisions: [{ id: `${id}-1`, title: id, url: '/storyboard-art/span.jpg', kind: 'Concept art' }] });
+    revisions: [{ id: `${id}-1`, title: id, url: '/storyboard-art/concept.jpg', kind: 'Concept art' }] });
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.concept = frame([card('a', 20, 10), card('b', 360, 10), card('c', 700, 10)]);
   // A board from before the camera was kept on the board: it has one on the phase only.

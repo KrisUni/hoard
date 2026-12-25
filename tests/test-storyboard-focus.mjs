@@ -19,7 +19,7 @@ const q = (selector) => {
   return node;
 };
 const click = selector => {const node=q(selector);assert.ok(!node.disabled,selector);node.click();};
-const legacy = {id:'image-v1',title:'Bridge',url:'/storyboard-art/tower.jpg',kind:'Concept art',markup:{
+const legacy = {id:'image-v1',title:'Bridge',url:'/storyboard-art/concept.jpg',kind:'Concept art',markup:{
   width:1100,height:750,paths:[{color:'#8ef0b9',points:[[.4,.38],[.5,.51]]}],
 }};
 const accepted = {id:'pinned',cardId:'bridge',revisionId:legacy.id,snapshot:{caption:'Original',revision:structuredClone(legacy)},dependencies:[]};

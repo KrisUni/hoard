@@ -2,7 +2,7 @@ import { buildAgentBrief } from './agent-brief.js';
 import { activeApproval, activeRevision, safeURL } from './revisions.js';
 import * as gates from './gates.js';
 import {gatePanel} from './gate-panel.js';
-import {demoProjects, populateExample} from './demo.js';
+import {almosBoard} from './demo.js';
 import { forkBranch } from './branches.js';
 import { arrowObject, endpoint } from './arrows.js';
 import { createBoardRuns } from './board-runs.js';
@@ -54,24 +54,6 @@ function boardRecord(title, recipe, brief, parent = null) {
   const stages = RECIPES[recipe].stages;
   return { id: uid(), title, recipe, brief, stage: stages[0], parent,
     frames: Object.fromEntries(stages.map((stage) => [stage, defaultFrame(stage)])) };
-}
-
-function sampleData() {
-  const board = boardRecord('East approach', 'location', 'Ruined Gothic crossing. Keep the doorway visible from the first step. Leave the central path exposed.');
-  board.id = 'east-approach';
-  board.sample = true;
-  const frame = board.frames.concept;
-  const art = [
-    ['causeway', 'Root causeway', 0, 62, 235, 225, 'A'],
-    ['tower', 'Fallen bell tower', 256, 14, 414, 258, 'B'],
-    ['lift', 'Pilgrim’s lift', 693, 81, 264, 206, 'C'],
-  ];
-  frame.cards = art.map(([id, title, x, y, w, h, option]) => ({ id, kind: 'draft', x, y, w, h, caption: title, option,
-    revisionId: `${id}-v1`, revisions: [{ id: `${id}-v1`, title, url: `/storyboard-art/${id}.jpg`, kind: 'Concept art' }] }));
-  frame.cards.push({ id: 'keep', kind: 'note', x: 983, y: 29, w: 227, h: 153, caption: 'Keep',
-    text: 'The doorway must be visible from the first step. Keep the crossing exposed.', private: true });
-  frame.pick = 'tower';
-  return { activeBoard: board.id, boards: [board] };
 }
 
 export async function mountStoryboard(root, { openAgent, runAgent, demo = false, project = 'Hoard', loadLive3d = () => import('./live3d.js'), loadFocus3d = () => import('./focus3d.js'),
@@ -230,8 +212,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       const response = await fetch(ENDPOINT);
       if (!response.ok) throw new Error('Could not load boards');
       const result = await response.json();
-      data = Array.isArray(result.data?.boards) && result.data.boards.length ? result.data :
-        demo ? demoProjects(() => sampleData().boards[0], STAGES, result.demoModels) : sampleData();
+      if (Array.isArray(result.data?.boards) && result.data.boards.length) data = result.data;
+      else {
+        const sample = almosBoard(result.demoModels);
+        data = { activeBoard: sample.id, boards: [sample] };
+      }
       boardCamera.forget();
       // A freshly paired demo must be discoverable before the first manual edit.
       const unsavedDemo = demo && result.demoModels && !result.revision;
@@ -263,19 +248,20 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function renderMap(target = host) {
     disposeMap?.();
     disposeMap = mountMap(target, {
-      boards:data.boards, project:board().sample ? 'Archtree' : project, stages:STAGES, recipes:RECIPES,
+      boards:data.boards, project, stages:STAGES, recipes:RECIPES,
       layout:data.map || {}, preview, esc, status:'Saved', stale,
       newBoard:() => openNewBoard(),
       deleteBoard,
-      addDemo: data.boards.some(item => item.walkthrough) ? null : () => {
-        const example = sampleData().boards[0];
-        example.id = uid();
+      addDemo: data.boards.some(item => item.walkthrough) ? null : async () => {
+        const response = await fetch('/api/demo', { method: 'POST' }).catch(() => null);
+        if (!response?.ok) return announce('Could not add the demo.');
+        const example = almosBoard(await response.json(), uid());
         example.title += ' · Full demo';
-        edit(() => data.boards.push(populateExample(example, STAGES)));
+        edit(() => data.boards.push(example));
         const cover = coverPosition(host, example.id);
         showBoard(example.id);
         foldMap(host, cover);
-        announce('Example approvals only. Review is still a draft.', true);
+        announce('Example approvals only. The walk is still a draft.', true);
       },
       openBoard(id) {
         const cover = coverPosition(host, id);
@@ -1499,11 +1485,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   function openUpload({ files = [], point } = {}) {
     const toBoard = board();
     const toStage = toBoard.stage;
-    const sample = toBoard.sample && toStage === 'whitebox';
     const queued = Array.from(files);
     const names = queued.length ? `<p>${esc(queued.map((file) => file.name).join(', '))}</p>` : '';
     modal({ title: info().add, description: 'Local files are copied into Hoard drafts. Library assets are linked by reference.',
-      body: `${names}${queued.length ? '' : `<label>Files<input type="file" name="files" accept="${DRAFT_FORMATS}" multiple><span class="sb-fieldhint">Images, video, Blender, GLB, FBX, OBJ or ZIP. Up to 100 MB per file.</span></label>`}${sample ? `<div class="sb-inline">${button('sample-blockout', 'Add illustrative blockout', 'cube')}</div>` : ''}`, footer: `${!queued.length ? button('library', 'Open library', 'library') : ''}${submitButton('Copy into drafts')}`,
+      body: `${names}${queued.length ? '' : `<label>Files<input type="file" name="files" accept="${DRAFT_FORMATS}" multiple><span class="sb-fieldhint">Images, video, Blender, GLB, FBX, OBJ or ZIP. Up to 100 MB per file.</span></label>`}`, footer: `${!queued.length ? button('library', 'Open library', 'library') : ''}${submitButton('Copy into drafts')}`,
       async onSubmit(values) {
         const chosen = queued.length ? queued : values.getAll('files').filter((file) => file.size > 0);
         if (!chosen.length) throw new Error('Choose a file to add.');
@@ -1824,11 +1809,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const approveButton = newTake
       ? `<button type="submit" class="sb-btn sb-primary" value="generate">Approve &amp; generate ${esc(nextLabel)}</button><button type="submit" class="sb-btn" value="only">Approve only</button>`
       : submitButton(continuing ? 'Approve & continue' : stage === 'concept' && next === 'whitebox' ? 'Approve and open whitebox' : stageInfo.accept);
-    const previewOnly = target.sample && stage === 'whitebox' && revision.url === '/storyboard-art/whitebox.jpg';
     let captured;
     const checks = stageInfo.checks.map((check) => `<label class="sb-check"><input type="checkbox" name="check" value="${esc(check)}"${checkValues[check] ? ' checked' : ''}><span>${esc(check)}</span></label>`).join('');
     modal({ title: stageInfo.accept, description: `${selected.caption} · v${selected.revisions.indexOf(revision) + 1}`,
-      body: `${impact}${override}${facts ? '<p>'+esc(facts)+'</p>' : ''}${missing.length ? '<p class="sb-warning">Missing or renamed since the model this was made from: '+esc(missing.join(', '))+'</p>' : ''}${gates.measurements[stageInfo.kind] ? '<p>'+esc(revision.assessment?.summary || 'Measurement unverified · No measured result recorded.')+'</p>' : ''}${checks}${previewOnly ? '<p>This blockout illustrates the layout. Record measured checks against your own working blockout.</p>' : ''}${unresolved.length ? `<p>Review the earlier ${esc(unresolved.map((dep) => detailsFor(dep.stage).label.toLowerCase()).join(', '))} decision first.</p>` : ''}<label>${stage === 'concept' ? 'What should stay?' : 'Decision notes and measured evidence'}<textarea name="rationale" maxlength="4000" placeholder="${stage === 'concept' ? 'Keep the doorway visible from the first step.' : 'Record the capture, dimensions and entry points.'}"></textarea></label>${next ? `<p>Approval saves this revision and opens ${esc(detailsFor(next).label)}.</p>${handoff}` : '<p>Approval saves this revision to the storyboard.</p>'}${revision.asset ? '<p>Hoard will fingerprint the source. When copying is available, a retained snapshot keeps the approved file accessible.</p>' : ''}`,
+      body: `${impact}${override}${facts ? '<p>'+esc(facts)+'</p>' : ''}${missing.length ? '<p class="sb-warning">Missing or renamed since the model this was made from: '+esc(missing.join(', '))+'</p>' : ''}${gates.measurements[stageInfo.kind] ? '<p>'+esc(revision.assessment?.summary || 'Measurement unverified · No measured result recorded.')+'</p>' : ''}${checks}${unresolved.length ? `<p>Review the earlier ${esc(unresolved.map((dep) => detailsFor(dep.stage).label.toLowerCase()).join(', '))} decision first.</p>` : ''}<label>${stage === 'concept' ? 'What should stay?' : 'Decision notes and measured evidence'}<textarea name="rationale" maxlength="4000" placeholder="${stage === 'concept' ? 'Keep the doorway visible from the first step.' : 'Record the capture, dimensions and entry points.'}"></textarea></label>${next ? `<p>Approval saves this revision and opens ${esc(detailsFor(next).label)}.</p>${handoff}` : '<p>Approval saves this revision to the storyboard.</p>'}${revision.asset ? '<p>Hoard will fingerprint the source. When copying is available, a retained snapshot keeps the approved file accessible.</p>' : ''}`,
       footer: `${stageInfo.checks.length ? button('save-checks', 'Save checks') : ''}${approveButton}`,
       id: 'approval',
       async onSubmit(values, form, submit) {
@@ -2999,10 +2983,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     note: () => addNote(),
     library: () => openLibrary(),
     upload: () => openUpload(),
-    'sample-blockout'() {
-      closeDialog();
-      createCandidates([{ name: 'Crossing blockout', url: '/storyboard-art/whitebox.jpg', kind: 'Illustrative blockout' }]);
-    },
     card: value => openCard(named(value)),
     focus3d(value) { void openFocus3d(named(value)); },
     'play-card'(value) { void playCard(named(value)); },

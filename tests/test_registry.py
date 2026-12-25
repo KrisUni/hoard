@@ -49,7 +49,7 @@ class RegistryTests(unittest.TestCase):
         return self.registry.placement(board_id, stage, card_id)
 
     def test_migration_assigns_identities_without_touching_the_document(self):
-        concept = [card("tower", revision("tower-v1", url="/storyboard-art/tower.jpg")),
+        concept = [card("tower", revision("tower-v1", url="/storyboard-art/concept.jpg")),
                    {"id": "keep", "kind": "note", "caption": "Keep", "text": "Visible doorway"}]
         data = {"activeBoard": "east", "boards": [board("east", {"concept": concept, "whitebox": []})]}
         self.document = self.workspace.save("boards", 0, data)
@@ -63,8 +63,8 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual((tower["name"], tower["type"], tower["status"]), ("tower", "Environment", "draft"))
         self.assertEqual(tower["currentRevision"], 1)
         self.assertEqual(tower["representationList"][0]["role"], "concept_art")
-        self.assertEqual(tower["thumbnail"], "/storyboard-art/tower.jpg")
-        self.assertEqual(tower["revisionHistory"][0]["image"], "/storyboard-art/tower.jpg")
+        self.assertEqual(tower["thumbnail"], "/storyboard-art/concept.jpg")
+        self.assertEqual(tower["revisionHistory"][0]["image"], "/storyboard-art/concept.jpg")
         with self.assertRaises(FileNotFoundError):
             self.asset_for("east", "concept", "keep")  # notes are not assets
         # Running again is a no-op.

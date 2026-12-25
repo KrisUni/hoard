@@ -177,7 +177,7 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
     const object = role === 'blender_object';
     return `<label>Link type<select name="role" data-ha-role>${Object.entries(ROLE_LABELS).map(([id, label]) =>
       `<option value="${id}" ${role === id ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
-      <label>File or Unreal path<input name="path" required maxlength="1024" list="ha-unreal-paths" placeholder="EastBridge.blend or /Game/Archtree/SM_Bridge" value="${esc(ref[pathKey(role, ref)] || '')}"></label>
+      <label>File or Unreal path<input name="path" required maxlength="1024" list="ha-unreal-paths" placeholder="Almos.blend or /Game/Characters/SM_Almos" value="${esc(ref[pathKey(role, ref)] || '')}"></label>
       <datalist id="ha-unreal-paths">${unrealPaths.slice(0, 500).map((path) => `<option value="${esc(path)}"></option>`).join('')}</datalist>
       <label data-ha-object ${object ? '' : 'hidden'}>Blender object<input name="object" maxlength="1024" ${object ? 'required' : ''} value="${esc(ref.object || '')}"></label>
       <label>Label (optional)<input name="label" maxlength="200" value="${esc(editing?.label || '')}"></label>

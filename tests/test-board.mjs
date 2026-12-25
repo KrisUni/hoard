@@ -2,6 +2,7 @@ import {installFocusFixture} from './focus-fixture.mjs';
 import assert from 'node:assert/strict';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
+import {populateExample, sampleData} from './classic-board.mjs';
 const {window,document}=parseHTML('<html><body><main id="root"></main></body></html>');
 globalThis.window=window; globalThis.document=document;globalThis.ResizeObserver=class{observe(){} disconnect(){}};window.matchMedia=()=>({matches:true});
 globalThis.CSS={escape:s=>s}; globalThis.requestAnimationFrame=f=>setTimeout(f,1);
@@ -10,7 +11,7 @@ Object.defineProperties(proto,{clientWidth:{get(){return 1280}},clientHeight:{ge
 proto.getClientRects=()=>[{}];proto.setPointerCapture=()=>{};proto.getBoundingClientRect=()=>({left:0,top:0,width:1280,height:650});
 proto.showModal=proto.show=function(){this.open=true};proto.close=function(){this.open=false};
 globalThis.FormData=class{constructor(el){this.fields=[...el.querySelectorAll('[name]')].filter(e=>e.type!=='checkbox'||e.checked)}getAll(k){return this.fields.filter(e=>e.getAttribute('name')===k).map(e=>e.value||e.getAttribute('value')||'')}get(k){return this.getAll(k)[0]}has(k){return !!this.getAll(k).length}};
-let state={revision:0,data:{}};const item={uid:'one',id:'tex/stone.jpg',name:'Stone',thumb:true,tab:'textures'};
+let state={revision:0,data:sampleData()};const item={uid:'one',id:'tex/stone.jpg',name:'Stone',thumb:true,tab:'textures'};
 globalThis.fetch=async(path,opt={})=>{
  let data;
  if(path==='/api/catalogue') data={items:[item]};
@@ -19,6 +20,7 @@ globalThis.fetch=async(path,opt={})=>{
   if(opt.method==='POST') {let body=JSON.parse(opt.body);assert.equal(body.revision,state.revision);state={revision:state.revision+1,data:body.data}}
   data=state;
  } else if(path.startsWith('/api/upload?')) data={name:'Screen.png',sha256:'screen',url:'/drafts/screen.png'};
+ else if(path==='/api/demo') data=Object.fromEntries(['whitebox','geometry','textured','walk'].map(key=>[key,{url:`/drafts/${key}.glb`,preview:`/drafts/${key}.png`}]));
  else if(path==='/api/snapshot') data={sha256:'abc',url:'/drafts/stone.jpg',name:'stone.jpg'};
  else throw Error('Unexpected '+path);
  return {ok:true,json:async()=>structuredClone(data)};
@@ -192,7 +194,7 @@ const loadImage = installFocusFixture(window,document,dispatch);
 assert.equal(root.querySelector('[data-sb-action=draw]'),null);
 gesture(card('tower'),0,0,{detail:2});  // a double-click opens Focus
 await wait();
-assert.equal(loadImage(1280,650),'/storyboard-art/tower.jpg');
+assert.equal(loadImage(1280,650),'/drafts/tower.jpg');
 q('[data-focus-tool=draw]').click();
 assert.equal(q('.hf-stage').dataset.tool,'draw');
 gesture(q('.hf-stage'),80,40);
@@ -237,16 +239,16 @@ console.log('PASS select without picking, resize, arrows, groups, collapse, mark
 console.log('PASS reopen, vertical stage reveal, scroll targeting, shared pan and zoom, cross-phase arrows, storyboard move, undo, notes, approvals, whitebox stop, agent result, blocking checks, library, snapshot and overview');
 
 
-// Loading the sample into a populated workspace must preserve the original.
+// A populated six-phase board beside the first one.
 await wait(400);
-const savedBefore = structuredClone(state.data.boards);
+const [classic] = sampleData().boards;
+state.data.boards.push(populateExample(Object.assign(classic,{id:'classic'})));
 const demoRoot = document.createElement('main');
 document.body.appendChild(demoRoot);
 await mountStoryboard(demoRoot,{demo:true});
 await wait();
-demoRoot.querySelector('[data-map-action=demo]').click();
+demoRoot.querySelector('[data-map-board=classic]').click();
 await wait(350);
-assert.deepEqual(state.data.boards.slice(0,-1),savedBefore);
 const example = state.data.boards.at(-1);
 assert.ok(example.walkthrough);
 assert.equal(example.frames.build.approvals[0].dependencies.length,2);
@@ -261,10 +263,6 @@ assert.ok(demoRoot.querySelector('[data-sb-section=whitebox] [data-sb-action=sta
 for(const [id, source] of Object.entries(example.frames)){
  assert.ok(source.cards.length>=3);
  assert.ok(source.cards.some(c=>c.kind==='note'));
- for(const card of source.cards.filter(c=>c.kind==='draft')){
-  const url=card.revisions[0].url;
-  assert.ok((await import('node:fs')).existsSync(new URL('../web'+url,import.meta.url)),url);
- }
 }
 demoRoot.querySelector('[data-sb-action=fit-all]').click();
 const [,origin,scale]=camera(demoRoot);
@@ -348,9 +346,19 @@ state={revision:0,data:{}};
 const fresh=document.createElement('main');
 document.body.appendChild(fresh);
 await mountStoryboard(fresh,{demo:true});
-assert.equal(fresh.querySelectorAll('[data-map-board]').length,3);
-assert.equal(fresh.querySelector('[data-map-board] strong').textContent,'East approach');
-fresh.querySelector('[data-map-board=sample-lift]').click();
-assert.equal(fresh.querySelectorAll('[data-sb-section]').length,1);
-console.log('PASS three project covers, separate editable walkthrough, six populated phases, demo pins, fit all and top edge');
+assert.deepEqual([...fresh.querySelectorAll('[data-map-board] strong')].map(e=>e.textContent),['Almos']);
+fresh.querySelector('[data-map-board=demo-almos]').click();
+assert.equal(fresh.querySelector('[data-sb-card=almos-concept] img').getAttribute('src'),'/storyboard-art/concept.jpg');
+// Adding the full demo keeps the boards that were there.
+state={revision:1,data:sampleData()};
+const kept=structuredClone(state.data.boards);
+const added=document.createElement('main');
+document.body.appendChild(added);
+await mountStoryboard(added,{});
+added.querySelector('[data-map-action=demo]').click();
+await wait(350);
+assert.deepEqual(state.data.boards.slice(0,-1),kept);
+assert.equal(state.data.boards.at(-1).title,'Almos · Full demo');
+assert.equal(state.data.boards.at(-1).frames.animation.cards[0].revisions[0].url,'/drafts/walk.glb');
+console.log('PASS six populated phases, demo pins, fit all, top edge, Almos sample and adding the full demo');
 process.exit(0);

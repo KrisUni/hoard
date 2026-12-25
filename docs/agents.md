@@ -10,15 +10,15 @@ Pairing lets a client see all saved boards by default, including classic boards.
 
 Try this in a paired chat with a saved character and a walk clip. The browser can stay closed.
 
-> Find my Death Knight in Hoard. Use its skinned model and walk clip to make an in-place run loop. Save a separate draft for review.
+> Find Almos in Hoard. Use its skinned model and walk clip to make an in-place run loop. Save a separate draft for review.
 
-For a quick check with the simpler built-in demo, open it once to save its boards and try this.
+For a quick check with the built-in demo, open it once to save its board and try this.
 
-> Show me the crowned helm in Hoard. Wait for my answer before making changes.
+> Show me Almos's geometry in Hoard. Wait for my answer before making changes.
 
 An open Hoard page moves to that card by itself, once you are not typing, dragging or in a dialog. The returned link opens the same card in a new tab. Mark the card up or edit it in 3D and save, then tell the chat what you want. It can see which card is open.
 
-> Make an alternate of this one with shorter horns. Show me a preview before submitting.
+> Make an alternate of this one with a longer cloak. Show me a preview before submitting.
 
 Your saved markup, cues and 3D notes go with the request. Previews appear in the corner of the board, and a finished draft gets a notice there. The same bridge process must stay connected. If it restarts, cancel stranded runs and request fresh ones. Another chat cannot claim a targeted job through a separate bridge. Browser-initiated jobs queued for a client remain available to that client's bridges.
 
