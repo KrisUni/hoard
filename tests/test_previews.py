@@ -110,6 +110,26 @@ class PreviewTests(unittest.TestCase):
         self.assertEqual(blended.get(glb["sha256"])["glb"], glb["url"])  # a GLB source is never re-exported
         self.assertTrue(blended.get(glb["sha256"])["thumb"])
 
+    def test_a_browser_picture_stays_until_blender_makes_one(self):
+        glb = self.draft("bridge.glb", b"glTF-bridge")
+        drawn, later = (self.draft(name, name.encode())["url"] for name in ("drawn.png", "later.png"))
+        self.save(board(card("a", {"id": "a1", "url": glb["url"]})))
+        before = self.workspace.load("boards")
+        previews = self.previews()
+        # The background worker has not seen this draft yet.
+        self.assertEqual(previews.keep_thumb(glb["sha256"], drawn)["thumb"], drawn)
+        self.assertEqual(previews.keep_thumb(glb["sha256"], later)["thumb"], drawn)  # a second tab changes nothing
+        self.assertEqual(self.workspace.load("boards"), before)
+        with self.assertRaises(ValueError):
+            previews.keep_thumb(glb["sha256"], glb["url"])
+        with self.assertRaises(FileNotFoundError):
+            previews.keep_thumb(glb["sha256"], f"/drafts/{'0' * 64}.png")
+
+        blended = self.previews(self.fake_blender())
+        blended.recover()
+        self.assertEqual(blended.run_pending(), 1)
+        self.assertNotIn(blended.get(glb["sha256"])["thumb"], (None, drawn))
+
     def test_previews_are_shared_by_digest_and_isolated(self):
         obj = self.draft("bridge.obj", OBJ)
         again = self.draft("copy-of-bridge.obj", OBJ)

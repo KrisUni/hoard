@@ -35,7 +35,7 @@ Object.assign(frames.whitebox,{cards:[
   {id:'sketch',kind:'draft',x:460,y:10,w:400,h:225,caption:'Sketch',revisionId:image.id,revisions:[image]},
 ],pick:'block',viewport:{x:24,y:70,z:.9}});
 frames.build.run = {job:'revise-1',card:'build',started:new Date().toISOString()};
-const uploads = [];
+const uploads = [], thumbs = {};
 const editedURL = `/drafts/${'e'.repeat(64)}.glb`;
 const changes = [{ node: 1, remove: true }];
 let db={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'West tower',recipe:'location',stage:'whitebox',brief:'Keep the route visible.',frames}]}};
@@ -50,7 +50,9 @@ globalThis.fetch = async (url,options={})=>{
     return {ok:true,json:async()=>structuredClone(db)};
   }
   if(url==='/api/catalogue'||url==='/api/workspace/library')return {ok:true,json:async()=>({items:[],data:{}})};
-  if(url==='/api/previews')return {ok:true,json:async()=>({sources:{},previews:{},blender:false})};
+  if(url==='/api/previews')return {ok:true,json:async()=>({blender:false,sources:Object.fromEntries(Object.keys(thumbs).map(d=>[`draft:/drafts/${d}.glb`,d])),
+    previews:Object.fromEntries(Object.entries(thumbs).map(([d,thumb])=>[d,{status:'ready',glb:`/drafts/${d}.glb`,thumb}]))})};
+  if(url.startsWith('/api/previews/')){ const d=url.split('/')[3]; assert.ok(!thumbs[d],'one picture per model'); thumbs[d]=JSON.parse(options.body).url; return {ok:true,json:async()=>({})}; }
   if(url.startsWith('/api/upload?name=')){ uploads.push(decodeURIComponent(url.slice(17))); return {ok:true,json:async()=>({url:`/drafts/${'c'.repeat(64)}.png`,sha256:'c'.repeat(64),name:'x.png'})}; }
   throw Error('Unexpected request '+url);
 };
@@ -71,6 +73,11 @@ await foldEnd(q('.sb-unfolding'));
 await wait();
 
 const card = id => q(`[data-sb-card="${id}"]`);
+// Drafts that arrived without a picture get one, which stays out of the board.
+for (let i = 0; i < 100 && !card('build').querySelector('.sb-preview img'); i++) await wait(20);
+for (const id of ['block', 'build']) assert.ok(card(id).querySelector('.sb-preview img').getAttribute('src').startsWith(`/drafts/${'c'.repeat(64)}.png`));
+assert.deepEqual(Object.keys(thumbs), [digest, 'b'.repeat(64)]);
+assert.ok(!JSON.stringify(db.data).includes('c'.repeat(64)));
 assert.ok(card('block').querySelector('.sb-chip.sb-3d'), 'model cards show the 3D chip');
 assert.equal(card('sketch').querySelector('.sb-chip.sb-3d'), null, 'image cards do not');
 assert.equal(focusLoads, 0, '3D Focus loads only when a model is opened');

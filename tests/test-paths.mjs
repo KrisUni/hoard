@@ -59,6 +59,11 @@ Object.assign(f.geometry,{cards:[G1],pick:'G1',approvalId:approve(f.geometry,G1,
   followPath(b,'geometry','G1');
   assert.deepEqual(b.gates.map(g=>b.frames[g.id].pick),['A','W1','G1',null,null]);
   assert.deepEqual(b.gates.slice(0,3).map(g=>b.frames[g.id].approvalId),['ok-A','ok-W1','ok-G1'],'approvals come back with their path');
+  // A run keeps the picked card as an input and saves the reference it was given after it.
+  b.frames.geometry.cards.push(card('G2','/g2.glb',[pin('whitebox','W1'),pin('whitebox','W2')]));
+  assert.deepEqual(ends().filter(end=>end.includes('>G2')),['W2>G2'],'one string per gate, from the last input');
+  followPath(b,'geometry','G2');
+  assert.equal(b.frames.whitebox.pick,'W2','the path follows the reference');
 }
 
 const classic={id:'classic',title:'Classic concept',brief:'',stage:'concept',recipe:'concept',frames:{concept:gates.emptyFrame()}};

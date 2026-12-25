@@ -6,8 +6,8 @@ retained drafts (``/drafts/<digest>.<ext>``) and catalogue files. Hoard copies e
 into a private run folder and runs Blender with ``--factory-startup --disable-autoexec``.
 Scripts embedded in a .blend never run, and the original file is never opened in place.
 
-Without Blender, a GLB source is still its own preview, and other sources wait as
-``unavailable`` until Blender is found on a later start.
+Without Blender, a GLB source is still its own preview and an open board draws its thumbnail.
+Other sources wait as ``unavailable`` until Blender is found on a later start.
 """
 
 import hashlib
@@ -277,6 +277,19 @@ class Previews:
             db.execute(f"UPDATE hoard_previews SET status = 'queued', error = NULL, updated = {_stamp_now()} "
                        "WHERE digest = ? AND recipe = ?", (digest, RECIPE))
         self.wake()
+        return self.get(digest)
+
+    def keep_thumb(self, digest, url):
+        """Keep the picture a browser drew of a GLB. The first one stays until Blender makes its own."""
+        match = DRAFT_URL.fullmatch(url)
+        if not match or match[2] != "png":
+            raise ValueError("Provide an uploaded PNG.")
+        self.workspace.draft(url[8:])  # the upload must exist
+        self.discover()  # a draft that just arrived may not be registered yet
+        with self.workspace._connect(write=True) as db:
+            db.execute(f"""UPDATE hoard_previews SET thumb = ?, updated = {_stamp_now()}
+                           WHERE digest = ? AND recipe = ? AND status = 'ready' AND thumb IS NULL""",
+                       (url, digest, RECIPE))
         return self.get(digest)
 
     def index(self):
