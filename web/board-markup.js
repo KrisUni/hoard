@@ -34,7 +34,7 @@ export function originatingJob(card, revision) {
 // The rest answers questions about the board: details, inputs, approvals and what can start.
 export function createBoardMarkup({ getData, getBoard, getLayout, getState, getSelection, history, getJob, usageLabel, liveMarkup,
   blenderSends, captures, plans, buildChoice, lanes, detailsFor, labelsFor, isMesh, stale, locked, liveRevision, decisionFor,
-  parentRevision, inheritedReference, earlierBlocker, frameRunning, runsStep, canStart, cannotStart, stepEmpty }) {
+  parentRevision, inheritedReference, earlierBlocker, frameRunning, runsStep, canStart, cannotStart, stepEmpty, rerunCard }) {
   function menuBar() {
     const {overview} = getState();
     const compact = { css: 'sb-quiet', compact: true };
@@ -264,6 +264,8 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       if (active.length > 1) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${active.length} versions</span>${change || openStep}`;
       else if (active.length) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${run.card ? (target.gates ? 'an alternate' : 'a revision') : 'another take'}${run.agentName ? `<span class="sb-run-agent"> · ${esc(run.agentName)}</span>` : ''}</span><span class="sb-stat sb-live-line" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</span>${button('cancel-step', 'Cancel', 'close', { css: 'sb-quiet', value: run.job })}${change || openStep}`;
       else if (change) progress = `${run ? `<span class="sb-progress-reason" title="${esc(run.error)}">${esc(run.error)}</span>${button('retry-step', 'Retry', 'sparkle', { value: run.job })}` : ''}${change}${progress}`;
+      const again = !active.length && !run?.rerun && !target.flow && rerunCard(stage);
+      if (again) progress = `${button('run-again', 'Run again', 'redo', { value: stage, title: `Run the saved script of ${again.caption} on the new model. Uses no agent and no tokens. The script runs on this computer with your account’s permissions.` })}${progress}`;
     }
     return `<footer class="sb-footer"><div class="sb-actions"><span class="sb-stat">${selected.length ? selected.length+' selected' : count+' '+noun+(count === 1 ? '' : 's')}</span>${tools.join('')}</div><div class="sb-actions sb-progress">${progress}</div></footer>`;
   }

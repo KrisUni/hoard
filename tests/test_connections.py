@@ -234,6 +234,69 @@ class ConnectionTest(unittest.TestCase):
             self.assertEqual(changed, {**original, "edited": True})
             self.assertIsNone(unrelated)
 
+    def test_a_materials_script_runs_again_on_a_new_mesh_without_an_agent(self):
+        def mesh(size, name="Blade"):
+            return build_glb({"format": FORMAT, "parts": [{"name": name, "shape": "box", "position": [0, 0, 0], "size": [size, 1, 1]}]})
+        script = b"""
+from pathlib import Path
+from model_view import _open, render
+from model_writer import Model
+model = Model()
+model.doc, binary = _open('inputs/input-1.glb')
+model.data = bytearray(binary)
+assert Path('inputs/input-2.png').read_bytes().endswith(b'colors')
+names = {'Blade': 'Steel', 'Thin': 'Steel'}
+model.doc['materials'] = [dict(name=names[node['name']]) for node in model.doc['nodes'] if 'mesh' in node]
+for part in model.doc['meshes'][0]['primitives']:
+    part['material'] = 0
+if 'Thin' in str(model.doc['nodes']):
+    model.doc['nodes'][-1]['translation'] = [1, 0, 0]
+model.save('output/sword.glb')
+render('output/sword.glb', 'view.png')
+"""
+        with patch("connections.executable", return_value="/fake/client"), patch("jobs.executable", return_value="/fake/client"), \
+                patch("cli_runner.run_client", return_value=([("sword.glb", mesh(1))], [("build.py", script)])) as run:
+            self.connect("claude")
+            workspace = self.httpd.RequestHandlerClass.state.workspace
+            gates = [{"id": kind, "kind": kind, "label": kind} for kind in ("materials", "texturing")]
+            frame = {"cards": [], "pick": None, "evidence": {}, "approvals": [], "approvalId": None}
+            workspace.save("boards", workspace.load("boards")["revision"], {"boards": [
+                {"id": "sword", "title": "Sword", "gates": gates, "frames": {gate["id"]: frame for gate in gates}}]})
+
+            def finish(url, stage="materials", **choice):
+                task = self.request("jobs", self.brief(board="sword", stage=stage, inputs=[{"name": "Mesh v1.2" if "rerun" in choice else "Mesh", "url": url},
+                    *([] if "rerun" in choice else [{"name": "Colors", "url": colors}])], **choice))
+                for _ in range(400):
+                    if (task := self.request("jobs/" + task["id"]))["status"] in ("failed", "ready"):
+                        break
+                    time.sleep(.025)
+                return task
+
+            def upload(data, name="mesh.glb"):
+                return workspace.upload(name, data)["url"]
+            colors = upload(b"\x89PNG\r\n\x1a\ncolors", "colors.png")
+            made = finish(upload(mesh(1)), agent="claude", launch=True, buildWith="python")["results"][0]["sha256"]
+            again = finish(upload(mesh(2)), rerun=made)
+            self.assertEqual(again["status"], "ready", again)
+            self.assertEqual(run.call_count, 1)
+            self.assertEqual(again["results"][0]["modelStats"]["localSizes"], {"Blade": [2, 1, 1]})
+            # The same mesh gives the same file. Its script still belongs to the agent's run.
+            self.assertEqual(finish(upload(mesh(2)), rerun=again["results"][0]["sha256"])["results"][0]["sha256"], again["results"][0]["sha256"])
+            # Its own draft has the script too, so the next mesh can start from either.
+            self.assertEqual(finish(upload(mesh(3)), rerun=again["results"][0]["sha256"])["status"], "ready")
+
+            for data, reason in ((mesh(2, "Handle"), "KeyError: 'Handle'"), (mesh(2, "Thin"), "positions changed")):
+                refused = finish(upload(data), rerun=made)
+                self.assertEqual((refused["status"], refused["results"]), ("failed", []))
+                self.assertIn(reason, refused["message"])
+            with self.assertRaises(HTTPError):
+                finish(upload(mesh(2)), "texturing", rerun=made)
+            self.request("connections/claude/disconnect", {})
+            self.connect("claude")  # a new pairing, as after restoring a backup from another computer
+            with self.assertRaises(HTTPError):
+                finish(upload(mesh(2)), rerun=made)
+            self.assertEqual(run.call_count, 1)
+
     def test_a_report_stays_with_its_draft_and_a_failed_run_keeps_its_model(self):
         model = build_glb({"format": FORMAT, "parts": [
             {"name": "Head", "shape": "box", "position": [0, 0, 0], "size": [1, 1, 1]}]})

@@ -4,6 +4,7 @@ import hashlib
 import math
 import struct
 from draft_review import document
+from model_view import _rows
 
 
 def inspect(data):
@@ -11,6 +12,41 @@ def inspect(data):
         return _inspect(data)
     except (ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError, RecursionError, struct.error):
         return {"error":"Could not verify this GLB. Check the mesh or export uncompressed triangles."}
+
+
+def _open(data):
+    return document(data), memoryview(data)[28 + struct.unpack_from("<I", data, 12)[0]:]
+
+
+def _surface(doc, binary, mesh):
+    """Every triangle of a mesh with all the values at its corners. How they are grouped or ordered does not matter."""
+    found = Counter()
+    for primitive in mesh["primitives"]:
+        kinds = tuple(sorted(primitive["attributes"]))
+        corners = list(zip(*(_rows(doc, binary, primitive["attributes"][kind]) for kind in kinds)))
+        order = [i for i, in _rows(doc, binary, primitive["indices"])] if "indices" in primitive else range(len(corners))
+        found.update((kinds, primitive.get("mode", 4), corners[i], corners[j], corners[k])
+                     for i, j, k in zip(order[::3], order[1::3], order[2::3], strict=True))
+    return found
+
+
+def materials_only(before, after):
+    """What else than its materials changed between two GLB files, as a sentence, or None. Every surface needs a named material."""
+    try:
+        (old, a), (new, b) = _open(before), _open(after)
+        places = [[{**node, "mesh": "mesh" in node} for node in doc["nodes"]] for doc in (old, new)]
+        if places[0] != places[1]:
+            return "Its parts, their names or their positions changed."
+        for was, now in zip(old["nodes"], new["nodes"]):
+            if "mesh" not in was:
+                continue
+            mesh = new["meshes"][now["mesh"]]
+            if _surface(old, a, old["meshes"][was["mesh"]]) != _surface(new, b, mesh):
+                return f"The shape, normals or UVs of {was.get('name', 'a part')} changed."
+            if not all("material" in part and new["materials"][part["material"]].get("name") for part in mesh["primitives"]):
+                return f"{was.get('name', 'A part')} has a surface without a named material."
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, struct.error):
+        return "Hoard could not compare it with the new model."
 
 
 def _inspect(data):
