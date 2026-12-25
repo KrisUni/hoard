@@ -186,6 +186,7 @@ assert.equal(q('.sb-work.is-active').dataset.sbSection,'concept');
 assert.ok(q('.sb-board-links [data-cross-phase]'));
 await click('unlink-phase');
 assert.equal(root.querySelector('.sb-board-links [data-cross-phase]'),null);
+gesture(card('lift'));  // a double-click on one of several selected cards would compare them
 gesture(card('tower'));
 const loadImage = installFocusFixture(window,document,dispatch);
 assert.equal(root.querySelector('[data-sb-action=draw]'),null);

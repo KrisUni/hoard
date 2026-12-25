@@ -138,19 +138,30 @@ export function movingCopy(source) {
   return copy;
 }
 
-// The lit scene and camera of a board card.
-function cardView(root, renderer, width, height, lighting) {
-  renderer.setSize(width, height, false);
+export function cardScene(root, lighting) {
   const scene = addLights(new THREE.Scene());
   scene.background = new THREE.Color(BACKGROUND);
   scene.add(root);
   const rig = lightingRig(scene);
   rig.update(root, lighting);
-  const sphere = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
-  const camera = new THREE.PerspectiveCamera(40, width / height, sphere.radius / 200, sphere.radius * 200);
+  return { scene, rig };
+}
+
+// A card crops a little. A room of 1 just fits the model at rest.
+export function cardCamera(bounds, aspect, room = .85) {
+  const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+  const camera = new THREE.PerspectiveCamera(40, aspect, sphere.radius / 200, sphere.radius * 200);
   camera.position.copy(sphere.center).addScaledVector(new THREE.Vector3(1, .7, 1.25).normalize(),
-    sphere.radius / Math.sin(THREE.MathUtils.degToRad(20)) * .85);
+    sphere.radius / Math.sin(THREE.MathUtils.degToRad(20)) * room);
   camera.lookAt(sphere.center);
+  return { camera, target: sphere.center };
+}
+
+// The lit scene and camera of a board card.
+function cardView(root, renderer, width, height, lighting) {
+  renderer.setSize(width, height, false);
+  const { scene, rig } = cardScene(root, lighting);
+  const { camera } = cardCamera(new THREE.Box3().setFromObject(root), width / height);
   return { rig, draw: () => renderer.render(scene, camera) };
 }
 
@@ -169,7 +180,7 @@ export async function playModel(url, canvas, lighting = null, clipOnly = false) 
     const bones = bonesOf(root);
     if (!animations.length && (clipOnly || !bones.length)) throw new Error('This model has no movement yet.');
     const clip = animations[0] || bendClip(root, bones.filter((bone) => bones.includes(bone.parent)));
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });  // card-flight.js copies the picture
     view = cardView(root, renderer, 1120, 632, lighting);
     if (!animations.length) showBones(root);
     const mixer = startClip(root, clip), clock = new THREE.Clock();

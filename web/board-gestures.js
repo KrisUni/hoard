@@ -19,7 +19,7 @@ const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 //   edit(change), render(), announce(message)
 //   focusSection(node), focusAt(clientY)  make a phase the active one
 //   selectCard(id, multi, focus), selectLink(link), unselectLink()
-//   writeNote(card), openCard(card)     a click on a note, a double click on a card
+//   writeNote(card), openCard(card)     a click on a note, a double click on a card. One of several selected cards keeps them selected
 //   connectObjects(from, to), armArrow(from), moveGate(stage, to)
 //   onPan()                             after a drag moved the canvas
 //   onEnd()                             after a gesture was finished or cancelled
@@ -183,11 +183,15 @@ export function createBoardGestures({ root, camera, boardView, getBoard, getArea
         if (!done.multi && done.source.kind === 'note' && !done.header) {
           lastTap = null;
           writeNote(done.source);
-        } else if (!done.multi && done.source.kind !== 'note' && (event.detail > 1 || (lastTap?.card === done.source && performance.now() - lastTap.time < 340))) {
+        } else if (done.source.kind !== 'note' && ((event.detail > 1 && !done.multi) || (lastTap?.card === done.source && performance.now() - lastTap.time < 340))) {
+          // The first click changed the selection. The double click is about the cards selected before it.
+          const before = lastTap?.card === done.source ? lastTap.selection : getSelection();
           lastTap = null;
+          const { id } = done.source;
+          setSelection(new Set(done.multi || before.has(id) ? [...before, id] : [id]));
           openCard(done.source);
         } else {
-          lastTap = done.multi ? null : { card: done.source, time: performance.now() };
+          lastTap = { card: done.source, time: performance.now(), selection: new Set(getSelection()) };
           selectCard(done.source.id, done.multi, true);
         }
       } else if (getSelection().size) {
@@ -284,6 +288,8 @@ export function createBoardGestures({ root, camera, boardView, getBoard, getArea
     if (gesture?.wire && event.target===getArea()) finish(event,true);
   });
   window.addEventListener('blur',cancelArrow);
+  // On a Mac, Ctrl + click asks for the browser's menu, which would swallow the click that selects a card.
+  root.addEventListener('contextmenu', (event) => { if (event.ctrlKey && event.target.closest('[data-sb-card]')) event.preventDefault(); });
   root.addEventListener('wheel', (event) => {
     if ((event.target.closest('.sb-prompt-text') || (event.target === document.activeElement && event.target.matches('.sb-note-body'))) && !event.ctrlKey && !event.metaKey) return;
     if (!camera.view || (gesture && !gesture.wire) || !event.target.closest('.sb-viewport') || !accepts()) return;
