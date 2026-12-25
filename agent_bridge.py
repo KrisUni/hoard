@@ -63,7 +63,8 @@ PAIRED_TOOLS = {
         "card": {"type":"string", "description":"Revise this card as a separate alternative. Supply revision_id too."},
         "revision_id": {"type":"string"}, "note": {"type":"string", "maxLength":2000},
         "dispatch": {"type":"string", "enum":["server","editor"], "description":"Single runs use the server by default."},
-        "references": {"type":"array", "maxItems":8, "description":"Extra saved inputs such as a walk clip for an animation.",
+        "references": {"type":"array", "maxItems":8, "description":"Extra saved inputs such as a walk clip for an animation. "
+                       "A model replaces the card picked in its gate as the source.",
                        "items":{"type":"object", "additionalProperties":False,
                                 "properties":{k:{"type":"string"} for k in ("board","stage","card","revision_id")},
                                 "required":["board","stage","card","revision_id"]}},

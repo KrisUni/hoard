@@ -93,6 +93,15 @@ export function strings(board, stages) {
   }));
 }
 
+// The card one step down (1) or up (-1) a card's string. At a fork the lit path wins, then the nearest gate.
+export function nextOnPath(board, stages, {stage, cardId}, step) {
+  const order = board.gates.map(gate => gate.id);
+  const [near, far] = step > 0 ? ['from', 'to'] : ['to', 'from'];
+  const distance = string => Math.abs(order.indexOf(string[far].stage) - order.indexOf(stage));
+  return strings(board, stages).filter(string => string[near].stage === stage && string[near].cardId === cardId)
+    .sort((one, two) => two.lit - one.lit || distance(one) - distance(two))[0]?.[far];
+}
+
 export function stringsMarkup(board, stages) {
   const list = strings(board, stages).sort((one, two) => one.lit - two.lit);
   if (!list.length) return '';

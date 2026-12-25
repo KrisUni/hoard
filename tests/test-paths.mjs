@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
-import {followPath, strings} from '../web/paths.js';
+import {followPath, nextOnPath, strings} from '../web/paths.js';
 import * as gates from '../web/gates.js';
 const {window,document}=parseHTML('<html><body><main></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
@@ -64,6 +64,12 @@ Object.assign(f.geometry,{cards:[G1],pick:'G1',approvalId:approve(f.geometry,G1,
   assert.deepEqual(ends().filter(end=>end.includes('>G2')),['W2>G2'],'one string per gate, from the last input');
   followPath(b,'geometry','G2');
   assert.equal(b.frames.whitebox.pick,'W2','the path follows the reference');
+  // Up and Down along a string. At a fork the lit path wins.
+  const next=(stage,cardId,step)=>nextOnPath(b,on(),{stage,cardId},step)?.cardId;
+  assert.deepEqual([next('concept','B',1),next('whitebox','W2',1),next('geometry','G2',-1)],['W2','G2','W2']);
+  followPath(b,'geometry','U');
+  assert.equal(next('whitebox','W2',1),'U');
+  assert.deepEqual([next('geometry','U',1),next('concept','B',-1)],[undefined,undefined],'nothing past an end');
 }
 
 const classic={id:'classic',title:'Classic concept',brief:'',stage:'concept',recipe:'concept',frames:{concept:gates.emptyFrame()}};
@@ -126,6 +132,16 @@ const editor=await mountStoryboard(root,{runAgent:async(brief,request,id,build)=
 q('[data-map-board="b"]').click(); await wait();
 assert.equal(root.querySelectorAll('.sb-strings .is-lit').length,2);
 assert.ok(q('[data-sb-card="B"]').classList.contains('is-off-path'));
+
+// Up and Down walk the string and move nothing. Shift + Down still moves the card.
+const press=async(key,shiftKey=false)=>{document.dispatchEvent(Object.assign(new window.Event('keydown',{bubbles:true,cancelable:true}),{key,shiftKey})); await wait(400)};
+const chosen=()=>[...root.querySelectorAll('.sb-card.is-selected')].map(e=>e.dataset.sbCard).join();
+const heights=()=>['concept','whitebox','geometry'].map(id=>frames()[id].cards[0].y);
+await tap('A');
+for(const [key,id] of [['ArrowDown','W1'],['ArrowDown','G1'],['ArrowDown','G1'],['ArrowUp','W1'],['ArrowUp','A']]){await press(key); assert.equal(chosen(),id,key)}
+assert.deepEqual([picks(),heights()],[['A','W1','G1'],[0,0,0]]);
+await press('ArrowDown',true);
+assert.deepEqual([chosen(),heights()],['A',[10,0,0]]);
 
 // Alternate: a new card, and the original keeps its version, pick and approval.
 await tap('W1');

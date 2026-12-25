@@ -11,7 +11,8 @@ export const shortcutsMarkup = `<dl class="sb-details-list">
   <dt>Zoom</dt><dd>Ctrl or Cmd + scroll. F fits this phase. Shift + 1 opens history.</dd>
   <dt>Select</dt><dd>Hold Ctrl, Cmd or Shift while clicking cards or dragging a selection box.</dd>
   <dt>Gates</dt><dd>Drag a gate by its name to move it. The concept stays first. × removes a gate; Undo or Gates brings it back with its work.</dd>
-  <dt>Paths</dt><dd>Strings show which card was made from which. Click a card to light its path; the next Make builds from it. Every path keeps its own approvals.</dd>
+  <dt>Paths</dt><dd>Strings show which card was made from which. Click a card to light its path; the next Make builds from it. Every path keeps its own approvals. Up and Down go from the selected card to the next one along its string.</dd>
+  <dt>Nudge</dt><dd>Shift + arrow keys move the selected cards.</dd>
   <dt>Alternate</dt><dd>Makes a changed version next to the original. Nothing is replaced.</dd>
   <dt>Field size</dt><dd>Drag the dotted line under a field to make it taller or shorter.</dd>
   <dt>Resize</dt><dd>Drag a selected corner. Hold Shift to keep proportions.</dd>

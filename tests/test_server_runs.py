@@ -107,6 +107,26 @@ class BrowserFreeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Choose a concept"):
             server_runs.brief(self.ws, doc, board, dict(gate="palette"))
 
+    def test_a_referenced_model_replaces_the_picked_card_as_the_source(self):
+        doc = self.ws.load("boards")
+        board = doc["data"]["boards"][0]
+        kinds = ("materials", "texturing", "skinning")
+        board["gates"] = [dict(id=kind, kind=kind, label=kind) for kind in kinds]
+        board["frames"] = {kind: dict(cards=[]) for kind in kinds}
+        for stage, key, suffix in (("materials", "old", ".glb"), ("materials", "new", ".glb"),
+                                   ("materials", "clip", ".mp4"), ("texturing", "painted", ".glb")):
+            revision = dict(self.ws.upload(key + suffix, self.model if suffix == ".glb" else b"clip"), id=key, title=key)
+            board["frames"][stage]["cards"].append(dict(id=key, caption=key, revisionId=key, revisions=[revision]))
+        board["frames"]["materials"]["pick"] = "old"
+        # The model files are identical here, so the saved sources are compared, not the inputs.
+        for gate, stage, key, expected in (("texturing", "materials", "new", ["new"]),
+                                           ("skinning", "texturing", "painted", ["painted"]),
+                                           ("texturing", "materials", "clip", ["old", "clip"])):
+            reference = dict(board="test", stage=stage, card=key, revision_id=key)
+            brief = server_runs.brief(self.ws, doc, board, dict(gate=gate, references=[reference]))
+            self.assertEqual([pin["cardId"] for pin in brief["dependencies"]], expected)
+            self.assertIn("old", brief["context"], "the picked card still travels with the job")
+
     def late_gate(self):
         """A character board whose twelve earlier gates each hold one picked file, plus a walk clip nobody picked."""
         doc = self.ws.load("boards")

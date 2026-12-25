@@ -62,8 +62,14 @@ def ensure_workflow(workspace, body):
     raise ValueError("Board changed. Inspect the gates again.")
 
 
-def thread(board, stage):
-    """The accepted or picked card of every earlier gate, nearest first, then the linked source."""
+def is_model(rev):
+    return str(rev.get("url", "")).lower().endswith((".glb", ".obj", ".fbx", ".blend"))
+
+
+def thread(board, stage, models=None):
+    """The accepted or picked card of every earlier gate, nearest first, then the linked source.
+
+    `models` is gate -> card id for cards that stand in for the picked one."""
     gates = gate_control.stages(board)
     index = next(i for i, g in enumerate(gates) if g["id"] == stage)
     choices = []
@@ -72,6 +78,8 @@ def thread(board, stage):
         approved = next((a for a in frame.get("approvals", []) if a["id"] == frame.get("approvalId")), None)
         decision = frame.get("passed") or approved
         pick = decision["cardId"] if decision else frame.get("pick")
+        if models and models.get(gate["id"], pick) != pick:
+            pick, decision = models[gate["id"]], None
         card = next((c for c in frame["cards"] if c.get("id") == pick and c.get("kind") != "note"), None)
         if not card:
             continue
@@ -90,11 +98,11 @@ def thread(board, stage):
     return choices
 
 
-def upstream(board, stage):
+def upstream(board, stage, models=None):
     """The part of the thread a job is pinned to: when it changes, the result needs review."""
     gates = gate_control.stages(board)
     index = next(i for i, g in enumerate(gates) if g["id"] == stage)
-    choices = thread(board, stage)
+    choices = thread(board, stage, models)
 
     # Match web/gates.js sources. A palette is a reference, never a base model.
     def first(kind):
@@ -104,8 +112,7 @@ def upstream(board, stage):
     direction = first("concept")
     primary = next((pin for key, pin, _ in choices if key != "palette"), None)
     if board.get("mode") == "asset":
-        mesh = next((pin for _, pin, rev in choices if str(rev.get("url", "")).lower().endswith(
-            (".glb", ".obj", ".fbx", ".blend"))), None)
+        mesh = next((pin for _, pin, rev in choices if is_model(rev)), None)
         primary = (direction if kind == "whitebox" else mesh) or primary
     palette = first("palette") if kind in ("style_sheet", "materials", "texturing", "variants") else None
     selected = []
@@ -146,7 +153,12 @@ def brief(workspace, document, board, command):
 
     if command.get("card"):
         include(dict(boardId=board["id"], stage=stage, cardId=command["card"], revisionId=revision_id), True)
-    behind = upstream(board, stage)
+    # A referenced model replaces the card picked in its gate as the source. The picked one stays as background.
+    references = [dict(boardId=ref["board"], stage=ref["stage"], cardId=ref["card"], revisionId=ref["revision_id"],
+                       cardOnly=True) for ref in command.get("references", [])]
+    models = {pin["stage"]: pin["cardId"] for pin in references if pin["boardId"] == board["id"] and
+              is_model(source(document, *(pin[k] for k in ("boardId", "stage", "cardId", "revisionId")))[2])}
+    behind = upstream(board, stage, models)
     # Match missingInput in web/storyboard.js: without a chosen concept these would run on its file name alone.
     if gate["kind"] in ("palette", "style_sheet") and not any(kind == "concept" for kind, _, _ in thread(board, stage)):
         concept = next((g["id"] for g in gate_control.stages(board) if g["kind"] == "concept"), None)
@@ -161,9 +173,9 @@ def brief(workspace, document, board, command):
                 include(pin, pinned=False)
     if len(inputs) > 1:
         context.append("Build on the first input. The others are the rest of its thread, as reference.")
-    for ref in command.get("references", []):
-        include(dict(boardId=ref["board"], stage=ref["stage"], cardId=ref["card"],
-                     revisionId=ref["revision_id"], cardOnly=True))
+    for pin in references:
+        if pin not in pins:
+            include(pin)
     for item in board["frames"][stage]["cards"]:
         pin = item.get("pin") or {}
         if item.get("kind") != "note" or item.get("private") or pin.get("from"):
