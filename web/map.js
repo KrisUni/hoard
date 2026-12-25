@@ -43,7 +43,7 @@ function coverPreview(board, keys, preview) {
   return `<span class="hm-cover-empty">${icon('map', 86)}</span>`;
 }
 
-export function mountMap(host, {boards, project, stages, recipes, layout = {}, preview, esc, openBoard, newBoard, deleteBoard, addDemo, onChange, status = 'Saved', stale = () => false}) {
+export function mountMap(host, {boards, project, stages, recipes, layout = {}, preview, esc, openBoard, newBoard, renameBoard, deleteBoard, addDemo, onChange, status = 'Saved', stale = () => false}) {
   const boardById = new Map(boards.map(board => [board.id, board]));
   // Convert older free-form maps to reading order without reordering board data.
   const prior = layout.positions || {};
@@ -96,7 +96,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
         </svg>
         <span class="hm-sheet">${sheet}</span>
         <span class="hm-plate">${coverPreview(board, keys, preview)}</span>
-        <span class="hm-name"><strong>${esc(label(board))}</strong><small>${board.walkthrough ? 'Full demo' : esc(modesLabel(board) || type?.label || 'Storyboard')}</small></span>
+        <span class="hm-name"><strong title="Rename storyboard">${esc(label(board))}</strong><small>${board.walkthrough ? 'Full demo' : esc(modesLabel(board) || type?.label || 'Storyboard')}</small></span>
         <span class="hm-stage">${esc(stage(board))}</span>
         <span class="hm-progress" aria-hidden="true">${progress.map(item => item.markup).join('')}</span>
         <span class="hm-open" aria-hidden="true">${icon('arrow', 23)}</span>
@@ -378,6 +378,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     const cover = target.closest('[data-map-board]');
     if (cover) {
       if ((dragged || mode === 'pan' || space) && event.detail) return;
+      if (mode === 'select' && target.closest('.hm-name strong')) return renameBoard(cover.dataset.mapBoard);
       return activateBoard(cover.dataset.mapBoard);
     }
     const unlink = target.closest('.hm-unlink');
