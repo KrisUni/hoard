@@ -80,7 +80,7 @@ assert.throws(()=>gates.instance('vfx_layered','timing'));
 const b = gates.install({id:'b',recipe:'asset',title:'Crossing',control:'codex',brief:'Keep the entrance visible.'},gates.template('asset'));
 const concept = b.frames.concept;
 concept.cards = [{id:'art',kind:'draft',caption:'Tower',x:0,y:0,w:300,h:150,revisionId:'r1',
-  revisions:[{id:'r1',title:'Tower',url:'/storyboard-art/tower.jpg'}]},
+  revisions:[{id:'r1',title:'Tower',url:'/storyboard-art/concept.jpg'}]},
   {id:'private',kind:'note',caption:'Personal',text:'PRIVATE NOTE',private:true,x:450,y:0,w:300,h:160}];
 concept.pick='art';
 const state = {revision:1,data:{activeBoard:'b',boards:[b]}};

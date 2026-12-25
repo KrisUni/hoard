@@ -161,6 +161,7 @@ export function cardCamera(bounds, aspect, room = .85) {
 function cardView(root, renderer, width, height, lighting) {
   renderer.setSize(width, height, false);
   const { scene, rig } = cardScene(root, lighting);
+  root.updateMatrixWorld(true);  // a skinned model is measured through its bones
   const { camera } = cardCamera(new THREE.Box3().setFromObject(root), width / height);
   return { rig, draw: () => renderer.render(scene, camera) };
 }
