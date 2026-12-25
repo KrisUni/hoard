@@ -8,7 +8,7 @@ import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { sharedEngine, addLights, modelStats, movingCopy, startClip } from './live3d.js';
+import { sharedEngine, addLights, modelStats, movingCopy, startClip, prepare } from './live3d.js';
 import { bonesOf, showBones, bendClip, colorByBone, clearBones, strongestBone } from './bones3d.js';
 import * as C from './coords.js';
 import { normalizeLighting, lightingRig, MAX_LIGHTS } from './lighting3d.js';
@@ -549,7 +549,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   const transformOptions = { snap: false, local: false, ghosts: false };
   const history = { undo: [], redo: [] };
   let sketch = null;  // the stroke or mask being dragged
-  let baseline = '', saving = false, loaded = false;
+  let baseline = '', saving = false, loaded = false, preparing = false;
   let exitAfter = null, exitWhenSaved = false;  // a pending close, Details or Ask Agent
   const pinsHost = query('.f3-pins');
   const annotations = { strokes: new THREE.Group(), masks: new THREE.Group(), ghosts: new THREE.Group(), sketch: null };
@@ -2135,7 +2135,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   // ----- drawing -----
   function draw() {
     frameRequest = 0;
-    if (closed || canvas.parentElement !== viewHost) return;
+    if (closed || preparing || canvas.parentElement !== viewHost) return;
     if (moving?.mixers.length) {
       const passed = moving.clock.getDelta();  // one clock, so A and B stay in step
       for (const mixer of moving.mixers) mixer.update(passed);
@@ -2667,7 +2667,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   resize();
   engine.retain(url);
   retained.add(url);
-  const ready = engine.load(url).then(({ root: source }) => {
+  const ready = engine.load(url).then(async ({ root: source }) => {
     if (closed) return;
     model = cloneModel(source);
     scenes.a.add(model);
@@ -2700,6 +2700,10 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     syncTransformPanel();
     syncDirty();
     stage.focus({ preventScroll: true });
+    preparing = true;
+    try { await prepare(renderer, scenes.a, camera); } finally { preparing = false; }
+    if (closed) return;
+    request();
     // Opened from the revision timeline: start in Compare with the chosen revision as B.
     if (compareWith && others.some((entry) => entry.id === compareWith)) {
       setTool('compare');

@@ -113,6 +113,24 @@ export function addLights(scene) {
 
 export { dispose as disposeObject, stats as modelStats };
 
+// Compiles the materials and uploads the textures of a scene in small steps. Left to the first drawing, a large model
+// froze the page for most of a second.
+export async function prepare(renderer, scene, camera) {
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  // Not compileAsync: it never finishes when a material is disposed while it waits.
+  const compiling = [...renderer.compile(scene, camera)];
+  while (compiling.some((material) => renderer.properties.get(material).currentProgram?.isReady() === false)) await pause(10);
+  const textures = new Set();
+  scene.traverse((node) => {
+    for (const material of [node.material].flat().filter(Boolean))
+      for (const value of Object.values(material)) if (value?.isTexture) textures.add(value);
+  });
+  for (const texture of textures) {
+    renderer.initTexture(texture);
+    await pause();
+  }
+}
+
 // Loops a clip. The original must not move, so give this a copy from movingCopy or a fresh load.
 export function startClip(root, clip) {
   root.traverse((node) => { node.frustumCulled = false; });  // limbs leave the bounds of the rest pose
@@ -163,7 +181,7 @@ function cardView(root, renderer, width, height, lighting) {
   const { scene, rig } = cardScene(root, lighting);
   root.updateMatrixWorld(true);  // a skinned model is measured through its bones
   const { camera } = cardCamera(new THREE.Box3().setFromObject(root), width / height);
-  return { rig, draw: () => renderer.render(scene, camera) };
+  return { rig, prepare: () => prepare(renderer, scene, camera), draw: () => renderer.render(scene, camera) };
 }
 
 // Plays a model on its board card until the returned function is called. A rig without a clip bends its bones in turn.
@@ -184,6 +202,7 @@ export async function playModel(url, canvas, lighting = null, clipOnly = false) 
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });  // card-flight.js copies the picture
     view = cardView(root, renderer, 1120, 632, lighting);
     if (!animations.length) showBones(root);
+    await view.prepare();
     const mixer = startClip(root, clip), clock = new THREE.Clock();
     const next = () => {
       frame = requestAnimationFrame(next);
