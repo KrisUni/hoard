@@ -128,7 +128,9 @@ async function uploadSpatialData({name, document}, signal) {
 const STEP_MODEL = 'opus';
 
 // Start the paired CLI on a board step without opening the drawer. Returns the new job.
-export async function runAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId, buildWith = '', {client: preferred, paired = false, commandHandle, maxReviews, reviewTokenBudget} = {}) {
+export async function runAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId, buildWith = '', {client: preferred, paired = false, commandHandle, maxReviews, reviewTokenBudget, rerun} = {}) {
+  // Hoard runs a saved script by itself.
+  if (rerun) return {...await json('', {board, stage, revision, kind: 'manual', dependencies, request, route, context, inputs, requestId, rerun}), agentName: 'Saved script', buildWith: ''};
   const response = await fetch('/api/connections', {cache: 'no-store'});
   const ready = response.ok ? (await response.json()).clients.filter(({id, kind, connected, automatic}) =>
     kind === 'agent' && connected && (paired || automatic) && agentNames.has(id)) : [];
@@ -652,7 +654,7 @@ export function openAgent({stage, board, revision = '', request = '', context = 
       copy('MCP configuration', value);
       return;
     }
-    if (action === 'retry' && job.launch &&
+    if (action === 'retry' && job.launch && !job.rerun &&
         !await confirmAction(dialog,'Retrying runs the CLI again and may use provider credits.','Run again')) return;
     act(async () => {
       if (action === 'add') {

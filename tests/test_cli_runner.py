@@ -312,9 +312,10 @@ class LocalAgentRunnerTest(unittest.TestCase):
             import json, subprocess, sys
             from pathlib import Path
             prompt = json.loads(sys.stdin.readline())["message"]["content"][0]["text"]
-            assert "model_writer.py" in prompt and "model_view.py" in prompt
+            assert "model_writer.py" in prompt and "model_view.py" in prompt and "model_uv.py" in prompt
+            assert "Never use tail -f" in prompt
             assert "--allowedTools=Bash(./python-model)" in sys.argv
-            Path("build.py").write_text("from model_writer import Model; m=Model(); m.mesh('Tile',[(0,0,0),(1,0,0),(0,1,0)],[(0,1,2)]); m.save('output/tile.glb'); from model_view import render; render('output/tile.glb', 'view.png')")
+            Path("build.py").write_text("from model_writer import Model; m=Model(); m.mesh('Tile',[(0,0,0),(1,0,0),(0,1,0)],[(0,1,2)]); m.save('output/tile.glb'); from model_view import render; render('output/tile.glb', 'view.png'); from model_uv import unwrap; unwrap('output/tile.glb', 'output/tile.glb')")
             subprocess.run(["./python-model"], check=True)
             assert Path("view.png").read_bytes().startswith(b"\\x89PNG")
         """)

@@ -382,7 +382,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   // Job history is independent of board edits. Undo and deleting drafts do
   // not erase usage, and a retry is a separate job.
   let usageJobs = new Map();
-  const boardJobs = () => [...usageJobs.values()].filter(job => job.board === board().id);
+  const boardJobs = () => [...usageJobs.values()].filter(job => job.board === board().id && !job.rerun);  // a rerun has no agent to count
   function usageLabel() {
     const reported = boardJobs().filter(job => job.tokens);
     if (!reported.length) return 'Tokens';
@@ -390,8 +390,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   }
   function updateUsage(jobs) {
     if (!Array.isArray(jobs)) return;
-    usageJobs = new Map(jobs.filter(job => job.launch || job.agent || job.tokens).map(({ id, board, stage, model, agent, status, created, tokens, request, messages }) =>
-      [id, { board, stage, model, agent, status, created, tokens, request, messages }]));
+    usageJobs = new Map(jobs.filter(job => job.launch || job.agent || job.tokens).map(({ id, board, stage, model, agent, status, created, tokens, request, messages, buildWith, rerun }) =>
+      [id, { board, stage, model, agent, status, created, tokens, request, messages, buildWith, rerun }]));
     const label = host.querySelector('[data-sb-action="tokens"] span');
     if (label) label.textContent = usageLabel();
     const details = dialog.querySelector('[data-sb-usage]');
@@ -1090,7 +1090,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
   const boardMarkup = createBoardMarkup({ getData: () => data, getBoard: board, getLayout: () => boardView.layout,
     getState: viewState, getSelection: stageSelection, history: boardHistory,
     getJob: id => usageJobs.get(id), usageLabel, liveMarkup, blenderSends, captures, plans, buildChoice, lanes, detailsFor, labelsFor, isMesh,
-    stale, locked, liveRevision, decisionFor, parentRevision, inheritedReference, earlierBlocker, frameRunning, runsStep, canStart, cannotStart, stepEmpty });
+    stale, locked, liveRevision, decisionFor, parentRevision, inheritedReference, earlierBlocker, frameRunning, runsStep, canStart, cannotStart, stepEmpty, rerunCard });
   const boardView = createBoardView({ host, camera: boardCamera, markup: boardMarkup, getBoard: board, getArea: viewport, getSection: section,
     getState: viewState, lanes, onDrawn() {
       updateSave();
@@ -2015,6 +2015,32 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     return boardRuns.launch({ boardId: target.id, stage, run, retry, brief, request, buildWith: build, options });
   }
 
+  // The newest Materials draft whose saved script still applies: the model is new, and all else it was made from is the same.
+  function rerunCard(stage) {
+    const target = board();
+    if (!target.gates || typeof runAgent !== 'function' || detailsFor(stage).kind !== 'materials') return;
+    const [mesh, ...others] = inputsFor(stage), drafts = target.frames[stage].cards.filter(card => card.kind !== 'note');
+    const uses = (card, item) => activeRevision(card)?.dependencies?.some(pin => pin.revisionId === item.pin.revisionId);
+    // 3D edits that wait in a review are for an agent. The script would leave them out.
+    if (!/\.glb$/i.test(mesh?.revision.url || '') || mesh.revision.spatial3d || drafts.some(card => uses(card, mesh))) return;
+    return drafts.findLast(card => {
+      const job = usageJobs.get(activeRevision(card)?.jobId);
+      return job?.buildWith === 'python' && job.status === 'ready' && others.every(item => uses(card, item));
+    });
+  }
+
+  async function runAgain(stage, retry) {
+    if (stage !== activeStage()) activate(stage);
+    const target = board(), card = rerunCard(stage);
+    const reason = !card ? 'No saved script fits these inputs now.' : target.flow ? 'Stop the current gate run first.' : missingInput(stage);
+    if (reason) return announce(reason);
+    const [mesh] = inputsFor(stage), rerun = activeRevision(card).sha256;
+    const { stage: gate, board: id, revision, context, dependencies, route } = agentBrief(null, { direct: true });
+    return boardRuns.launch({ boardId: target.id, stage, retry, run: { started: stamp(), sourceKey: sourceKey(stage, target), rerun },
+      brief: { stage: gate, board: id, revision, context, dependencies, route, inputs: [{ name: mesh.title, url: mesh.revision.url }] },
+      request: `Run the saved script of ${card.caption} again on ${mesh.title}. No agent.`, options: { rerun } });
+  }
+
   async function cancelStep(id) {
     const { target } = boardRuns.find(id) || {};
     if (!target) return;
@@ -2936,11 +2962,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
       if (stepEmpty(value) || (board().gates && !frame().pick)) await openStart(value);
     },
     'revise-step': value => openRevise(value),
+    'run-again': value => runAgain(value),
     async 'retry-step'(value) {
       const { stage, phase } = boardRuns.find(value) || {}, run = findRun(phase, value);
       if (run) {
         notices.close(value);
-        await startTake(stage, { card: phase.cards.find((card) => card.id === run.card), note: run.note, retry: value });
+        if (run.rerun) await runAgain(stage, value);  // never an agent run that nobody asked for
+        else await startTake(stage, { card: phase.cards.find((card) => card.id === run.card), note: run.note, retry: value });
       }
     },
     'cancel-step': value => cancelStep(value),
