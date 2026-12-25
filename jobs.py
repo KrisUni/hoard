@@ -21,6 +21,7 @@ from urllib.parse import unquote, urlsplit
 
 import draft_review
 import gate_control
+import model_checks
 import server_runs
 from connections import AGENTS, executable, model_name
 from progress import Progress
@@ -388,6 +389,14 @@ class Jobs:
         if parent:
             payload["dependencies"] = parent.get("dependencies", [])
         route = parent or body
+        if rerun := route.get("rerun"):
+            _, original = self._saved_run(rerun)
+            board = next((b for b in document["data"].get("boards", []) if b["id"] == payload["board"]), {})
+            kind = next((g["kind"] for g in gate_control.stages(board) if g["id"] == payload["stage"]), None)
+            if kind != "materials" or original["stage"] != payload["stage"]:
+                raise ValueError("Only a Materials gate can run its saved script again.")
+            payload["rerun"] = rerun
+            route = {**route, "agent": original["agent"], "launch": True, "buildWith": "python", "model": ""}
         agent = route.get("agent")
         launch = route.get("launch", False)
         if type(launch) is not bool or (launch and not agent):
@@ -396,6 +405,9 @@ class Jobs:
             if not isinstance(agent, str) or agent not in AGENTS or payload["kind"] != "manual" or self.connections is None:
                 raise ValueError("Invalid job destination.")
             fingerprint = self.connections.route(agent, launch)
+            # Backups carry scripts but never a pairing, so scripts from another computer do not run here.
+            if rerun and original.get("_pair") != fingerprint:
+                raise ValueError("This script was not made with the current pairing. Make it with an agent instead.")
             model = route["model"] if "model" in route else self.connections.describe(agent)["model"]
             payload.update(agent=agent, launch=launch, model=model_name(model), _pair=fingerprint)
         if agent and not launch:
@@ -449,10 +461,15 @@ class Jobs:
             else:
                 try:
                     snapshots = self._snapshots(request_id, inputs)
+                    if rerun:
+                        # The script opens its files by number, so the new model takes the place of the old one.
+                        if len(snapshots) != 1 or not snapshots[0].get("draft", "").endswith(".glb"):
+                            raise ValueError("Choose one GLB model to run the saved script on.")
+                        snapshots += original["inputs"][1:]
                 except (ValueError, OSError):
                     shutil.rmtree(self.root / request_id, ignore_errors=True)
                     raise
-                input_origin = request_id
+                input_origin = original["inputOrigin"] if rerun else request_id
                 if payload.get("_serverRun") and any(item.get("unavailable") and not item.get("textOnly") for item in snapshots):
                     shutil.rmtree(self.root / request_id, ignore_errors=True)
                     raise ValueError("A pinned file is unavailable. Reconnect its source before running.")
@@ -938,6 +955,33 @@ class Jobs:
         except FileNotFoundError:
             return None
 
+    def _saved_run(self, digest):
+        """What was kept of the direct Python run that made this draft, and its job."""
+        kept = self._scripts(digest) if isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest) else None
+        if not kept or kept["edited"] or "build.py" not in kept["files"]:
+            raise ValueError("This draft has no saved script that can run again. Make it with an agent instead.")
+        with self._connect() as db:
+            original = self._get(db, kept["job"])
+        if original.get("buildWith") != "python" or not (original["inputs"] and original["inputs"][0].get("draft", "").endswith(".glb")):
+            raise ValueError("The saved script was not made for a model. Make it with an agent instead.")
+        return kept, original
+
+    def _run_saved(self, job, inputs, cancelled, progress):
+        """The run that wrote a saved script, its draft on a new model and the script, if only the materials changed."""
+        from cli_runner import run_saved
+        kept, original = self._saved_run(job["rerun"])
+        # A copied file is named after its input, and the script opens the name it had then.
+        inputs = [(original["inputs"][0]["name"], inputs[0][1]), *inputs[1:]]
+        progress.say("Running the saved script")
+        drafts = [draft for draft in run_saved(kept["files"], job, inputs, cancelled, progress) if draft[0].lower().endswith(".glb")]
+        if len(drafts) != 1:
+            raise ValueError("The saved script did not make exactly one model. Make it with an agent instead.")
+        progress.say("Checking that only the materials changed")
+        if problem := model_checks.materials_only(inputs[0][1], drafts[0][1]):
+            raise ValueError(f"The saved script does not fit this model. {problem} Make it with an agent instead.")
+        progress.report = kept.get("report", "")
+        return original["id"], drafts, [(name, text.encode()) for name, text in kept["files"].items()]
+
     def carry_scripts(self, original, edited):
         """A model saved from 3D Focus is a new file. Keep the scripts of the one it was made from."""
         if original != edited and (kept := self._scripts(original)) and not self._scripts(edited):
@@ -982,7 +1026,7 @@ class Jobs:
                 job = self._get(db, job_id)
                 if job["status"] != "queued":
                     return
-                self._state(db, job, "working", "Running the selected CLI in a temporary directory.")
+                self._state(db, job, "working", f"Running the {'saved script' if job.get('rerun') else 'selected CLI'} in a temporary directory.")
             inputs = []
             for item in job["inputs"]:
                 if item.get("textOnly"):
@@ -1000,7 +1044,11 @@ class Jobs:
                     item["scripts"] = kept  # for this run only: this copy of the job is never saved
             progress = self._progress[job_id] = Progress()
             blender = self.blender if job.get("buildWith") == "blender" else None
-            results, scripts = run_client(executable(agent), job, inputs, cancelled, progress, blender)
+            writer = job_id  # the agent run that the scripts and their input names belong to
+            if job.get("rerun"):
+                writer, results, scripts = self._run_saved(job, inputs, cancelled, progress)
+            else:
+                results, scripts = run_client(executable(agent), job, inputs, cancelled, progress, blender)
             if not results:
                 raise ValueError("No draft returned. Check client permissions and sign-in.")
             with self._connect(write=True) as db:
@@ -1009,7 +1057,7 @@ class Jobs:
                     return
                 for name, raw in results:
                     self._attach(db, current, name, raw)
-                    self._keep_run(job_id, raw, scripts, progress.report)
+                    self._keep_run(writer, raw, scripts, progress.report)
                 self._finish(db, current)
         except Exception as exc:
             with self._connect(write=True) as db:

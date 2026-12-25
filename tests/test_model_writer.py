@@ -35,6 +35,32 @@ class WriterTests(unittest.TestCase):
             self.assertEqual(set(doc["meshes"][0]["primitives"][0]["attributes"]),
                              {"POSITION","NORMAL","TEXCOORD_0","WEIGHTS_0","JOINTS_0"})
 
+    def test_only_new_materials_pass_as_the_same_model(self):
+        from model_checks import materials_only
+        def model(change=lambda doc, data: None):
+            made = Model()
+            made.mesh("Panel", [(0,0,0),(1,0,0),(1,1,0),(0,1,0)], [(0,1,2),(0,2,3)], uv=[(0,0),(1,0),(1,1),(0,1)])
+            change(made.doc, made.data)
+            with tempfile.TemporaryDirectory() as root:
+                made.save(Path(root)/"panel.glb")
+                return (Path(root)/"panel.glb").read_bytes()
+        def split(doc, data):
+            part, = doc["meshes"][0]["primitives"]
+            whole = doc["accessors"][part["indices"]]
+            whole["count"] = 3
+            doc["accessors"].append(dict(whole, byteOffset=12))
+            doc["materials"].append(dict(name="Gold"))
+            # The second triangle comes first now.
+            doc["meshes"][0]["primitives"] = [dict(part, indices=len(doc["accessors"])-1, material=1), part]
+        self.assertIsNone(materials_only(model(), model(split)))
+        for change, reason in (
+                (lambda doc, data: doc["nodes"][0].update(name="Door"), "names"),
+                (lambda doc, data: data.__setitem__(slice(0,4), b"\0\0\0\x3f"), "shape"),
+                (lambda doc, data: doc["meshes"][0]["primitives"][0]["attributes"].pop("TEXCOORD_0"), "UVs"),
+                (lambda doc, data: doc["meshes"][0]["primitives"][0].pop("material"), "without a named material")):
+            self.assertIn(reason, materials_only(model(), model(change)))
+        self.assertIn("could not compare", materials_only(model(), b"glTF"))
+
     def test_clips_are_listed(self):
         with tempfile.TemporaryDirectory() as root:
             from model_checks import inspect

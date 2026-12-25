@@ -38,7 +38,7 @@ KNOWN_FAILURES = (
 LIVE_GUIDE = (
     " A person is watching this run. Before each stage, say in one short sentence what you are about to do. "
     "Save the main volumes first as a complete, valid draft. Then add the rest to that same file in two or three "
-    "stages, with edits instead of rewriting it."
+    "stages, with edits instead of rewriting it. At the end, check the whole draft once. After a fix, check only what you fixed."
 )
 MESSAGE_GUIDE = (" They can send you messages while you work. Each one is part of the request and wins over what it changes. "
                  "Say in one short sentence what you will do about it, then carry on.")
@@ -70,7 +70,8 @@ REPORTS_GUIDE = (
     "or access."
 )
 # Copied into every Python run by Hoard, so they are not the run's own scripts.
-MODEL_HELPERS = ("model_writer.py", "model_view.py")
+MODEL_HELPERS = ("model_writer.py", "model_view.py", "model_uv.py")
+PYTHON_FLAGS = ("-E", "-s", "-S", "-B")  # the standard library only
 MAX_SCRIPTS = 32
 MAX_SCRIPT = 1024 * 1024
 UNFINISHED = "unfinished-draft.glb"
@@ -83,6 +84,13 @@ class UnfinishedRun(ValueError):
     def __init__(self, message, model, scripts):
         super().__init__(message)
         self.model, self.scripts = model, scripts
+
+
+class ProcessFailed(ValueError):
+    """The process ended with an error. `ending` is the last part of its output and can hold private text."""
+    def __init__(self, message, ending):
+        super().__init__(message)
+        self.ending = ending
 
 
 def _command(executable, agent, model, prompt, blender=False, python_model=False):
@@ -168,10 +176,10 @@ def _run(command, client, directory, source, env, cancelled, cleanup, progress, 
     if returncode:
         # Client output can hold private text, so it only selects one of these messages.
         log.seek(max(0, log.seek(0, os.SEEK_END) - 20000))
-        ending = log.read().decode("utf-8", "replace").lower()
-        reason = next((message for phrase, message in KNOWN_FAILURES if phrase in ending),
+        ending = log.read().decode("utf-8", "replace")
+        reason = next((message for phrase, message in KNOWN_FAILURES if phrase in ending.lower()),
                       "Check the local CLI version, sign-in, model and permissions.")
-        raise ValueError(f"{client} exited with code {returncode}. {reason}")
+        raise ProcessFailed(f"{client} exited with code {returncode}. {reason}", ending)
 
 
 def _copy_inputs(directory, inputs, max_input, records=()):
@@ -304,6 +312,40 @@ def _blender_command(directory, blender):
     command.chmod(0o700)
 
 
+def _add_helpers(directory):
+    for name in MODEL_HELPERS:
+        (directory / name).write_bytes(Path(__file__).with_name(name).read_bytes())
+
+
+def _environment(directory, *extra):
+    env = {key: value for key, value in os.environ.items() if key in LOCAL_ENV or key in extra}
+    return {**env, "TMPDIR": str(directory), "TEMP": str(directory), "TMP": str(directory)}
+
+
+def run_saved(files, job, inputs, cancelled, progress):
+    """Run the build.py of an earlier Python run again, on this job's inputs and without an agent. Returns its drafts."""
+    from jobs import MAX_INPUT
+
+    with tempfile.TemporaryDirectory(prefix="hoard-agent-") as temporary, ExitStack() as cleanup:
+        directory = Path(temporary).resolve()
+        output = directory / "output"
+        output.mkdir()
+        _copy_inputs(directory / "inputs", inputs, MAX_INPUT, [item for item in job["inputs"] if not item.get("textOnly")])
+        for name, text in files.items():
+            (directory / Path(name).name).write_text(text, encoding="utf-8")
+        _add_helpers(directory)
+        with (directory / "model_view.py").open("a", encoding="utf-8") as file:
+            file.write("\n\ndef render(*_, **__):\n    \"\"\"No agent looks at this run, so its slow pictures are left out.\"\"\"\n")
+        try:
+            _run([sys.executable, *PYTHON_FLAGS, "build.py"], "the saved script", directory, subprocess.DEVNULL,
+                 _environment(directory), cancelled, cleanup, progress, lambda: None)
+        except ProcessFailed as error:
+            # Its own error, not an agent's output. It usually names the part that the script does not know.
+            last = error.ending.strip().rpartition("\n")[2][:200]
+            raise ValueError(f"The saved script does not fit this model ({last}). Make it with an agent instead.") from None
+        return _collect(output, None, MAX_SCRIPTS, MAX_INPUT)
+
+
 def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
     """Return the drafts of a trusted installed client and the scripts that built them, both as names and bytes."""
     from jobs import MAX_INPUT
@@ -337,13 +379,18 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
            "three-quarter, side and back, lit with the model's PNG normal, roughness and metal maps if it has them. After adding "
            "maps, take a close-up of each material and check its relief, gloss and wear. Look at the input models first, then at your own after every stage, and fix "
            "what looks wrong. Do not write your own renderer. Keep these pictures out of output/. "
+           "For new UVs, call unwrap from model_uv.py instead of writing your own unwrapper, packer or checks, for example "
+           "unwrap('inputs/input-1.glb', 'output/title.glb', density={'Head': 2}). The text at its top is all you need to read. It picks the seams, changes only the UVs and "
+           "leaves a map and a checkered model to look at. A detailed model takes a few minutes, so allow the command ten. Do not "
+           "use it on a model whose textures have to stay, because it lays out every part again. "
            "Check dimensions and revise before returning. "
            if python_model else BLENDER_GUIDE if blender else parts.GUIDE)
         + (" If the request asks for a picture or a clip, save that in output/ instead of a GLB."
            if python_model or blender else "")
         # Claude Code cannot ask for permission here. Without this it writes scripts that it may not run.
         + (" Shell commands are not available. Work the numbers out yourself and write the draft file directly."
-           if agent == "claude" and not blender and not python_model else "")
+           if agent == "claude" and not blender and not python_model else
+           " Never use tail -f, because it never exits, and do not leave a background process running when you finish.")
         + LIVE_GUIDE + (MESSAGE_GUIDE + REPORT_GUIDE if agent == "claude" else "")
     )
     try:
@@ -375,16 +422,13 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
             if blender:
                 _blender_command(directory, blender)
             if python_model:
-                for name in MODEL_HELPERS:
-                    (directory / name).write_bytes(Path(__file__).with_name(name).read_bytes())
+                _add_helpers(directory)
                 if os.name == "posix":
                     runner = directory / "python-model"
-                    runner.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -E -s -S -B build.py\n")
+                    runner.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {' '.join(PYTHON_FLAGS)} build.py\n")
                     runner.chmod(0o700)
             command = _command(str(executable), agent, job.get("model"), prompt, bool(blender), python_model)
-            env = {key: value for key, value in os.environ.items()
-                   if key in LOCAL_ENV or key == CLIENT_HOME.get(agent)}
-            env.update({"TMPDIR": str(directory), "TEMP": str(directory), "TMP": str(directory)})
+            env = _environment(directory, CLIENT_HOME.get(agent))
             latest_model = _latest_model(output, output_fd, MAX_INPUT)
 
             def built_with():
