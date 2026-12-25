@@ -22,7 +22,7 @@ import { createBoardCamera } from './board-camera.js';
 import { createBoardGestures } from './board-gestures.js';
 import { createBoardView } from './board-view.js';
 import { mountMap } from './map.js';
-import { foldMap, coverPosition, finishFold, isFolding } from './folds.js';
+import { foldMap, coverPosition, finishFold, isFolding, foldEnd } from './folds.js';
 import { openFocus } from './focus.js';
 import { growCard, shrinkToCard } from './card-flight.js';
 import { compareMarkup, linkPictures } from './compare.js';
@@ -821,6 +821,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     placePlaying();
     try {
       const { playModel } = await loadLive3d();
+      await foldEnd(host);
+      if (playing !== mine) return;
       const stop = await playModel(modelURL(liveRevision(revision)), mine.canvas, revision.lighting, auto);
       if (playing === mine) mine.stop = stop;
       else stop();

@@ -1,6 +1,7 @@
 // 3D cards: double-click or Enter on a model card opens 3D Focus.
 import assert from 'node:assert/strict';
 import {mountStoryboard} from '../web/storyboard.js';
+import {foldEnd} from '../web/folds.js';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 const {window,document} = parseHTML('<html><body><main></main></body></html>');
 Object.assign(globalThis, {window,document, CSS:{escape:s=>s}, ResizeObserver:class {observe(){} disconnect(){}},
@@ -64,6 +65,9 @@ await mountStoryboard(root,{openAgent(options){ agentCalls.push(options); },
 await wait();
 q('[data-map-action="in"]').click();
 q('[data-map-board="board"]').click();
+await wait(20);
+assert.deepEqual(plays, [], 'a model does not load while the board unfolds, which would freeze the movement');
+await foldEnd(q('.sb-unfolding'));
 await wait();
 
 const card = id => q(`[data-sb-card="${id}"]`);
