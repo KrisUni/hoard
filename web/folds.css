@@ -6,6 +6,10 @@
 .sb-unfolding .sb-board-links { display:none; }
 .sb-unfolding .sb-world.is-flat .sb-board-links { display:contents; }
 .sb-unfolding .sb-work { transform-style:flat; }
+/* folds.js lays each sheet out at --sheet-scale. These shrink its contents around the sheet's own corner. */
+.sb-unfolding .sb-phase-content { transform-origin:0 calc(-1 * var(--sb-content-top)); scale:var(--sheet-scale); }
+.sb-unfolding .sb-work > .sb-phase-chrome { left:calc(var(--sb-chrome-left, 0px) * var(--sheet-scale)); scale:var(--sheet-scale); }
+.sb-unfolding .is-miniature .sb-work > .sb-phase-chrome { top:calc((var(--sb-mini-scale) - 1) * 15px * var(--sb-chrome-scale) * var(--sheet-scale)); }
 .sb-unfolding .sb-work::before, .sb-fold-light {
   position:absolute; pointer-events:none;
   top:var(--sheet-top); height:var(--sheet-height);
@@ -13,12 +17,12 @@
 }
 .sb-unfolding .sb-work::before {
   content:""; z-index:-10;
-  background:radial-gradient(circle,#34413e 1px,transparent 1.2px) center / 22px 22px, #191e1e;
+  background:radial-gradient(circle,#34413e calc(1px * var(--sheet-scale)),transparent calc(1.2px * var(--sheet-scale))) center / calc(22px * var(--sheet-scale)) calc(22px * var(--sheet-scale)), #191e1e;
 }
 /* folds.js fades and moves these. Changing their colours instead repaints every gate on every frame. */
 .sb-fold-shadow {
   position:absolute; pointer-events:none; z-index:-11;
-  top:calc(var(--sheet-top) + var(--sheet-height)); height:30px;
+  top:calc(var(--sheet-top) + var(--sheet-height)); height:calc(30px * var(--sheet-scale));
   left:var(--sheet-left); width:var(--sheet-width);
   background:linear-gradient(rgb(3 10 8 / .45),transparent);
   will-change:opacity;

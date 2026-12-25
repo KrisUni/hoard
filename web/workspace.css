@@ -131,7 +131,7 @@ nav :focus-visible, .workspace-head :focus-visible, .page:not(#boardPage) button
 
 /* Storyboard */
 :where(.black,.light) .sb-viewport {background-color:var(--bg); background-image:radial-gradient(circle,var(--grid-dot) 1px,transparent 1.2px)}
-:where(.black,.light) .sb-unfolding .sb-work::before {background:radial-gradient(circle,var(--grid-dot) 1px,transparent 1.2px) center / 22px 22px,var(--bg)}
+:where(.black,.light) .sb-unfolding .sb-work::before {background:radial-gradient(circle,var(--grid-dot) calc(1px * var(--sheet-scale)),transparent calc(1.2px * var(--sheet-scale))) center / calc(22px * var(--sheet-scale)) calc(22px * var(--sheet-scale)),var(--bg)}
 :where(.black,.light) .sb-phase-heading, :where(.black,.light) .sb-divider .sb-footer > .sb-actions:not(:empty) {background:var(--bg)}
 :where(.black,.light) .sb-card:not(.sb-note), :where(.black,.light) .sb-nav, :where(.black,.light) .sb-empty {background:var(--card)}
 :where(.black,.light) .sb-caption .sb-option, :where(.black,.light) .sb-caption .sb-option.is-branch,
