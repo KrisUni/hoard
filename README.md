@@ -20,7 +20,7 @@ python3 server.py --open
 Python 3.11+. No dependencies. Runs on your machine.
 
 1. Open **Connections** and connect Claude Code, Codex or Antigravity.
-2. Click **New storyboard** and choose what you are making: a character, a prop, an animation or an effect.
+2. Click **New storyboard** and name it. Then open **Gates** and add the steps you need: an asset, a character, a prop, animation, VFX or several of them on one board.
 3. Drop in your own concept, or ask your agent for one. Keep going from there.
 
 Want to look around first? Add `--demo` to open Almos, the character in these pictures.

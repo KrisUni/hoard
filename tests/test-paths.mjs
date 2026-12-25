@@ -28,7 +28,7 @@ const approve=(frame,c,dependencies=[])=>{
   return id;
 };
 const board=gates.install({id:'b',recipe:'asset',title:'Knight',brief:''},gates.template('prop'));
-board.gates.splice(1,1,gates.instance('asset','whitebox'));   // concept, whitebox, geometry, materials, texturing
+board.gates.splice(1,1,gates.instance('whitebox'));   // concept, whitebox, geometry, materials, texturing
 board.frames.whitebox=gates.emptyFrame(); delete board.frames.palette;
 const f=board.frames;
 const A=card('A','/a.png'), B=card('B','/b.png',null,400);

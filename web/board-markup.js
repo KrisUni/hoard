@@ -106,7 +106,12 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     const folded = layout.folded;
     const ref = inheritedReference(stage);
     const reference = ref ? `<button type="button" class="sb-lock" data-sb-action="inherited" title="Open inherited reference: ${esc(ref.title)}">${preview(ref.revision, { label: ref.title })}<span class="sb-lock-label">${esc(ref.title)}</span>${icon('lock', 12)}</button>` : '';
-    const title = accepted ? `<button type="button" class="sb-btn sb-quiet sb-fold-title" data-sb-action="fold" data-sb-value="${stage}" aria-expanded="${!folded}" title="${folded ? 'Expand' : 'Collapse'} ${esc(details.label)}">${icon(folded ? 'chevron' : 'down', 14)}${esc(details.label)}</button>` : `<span class="sb-phase-label">${esc(details.label)}</span>`;
+    // A click on the name of a gate renames it, so an approved gate folds on its arrow. Classic phases have fixed names.
+    const foldName = `${folded ? 'Expand' : 'Collapse'} ${esc(details.label)}`;
+    const fold = (css, text) => accepted ? `<button type="button" class="sb-btn sb-quiet ${css}" data-sb-action="fold" data-sb-value="${esc(stage)}" aria-expanded="${!folded}" title="${foldName}"${text ? '' : ` aria-label="${foldName}"`}>${icon(folded ? 'chevron' : 'down', 14)}${text}</button>` : '';
+    const title = getBoard().gates
+      ? `${fold('sb-icon', '')}<button type="button" class="sb-btn sb-quiet sb-gate-title" data-sb-action="rename-gate" data-sb-value="${esc(stage)}" title="Rename ${esc(details.label)}">${esc(details.label)}</button>`
+      : fold('sb-fold-title', esc(details.label)) || `<span class="sb-phase-label">${esc(details.label)}</span>`;
     const inbox = [
       ['blender', 'Blender', blenderSends(stage).length],
       ['captures', 'Unreal', captures(stage).length],
@@ -284,7 +289,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       const status = child.parent.revisionId !== card.revisionId ? 'Source changed' :
         child.flow ? 'In progress' : result ? 'Result ready' : 'Draft';
       const source = card.revisions.findIndex(r=>r.id===child.parent.revisionId)+1;
-      const label = child.title+' · '+(gates.modes[child.mode] || 'Board')+' · v'+source+' · '+status;
+      const label = child.title+' · '+(gates.modesLabel(child) || 'Board')+' · v'+source+' · '+status;
       return button('open-board',label,'arrow',{value:child.id,css:'sb-quiet'});
     }).join('');
   }
@@ -362,7 +367,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       labels:labelsFor(target),
       locked, stale, preview, esc});
     const children = getData().boards.filter((item) => item.parent?.boardId === target.id);
-    return `<section class="sb-overview"><div class="sb-overview-header"><div><h1>${esc(target.title)}</h1><p>${esc(RECIPES[target.recipe]?.label || 'Storyboard')}</p></div><div class="sb-inline">${button('fork','Duplicate branch','branch')}${button('stage', 'Open current stage', 'arrow', { css: 'sb-primary', value: target.stage })}</div></div>${cards}<div class="sb-brief"><div class="sb-inline"><strong>Board brief</strong>${button('brief', 'Edit brief', '', { css: 'sb-quiet' })}</div><p>${esc(target.brief || 'Add references, requirements and constraints for this board.')}</p></div>${children.length ? `<div class="sb-related"><strong>Child storyboards</strong><div class="sb-inline">${children.map((child) => button('open-board', child.title, 'arrow', { value: child.id })).join('')}</div></div>` : ''}${target.parent ? `<div class="sb-related"><strong>Parent storyboard</strong><div class="sb-inline">${button('open-board', getData().boards.find((b) => b.id === target.parent.boardId)?.title || 'Open parent', 'arrow', { value: target.parent.boardId })}</div></div>` : ''}</section>`;
+    return `<section class="sb-overview"><div class="sb-overview-header"><div><h1><button type="button" class="sb-title-button" data-sb-action="rename-board" title="Rename storyboard">${esc(target.title)}</button></h1><p>${esc(gates.modesLabel(target) || RECIPES[target.recipe]?.label || 'Storyboard')}</p></div><div class="sb-inline">${button('fork','Duplicate branch','branch')}${button('stage', 'Open current stage', 'arrow', { css: 'sb-primary', value: target.stage })}</div></div>${cards}<div class="sb-brief"><div class="sb-inline"><strong>Board brief</strong>${button('brief', 'Edit brief', '', { css: 'sb-quiet' })}</div><p>${esc(target.brief || 'Add references, requirements and constraints for this board.')}</p></div>${children.length ? `<div class="sb-related"><strong>Child storyboards</strong><div class="sb-inline">${children.map((child) => button('open-board', child.title, 'arrow', { value: child.id })).join('')}</div></div>` : ''}${target.parent ? `<div class="sb-related"><strong>Parent storyboard</strong><div class="sb-inline">${button('open-board', getData().boards.find((b) => b.id === target.parent.boardId)?.title || 'Open parent', 'arrow', { value: target.parent.boardId })}</div></div>` : ''}</section>`;
   }
 
   return { menuBar, canvasMarkup, overviewMarkup, openStages, boardLinks };

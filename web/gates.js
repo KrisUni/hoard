@@ -71,6 +71,15 @@ const CHECKS = new Set(['gameplay','lighting','fairness','readability','vfx_opti
   'integration','anim_integration','vfx_integration']);
 // Generated gates return a model, and so do these.
 const MODELS = new Set(['modular_kit','sockets','collision','optimization','rig']);
+// Every kind belongs to one mode, except the last three of each library.
+export const kindModes = Object.fromEntries(Object.entries(catalog).flatMap(([mode,entries]) => entries.map(([kind]) => [kind,mode])));
+// A board can mix modes, so rules follow the gate. A shared gate looks at the work before it.
+export function gateMode(board, id) {
+  const index = board.gates.findIndex(g => g.id === id);
+  return kindModes[board.gates.slice(0,index+1).findLast(g => kindModes[g.kind])?.kind] || board.mode;
+}
+export const boardModes = board => Object.keys(modes).filter(mode => board.gates.some(g => gateMode(board,g.id) === mode));
+export const modesLabel = board => board.gates && boardModes(board).map(mode => modes[mode]).join(' · ');
 const definitions = new Map();
 export function library(mode) {
   if (!definitions.has(mode)) definitions.set(mode,[...catalog[mode],
@@ -83,17 +92,18 @@ export function library(mode) {
     })));
   return definitions.get(mode);
 }
+const entryFor = kind => library(kindModes[kind] || 'asset').find(item => item.kind === kind);
 export function definition(board, id, legacy) {
   const gate = board.gates?.find(g => g.id === id);
   if (!gate) return legacy[id];
-  const base = library(board.mode).find(item => item.kind === gate.kind);
+  const base = entryFor(gate.kind);
   return {...base, label:gate.label, checks:gate.checks,
     accept:'Approve ' + gate.label.toLowerCase(), empty:'Add ' + gate.label.toLowerCase()};
 }
 
-export function instance(mode, kind, id = kind) {
-  const entry = library(mode).find(item => item.kind === kind);
-  if (!entry) throw Error('Choose a gate in this mode.');
+export function instance(kind, id = kind) {
+  const entry = entryFor(kind);
+  if (!entry) throw Error('Choose a gate from the list.');
   const {label,checks} = entry;
   return {id, kind, label, checks, review:kind === 'palette'};  // choosing colors is the artist's call
 }
@@ -138,23 +148,52 @@ export function answerSuggestion(board, id, accepted) {
   if (accepted) {
     assertIdle(board);
     if (index < 0) throw Error('The gate before it is gone. Dismiss this suggestion.');
-    const gate = {...instance(board.mode,board.gates[index].kind,id), label, instructions, checks:[label+' checked'], review:false};
+    const gate = {...instance(board.gates[index].kind,id), label, instructions, checks:[label+' checked'], review:false};
     board.gates.splice(index+1,0,gate);
     board.frames[id] = emptyFrame(gate);
   }
   board.suggestedGates = board.suggestedGates.filter(s => s.id !== id);
 }
-// Gates of this mode that the board does not use, each with the place it would take.
-export function unused(board) {
-  const order = library(board.mode).map(d => d.kind);
-  return library(board.mode).filter(d => !board.gates.some(g => g.kind === d.kind)).map(d => {
-    const at = board.gates.findIndex(g => order.indexOf(g.kind) > order.indexOf(d.kind));
-    return {...d, at: at < 0 ? board.gates.length : at};
-  });
+// Where a new gate goes: in working order among the gates of its mode, or at the end when it is the first of them.
+function placeFor(board, kind) {
+  const mode = kindModes[kind] || gateMode(board,board.gates.at(-1).id);
+  const order = library(mode).map(d => d.kind);
+  const section = board.gates.filter(g => gateMode(board,g.id) === mode);
+  const next = section.find(g => order.indexOf(g.kind) > order.indexOf(kind));
+  if (next) return board.gates.indexOf(next);
+  return section.length ? board.gates.indexOf(section.at(-1)) + 1 : board.gates.length;
 }
+// Gates that the board does not use, from the modes it has, each with the place it would take.
+export function unused(board) {
+  const kinds = new Set(boardModes(board).flatMap(mode => library(mode).map(d => d.kind)));
+  for (const gate of board.gates) kinds.delete(gate.kind);
+  return [...kinds].map(kind => ({...entryFor(kind), at:placeFor(board,kind)}));
+}
+// Two modes can use one name, like Timing. The later gate then says which it is.
+function distinctLabel(board, gate) {
+  if (!kindModes[gate.kind] || !board.gates.some(g => g.label === gate.label)) return gate.label;
+  return modes[kindModes[gate.kind]].split(' ')[0] + ' ' + gate.label.toLowerCase();
+}
+// A gate that was removed comes back with its work.
+export function useGate(board, gate, uid, at = placeFor(board,gate.kind)) {
+  const old = board.removedGates?.find(r => r.gate.kind === gate.kind);
+  if (old) return restoreGate(board,old.gate.id);
+  const id = board.gates.some(g => g.id === gate.id) ? 'g_' + uid() : gate.id;
+  board.gates.splice(at,0,{...structuredClone(gate),id,label:distinctLabel(board,gate)});
+  board.frames[id] = emptyFrame(gate);
+}
+export function missingFrom(board, setup) {
+  return setup.gates.filter(gate => !board.gates.some(g => g.kind === gate.kind));
+}
+// Adds what the board lacks. A recommended set follows the working order. A saved template can keep its own.
+export function addSet(board, setup, uid, {keepOrder = false} = {}) {
+  for (const gate of missingFrom(board,setup)) useGate(board,gate,uid,keepOrder ? board.gates.length : undefined);
+}
+// A new storyboard. Its other gates come from the Gates panel.
+export const starter = () => ({mode:'asset', gates:[instance('concept')], finalReview:true});
 export function template(key) {
   const mode = ['prop','character'].includes(key) ? 'asset' : key;
-  const gates = presets[key].map(kind => instance(mode, kind));
+  const gates = presets[key].map(kind => instance(kind));
   const stop = {character:'geometry',asset:'whitebox', prop:'geometry', animation_layered:'blocking', vfx_layered:'vfx_timing'}[key];
   gates.find(g => g.kind === stop).review = true;
   return { mode, gates, finalReview:true };
@@ -193,7 +232,7 @@ export function customize(board, stages, legacy) {
     effect:'motion',vfx_shape:'shape',game:{asset:'integration',animation_layered:'anim_integration',vfx_layered:'vfx_integration'}[mode]};
   const gates = stages.map(id => {
     const kind = aliases[id] || (library(mode).some(d => d.kind === id) ? id : 'evidence');
-    return {...instance(mode,kind,id), label:legacy[id].label,
+    return {...instance(kind,id), label:legacy[id].label,
       checks:[...legacy[id].checks], review:true};
   });
   Object.assign(board,{mode,gates,finalReview:true});
@@ -265,9 +304,13 @@ export function sources(board, id, isMesh, skipped = []) {
   const palette = COLORED.has(kind) && candidates.find(c => c.kind === 'palette');
   const mesh = candidates.find(c => isMesh(c.revision));
   const latest = candidates.find(c => c.kind !== 'palette');  // colors are never the thing to build from
-  const primary = board.mode !== 'asset' ? latest :
+  const mode = gateMode(board,id);
+  const primary = mode !== 'asset' ? latest :
     kind === 'whitebox' ? direction || latest : mesh || latest;
-  return [...new Set([primary,direction,style,palette,board.parent && candidates.at(-1)].filter(Boolean))];
+  // Motion and effects stay tied to what they are made for, as a linked board is to its source.
+  const model = mode !== 'asset' && candidates.find(c => kindModes[c.kind] === 'asset' && isMesh(c.revision));
+  const motion = mode === 'vfx_layered' && candidates.find(c => kindModes[c.kind] === 'animation_layered');
+  return [...new Set([primary,direction,style,palette,motion,model,board.parent && candidates.at(-1)].filter(Boolean))];
 }
 
 
@@ -290,12 +333,13 @@ export function assessment(kind, target, value) {
 // parts generator only makes static models.
 export function clipRequest(board, id) {
   const gate = board.gates.find(g=>g.id===id);
-  if (!gate || board.mode === 'asset' ||
+  const mode = gate && gateMode(board,id);
+  if (!gate || mode === 'asset' ||
       ['anim_brief','vfx_concept','anim_integration','vfx_integration','in_game','sound_cue','evidence','vfx_optimization'].includes(gate.kind)) return '';
   const deliverable = gate.kind === 'rig' ? 'a rigged GLB' :
     ['key_poses','shape','vfx_color'].includes(gate.kind) ? 'a pose or preview sheet as PNG, or a playback clip' :
     'an MP4 or WebM playback clip';
-  return `${modes[board.mode]} · ${gate.label}. ${promptFor(gate)} Use the pinned inputs and event markers. Return ${deliverable}. Keep earlier work intact.`;
+  return `${modes[mode]} · ${gate.label}. ${promptFor(gate)} Use the pinned inputs and event markers. Return ${deliverable}. Keep earlier work intact.`;
 }
 
 export function clipCompatible(kind,url,stats) {

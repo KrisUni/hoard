@@ -1,5 +1,7 @@
-import {modes,library,instance,emptyFrame,copyTemplate,customize,range,promptFor,setPrompt,unused,
-  startsWithConcept,assertIdle,assertNoFlow,moveGate,removeGate,restoreGate} from './gates.js';
+import {modes,kindModes,gateMode,boardModes,library,instance,emptyFrame,template,copyTemplate,customize,range,promptFor,setPrompt,unused,
+  useGate,addSet,missingFrom,startsWithConcept,assertIdle,assertNoFlow,moveGate,removeGate,restoreGate} from './gates.js';
+
+const SETS = {asset:'Asset', character:'Character', prop:'Static prop', animation_layered:'Animation', vfx_layered:'VFX'};
 
 export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,button,submit,esc,uid,run,reset}) {
   const btn = (action,label,value,disabled=false) => button(action,label,'',{value,disabled,css:'sb-quiet'});
@@ -15,13 +17,12 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
   function move(id,index) {
     mutate(() => moveGate(b,id,index), assertNoFlow);
   }
-  // A gate that was removed comes back with its work.
-  function use(kind) {
-    const old = b.removedGates?.find(r=>r.gate.kind===kind);
-    if (old) return restoreGate(b,old.gate.id);
-    const gate = instance(b.mode,kind,'g_'+uid());
-    b.gates.splice(unused(b).find(d=>d.kind===kind).at,0,gate);
-    b.frames[gate.id] = emptyFrame(gate);
+  // A recommended set or a template that was saved from a board.
+  const saved = key => data.templates?.find(t=>t.id===key);
+  function setButton(key,label,setup,locked) {
+    const missing = missingFrom(b,setup);
+    return button('gate-set',label,missing.length ? 'plus' : 'check',{value:key,disabled:locked || !missing.length,
+      title:missing.length ? 'Add '+missing.map(g=>g.label).join(', ') : 'Every gate of this set is on the board'});
   }
   function access() {
     return `<label>Paired agent access<select name="client" ${busy() || b.flow ? 'disabled' : ''}>
@@ -45,20 +46,30 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
     const locked = busy() || !!b.flow;
     const rest = unused(b);
     const top = startsWithConcept(b) ? 1 : 0;  // the first place a gate can move to
-    const off = at => rest.filter(d => d.at === at).map(d => `<div class="sb-gate-row sb-gate-off">
+    const off = list => list.map(d => `<div class="sb-gate-row sb-gate-off">
       <span class="sb-gate-index">–</span><span class="sb-gate-name">${esc(d.label)}</span>
       ${btn('gate-use','+ Add',d.kind,locked)}</div>`).join('');
-    const rows = b.gates.map((g,i) => off(i) + `<div class="sb-gate-row" data-gate="${esc(g.id)}" draggable="${!b.flow && i >= top}">
+    const mixed = boardModes(b).length > 1;
+    // On a mixed board a heading opens each run of gates of one mode. Unused gates stay with their own mode.
+    const above = (g,i) => {
+      const mode = gateMode(b,g.id), here = rest.filter(d => d.at === i);
+      const opens = mixed && (!i || gateMode(b,b.gates[i-1].id) !== mode);
+      return off(here.filter(d => kindModes[d.kind] !== mode)) + (opens ? `<h3>${esc(modes[mode])}</h3>` : '') +
+        off(here.filter(d => kindModes[d.kind] === mode));
+    };
+    const rows = b.gates.map((g,i) => above(g,i) + `<div class="sb-gate-row" data-gate="${esc(g.id)}" draggable="${!b.flow && i >= top}">
       <span class="sb-gate-index">${i+1}</span>${btn('stage',g.label,g.id)}
       ${button('gate-lock',g.locked?'Unlock':'Lock','lock',{value:g.id,disabled:locked,iconOnly:true,pressed:!!g.locked,css:g.locked?'sb-primary':'sb-quiet'})}
       <span class="sb-stat">${g.review || (b.finalReview && i === b.gates.length-1) ? 'Review' : ''}</span>
       ${btn('gate-up','↑',g.id,!!b.flow || i<=top)}${btn('gate-down','↓',g.id,!!b.flow || i<top || i===b.gates.length-1)}
       ${btn('gate-edit','Edit',g.id,locked)}${btn('gate-copy','Duplicate',g.id,locked)}
       ${btn('gate-remove','Remove',g.id,locked || b.gates.length===1)}
-      ${btn('gate-add','+ Gate',g.id,locked)}</div>`).join('') + off(b.gates.length);
+      ${btn('gate-add','+ Gate',g.id,locked)}</div>`).join('') + off(rest.filter(d => d.at === b.gates.length));
     const removed = (b.removedGates || []).map(({gate}) => btn('gate-restore','Restore '+gate.label,gate.id,locked)).join('');
-    modal({title:modes[b.mode]+' gates',css:'sb-wide',description:b.flow ? 'Stop the run to edit the sequence.' : locked ? 'Gates can still be moved. Finish or stop the run for other changes.' : 'Every gate for this kind of board. Greyed gates are not in use: + Add puts one in. Drag to reorder. Click a name to inspect its work.',
-      body:`<div>${rows}</div>${removed ? '<details><summary>Removed gates</summary>'+removed+'</details>':''}
+    const sets = Object.entries(SETS).map(([key,label]) => setButton(key,label,template(key),locked)).join('') +
+      (data.templates || []).map(t => setButton(t.id,t.title,t,locked)).join('');
+    modal({title:'Gates',css:'sb-wide',description:b.flow ? 'Stop the run to edit the sequence.' : locked ? 'Gates can still be moved. Finish or stop the run for other changes.' : 'Add a recommended set, or several, then change what you like. Greyed gates are not in use: + Add puts one in. Drag to reorder. Click a name to inspect its work.',
+      body:`<div class="sb-gate-sets" role="group" aria-label="Recommended sets">${sets}</div><div>${rows}</div>${removed ? '<details><summary>Removed gates</summary>'+removed+'</details>':''}
         ${rest.length ? btn('gate-use-all','Add all '+rest.length+' unused gates','',locked) : ''}
         ${btn('gate-final',b.finalReview ? 'Final review · On' : 'Final review · Off','',locked)}
         ${access()}`,
@@ -74,10 +85,12 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
   }
 
   function configure(gate, after) {
-    const tools = library(b.mode);
-    const base = gate || instance(b.mode,tools[0].kind,'g_'+uid());
+    const groups = Object.entries(modes).map(([mode,label]) => [label,library(mode).filter(d=>kindModes[d.kind])]);
+    groups.push(['Any work',library('asset').filter(d=>!kindModes[d.kind])]);
+    const tools = groups.flatMap(([,list]) => list);
+    const base = gate || instance(library(gateMode(b,after || b.gates.at(-1).id))[0].kind,'g_'+uid());
     modal({title:gate ? 'Edit gate' : 'Add gate',description:'Choose the closest toolset, then customize the prompt and checks.',
-      body:`${gate ? '' : '<label>Toolset<select name="kind">'+tools.map(d=>option(d.kind,d.label)).join('')+'</select></label>'}
+      body:`${gate ? '' : '<label>Toolset<select name="kind">'+groups.map(([label,list])=>`<optgroup label="${esc(label)}">${list.map(d=>option(d.kind,d.label,d.kind===base.kind)).join('')}</optgroup>`).join('')+'</select></label>'}
         <label>Name<input name="label" type="text" maxlength="60" required value="${esc(base.label)}"></label>
         <label>Prompt<textarea name="prompt" rows="8" maxlength="1500">${esc(promptFor(base))}</textarea>
           <span class="sb-fieldhint">Clear the box to go back to the default.</span></label>
@@ -146,9 +159,10 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
       case 'gate-final': return mutate(()=>{b.finalReview = !b.finalReview;});
       case 'gate-remove': return mutate(()=>removeGate(b,id));
       case 'gate-restore': return mutate(()=>restoreGate(b,id));
-      case 'gate-use': return mutate(()=>use(id));
-      case 'gate-use-all': return mutate(()=>unused(b).forEach(d=>use(d.kind)));
-      case 'gate-template': return modal({title:'Save as template',description:'Copies this mode, order, instructions and review settings. Project work stays here.',
+      case 'gate-set': return mutate(()=>addSet(b,saved(id) || template(id),uid,{keepOrder:!!saved(id)}));
+      case 'gate-use': return mutate(()=>useGate(b,instance(id),uid));
+      case 'gate-use-all': return mutate(()=>unused(b).forEach(d=>useGate(b,instance(d.kind),uid)));
+      case 'gate-template': return modal({title:'Save as template',description:'Copies these gates with their order, instructions and review settings. It then shows beside the recommended sets. Project work stays here.',
         body:'<label>Name<input name="title" type="text" maxlength="80" required autofocus></label>',footer:submit('Save template'),
         onSubmit(v) {
           const title = v.get('title').trim();

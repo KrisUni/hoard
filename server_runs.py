@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import gate_control
-from registry import _Boards
+from registry import KIND_MODES, _Boards, gate_mode
 from workspace import Conflict
 
 
@@ -111,12 +111,19 @@ def upstream(board, stage, models=None):
     kind = gates[index]["kind"]
     direction = first("concept")
     primary = next((pin for key, pin, _ in choices if key != "palette"), None)
-    if board.get("mode") == "asset":
-        mesh = next((pin for _, pin, rev in choices if is_model(rev)), None)
+    mode = gate_mode(board, stage)
+    meshes = [(key, pin) for key, pin, rev in choices if is_model(rev)]
+    motion = model = None
+    if mode == "asset":
+        mesh = next((pin for _, pin in meshes), None)
         primary = (direction if kind == "whitebox" else mesh) or primary
+    elif mode:  # Classic boards have no mode.
+        model = next((pin for key, pin in meshes if KIND_MODES.get(key) == "asset"), None)
+        if mode == "vfx_layered":
+            motion = next((pin for key, pin, _ in choices if KIND_MODES.get(key) == "animation_layered"), None)
     palette = first("palette") if kind in ("style_sheet", "materials", "texturing", "variants") else None
     selected = []
-    for pin in (primary, direction, first("style_sheet"), palette, first(None)):
+    for pin in (primary, direction, first("style_sheet"), palette, motion, model, first(None)):
         if pin and pin not in selected:
             selected.append(pin)
     return selected
@@ -190,7 +197,7 @@ def brief(workspace, document, board, command):
     if reviews:
         attachment = workspace.upload("reviews.json", json.dumps({"reviews": reviews}).encode())
         inputs.append(dict(name="Saved review annotations", url=attachment["url"], role="spatial-data"))
-    if board.get("mode") == "animation_layered":
+    if gate_mode(board, stage) == "animation_layered":
         context.append("Keep the pinned rig and bone names. For a playable animation return an animated GLB. "
                        "Use MP4 or WebM for a requested playback preview.")
     return dict(board=board["id"], stage=stage, revision=revision_id, route=route, dependencies=pins,
