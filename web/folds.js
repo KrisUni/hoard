@@ -69,14 +69,15 @@ function drawnOnce(pixels, width, height, paint) {
   return canvas;
 }
 
-function drawShade(width, height, strength) {
+function drawShade(width, height, strength, thinnest) {
   return drawnOnce([32,1024],width,height,(context,wash)=>{
     wash(160,[0,'rgb(2 8 6 / 0)'],[1,`rgb(2 8 6 / ${strength})`]);
     wash(180,[0,'rgb(239 227 194 / .95)'],[.05,'rgb(239 227 194 / 0)'],[.94,'rgb(14 13 10 / 0)'],[1,`rgb(14 13 10 / ${strength})`]);
     context.fillStyle='rgb(255 246 217 / .95)';
-    context.fillRect(0,0,width,3);
+    context.fillRect(0,0,width,Math.max(3,thinnest));
     context.fillStyle='rgb(210 196 161 / .95)';
-    context.fillRect(0,height-4,width,4);
+    const edge=Math.max(4,thinnest);
+    context.fillRect(0,height-edge,width,edge);
   });
 }
 
@@ -125,6 +126,9 @@ export function foldMap(host, cover, closing=false) {
   const [vx,vy,zoom]=world.dataset.camera.split(',').map(Number);
   const plan=foldPlan(heights,(h-vy)/zoom);
   const inverse=1/zoom;
+  // Chrome never draws a sheet that is seen in perspective below its layout size. Far out, full-size sheets ran past its
+  // memory limit and blinked. So each sheet is laid out at the size it lands on screen, and its transform makes up for it.
+  const scale=Math.min(1,zoom);
   const miniature=canvas.classList.contains('is-distant');
   const hinge=(miniature ? 15*Math.min(1,zoom*4) : 18)*inverse;
   const cards=[...world.querySelectorAll('[data-sb-card]')];
@@ -151,17 +155,18 @@ export function foldMap(host, cover, closing=false) {
   const oldStyles=new Map([map,...rows,...sections].map(node=>[node,node.getAttribute('style')]));
   sections.forEach((section,i)=>{
     section.style.transformOrigin='0 '+px(hinge);
-    section.style.setProperty('--sheet-height',px(heights[i]));
-    section.style.setProperty('--sheet-top',px(hinge));
-    section.style.setProperty('--sheet-left',px(left));
-    section.style.setProperty('--sheet-width',px(right-left));
+    section.style.setProperty('--sheet-scale',scale);
+    section.style.setProperty('--sheet-height',px(heights[i]*scale));
+    section.style.setProperty('--sheet-top',px(hinge*scale));
+    section.style.setProperty('--sheet-left',px(left*scale));
+    section.style.setProperty('--sheet-width',px((right-left)*scale));
   });
   // Each frame only changes the opacity and position of these, so no gate is repainted.
   const shading=sections.map((section,i)=>{
     const shadow=document.createElement('div'), light=document.createElement('div');
     shadow.className='sb-fold-shadow';
     light.className='sb-fold-light';
-    const shade=drawShade(right-left,heights[i],i%2 ? .65 : .40), glint=drawGlint(right-left,heights[i]);
+    const shade=drawShade(right-left,heights[i],i%2 ? .65 : .40,1/scale), glint=drawGlint(right-left,heights[i]);
     light.append(shade,glint);
     section.append(shadow,light);
     return {shadow,light,shade,glint};
@@ -214,7 +219,8 @@ export function foldMap(host, cover, closing=false) {
       'rotateZ('+tilt+'deg) scale3d('+k+','+k+','+k+') translate3d('+px(-center)+','+px(-hinge-mid)+',0)';
     planes.forEach(({x,y,z,offset,dy,dz,shear},i)=>{
       const section=sections[i];
-      section.style.transform='matrix3d(1,0,0,0,'+[shear,dy,dz,0,0,-dz,dy,0,x,y-offset,z,1].join(',')+')';
+      section.style.transform='matrix3d(1,0,0,0,'+[shear,dy,dz,0,0,-dz,dy,0,x,y-offset,z,1].join(',')+') '+
+        'translateY('+px(hinge*(1/scale-1))+') scale('+1/scale+')';
       const {shadow,shade,glint}=shading[i], slope=Math.abs(dz);
       shadow.style.opacity=1-land;
       shade.style.opacity=slope;

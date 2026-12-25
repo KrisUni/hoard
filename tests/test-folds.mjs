@@ -48,6 +48,7 @@ function board() {
   host.querySelector('.sb-viewport').getBoundingClientRect=()=>rect;
   host.querySelector('.sb-world').style.transform=camera;
 }
+const matrix=node=>node.style.transform.match(/^matrix3d\(([^)]*)\)/)[1].split(',').map(Number);
 const tick=t=>{time=t;frame(t);};
 board();
 const world=host.querySelector('.sb-world');
@@ -76,10 +77,12 @@ for (const t of [50,400,900,plan.flat,plan.duration-1]){
   assert.ok(scale>=lastScale && scale<=.800001, 'No zoom-out or overshoot');
   lastScale=scale;
   const items=[...world.querySelectorAll('.sb-work')];
-  const matrices=items.map(node=>node.style.transform.slice(9,-1).split(',').map(Number));
+  const matrices=items.map(matrix);
   for(const [i,node] of items.entries()){
     assert.equal(node.style.transformOrigin,'0 22.5px');
-    assert.equal(node.style.getPropertyValue('--sheet-height'),heights[i]+'px');
+    // Laid out at its size on screen, and scaled back up. A full-size sheet runs past Chrome's memory limit and blinks.
+    near(parseFloat(node.style.getPropertyValue('--sheet-height')),heights[i]*.8);
+    assert.ok(node.style.transform.endsWith(' translateY(5.625px) scale(1.25)'));
     if(i===items.length-1)break;
     const m=matrices[i],n=matrices[i+1];
     near(m[12]+heights[i]*m[4],n[12]);
@@ -102,7 +105,7 @@ for(const [t,expected] of poses.reverse()){
   check();
   assert.equal(originals[0].textContent,'Edited in place');
   [...world.querySelectorAll('.sb-work')].forEach((el,i)=>{
-    el.style.transform.slice(9,-1).split(',').map(Number).forEach((n,j)=>near(n,expected[i][j]));
+    matrix(el).forEach((n,j)=>near(n,expected[i][j]));
   });
 }
 tick(3*plan.duration);
