@@ -363,6 +363,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     focusBoard();
     enqueueSave();
     render();
+    void refreshPreviews();
   }
 
   // Job history is independent of board edits. Undo and deleting drafts do
@@ -1159,7 +1160,34 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       if (root.isConnected && Object.values(next.previews || {}).some((p) => p.status === 'queued' || p.status === 'working')) {
         previewTimer = setTimeout(refreshPreviews, 4000);
       }
+      if (!next.blender) void drawMissingPictures();
     } catch { /* Cards keep their placeholder until previews can be read. */ }
+  }
+
+  // The server adds drafts from chat runs without a picture, and without Blender only a browser can draw one.
+  // The picture is kept with the model file, so drawing it never changes the board.
+  let drawingPictures = false;
+  const triedPictures = new Set();  // once per page, so a model that cannot be drawn is not loaded again and again
+  async function drawMissingPictures() {
+    if (drawingPictures) return;
+    drawingPictures = true;
+    // A model takes a moment to load, and the redraw after it takes the caret out of a note.
+    const idle = async () => {
+      while (root.isConnected && !mapActive && (companionBusy() || typing(document.activeElement || document.body))) await new Promise((resolve) => setTimeout(resolve, 300));
+    };
+    const missing = () => root.isConnected && !mapActive && Object.values(board().frames).flatMap((phase) => phase.cards).map(activeRevision)
+      .find((revision) => /^\/drafts\/[0-9a-f]{64}\.glb$/.test(revision?.url) && !drawable(revision) && !triedPictures.has(revision.url));
+    try {
+      await idle();
+      for (let revision; (revision = missing()); await idle()) {
+        triedPictures.add(revision.url);
+        const url = await snapshotDraft(revision.url, revision.lighting);
+        if (!url) continue;
+        const response = await fetch(`/api/previews/${revision.url.slice(8, -4)}/thumb`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+        await idle();
+        if (response.ok) await refreshPreviews();
+      }
+    } catch { /* The next page load tries again. */ } finally { drawingPictures = false; }
   }
 
   async function refreshAssets() {
@@ -3392,6 +3420,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     boardHistory.clear();
     focusBoard();
     render();
+    void refreshPreviews();
     return true;
   }
 

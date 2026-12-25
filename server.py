@@ -587,6 +587,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(self.state.asset_detail(result))
         if url.path.startswith("/api/previews/") and url.path.endswith("/retry") and url.path.count("/") == 4:
             return self.send_json(self.state.previews.retry(url.path.split("/")[3]))
+        if url.path.startswith("/api/previews/") and url.path.endswith("/thumb") and url.path.count("/") == 4:
+            return self.send_json(self.state.previews.keep_thumb(url.path.split("/")[3], body["url"]))
         if url.path == "/api/demo":
             return self.send_json(demo_models(self.state.workspace))
         if url.path == "/api/snapshot":
