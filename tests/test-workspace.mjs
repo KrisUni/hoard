@@ -44,7 +44,7 @@ const pickTheme = name => {
   q('#themeSelect').value = name;
   q('#themeSelect').dispatchEvent(new window.Event('change'));
 };
-assert.equal(theme(),'green');
+assert.equal(theme(),'black');
 // The tab shell and unrendered study cards don't use Three.js.
 globalThis.markTab = (await import('../web/tabs.js')).markTab;
 const library = source('library.js').replace(/^import .*?;/gm,'');

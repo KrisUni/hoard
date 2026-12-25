@@ -47,4 +47,17 @@ assert.deepEqual(long.filter(input => !input.background).map(input => input.url)
 assert.equal(long.length, 2 + thread.length);
 selected.revisions[0].markup.paths[0].color = 'red';
 assert.equal(result.spatial.markup.paths[0].color, 'blue');
+// The notes pinned in Focus are in the prompt, by part. A long list stops at a whole note within the job's limit.
+const pin = (object, text) => ({ point: [0, 0, 1], object, text });
+const gated = { ...target, mode: 'asset', gates: [{ id: 'build', kind: 'geometry', instructions: '' }] };
+const requestWith = fields => {
+  Object.assign(selected.revisions[0], fields);
+  return buildAgentBrief({ ...config, target: gated }).request.split('Change this: ')[1];
+};
+assert.equal(requestWith({ markup: null }), '');
+assert.equal(requestWith({ spatial3d: { pins: [pin('Skirt', 'more torn'), pin('Hood', ' ')] }, markup: { layers: [{ type: 'note', text: 'darker' }, { type: 'draw' }] } }),
+  'Skirt: more torn\ndarker');
+const many = requestWith({ spatial3d: { pins: Array.from({ length: 20 }, () => pin('Cape', 'x'.repeat(390))) }, markup: null });
+assert.equal(many, [...Array(5).fill('Cape: ' + 'x'.repeat(390)), '15 more in the shared review.'].join('\n'));
+assert.equal(buildAgentBrief({ ...config, target: gated, selected: null }).request.includes('Change this'), false);
 console.log('PASS isolated brief, note visibility through links and frames, annotations and required inputs');

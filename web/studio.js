@@ -2,7 +2,7 @@ import {openConnections} from './connections.js';
 import {mountCompanion} from './companion.js';
 import {mountStoryboard} from './storyboard.js';
 import {mountCollections} from './collections.js';
-import {openAgent, runAgent} from './agents.js';
+import {agentToConnect, openAgent, runAgent} from './agents.js';
 import {markTab} from './tabs.js';
 
 const $ = id => document.getElementById(id);
@@ -15,8 +15,9 @@ function initTheme() {
   const select = $('themeSelect');
   let theme;
   try { theme = localStorage.getItem('hoardWorkspaceTheme'); } catch { /* Storage is optional. */ }
-  // Green is the default. It was saved as 'dark' before black was added.
-  if (!['black', 'light'].includes(theme)) theme = 'green';
+  // Black is the default. Green was saved as 'dark' before black was added.
+  if (theme === 'dark') theme = 'green';
+  if (!['black', 'green', 'light'].includes(theme)) theme = 'black';
   document.documentElement.className = select.value = theme;
   select.onchange = () => {
     document.documentElement.className = select.value;
@@ -63,7 +64,7 @@ async function navigate(tab) {
     history.replaceState(null,'',url);
   }
   if (tab === 'board') {
-    board ??= mountStoryboard($('boardRoot'), {openAgent, runAgent, demo:query.get('demo') === '1'});
+    board ??= mountStoryboard($('boardRoot'), {openAgent, runAgent, agentToConnect, openConnections, demo:query.get('demo') === '1'});
     const controller = await board;
     if (active === 'board') companion ??= mountCompanion(controller);
   } else if (tab === 'collections') {
