@@ -9,7 +9,7 @@ import { createBoardRuns } from './board-runs.js';
 import { dropRun, findRun, runsOf } from './runs.js';
 import { openWatch, paintWatch } from './watch.js';
 import { createNotices } from './notices.js';
-import { decisionOn, fitsPath, followPath } from './paths.js';
+import { decisionOn, fitsPath, followPath, nextOnPath } from './paths.js';
 import { groupCards, ungroup, linkCards, unlink, pruneShapes,
   linkPhases, prunePhaseLinks } from './shapes.js';
 import { STAGES, RECIPES, stageKeys } from './board-stages.js';
@@ -1358,6 +1358,16 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       else frame().pick = id;
       selection = new Set([id]);
     }, 'Preferred revision selected');
+  }
+
+  // Up and Down go from card to card along the string.
+  function walkPath(card, step) {
+    const next = nextOnPath(board(), boardMarkup.openStages(), {stage: activeStage(), cardId: card.id}, step);
+    if (!next) return;
+    selection = new Set();  // the gate left behind must not keep its card selected
+    focusPhase(next.stage);
+    selectCard(next.cardId, false, true);
+    showAddedCard(named(next.cardId));
   }
 
   function moveCardKeyboard(dx, dy) {
@@ -3265,6 +3275,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     }
     else if (event.key.startsWith('Arrow') && selection.size) {
       event.preventDefault();
+      const [card] = selectedCards();
+      if ((key === 'arrowup' || key === 'arrowdown') && !event.shiftKey && board().gates && selection.size === 1 && card && card.kind !== 'note') {
+        walkPath(card, key === 'arrowdown' ? 1 : -1);
+        return;
+      }
       const amount = event.shiftKey ? 10 : 1;
       moveCardKeyboard(key === 'arrowleft' ? -amount : key === 'arrowright' ? amount : 0,
         key === 'arrowup' ? -amount : key === 'arrowdown' ? amount : 0);

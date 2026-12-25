@@ -338,8 +338,8 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     return `<div class="sb-nav" aria-label="Canvas view">${button('hand', 'Hand tool', 'hand', { css: 'sb-quiet', iconOnly: true, pressed: hand })}<span class="sb-separator"></span>${button('zoom-out', 'Zoom out', 'minus', { css: 'sb-quiet', iconOnly: true })}<span class="sb-zoom">100%</span>${button('zoom-in', 'Zoom in', 'plus', { css: 'sb-quiet', iconOnly: true })}${button('fit', 'Fit to view', 'expand', { css: 'sb-quiet', iconOnly: true })}<span class="sb-separator"></span>${button('fit-all', 'Fit all', '', {css:'sb-quiet'})}${button('list', 'List view', 'list', { css: 'sb-quiet', iconOnly: true, pressed: listMode })}</div>`;
   }
 
-  function boardLinks(changedCards) {
-    const {selectedLink} = getState();
+  // gate -> {y, cards, groups} for the cards on screen.
+  function openStages(changedCards) {
     const stages = new Map();
     for (const [stage, layout] of getLayout()) {
       if (layout.folded) continue;
@@ -347,6 +347,12 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       const cards = visibleCards({...source, cards: stage === getBoard().stage && changedCards ? changedCards : source.cards});
       stages.set(stage, { y: layout.y, cards, groups:source.groups });
     }
+    return stages;
+  }
+
+  function boardLinks(changedCards) {
+    const {selectedLink} = getState();
+    const stages = openStages(changedCards);
     return phaseLinksMarkup(getBoard().links, stages, selectedLink?.stage === null ? selectedLink.id : undefined, getBoard().gates && stringsMarkup(getBoard(), stages));
   }
 
@@ -359,5 +365,5 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     return `<section class="sb-overview"><div class="sb-overview-header"><div><h1>${esc(target.title)}</h1><p>${esc(RECIPES[target.recipe]?.label || 'Storyboard')}</p></div><div class="sb-inline">${button('fork','Duplicate branch','branch')}${button('stage', 'Open current stage', 'arrow', { css: 'sb-primary', value: target.stage })}</div></div>${cards}<div class="sb-brief"><div class="sb-inline"><strong>Board brief</strong>${button('brief', 'Edit brief', '', { css: 'sb-quiet' })}</div><p>${esc(target.brief || 'Add references, requirements and constraints for this board.')}</p></div>${children.length ? `<div class="sb-related"><strong>Child storyboards</strong><div class="sb-inline">${children.map((child) => button('open-board', child.title, 'arrow', { value: child.id })).join('')}</div></div>` : ''}${target.parent ? `<div class="sb-related"><strong>Parent storyboard</strong><div class="sb-inline">${button('open-board', getData().boards.find((b) => b.id === target.parent.boardId)?.title || 'Open parent', 'arrow', { value: target.parent.boardId })}</div></div>` : ''}</section>`;
   }
 
-  return { menuBar, canvasMarkup, overviewMarkup, boardLinks };
+  return { menuBar, canvasMarkup, overviewMarkup, openStages, boardLinks };
 }
