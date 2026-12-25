@@ -113,6 +113,19 @@ function describeReview({selected, revision, related, stage, media}) {
   return { spatial, spatialData, brief, reviewView, reviewedName };
 }
 
+// The notes pinned on this draft in Focus, so the prompt shows what was asked. A job's request holds 4000 characters,
+// so a long list stops at a whole note; the context and the review files keep every one.
+function pinnedNotes(revision) {
+  const pins = normalizeSpatial3d(revision?.spatial3d)?.pins || [];
+  const drawn = (revision?.markup?.layers || []).filter((layer) => layer.type === 'note');
+  const notes = [...pins, ...drawn].filter(({ text }) => text?.trim())
+    .map(({ object, text }) => object ? `${object}: ${text.trim()}` : text.trim());
+  let length = 0;
+  const shown = notes.filter((note) => (length += note.length + 1) <= 2000);
+  if (shown.length < notes.length) shown.push(`${notes.length - shown.length} more in the shared review.`);
+  return shown.join('\n');
+}
+
 export function buildAgentBrief({target, stage, stages, labels, selected, related, pinned, upstream, thread = [], media, includeApproved = false}) {
   const frame = target.frames[stage];
   const revision = activeRevision(selected);
@@ -159,6 +172,6 @@ export function buildAgentBrief({target, stage, stages, labels, selected, relate
   const route = { lane, laneName, card: selected?.id || '', cardName: selected?.caption || '', revision: revision?.id || '',
     notes: laneShared.map((note) => note.id), globalNotes: globalShared.map((note) => note.id) };
   const gate = target.gates?.find(g=>g.id===stage);
-  return { stage, board: target.id, request: gate && gates.promptFor(gate) + (selected ? '\n\nChange this: ' : ''), context, spatial, spatialData, revision: revisionID, dependencies: pinned, route,
+  return { stage, board: target.id, request: gate && gates.promptFor(gate) + (selected ? `\n\nChange this: ${pinnedNotes(revision)}` : ''), context, spatial, spatialData, revision: revisionID, dependencies: pinned, route,
     inputs: includeApproved ? stepInputs({target, stage, stages, upstream, thread, threadName, media}, inputs) : inputs };
 }

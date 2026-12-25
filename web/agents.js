@@ -127,6 +127,17 @@ async function uploadSpatialData({name, document}, signal) {
 // Used when no model is set in Connections: the CLI's own default can be one that needs paid credits.
 const STEP_MODEL = 'opus';
 
+// What the Make buttons offer while no agent can run a step, like "Connect Claude Code". Empty when one can.
+export async function agentToConnect() {
+  const response = await fetch('/api/connections', {cache: 'no-store'});
+  if (!response.ok) return '';
+  const agents = (await response.json()).clients.filter(({id, kind}) => kind === 'agent' && agentNames.has(id));
+  if (agents.some(({connected, automatic}) => connected && automatic)) return '';
+  const found = agents.filter(({connected, automatic}) => automatic && !connected);
+  const client = found.find(({id}) => id === 'claude') || found[0];
+  return `Connect ${client ? agentNames.get(client.id) : 'an agent'}`;
+}
+
 // Start the paired CLI on a board step without opening the drawer. Returns the new job.
 export async function runAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId, buildWith = '', {client: preferred, paired = false, commandHandle, maxReviews, reviewTokenBudget, rerun} = {}) {
   // Hoard runs a saved script by itself.

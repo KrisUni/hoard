@@ -56,7 +56,7 @@ function boardRecord(title, recipe, brief, parent = null) {
     frames: Object.fromEntries(stages.map((stage) => [stage, defaultFrame(stage)])) };
 }
 
-export async function mountStoryboard(root, { openAgent, runAgent, demo = false, project = 'Hoard', loadLive3d = () => import('./live3d.js'), loadFocus3d = () => import('./focus3d.js'),
+export async function mountStoryboard(root, { openAgent, runAgent, agentToConnect, openConnections, demo = false, project = 'Hoard', loadLive3d = () => import('./live3d.js'), loadFocus3d = () => import('./focus3d.js'),
   loadCompare3d = () => import('./compare3d.js') } = {}) {
   root.classList.add('sb');
   root.innerHTML = '<div class="sb-host"></div><dialog class="sb-dialog"></dialog><aside class="sb-watch" aria-label="Agent run" hidden></aside><div class="sb-toast" role="status" hidden></div><div class="sb-notices" role="log" aria-label="Agent results"></div>';
@@ -682,6 +682,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     const {kind} = detailsFor(stage);
     return kind === 'lighting' || (kind !== 'rig' && gates.clipRequest(board(),stage)) ? 'Waiting for Blender' : '';
   }
+  // Set while no agent can run a step: the Make buttons then open Connections instead of failing.
+  let connectLabel = '';
+  async function refreshAgents() {
+    const label = await agentToConnect?.().catch(() => connectLabel) ?? '';
+    if (label === connectLabel) return;
+    connectLabel = label;
+    refreshDeferred = true;
+    refreshHeaders();
+  }
   const makesModel = (stage) => !board().gates || detailsFor(stage).makesModel;
   function buildWith(stage) {
     let choice = null;
@@ -1076,7 +1085,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
   const viewState = () => ({ overview, listMode, hand, connecting, selectedLink });
   const boardMarkup = createBoardMarkup({ getData: () => data, getBoard: board, getLayout: () => boardView.layout,
-    getState: viewState, getSelection: stageSelection, history: boardHistory,
+    getState: viewState, getSelection: stageSelection, history: boardHistory, getConnectLabel: () => connectLabel,
     getJob: id => usageJobs.get(id), usageLabel, liveMarkup, blenderSends, captures, plans, buildChoice, lanes, detailsFor, labelsFor, isMesh,
     stale, locked, liveRevision, decisionFor, parentRevision, inheritedReference, earlierBlocker, frameRunning, runsStep, canStart, cannotStart, stepEmpty, rerunCard });
   const boardView = createBoardView({ host, camera: boardCamera, markup: boardMarkup, getBoard: board, getArea: viewport, getSection: section,
@@ -2941,6 +2950,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
 
     // Agent jobs
     agent() { closeDialog(); openAgentForStage(); },
+    'connect-agent': () => openConnections(),
     async 'open-step'(value) {
       closeDialog();
       activate(value);
@@ -3266,6 +3276,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, demo = false,
     unrealLive = !!tools?.unreal;
     if (blenderFound || unrealLive || usageJobs.size) render();
   }).catch(() => {});
+  void refreshAgents();
+  window.addEventListener('hoard-connections-changed', () => void refreshAgents());
+  window.addEventListener('focus', () => void refreshAgents());
   void boardRuns.watch();
   // Interactive ranges and gate edits still use the editor. Single chat runs
   // save independently, so refresh only a clean editor at a safe boundary.

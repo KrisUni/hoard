@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
 import * as gates from '../web/gates.js';
+import {agentToConnect} from '../web/agents.js';
 const {window,document}=parseHTML('<html><body><main></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 globalThis.FormData=class{
@@ -32,6 +33,7 @@ other.frames.concept.cards=[card('sketch','/sketch.png')];
 let state={revision:1,data:{activeBoard:'knight',boards:[knight,other]}};
 let holdSave, holdLaunch, holdThumb, loseAnswer=false, offline=false, listDown=false, polls=0;
 const jobs=[], launched=[], cancelled=[];
+let clients=[{id:'claude',kind:'agent',connected:true,automatic:true}], connecting=0;
 const hold=()=>({arrived:Promise.withResolvers(),open:Promise.withResolvers()});
 globalThis.fetch=async(path,opt={})=>{
   let data={};
@@ -44,7 +46,8 @@ globalThis.fetch=async(path,opt={})=>{
       state={revision:state.revision+1,data:JSON.parse(opt.body).data};
     }
     data=state;
-  } else if(path==='/api/jobs'){
+  } else if(path==='/api/connections') data={clients};
+  else if(path==='/api/jobs'){
     polls++;
     if(listDown) return {ok:false};
     data={jobs};
@@ -80,7 +83,7 @@ const alternate=async(source='horns')=>{
 const launch=async source=>{ const n=launched.length; await alternate(source); await until(()=>launched.length>n,'the run starts'); await settled(); return launched.at(-1).id; };
 const finish=(id,...files)=>Object.assign(jobs.find(j=>j.id===id),{status:'ready',results:files.map(name=>({name,url:'/drafts/'+name}))});
 
-const editor=await mountStoryboard(root,{runAgent:async(brief,request,id)=>{
+const editor=await mountStoryboard(root,{agentToConnect,openConnections:()=>{connecting++},runAgent:async(brief,request,id)=>{
   launched.push({...brief,id});
   const held=holdLaunch; holdLaunch=null;
   if(held){ held.arrived.resolve(id); await held.open.promise; }
@@ -222,6 +225,32 @@ Object.assign(jobs.find(j=>j.id===elsewhere),{status:'cancelled',message:'Cancel
 await until(()=>saved().run?.error,'the gate shows the server cancel'); await wait(100);
 assert.equal(notices().length,0);
 
+// With no agent that can run a step, its Make button leads to Connections. It is Make again once one is connected.
+await open('other');
+const emptyStep=()=>q('[data-sb-section=geometry] .sb-dropzone .sb-primary');
+const connection=async(list)=>{ clients=list; window.dispatchEvent(new window.Event('hoard-connections-changed')); await wait(60); };
+const claude={id:'claude',kind:'agent',connected:false,automatic:true}, blender={id:'blender',kind:'engine',connected:true};
+const starts=launched.length;
+assert.equal(emptyStep().dataset.sbAction,'open-step');
+await connection([claude,blender]);
+assert.equal(emptyStep().textContent,'Connect Claude Code');
+emptyStep().click(); await wait();
+assert.equal(connecting,1); assert.equal(launched.length,starts); assert.equal(notices().length,0);
+await connection([{...claude,connected:true,automatic:false}]);
+assert.equal(emptyStep().textContent,'Connect an agent','a paired app without a CLI cannot run a step');
+await connection([{...claude,connected:true}]);
+assert.equal(emptyStep().dataset.sbAction,'open-step');
+// Alternate does the same on a gate that has a draft.
+await open('knight'); select('horns'); await wait();
+const footer=()=>q('[data-sb-section=geometry] .sb-footer');
+assert.match(footer().textContent,/Alternate/);
+await connection([claude]);
+assert.doesNotMatch(footer().textContent,/Alternate/);
+footer().querySelector('[data-sb-action=connect-agent]').click(); await wait();
+assert.equal(connecting,2); assert.equal(launched.length,starts);
+await connection([{...claude,connected:true}]);
+assert.match(footer().textContent,/Alternate/);
+
 // Reopening Hoard does not announce old runs again.
 await settled();
 const reopened=document.createElement('main'); document.body.append(reopened);
@@ -239,5 +268,5 @@ globalThis.fetch=async(path,opt)=>path==='/api/board-events'?{ok:true,json:async
 await editor.syncBoards(); await wait(100);
 assert.equal(root.querySelectorAll('[data-sb-card=chat]').length,1);
 assert.equal(from('f00d').length,1);
-console.log('PASS cancel before, during and after launch, lost answers, late thumbnails, other boards, undo, retry, earlier inputs and notices');
+console.log('PASS cancel before, during and after launch, lost answers, late thumbnails, other boards, undo, retry, earlier inputs, notices and connecting an agent');
 process.exit(0);

@@ -29,9 +29,17 @@ Want to look around first? Add `--demo` to open Almos, the character in these pi
 
 ![Clicking through versions of Almos on the Hoard storyboard](docs/readme/paths.gif)
 
+### Can't decide? Open several versions side by side.
+
+![Four textured versions of Almos in the Compare window](docs/readme/compare.png)
+
 ### Turn the model around and change any part yourself.
 
 ![Turning the textured Almos around in 3D Focus](docs/readme/orbit.gif)
+
+| Pin notes to the parts you want changed | Move, rotate or scale one part |
+|:---:|:---:|
+| ![Notes pinned to the satchel, the vial and the cloak in 3D Focus](docs/readme/pin-notes.png) | ![The satchel selected on its own with the Move tool](docs/readme/edit-part.png) |
 
 | Say what should change | Watch your agent build it |
 |:---:|:---:|
