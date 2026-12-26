@@ -63,9 +63,10 @@ BLENDER_GUIDE = (
     "file, if it has one, lists the same objects. If that input says editsApplied, the proposed transforms of its 3D review are already in it. Otherwise apply them to the named objects."
 )
 SCRIPTS_GUIDE = (
-    " An input with scripts lists the Python files that an earlier run wrote for that model. If they build the whole model "
-    "and you can run them here, start from them instead of the mesh: copy them to where this run's script goes, change only "
-    "the values or lines that the request needs, and keep the rest, so your script still builds the whole model. The model "
+    " An input with scripts lists the Python files that an earlier run wrote for that draft. If they build the whole model "
+    "and you can run them here, start from them instead of the mesh: copy them to where this run's script goes, change or add "
+    "only what the request needs, and keep the rest, so your script still builds the whole model. Rewrite only a part that is "
+    "wrong, and say why. The model "
     "file and its 3D review win wherever they differ. If that input says editedSinceScripts, a person changed the model "
     "afterwards: add those changes to the script as well. Before you finish, compare the parts you were not asked to change "
     "with the input model. If the scripts cover only part of the model, or read input files that are not here, work from "
@@ -481,7 +482,7 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
                     if "report" in entry:
                         entry["reportFile"] = f"inputs/input-{i}-report.txt"
                         (directory / entry["reportFile"]).write_text(entry.pop("report"), encoding="utf-8")
-            if not job.get("_resumeSession") and any("scripts" in entry for entry in brief["inputs"]):
+            if any("scripts" in entry for entry in brief["inputs"]):
                 prompt += (SCRIPTS_GUIDE if not revising else
                            " Use input scripts only where helpful. The selected model and saved human edits take "
                            "precedence. Verify that every untouched part still matches the input.")

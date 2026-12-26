@@ -427,17 +427,19 @@ class LocalAgentRunnerTest(unittest.TestCase):
         moved = {"object": "Spike", "proposed": {"location": [0, 0, 5], "euler": [0, 0, 0], "scale": [1, 1, 1]}}
         review = json.dumps({"model": {"file": "/drafts/mace.glb"}, "transforms": [moved]}).encode()
 
-        def seen(edited, inputs, name="build.py"):
+        def seen(edited, inputs, name="build.py", **session):
             kept = {"edited": edited, "files": {name: "spikes = 8"}}
             records = [{"name": "Mace", "draft": "mace.glb", "scripts": kept}, {"name": "Sword", "draft": "sword.glb"},
                        {"name": "Review", "role": "spatial-data"}][:len(inputs)]
-            drafts, _ = cli_runner.run_client(client, {**self.job, "inputs": records}, inputs, lambda: False)
+            drafts, _ = cli_runner.run_client(client, {**self.job, "inputs": records, **session}, inputs, lambda: False)
             return json.loads(drafts[0][1])
 
         inputs = [("Mace", model), ("Sword", b"glTF-sword")]
         (mace, sword), guided = seen(False, inputs)
         self.assertTrue(guided)
         self.assertEqual(mace["scripts"], ["inputs/input-1-scripts/build.py"])
+        (mace, _), guided = seen(False, inputs, _resumeSession=True, _priorContext="", _session="earlier")
+        self.assertTrue(guided and mace["scripts"], "A gate in the same session extends the earlier scripts too.")
         self.assertNotIn("editedSinceScripts", mace)
         self.assertNotIn("scripts", sword)
         self.assertTrue(seen(True, inputs)[0][0]["editedSinceScripts"])
