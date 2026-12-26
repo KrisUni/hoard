@@ -690,8 +690,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   const canStart = (stage) => runsStep(stage) || (!!stage && typeof runAgent === 'function' && !!board().gates);
   const stepEmpty = (stage) => !board().frames[stage].cards.some((card) => card.kind !== 'note');
 
-  // The person's choice for each step, kept in this browser. By default Hoard parts make the quick whitebox,
-  // and Blender polishes those same parts in the later steps once Hoard finds it.
+  // The person's choice for each step, kept in this browser. Every step has the same default, because a run
+  // keeps its agent session only while the build method stays the same.
   const BUILD_KEY = 'hoardBuildWith';
   let blenderFound = false, unrealLive = false;
   function waitingFor(stage) {
@@ -729,7 +729,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (choice === 'hoard' && makesModel(stage)) return '';
     if (choice === 'python') return 'python';
     if (choice === 'blender') return 'blender';
-    if (!choice && (detailsFor(stage)?.kind || stage) === 'whitebox') return '';
     return canBuildBlender(stage) ? 'blender' : 'python';
   }
   function buildChoice(stage) {
