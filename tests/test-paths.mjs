@@ -189,7 +189,7 @@ assert.equal(requests[0].brief.board,'b');
 assert.equal(requests[0].brief.stage,'whitebox');
 assert.equal(requests[0].brief.revision,'W1-1');
 assert.equal(requests[0].brief.dependencies[0].cardId,'A');
-assert.equal(requests[0].build,'');
+assert.equal(requests[0].build,'python');
 assert.ok(requests[0].request.startsWith(gates.promptFor(board.gates[1])));
 editor.goToMap();
 q('[data-map-board=b]').click(); await wait();
