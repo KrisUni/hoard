@@ -4,6 +4,7 @@ import time
 from unittest.mock import patch
 
 import browser_companion as bc
+import part_revision
 
 
 def exercise(page, state):
@@ -11,18 +12,20 @@ def exercise(page, state):
     connections.handle("codex", "connect", {"automatic": False})
     agent = bc.PairedBridge(connections._path("codex"))
     raw = (bc.demo_almos.FOLDER / "geometry.glb").read_bytes()
+    neck = part_revision.compose(raw, ["Neck"])
+    combined = part_revision.compose(raw, ["Neck"], neck)
     saved = threading.Event()
     calls = []
 
     def client(executable, job, inputs, cancelled, progress, blender):
         calls.append((job, inputs))
         if len(calls) == 1:
-            progress.checkpoint([("unfinished.glb", raw)], [("build.py", b"# unfinished")])
+            progress.checkpoint([("unfinished.glb", neck)], [("build.py", b"# unfinished")])
             saved.set()
             while not cancelled():
                 time.sleep(.05)
             return [], []
-        return [("longer.glb", raw)], []
+        return [("longer.glb", neck)], []
 
     def board():
         return next(b for b in state.workspace.load("boards")["data"]["boards"] if b["id"] == "demo-almos")
@@ -40,7 +43,9 @@ def exercise(page, state):
         agent.call("show_in_hoard", dict(board="demo-almos",stage="geometry",card="almos-geometry",revision="almos-geometry-1"))
         page.locator('.sb-card.is-selected[data-sb-card="almos-geometry"]').wait_for()
         page.locator('[data-sb-section="geometry"] [data-sb-action="revise-step"]').first.click()
-        page.locator('dialog[open] [name="note"]').fill("Longer cloak")
+        page.locator('dialog[open] [name="note"]').fill("Longer neck")
+        field = page.locator('dialog[open] [name="part"][value="Neck"]')
+        field.evaluate("(element) => { element.checked = true }")
         submit = page.locator('dialog[open] button[type="submit"]').last
         submit.click()
         assert saved.wait(10), page.locator('body').inner_text()[:600]
@@ -57,16 +62,20 @@ def exercise(page, state):
             page.locator('[data-map-board="demo-almos"]').click()
         page.locator('[data-sb-action="review-stop"]').click()
         resume.click()
-        page.locator('dialog[open] [name="note"]').fill("Shorter hood")
+        page.locator('dialog[open] [name="note"]').fill("Thinner neck")
         submit.click()
         page.locator('[data-sb-notice]').first.wait_for()
-        for _ in range(100):
-            if len(calls)==2 and not board().get("stops"):
+        for _ in range(200):
+            current = board()
+            if len(calls)==2 and not current.get("stops") and any(
+                    c["revisions"][0].get("jobId")==calls[1][0]["id"]
+                    for c in current["frames"]["geometry"]["cards"]):
                 break
             page.wait_for_timeout(100)
         job, inputs = calls[1]
-        assert "Shorter hood" in job["request"] and "Longer cloak" in job["context"]
-        assert any("Checkpoint" in name and data==raw for name,data in inputs)
+        assert job["onlyParts"] == ["Neck"] and calls[0][0]["onlyParts"] == ["Neck"]
+        assert "Thinner neck" in job["request"] and "Longer neck" in job["context"]
+        assert any("Checkpoint" in name and data==combined for name,data in inputs)
         assert not board().get("stops")
         frame = board()["frames"]["geometry"]
         assert frame["approvalId"] == "example-geometry"
@@ -75,5 +84,4 @@ def exercise(page, state):
 
 
 if __name__ == "__main__":
-    bc.exercise = exercise
-    bc.main()
+    bc.main(exercise)

@@ -17,7 +17,7 @@ def save(workspace, files, scripts=()):
     if scripts:
         raw = json.dumps({"scripts": {name: data.decode("utf-8", "replace") for name, data in scripts}}).encode()
         if len(raw) <= 32 * 1024**2:
-            kept.append(workspace.upload("scripts.json", raw))
+            kept.append(dict(workspace.upload("scripts.json", raw), bytes=len(raw)))
             total += len(raw)
     for name, data in files:
         if total + len(data) > MAX_BYTES or Path(name).suffix.lower() not in MEDIA:
@@ -30,7 +30,7 @@ def save(workspace, files, scripts=()):
         item = workspace.upload(name, data)
         if item.get("modelStats", {}).get("error"):
             continue
-        kept.append(item)
+        kept.append(dict(item, bytes=len(data)))
         total += len(data)
     return kept
 
@@ -42,7 +42,13 @@ def record(job, files, stamp):
     present = {f["name"] for f in files}
     previous = job.get("_savedFiles", [])
     files = files + [f for f in previous if f["name"] not in present]
-    files = files[:40]
+    bounded = []
+    remaining = MAX_BYTES
+    for item in files:
+        if len(bounded) < 40 and item.get("bytes",0) <= remaining:
+            bounded.append(item)
+            remaining -= item.get("bytes",0)
+    files = bounded
     if files == previous:
         return False
     draft = next((f for f in files if f["name"].lower().endswith(".glb")), None)

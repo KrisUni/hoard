@@ -72,7 +72,7 @@ def exercise(page, state):
     page.locator(f'[data-sb-notice="{job["job_id"]}"]').wait_for()
 
 
-def main():
+def main(check=exercise):
     with tempfile.TemporaryDirectory() as directory, sync_playwright() as pw:
         root = Path(directory)
         os.environ["XDG_DATA_HOME"] = str(root / "home")
@@ -85,12 +85,12 @@ def main():
             threading.Thread(target=httpd.serve_forever, daemon=True).start()
             browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM"), args=["--enable-unsafe-swiftshader"])
             try:
-                exercise(browser.new_page(reduced_motion="reduce"), state)
+                check(browser.new_page(reduced_motion="reduce"), state)
             finally:
                 browser.close()
                 httpd.shutdown()
                 state.jobs.close()
-    print("PASS shown card → open card → directed run → preview → separate draft → notices")
+    print("PASS", check.__module__, check.__name__)
 
 
 if __name__ == "__main__":

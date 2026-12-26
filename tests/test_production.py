@@ -228,3 +228,90 @@ print(json.dumps(dict(type='result', total_cost_usd=.12)),flush=True)
             production.session(db, job, "local")
             self.assertEqual(job["continuation"], label)
             self.assertEqual(bool(job.get("_resumeSession")), label == "Same session")
+
+    def select_parts(self):
+        frame = self.board["frames"]["whitebox"]
+        frame.update(pick="unit")
+        frame["cards"].append(dict(id="unit", kind="draft", caption="Knight", revisionId="v1",
+                                   revisions=[dict(self.ws.upload("unit.glb", model()), id="v1")]))
+        gates.GateControlTest.save_board(self)
+        return dict(card="unit", revision_id="v1", note="Wider", only_parts=["Helmet"])
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_scoped_cli_reassembles_locally(self):
+        intent = self.select_parts()
+        with self.assertRaisesRegex(ValueError, "exact selected"):
+            self.post(gateIntent=dict(intent,only_parts=["Helmet 2"]))
+        self.fake("""
+prompt = sys.stdin.read()
+file = json.loads(prompt.split('Hoard brief:\\n')[-1])['inputs'][1]['parts']
+doc = json.loads(Path(file).read_text())
+assert len(doc['parts'])==1 and doc['parts'][0]['name']=='Helmet'
+doc['parts'][0]['size'][0] = 4
+Path('output/wider.parts.json').write_text(json.dumps(doc))
+""")
+        result = self.wait(self.post(gateIntent=intent),lambda x:x["status"] in ("failed","ready"))
+        self.assertEqual(result["status"],"ready", result.get("message"))
+        self.assertEqual(result["results"][0]["modelStats"]["names"],["Helmet","Cloak"])
+        self.assertEqual(self.ws.draft(result["results"][0]["url"].split("/")[-1]).read_bytes(), model(4))
+
+    def test_scoped_bridge_discards_unrequested_changes(self):
+        intent = self.select_parts()
+        command = dict(self.request,through="whitebox",budget=1,skip=[],**intent)
+        job = dict(job_id=self.codex.call("gate_command",command)["job_id"])
+        brief = self.codex.call("claim", job)
+        self.assertEqual(brief["inputs"][1]["name"],"selection.glb")
+        path = Path(brief["outputDirectory"]) / "work.glb"
+        draft = parts.read_parts(model(2))
+        draft["parts"][1]["size"][0] = 10
+        path.write_bytes(parts.build_glb(draft))
+        self.codex.call("file",dict(job,path=str(path)))
+        result = self.jobs.handle("GET","/api/jobs/"+job["job_id"])["results"][0]
+        self.assertEqual(self.ws.draft(result["url"].split("/")[-1]).read_bytes(),model(2))
+
+    def test_almos_neck_round_trip(self):
+        import demo_almos
+        import model_checks
+        import part_revision
+        for file in ("geometry.glb","textured.glb"):
+            original = (demo_almos.FOLDER/file).read_bytes()
+            part = part_revision.compose(original,["Neck"])
+            self.assertLess(len(part),len(original))
+            self.assertEqual(model_checks.inspect(part)["names"],["Neck"])
+            final = part_revision.compose(original,["Neck"],part)
+            self.assertEqual(model_checks.inspect(original),model_checks.inspect(final))
+
+    def test_custom_stop_resume_is_explicit_and_idempotent(self):
+        calls = []
+        def client(exe, job, inputs, cancelled, progress, blender):
+            calls.append(job["id"])
+            if len(calls)==1:
+                progress.checkpoint([("work.glb",model())],[])
+                while not cancelled():
+                    time.sleep(.02)
+                return [],[]
+            assert inputs == [("Checkpoint · work.glb", model())]
+            return [("final.glb",model(2))],[]
+        with patch("cli_runner.run_client",side_effect=client):
+            job = self.jobs.handle("POST","/api/jobs",dict(requestId=uuid4().hex,agent="codex",launch=True,
+                                board="test",stage="whitebox",customRun=True,request="Make a knight"))
+            self.wait(job,lambda x:x.get("checkpoint"))
+            path = "/api/jobs/"+job["id"]
+            self.jobs.handle("POST",path+"/cancel",{})
+            self.wait(job,lambda x:x["status"]=="stopped")
+            request = dict(requestId=uuid4().hex)
+            new = self.jobs.handle("POST",path+"/resume",request)
+            self.assertEqual(self.jobs.handle("POST",path+"/resume",request)["id"],new["id"])
+            result = self.wait(new,lambda x:x["status"] in ("failed","ready"))
+            self.assertEqual(result["status"],"ready",result.get("message"))
+            self.assertEqual(calls, [job["id"],new["id"]])
+
+    def test_start_over_groups_cost_without_reading_checkpoint(self):
+        started = self.post(launch=False,buildWith="")
+        self.jobs.handle("POST","/api/jobs/"+started["id"]+"/cancel",{})
+        new = self.post(launch=False,buildWith="",attemptFrom=started["id"])
+        self.assertEqual(new["runId"],started["runId"])
+        self.assertNotIn("resumedFrom",new)
+        self.assertEqual(len(self.jobs.handle("GET","/api/jobs/"+new["id"]+"/run")["attempts"]),2)
+        with self.assertRaisesRegex(ValueError,"original board"):
+            self.post(launch=False,buildWith="",agent="claude",attemptFrom=started["id"])

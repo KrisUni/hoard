@@ -55,12 +55,12 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     const stage = getBoard().frames[stop.stage] && detailsFor(stop.stage)?.label;
     const checkpoint = stop.checkpoint;
     const state = stop.failed ? 'Interrupted' : 'Stopped';
-    const detail = checkpoint ? checkpoint.files+' files saved' : stop.job ? 'No saved draft' : 'Progress saved';
+    const detail = checkpoint ? checkpoint.files+(checkpoint.files===1 ? ' file saved' : ' files saved') : stop.job ? 'No saved draft' : 'Progress saved';
     return `<div class="sb-run-bar" data-stopped="${esc(stop.id)}">
       <span role="status">${esc(stage || 'Removed gate')} · ${state} · ${detail}</span>
       ${stage && checkpoint?.draft ? button('review-stop','Review draft','image',action) : ''}
       ${stage && (checkpoint || !stop.job) ? button('resume-stop','Resume','sparkle',action) : ''}
-      ${stage && stop.job ? button('restart-stop','Start over','redo',action) : ''}
+      ${stage && stop.job && !stop.flow?.commandHandle ? button('restart-stop','Start over','redo',action) : ''}
       ${button('hide-stop','Dismiss','close',{...action, iconOnly:true})}</div>`;
   }
 

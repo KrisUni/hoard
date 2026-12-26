@@ -41,7 +41,7 @@ def history(db, job):
 def summary(jobs):
     """Missing provider telemetry is unknown. A failed attempt still counts."""
     rows = [{key: job[key] for key in ("id", "stage", "created", "updated", "status", "agent", "model",
-             "tokens", "providerUSD", "elapsedSeconds", "checkpoint", "resumedFrom", "continuation", "remaining")
+             "tokens", "providerUSD", "elapsedSeconds", "checkpoint", "attemptFrom", "resumedFrom", "continuation", "remaining")
              if key in job} for job in jobs]
     totals = {key: sum((j.get("tokens") or {}).get(key, 0) for j in rows) for key in TOKEN_FIELDS}
     amounts = [j["providerUSD"] for j in rows if "providerUSD" in j]
@@ -58,19 +58,30 @@ def finish(job, progress, now):
             job["providerUSD"] = progress.cost
 
 
-def restore(job, previous, workspace):
-    """Offer the frozen work as inputs. Never execute a recovered script automatically."""
+def link_attempt(job, previous):
+    """Keep the original cost history even when the user explicitly starts over."""
+    if not previous.get("runId") or job.get("runId") not in (job["id"], previous["runId"]):
+        raise ValueError("This attempt belongs to a different production run.")
     if previous.get("status") not in ("stopped", "failed", "cancelled"):
         raise ValueError("This attempt is still running or already finished.")
     if any(job.get(k) != previous.get(k) for k in ("board", "stage", "agent", "launch", "_pair", "_targetWorker")):
         raise ValueError("Resume with the original board, gate and connection.")
+    job.update(attemptFrom=previous["id"], runId=previous["runId"])
+
+
+def restore(job, previous, workspace):
+    """Offer the frozen work as inputs. Never execute a recovered script automatically."""
+    link_attempt(job, previous)
+    if previous.get("onlyParts") != job.get("onlyParts"):
+        raise ValueError("Keep the original part selection when resuming.")
     if not previous.get("_savedFiles"):
         raise ValueError("No saved checkpoint. Start a new attempt explicitly.")
-    job.update(resumedFrom=previous["id"], runId=previous["runId"])
-    instructions = [previous["request"], *previous.get("messages", [])]
+    job["resumedFrom"] = previous["id"]
+    instructions = [previous.get("_directions", ""), previous["request"], *previous.get("messages", [])]
+    job["_directions"] = "\n".join(instructions)[-5000:]
     job["context"] = ("Resume the unfinished work in the Checkpoint inputs. Use the current brief and any new "
                       "human edits where they differ. Reuse earlier scripts only as reference.\nPrevious directions:\n"
-                      + "\n".join(instructions)[-5000:] + "\nCurrent board:\n" + job["context"])
+                      + job["_directions"] + "\nCurrent board:\n" + job["context"])
     job["inputs"] = [dict(item) for item in job["inputs"]]
     for entry in previous["_savedFiles"]:
         name = entry["url"].removeprefix("/drafts/")

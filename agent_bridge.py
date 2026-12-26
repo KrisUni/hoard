@@ -72,6 +72,8 @@ PAIRED_TOOLS = {
         "gate": {"type": "string", "description": "Gate ID from inspect_gates. A suggested gate goes after this one."},
         "card": {"type":"string", "description":"Revise this card as a separate alternative. Supply revision_id too."},
         "revision_id": {"type":"string"}, "note": {"type":"string", "maxLength":2000},
+        "only_parts": {"type":"array", "items":{"type":"string"}, "maxItems":500,
+                       "description":"Revise only these named parts of a flat static GLB. Requires card and revision_id."},
         "resume_from": {"type":"string", "description":"Single gate only. Continue this bridge's stopped checkpoint by job ID."},
         "dispatch": {"type":"string", "enum":["server","editor"], "description":"Single runs use the server by default."},
         "references": {"type":"array", "maxItems":8, "description":"Extra saved inputs such as a walk clip for an animation. "

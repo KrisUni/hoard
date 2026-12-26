@@ -468,8 +468,13 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
                     (directory / "inputs/board.txt").write_text(brief["context"], encoding="utf-8")
                     brief["context"] = ("Current context in inputs/board.txt supersedes earlier notes. "
                                         "Read it before relying on old directions. New lines:\n" + "\n".join(delta))
+            if job.get("onlyParts"):
+                prompt += (" The selection in input 2 overrides whole-model output directions. Return only these "
+                           "named parts. Check them against the first input for alignment. Hoard assembles the rest.")
             if job.get("resumedFrom"):
-                prompt += " Resume from the Checkpoint files. Read scripts.json for previous script sources if present. Current user edits win."
+                prompt += (" Treat the unfinished Checkpoint model as the work in progress, overriding older instructions "
+                           "to start over from input 1. Apply new directions and human edits first. See scripts.json "
+                           "for earlier script sources if present.")
             if revising or job.get("_resumeSession"):
                 # The selected model's report stays inline. Earlier gates remain available on demand.
                 for i, entry in enumerate(brief["inputs"][1:], 2):

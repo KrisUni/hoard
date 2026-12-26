@@ -146,7 +146,7 @@ export async function agentToConnect(onReady) {
 }
 
 // Start the paired CLI on a board step without opening the drawer. Returns the new job.
-export async function runAgent({stage, board, gateIntent, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId, buildWith = '', {boardRevision, client: preferred, paired = false, commandHandle, maxReviews, reviewTokenBudget, rerun, resumeFrom} = {}) {
+export async function runAgent({stage, board, gateIntent, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId, buildWith = '', {boardRevision, client: preferred, paired = false, commandHandle, maxReviews, reviewTokenBudget, rerun, resumeFrom, attemptFrom} = {}) {
   // Bound the launch handshake only. The job itself can take as long as needed.
   const signal = AbortSignal.timeout(60000);
   // Hoard runs a saved script by itself.
@@ -161,7 +161,7 @@ export async function runAgent({stage, board, gateIntent, revision = '', context
   const payload = {board, stage, revision, kind: 'manual', dependencies, request, route, context, inputs: [...inputs],
     maxVariants: 1, agent: client.id, model: paired ? '' : client.model || (client.id === 'claude' ? STEP_MODEL : ''), launch: !paired, requestId,
     ...(paired && {commandHandle, maxReviews, reviewTokenBudget}),
-    ...(resumeFrom && {resumeFrom}), ...(buildWith && {buildWith})};
+    ...(resumeFrom && {resumeFrom}), ...(attemptFrom && {attemptFrom}), ...(buildWith && {buildWith})};
   if (gateIntent) Object.assign(payload, {gateIntent, boardRevision, context: '', inputs: []});
   const sourceURL = imageURL(spatial?.url);
   const names = sourceURL && spatial.markup ? spatialFileNames(spatial.markup) : [];
@@ -415,7 +415,8 @@ export function openAgent({stage, board, revision = '', request = '', context = 
           <button type="button" data-action="brief">Copy brief</button>
           ${offered ? `<label class="agent-file">Import result<input type="file" accept="${FILES}" data-action="import" aria-label="Import result"></label>` : ''}
           ${ACTIVE.has(job.status) ? `<button type="button" data-action="cancel">${job.runId ? 'Stop' : 'Cancel job'}</button>` : ''}
-          ${['failed', 'cancelled'].includes(job.status) ? '<button type="button" data-action="retry">Retry</button>' : ''}
+          ${job.customRun && job.checkpoint && ['stopped','failed'].includes(job.status) ? '<button type="button" data-action="resume">Resume saved work</button>' : ''}
+          ${['failed', 'cancelled'].includes(job.status) || (job.customRun && job.status==='stopped') ? '<button type="button" data-action="retry">Retry</button>' : ''}
           ${job.kind === 'manual' && ACTIVE.has(job.status) && job.results.length ? '<button type="button" data-action="finish">Finish job</button>' : ''}
         </div>
         ${job.kind === 'manual' && !job.agent && ACTIVE.has(job.status) ? `
@@ -609,7 +610,7 @@ export function openAgent({stage, board, revision = '', request = '', context = 
         if (selectedModel && !/^[a-zA-Z0-9][a-zA-Z0-9._:/+@ -]{0,119}$/.test(selectedModel)) {
           throw new Error('Enter one model identifier or leave Model blank for the client default.');
         }
-        Object.assign(payload, {agent: client.id, model: selectedModel, launch: runCLI});
+        Object.assign(payload, {agent: client.id, model: selectedModel, launch: runCLI, customRun:true});
       }
       if (kind === 'blender') payload.settings = {width: Number(data.get('width')), length: Number(data.get('length'))};
       if (original && data.get('spatial')) {
@@ -678,8 +679,8 @@ export function openAgent({stage, board, revision = '', request = '', context = 
       copy('MCP configuration', value);
       return;
     }
-    if (action === 'retry' && job.launch && !job.rerun &&
-        !await confirmAction(dialog,'Retrying runs the CLI again and may use provider credits.','Run again')) return;
+    if (['resume','retry'].includes(action) && job.launch && !job.rerun &&
+        !await confirmAction(dialog,'This starts another CLI attempt and may use provider credits.','Run again')) return;
     act(async () => {
       if (action === 'add') {
         const index = Number(control.dataset.result);
@@ -696,9 +697,9 @@ export function openAgent({stage, board, revision = '', request = '', context = 
         }
       } else if (action === 'input') {
         await downloadInput(job, Number(control.dataset.input));
-      } else if (action === 'retry') {
+      } else if (action === 'retry' || action === 'resume') {
         if (!retries.has(job.id)) retries.set(job.id, requestID());
-        const retry = await json(`/${job.id}/retry`, {requestId: retries.get(job.id)});
+        const retry = await json(`/${job.id}/${action}`, {requestId: retries.get(job.id)});
         retries.delete(job.id);
         await refresh(retry.id);
       } else {

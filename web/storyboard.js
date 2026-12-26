@@ -394,7 +394,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   function updateUsage(jobs) {
     if (!Array.isArray(jobs)) return;
     usageJobs = new Map(jobs.filter(job => job.launch || job.agent || job.tokens).map(({ id, board, stage, model, agent, status, created, tokens, request, messages, buildWith, rerun, runId, providerUSD, elapsedSeconds, continuation }) =>
-      [id, { board, stage, model, agent, status, created, tokens, request, messages, buildWith, rerun, runId, providerUSD, elapsedSeconds, continuation }]));
+      [id, { id, board, stage, model, agent, status, created, tokens, request, messages, buildWith, rerun, runId, providerUSD, elapsedSeconds, continuation }]));
     const label = host.querySelector('[data-sb-action="tokens"] span');
     if (label) label.textContent = usageLabel();
     const details = dialog.querySelector('[data-sb-usage]');
@@ -411,7 +411,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         const attempts = jobs.filter(j=>j.runId===id);
         const priced = attempts.filter(j=>Number.isFinite(j.providerUSD));
         const cost = priced.length ? '$'+priced.reduce((sum,j)=>sum+j.providerUSD,0).toFixed(3)+' reported for '+priced.length+'/'+attempts.length+' jobs' : 'Cost unavailable';
-        return `<p>Run ${esc(id.slice(0,8))} · ${attempts.length} jobs · ${attempts.reduce((sum,j)=>sum+(j.elapsedSeconds||0),0)}s recorded · ${cost}</p>`;
+        return `<p>Run ${esc(id.slice(0,8))} · ${attempts.length} jobs · ${attempts.reduce((sum,j)=>sum+(j.elapsedSeconds||0),0)}s recorded · ${cost} · <a href="/api/jobs/${encodeURIComponent(attempts[0].id)}/run" download="hoard-${esc(id)}.json">Save report</a></p>`;
       }).join('')}
       ${jobs.map(({stage, model, agent, status, created, tokens, runId, providerUSD, continuation}) => {
         const name = [detailsFor(stage)?.label || board().removedGates?.find(item=>item.gate.id===stage)?.gate.label || stage, agent, model, dateLabel(created), status, runId?.slice(0,8), continuation, Number.isFinite(providerUSD) && '$'+providerUSD.toFixed(3)].filter(Boolean).join(' · ');
@@ -2084,7 +2084,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
 
   // Have the paired agent make the open phase.
   // With a card it revises that draft; without one it makes a new take from the approved work only.
-  async function makeStep(stage, { card = null, note = '', retry, resumeFrom, executorId, recovery } = {}) {
+  async function makeStep(stage, { card = null, note = '', retry, resumeFrom, executorId, recovery, onlyParts = recovery?.onlyParts } = {}) {
     const target = board();
     if (activeStage() !== stage) return;
     const gate = target.gates?.find(g=>g.id===stage);
@@ -2092,13 +2092,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (flow && (flow.path[0] !== stage || frameRunning(target.frames[stage]))) { announce('Stop the current gate run first.'); return; }
     if (flow && retry && !flow.budget && !flow.commandHandle) {
       flow.budget++;
-      flow.limit = (flow.limit ?? flow.plan.length) + 1;
+      flow.limit = (flow.limit ?? flow.plan?.length ?? flow.path.length) + 1;
     }
     if (flow && !flow.budget) return pauseFlow(target,'Job limit reached. Stop and start another run to change the limit.');
     const reason = (flow?.paired ? waitingFor(stage) : cannotStart(stage)) || missingInput(stage,card);
     if (reason) { if (flow) pauseFlow(target,reason); else announce(reason); return; }
     const brief = agentBrief(card, { direct: true });
-    if (gate) brief.gateIntent = { ...(card && {card:card.id, revision_id:brief.revision}), ...(note && {note}) };
+    if (gate) brief.gateIntent = { ...(onlyParts?.length && {only_parts:onlyParts}), ...(card && {card:card.id, revision_id:brief.revision}), ...(note && {note}) };
     // Navigation can change the active board and executor settings while the save is pending.
     const prompt = gate && (gates.clipRequest(target, stage) || gates.promptFor(gate));
     const request = stepRequest(stage, {prompt, revise: !!card, note});
@@ -2109,10 +2109,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       else announce(message);
       return;
     }
-    const options = {resumeFrom, commandHandle: flow?.commandHandle, client: executorId || flow?.client || automatic?.id, paired: flow?.paired || recovery?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
+    const options = {resumeFrom, attemptFrom:!gate || resumeFrom || flow?.commandHandle ? undefined : recovery?.job || (retry && usageJobs.has(retry) ? retry : undefined), commandHandle: flow?.commandHandle, client: executorId || flow?.client || automatic?.id, paired: flow?.paired || recovery?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
     if (flow) flow.budget--;
     const lighting = (card ? activeRevision(card) : inheritedReference(stage)?.revision)?.lighting;
-    const run = { started: stamp(), ...(recovery && {replaces:recovery.id}),
+    const run = { started: stamp(), ...(card && {sourceRevision:card.revisionId}), ...(onlyParts?.length && {onlyParts}), ...(recovery && {replaces:recovery.id}),
       ...(gate && {sourceKey:sourceKey(stage,target), paired:flow?.paired || false,flowId:flow?.id}), ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) };
     return boardRuns.launch({ boardId: target.id, stage, run, retry, brief, request, buildWith: build, options });
   }
@@ -2160,7 +2160,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (run?.replaces) forgetStop(target, run.replaces);
     (target.stops ??= []).push({id, stage, flow, job:job?.id, checkpoint:job?.checkpoint,
       failed:job?.status==='failed', client:job?.agent, paired:job?.agent && !job.launch,
-      sourceKey:run?.sourceKey, card:run?.card, note:run?.note, dependencies:job?.dependencies, buildWith:job?.buildWith || ''});
+      sourceKey:run?.sourceKey, sourceRevision:run?.sourceRevision, onlyParts:run?.onlyParts, card:run?.card, note:run?.note, dependencies:job?.dependencies, buildWith:job?.buildWith || ''});
     if (job) clearLiveRun(id);
   }
 
@@ -2190,9 +2190,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (stop.card && !source) return announce('Restore the original source or make a new take.');
     const current = frame().cards.find(c=>c.id===stop.reviewCard);
     const changed = current && current.revisionId !== stop.reviewRevision;
-    const updated = stop.sourceKey && stop.sourceKey !== sourceKey(stage,target,stop.dependencies);
+    const updated = (stop.sourceRevision && source?.revisionId !== stop.sourceRevision) ||
+      (stop.sourceKey && stop.sourceKey !== sourceKey(stage,target,
+        gates.sources(target,stage,isMesh,flow?.skip).map(item=>item.pin)));
     const tail = flow && target.gates.slice(target.gates.findIndex(g=>g.id===stage)+1);
-    const budget = flow && flow.budget + (stop.job && !flow.commandHandle ? 1 : 0);
+    const budget = flow && flow.budget + (stop.job ? 1 : 0);
     modal({title:label+' · '+detailsFor(stage).label,
       description:fresh ? 'Launch a new attempt from the source. The earlier checkpoint stays in job history.'
         : stop.job ? 'Use saved work and current board edits. This starts a new paid attempt.' : 'Continue with the remaining gates.',
@@ -2207,19 +2209,30 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         if (target!==board() || target.flow || Object.values(target.frames).some(frameRunning)) throw Error('Reopen the stopped run.');
         if (updated && !values.has('updated')) throw Error('Review changed inputs before continuing.');
         if (flow) {
+          if (flow.commandHandle && stop.job) {
+            // The designer explicitly replaces this job. The original assigned stages remain fixed.
+            flow.limit = (flow.limit ?? flow.plan?.length ?? flow.path.length) + 1;
+            flow.budget = budget;
+          }
           flow = gates.replan(target,flow,flow.commandHandle ? flow.path : values.getAll('remaining'),
             flow.commandHandle ? budget : Number(values.get('budget')));
           if (stop.job && !flow.budget) throw Error('This run has no jobs left. Start a new range.');
         }
-        closeDialog();
+        const card = changed && !fresh ? current : source;
         if (flow) target.flow = flow;
+        if (stop.job) {
+          const reason = (stop.paired ? waitingFor(stage) : cannotStart(stage)) || missingInput(stage,card) ||
+            (stop.buildWith==='blender' && !canBuildBlender(stage) && 'Reconnect Blender to resume this job.');
+          if (reason) { delete target.flow; throw Error(reason); }
+        }
+        closeDialog();
         if (!stop.job) {
           forgetStop(target,id);
           advance(target);
           return;
         }
         const note = trim(values.get('note')) || (fresh ? stop.note : '');
-        void makeStep(stage, {card:changed && !fresh ? current : source, note, recovery:stop,
+        void makeStep(stage, {card, note, recovery:stop,
           resumeFrom:fresh ? undefined : stop.job, executorId:stop.client});
       }});
   }
@@ -2229,6 +2242,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (!target) return;
     if (target.flow) { target.flow.stopping = true; target.flow.reason = 'Stopping'; }
     await boardRuns.cancel(id);
+    if (target.flow?.stopping && findRun(boardRuns.find(id)?.phase,id)?.cancelFailed) {
+      delete target.flow.stopping;
+      pauseFlow(target,'Stop failed. Try again.');
+    }
     if (!boardRuns.find(id)) {
       if (target.flow?.stopping) {
         target.flow.budget++;
@@ -2275,14 +2292,22 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const card = pickedCard();
     if (!card) return;
     const action = board().gates ? 'Alternate' : 'Revise';
+    const revision = activeRevision(card), stats = revision.modelStats;
+    const names = board().gates && revision.url?.startsWith('/drafts/') && stats?.named && !stats.bones?.length &&
+      !stats.clips?.length && Array.isArray(stats.names) && stats.names.length === stats.parts ? stats.names : [];
+    const scope = names.length > 1 ? `<details><summary>Limit edits to named parts</summary>
+      <small>For flat, static models. Leave empty to revise the full model. Hoard keeps all unchecked parts from this version.</small>
+      <div style="max-height:12rem;overflow:auto">${names.map(name=>`<label><input type="checkbox" name="part" value="${esc(name)}">${esc(name)}</label>`).join('')}</div></details>` : '';
     modal({ title: `${action} ${inline(detailsFor(stage).label)}`, description: board().gates ? 'Makes another version next to this one, from your notes and 3D edits. This one stays as it is.' : 'Starts from this version with your notes and 3D edits. The current version stays in the card’s history.',
-      body: runFields(stage, true),
+      body: runFields(stage, true) + scope,
       footer: submitButton(action),
       onSubmit(values) {
         const note = trim(values.get('note'));
+        const onlyParts = values.getAll('part');
+        if (onlyParts.length && values.has('fresh')) throw Error('Keep the source version for named part edits.');
         savePrompt(stage, values);
         closeDialog();
-        void makeStep(stage, { card: values.has('fresh') ? null : card, note });
+        void makeStep(stage, { card: values.has('fresh') ? null : card, note, onlyParts });
       } });
   }
 
@@ -3172,7 +3197,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       if (run) {
         notices.close(value);
         if (run.rerun) await runAgain(stage, value);  // never an agent run that nobody asked for
-        else await startTake(stage, { card: phase.cards.find((card) => card.id === run.card), note: run.note, retry: value });
+        else await startTake(stage, { card: phase.cards.find((card) => card.id === run.card), note: run.note, onlyParts:run.onlyParts, retry: value });
       }
     },
     'cancel-step': value => cancelStep(value),
