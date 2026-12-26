@@ -168,7 +168,7 @@ class BrowserFreeTests(unittest.TestCase):
                 ("current job", lambda b: geometry(b).update(run=dict(job="j")), lambda b: geometry(b).pop("run")),
                 ("measured check failed", lambda b: geometry(b)["cards"][0]["revisions"][0].update(assessment=dict(passed=False)),
                  lambda b: geometry(b)["cards"][0]["revisions"][0].pop("assessment")),
-                ("fingerprint", lambda b: geometry(b)["cards"][0]["revisions"][0].update(asset=dict(uid="u")),
+                ("offline", lambda b: geometry(b)["cards"][0]["revisions"][0].update(asset=dict(uid="u")),
                  lambda b: geometry(b)["cards"][0]["revisions"][0].pop("asset")),
                 ("changed source", lambda b: geometry(b)["cards"][0]["revisions"][0].update(
                     dependencies=[dict(boardId="test", stage="whitebox", cardId="gone", revisionId="g")]),
@@ -214,6 +214,60 @@ class BrowserFreeTests(unittest.TestCase):
             later("default", True)
         with self.assertRaisesRegex(ValueError, "gate is locked"):
             gate_control.check_lock(self.ws.load("boards"), "test", "materials")
+
+    def test_a_chat_approves_a_library_file_only_with_a_copy_of_the_same_bytes(self):
+        folder = self.state.connections.cfg.base
+        (folder / "walk.glb").write_bytes(self.model)
+        item = dict(uid="u", tab="anim", path="s/walk.glb", offline=False, version="1")
+        self.state.items, self.state.anim_sources = [item], {"s": dict(kind="dir", path=folder)}
+        revision = lambda b: b["frames"]["geometry"]["cards"][0]["revisions"][0]
+
+        def link(board):
+            board["chatApprovals"] = True
+            revision(board).pop("url")
+            revision(board).pop("sha256")
+            revision(board)["asset"] = dict(uid="u", version="1")
+        ask = dict(board="test", revision=self.edit(link), request_id="file", action="approve", gate="geometry", card="knight",
+                   revision_id="r1", user_request="Approve it")
+        for reason, change in (("library file changed", dict(version="2")), ("offline", dict(offline=True)),
+                               ("only its fingerprint", dict(blend="walk.blend", source="s"))):
+            with patch.dict(item, change), patch.dict(self.state.lib.roots, s=("s", folder)), self.assertRaisesRegex(ValueError, reason):
+                (folder / "walk.blend").write_bytes(b"blend")
+                self.codex.call("gate_command", ask)
+        done = self.codex.call("gate_command", ask)
+        board = self.ws.load("boards")["data"]["boards"][0]
+        kept = board["frames"]["geometry"]["approvals"][0]["snapshot"]["revision"]
+        self.assertEqual(self.ws.draft(kept["url"].removeprefix("/drafts/")).read_bytes(), self.model)
+        self.assertEqual((kept["id"], kept["asset"]["uid"]), ("r1", "u"))
+        self.assertNotIn("url", revision(board))  # the card itself still follows the library
+        # The same version with other bytes than the ones approved before.
+        (folder / "walk.glb").write_bytes(parts.build_glb({"format": parts.FORMAT, "parts": [
+            dict(name="Other", shape="box", position=[0, 0, 0], size=[1, 1, 1])]}))
+        def forget(board):
+            board["frames"]["geometry"]["approvals"][0]["dependencies"] = [dict(boardId="gone")]  # needs review again
+        with self.assertRaisesRegex(ValueError, "library file changed"):
+            self.codex.call("gate_command", dict(ask, revision=self.edit(forget), request_id="again"))
+        self.assertGreater(done["revision"], ask["revision"])
+
+    def test_a_chat_makes_a_standalone_animation_or_vfx_board(self):
+        for mode, first in (("animation_layered", "anim_brief"), ("vfx_layered", "vfx_concept")):
+            ask = dict(request_id=mode, title="Walk", mode=mode)
+            for edit in (dict(gates=["concept"]), dict(concept="knight.png"), dict(mode="other"), dict(mode=[])):
+                with self.assertRaises(ValueError):
+                    self.codex.call("create_board", {**ask, **edit})
+            made = self.codex.call("create_board", ask)
+            self.assertEqual(self.codex.call("create_board", ask), dict(made, created=False))
+            board = self.ws.load("boards")["data"]["boards"][-1]
+            self.assertEqual((board["mode"], board["recipe"], board["parent"], board["stage"]), (mode, mode, None, first))
+            self.assertEqual(board["gates"], server_runs.DEFAULTS["templates"][mode]["gates"])
+            self.assertEqual(set(board["frames"]), {g["id"] for g in board["gates"]})
+        # An agent reads the text it would get before changing it.
+        ask = dict(board=made["board"], gate="shape", details=True)
+        gate = lambda: self.codex.call("gates", ask)["boards"][0]["gates"][0]
+        self.assertEqual((gate()["prompt"], gate().get("instructions")), (server_runs.DEFAULTS["prompts"]["shape"], None))
+        self.codex.call("gate_command", dict(board=made["board"], revision=made["revision"], request_id="own", action="edit",
+                                             gate="shape", instructions="A thin ring."))
+        self.assertEqual((gate()["prompt"], gate()["instructions"]), ("A thin ring.", "A thin ring."))
 
     def test_create_an_asset_board_once_with_a_chosen_concept(self):
         png = b"\x89PNG\r\n\x1a\nknight"

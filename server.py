@@ -28,7 +28,7 @@ from connections import Connections
 from blender_link import BlenderLink, extension_zip
 from unreal_link import UnrealLink, extension_zip as unreal_zip
 from apply_link import ApplyPlans
-from snapshots import snapshot
+from snapshots import capture, snapshot
 import anims  # noqa: E402
 import discover  # noqa: E402
 from demo_almos import demo_models  # noqa: E402
@@ -126,6 +126,7 @@ class State:
         self.jobs = Jobs(root, self.workspace, read_input=self.read_input)
         self.previews = Previews(self.workspace, root, self.preview_source, blender_path(cfg.blender))
         self.jobs.preview_index = self.previews.index
+        self.jobs.capture_asset = lambda asset: capture(self, asset)
 
     def scan(self):
         with self.scan_lock:

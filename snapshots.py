@@ -34,6 +34,15 @@ def _stream(state, item):
         yield f, path.name
 
 
+def capture(state, asset):
+    """Freeze a revision's library file for an approval without the page. The same check as assetChanged in web/storyboard.js."""
+    live = next((a for a in state.items if a["uid"] == asset["uid"]), {})
+    expected, found = ((a.get("digest") or a.get("sha256") or a.get("version")) for a in (asset, live))
+    if expected and found and expected != found:
+        raise ValueError("The library file changed. The designer can add its current version as a new revision.")
+    return snapshot(state, asset["uid"])
+
+
 def snapshot(state, uid, check_only=False):
     item = next((a for a in state.items if a["uid"] == uid and not a["offline"]), None)
     if not item:

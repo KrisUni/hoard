@@ -106,6 +106,7 @@ class Jobs:
         self.workspace = workspace
         self.read_input = read_input
         self.preview_index = dict
+        self.capture_asset = None  # server.py sets both
         self.database = self.root / "jobs.sqlite3"
         blender = executable("blender")
         self.blender = str(Path(blender).resolve()) if blender else None
@@ -1083,7 +1084,8 @@ class Jobs:
             launches = []
             with self._connect(write=op != "gates") as db:
                 result = gate_control.paired(db, self.workspace.load("boards"), client, signature, body,
-                                             partial(self._dispatch, launches), self._progress, self.workspace, self.preview_index)
+                                             partial(self._dispatch, launches), self._progress, self.workspace,
+                                             partial(server_runs.approve, previews=self.preview_index, capture=self.capture_asset))
             for job in launches:
                 self._launch(job)
             return result

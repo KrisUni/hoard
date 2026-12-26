@@ -49,6 +49,7 @@ def stages(board):
 
 
 def _summary(board, db, worker, progress, *, details=False, gate=None):
+    from server_runs import DEFAULTS
     gates = stages(board)
     active = {stage: job for stage, job in db.execute("""
         SELECT json_extract(data, '$.stage'), id FROM jobs
@@ -95,6 +96,8 @@ def _summary(board, db, worker, progress, *, details=False, gate=None):
         if details:
             extra = agent_context.details(f)
             extra.update(agent_context.fields(g, "instructions", "checks"))
+            # What an agent gets for this gate. instructions is empty while it follows the default.
+            extra["prompt"] = g.get("instructions") or DEFAULTS["prompts"].get(g["kind"], "")
             extra["approvals"] = [agent_context.fields(a, "id", "cardId", "revisionId", "checks", "rationale", "by")
                                   for a in f.get("approvals", [])]
         return {**extra, "id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],
@@ -260,7 +263,7 @@ def _edited(gate, payload):
     return {**gate, **changes}
 
 
-def paired(db, document, client, token, body, dispatch, progress, workspace, preview_index):
+def paired(db, document, client, token, body, dispatch, progress, workspace, approve):
     boards = shared_boards(document)
     if body["op"] == "gates":
         return {"revision": document["revision"], "boards": [
@@ -348,8 +351,7 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, pre
         if action == "edit":
             board["gates"][ids.index(gate)] = _edited(board["gates"][ids.index(gate)], payload)
         else:
-            import server_runs
-            server_runs.approve(db, document, board, payload, client, preview_index())
+            approve(db, document, board, payload, client)
         status = "saved" if action == "edit" else "approved"
         try:
             saved = workspace.save("boards", document["revision"], document["data"], reconcile=True)

@@ -51,9 +51,9 @@ def _concept(workspace, project, path):
 
 
 def create_board(workspace, db, client, token, body, project):
-    """Make one asset board per request ID. A concept picture is chosen for the next gates, never approved."""
+    """Make one board per request ID: an asset board with chosen gates, or a whole animation or VFX workflow. A concept picture is chosen for the next gates, never approved."""
     worker, request = gate_control.identify(body)
-    fields = {k: body[k] for k in ("title", "brief", "gates", "concept") if k in body}
+    fields = {k: body[k] for k in ("title", "brief", "gates", "mode", "concept") if k in body}
     payload = json.dumps(dict(fields, action="create_board"), sort_keys=True)
     # The ID follows from the request, so a retry after a crash between the two databases finds the saved board.
     board_id = str(uuid5(NAMESPACE_OID, "/".join((client, token, request))))
@@ -72,15 +72,23 @@ def create_board(workspace, db, client, token, body, project):
         raise ValueError("Name the board in up to 100 characters.")
     if not isinstance(brief, str) or len(brief) > 4000:
         raise ValueError("Use up to 4000 characters for the brief.")
-    if (not isinstance(kinds, list) or not kinds or any(not isinstance(k, str) or k not in DEFAULTS["gates"] for k in kinds)
+    mode = fields.get("mode", "asset")
+    if mode != "asset":
+        if not isinstance(mode, str) or mode not in DEFAULTS["templates"]:
+            raise ValueError(f"Choose a mode: asset, {', '.join(DEFAULTS['templates'])}.")
+        if "gates" in fields or "concept" in fields:
+            raise ValueError("Use gates and concept only for an asset board.")
+        gates = DEFAULTS["templates"][mode]["gates"]
+    elif (not isinstance(kinds, list) or not kinds or any(not isinstance(k, str) or k not in DEFAULTS["gates"] for k in kinds)
             or len(set(kinds)) != len(kinds)):
         raise ValueError(f"Choose each gate once, in working order, from: {', '.join(DEFAULTS['gates'])}.")
-    if "concept" in kinds[1:]:
+    elif "concept" in kinds[1:]:
         raise ValueError("Concept stays first.")
-    if "concept" in fields and kinds[0] != "concept":
+    elif "concept" in fields and kinds[0] != "concept":
         raise ValueError("Add the concept gate for this picture.")
-    gates = [DEFAULTS["gates"][kind] for kind in kinds]
-    board = dict(id=board_id, title=title.strip(), recipe="asset", mode="asset", brief=brief.strip(), parent=None,
+    else:
+        gates = [DEFAULTS["gates"][kind] for kind in kinds]
+    board = dict(id=board_id, title=title.strip(), recipe=mode, mode=mode, brief=brief.strip(), parent=None,
                  gates=gates, finalReview=True, stage=gates[0]["id"], frames=_frames(gates))
     if "concept" in fields:
         card = _concept(workspace, project, fields["concept"])
@@ -113,7 +121,7 @@ def _lane_notes(frame, card, revision_id):
     return [c for c in frame["cards"] if c.get("kind") == "note" and applies(c)]
 
 
-def approve(db, document, board, command, client, previews):
+def approve(db, document, board, command, client, *, previews, capture):
     """Approve one exact draft for a person who asked their chat to. The record always says that a chat made it.
 
     Hoard cannot check what the person said, so their switch on the board decides, and nothing is overridden here."""
@@ -137,8 +145,6 @@ def approve(db, document, board, command, client, previews):
             pin.get("boardId") == board["id"] and board["frames"].get(pin["stage"], {}).get("pick") not in (None, pin["cardId"])
             for pin in revision.get("dependencies") or []):
         raise ValueError("This draft was made from other cards than the chosen ones. The designer can choose it on the board.")
-    if revision.get("asset"):
-        raise ValueError("This draft is a library file that Hoard first has to fingerprint. Approve it in Hoard.")
     if (revision.get("assessment") or {}).get("passed") is False:
         raise ValueError(f'A measured check failed. {revision["assessment"].get("summary", "")} Only the designer can override it.')
     required, confirmed = gate.get("checks", []), command.get("checks", [])
@@ -150,12 +156,20 @@ def approve(db, document, board, command, client, previews):
         raise ValueError("This draft is already approved.")
     approval = dict(id=str(uuid4()), cardId=card_id, revisionId=revision_id, rationale="",
                     by=dict(agent=AGENTS[client][0], request=asked.strip()), checks={check: True for check in required},
-                    dependencies=upstream(board, stage, skipped=(board.get("flow") or {}).get("skip", ()), previews=previews),
+                    dependencies=upstream(board, stage, skipped=(board.get("flow") or {}).get("skip", ()), previews=previews()),
                     created=datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     snapshot=dict(caption=card.get("caption", ""), revision=revision, brief=board.get("brief", ""),
                                   notes=_lane_notes(frame, card, revision_id)))
     if boards.stale(approval):
         raise ValueError("An earlier gate changed. Review that one first.")
+    if revision.get("asset"):
+        frozen = capture(revision["asset"])
+        if frozen.get("referenceOnly"):
+            raise ValueError("Hoard cannot keep a copy of this library file, only its fingerprint. The designer can accept that in Hoard.")
+        known = next((a["snapshot"]["revision"].get("sha256") for a in frame.get("approvals", []) if a["revisionId"] == revision_id), None)
+        if known and known != frozen["sha256"]:
+            raise ValueError("The library file changed. The designer can add its current version as a new revision.")
+        approval["snapshot"]["revision"] = {**revision, **frozen}
     frame.setdefault("approvals", []).append(approval)
     frame.update(pick=card_id, approvalId=approval["id"])
     frame.pop("passed", None)
