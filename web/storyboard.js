@@ -1,5 +1,5 @@
 import { buildAgentBrief } from './agent-brief.js';
-import { activeApproval, activeRevision, safeURL } from './revisions.js';
+import { activeApproval, activeRevision, approvedLabel, safeURL } from './revisions.js';
 import * as gates from './gates.js';
 import {gatePanel} from './gate-panel.js';
 import {almosBoard} from './demo.js';
@@ -180,11 +180,21 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     boardHistory.amend(snapshot => addChatWork(snapshot, work), snapshot => acceptsChatWork(snapshot, work));
     // Drawing the board again takes the caret out of a note, so leave it alone when only other boards changed.
     // The selected card also lists the boards made from it.
-    if (mapActive || work.drafts.some(draft => draft.board === board().id) || work.boards.some(item => item.parent?.boardId === board().id)) {
+    if (mapActive || [...work.drafts, ...work.edits, ...work.approvals].some(item => item.board === board().id) || work.boards.some(item => item.parent?.boardId === board().id)) {
       refreshDeferred = true;
       refreshHeaders();
     }
+    noticeChatWork(work);
   } });
+  function noticeChatWork({ edits, approvals }) {
+    if (edits.length) announce('A paired chat changed ' + edits.map(({ board: id, after }) => `${after.label} in ${data.boards.find(b => b.id === id).title}`).join(', '));
+    if (approvals.length) announce(approvals.map(({ board: id, stage, approval }) => {
+      const target = data.boards.find(b => b.id === id);
+      return `${approval.by.agent} approved ${detailsFor(stage, target).label} in ${target.title} on your instruction`;
+    }).join(', '));
+    // The range that waited for this approval goes on, within its job limit.
+    if (approvals.some(({ board: id, stage }) => id === board().id && stage === board().flow?.path[0])) advance(board());
+  }
   const { enqueueSave, persisted } = saves;
   const boardCamera = createBoardCamera({ getBoard: board, getLayout: () => boardView.layout, getArea: viewport, keepStage, onScroll: trackCamera });
   // Closing or reloading the page while changes are unsaved asks the browser to confirm.
@@ -521,7 +531,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       const source = card && candidates().find(item => item.id === card);
       if (card && (!source || activeRevision(source)?.id !== revision || !fitsPath(target, stage, source)))
         return pauseFlow(target, 'Select the requested source path or stop this run.');
-      flow.reason = 'Assigned to ' + flow.client;
+      if (flow.paired) flow.reason = 'Assigned to ' + flow.client;
       void makeStep(stage, {card: source || null, note});
       return;
     }
@@ -550,6 +560,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId)
       return pauseFlow(target,'Review the changed parent reference');
     const current = approved && !stale(approved) && approved.revisionId===revision.id && approved.cardId===card.id;
+    if (current && gates.needsPerson(target.gates.find(g=>g.id===stage),approved,flow.policy)) return pauseFlow(target,'Waiting for your review');
     if (current) { delete f.passed; return finishGate(target); }
     if (approved && stale(approved)) return pauseFlow(target,'Approved inputs changed. Review the draft.');
     if (revision.earlier || stale(revision) || assetChanged(revision) || liveRevision(revision).asset?.offline)
@@ -724,6 +735,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   }
   function buildWith(stage) {
     if (board().flow?.paired) return '';
+    if (board().flow?.buildWith) return board().flow.buildWith;
     let choice = null;
     try { choice = localStorage.getItem(`${BUILD_KEY}.${stage}`); } catch { /* Uses the default. */ }
     if (choice === 'hoard' && makesModel(stage)) return '';
@@ -1991,11 +2003,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     }, 'Checks saved for this revision');
   }
 
+  const chatRequest = (approval) => approval.by ? `<span>${esc(approvedLabel(approval))}: “${esc(approval.by.request)}”</span>` : '';
+
   function decisionHistory() {
     const entries = [...frame().approvals].reverse();
     const rows = entries.map((entry) => {
       const current = entry.id === frame().approvalId && frame().pick === entry.cardId && pickedRevision()?.id === entry.revisionId;
-      return `<div class="sb-history-item">${preview(entry.snapshot.revision)}<div class="sb-history-copy"><strong>${esc(entry.snapshot.caption)}</strong><span>${esc(dateLabel(entry.created))}</span>${entry.rationale ? `<span>${esc(entry.rationale)}</span>` : ''}</div>${button('restore-decision', current ? 'Current' : 'Restore', '', { disabled: current, value: entry.id })}</div>`;
+      return `<div class="sb-history-item">${preview(entry.snapshot.revision)}<div class="sb-history-copy"><strong>${esc(entry.snapshot.caption)}</strong><span>${esc(dateLabel(entry.created))}</span>${chatRequest(entry)}${entry.rationale ? `<span>${esc(entry.rationale)}</span>` : ''}</div>${button('restore-decision', current ? 'Current' : 'Restore', '', { disabled: current, value: entry.id })}</div>`;
     }).join('');
     modal({ title: 'Decision history', body: rows || '<p>Stage approvals will appear here.</p>' });
   }
@@ -2035,7 +2049,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         if (!approval) return [];
         const snapshot = duplicate(approval.snapshot);
         snapshot.notes = snapshot.notes.filter((note) => note.private === false);
-        return [{ stage, status: stale(approval) ? 'Needs review' : approval.id === 'example-'+stage ? 'Demo approval' : 'Approved', ...approval, snapshot }];
+        return [{ stage, status: stale(approval) ? 'Needs review' : approval.id === 'example-'+stage ? 'Demo approval' : approvedLabel(approval), ...approval, snapshot }];
       }),
       reviewEvidence: target.frames.review?.cards.filter((card) => card.kind !== 'note').map((card) => ({ caption: card.caption, revision: activeRevision(card) })) || [],
     };
@@ -2088,8 +2102,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (activeStage() !== stage) return;
     const gate = target.gates?.find(g=>g.id===stage);
     const flow = target.flow;
+    const assigned = flow?.paired && flow.commandHandle;  // a chat does this work, so a retry stays within its request
     if (flow && (flow.path[0] !== stage || frameRunning(target.frames[stage]))) { announce('Stop the current gate run first.'); return; }
-    if (flow && retry && !flow.budget && !flow.commandHandle) {
+    if (flow && retry && !flow.budget && !assigned) {
       flow.budget++;
       flow.limit = (flow.limit ?? flow.plan?.length ?? flow.path.length) + 1;
     }
@@ -2108,7 +2123,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       else announce(message);
       return;
     }
-    const options = {resumeFrom, attemptFrom:!gate || resumeFrom || flow?.commandHandle ? undefined : recovery?.job || (retry && usageJobs.has(retry) ? retry : undefined), commandHandle: flow?.commandHandle, client: executorId || flow?.client || automatic?.id, paired: flow?.paired || recovery?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
+    const options = {resumeFrom, attemptFrom:!gate || resumeFrom || assigned ? undefined : recovery?.job || (retry && usageJobs.has(retry) ? retry : undefined), commandHandle: flow?.commandHandle, client: executorId || flow?.client || automatic?.id, paired: flow?.paired || recovery?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
     if (flow) flow.budget--;
     const lighting = (card ? activeRevision(card) : inheritedReference(stage)?.revision)?.lighting;
     const run = { started: stamp(), ...(card && {sourceRevision:card.revisionId}), ...(onlyParts?.length && {onlyParts}), ...(recovery && {replaces:recovery.id}),
@@ -2513,7 +2528,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const checks = Object.entries(entry.checks || {}).map(([label, passed]) =>
       `<p>${passed ? '✓' : '–'} ${esc(label)}</p>`).join('');
     modal({title:entry.snapshot.caption, description:`${detailsFor(stage).label} · ${dateLabel(entry.created)}${stale(entry) ? ' · Needs review' : ''}`,
-      body:`${preview(entry.snapshot.revision,{height:280, controls:true})}${checks}<p>${esc(entry.rationale)}</p>`,
+      body:`${preview(entry.snapshot.revision,{height:280, controls:true})}${checks}${chatRequest(entry)}<p>${esc(entry.rationale)}</p>`,
       footer:button('stage','Open stage','arrow',{value:stage,css:'sb-primary'}) });
   }
 
@@ -3547,7 +3562,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       if (c.action==='run') {
         const path = gates.range(target,c.gate,c.through || c.gate,c.skip);
         const directed = c.card || c.note ? {card:c.card, revision:c.revision_id, note:c.note || ''} : null;
-        startFlow({commandHandle,directed,path,skip:c.skip || [],budget:c.budget || 1,paired:true,client,policy:'default'});
+        // Hoard launches its own CLI only when the chat asked for that. Otherwise the chat does the work.
+        const work = c.launch ? {paired:false,client:c.agent,buildWith:c.build_with,continuous:true} : {paired:true,client};
+        startFlow({commandHandle,directed,path,skip:c.skip || [],budget:c.budget || 1,...work,policy:'default'});
+        if (c.launch) announce(`${client} asked Hoard to run ${path.length} gates with ${c.agent} · up to ${c.budget || 1} paid jobs`);
       } else edit(()=>{
         if (c.action==='move') gates.moveGate(target,c.gate,c.position-1);
         else if (c.action==='review') target.gates[index].review=c.review;
@@ -3632,6 +3650,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       boardHistory.amend(snapshot => addChatWork(snapshot, work), snapshot => acceptsChatWork(snapshot, work));
       saves.accept(latest.revision, data);
       render();
+      noticeChatWork(work);
       void refreshPreviews();
       return true;
     }

@@ -129,7 +129,8 @@ def authorize(db, job, document):
         required = (gate.get("locked") or flow.get("policy") == "every" or
                     (gate.get("review") and flow.get("policy") != "none"))
         decision = approval if required else frame.get("passed") or approval
-        if not decision or (required and decision.get("automatic")):
+        person = gate.get("locked") or flow.get("policy") == "every"  # an approval by a chat is not enough here
+        if not decision or (required and decision.get("automatic")) or (person and decision.get("by")):
             raise ValueError(f"Review {gate['label']} before continuing.")
         card = registry.card(board["id"], key, decision["cardId"])
         if (not card or card.get("revisionId") != decision["revisionId"] or registry.stale(decision)

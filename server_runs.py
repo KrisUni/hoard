@@ -1,10 +1,12 @@
 """Gate briefs shared by the browser and paired chats, and browser-free draft delivery."""
 import json
 from contextlib import suppress
+from datetime import datetime, timezone
 from pathlib import Path
-from uuid import uuid4
+from uuid import NAMESPACE_OID, uuid4, uuid5
 
 import agent_context
+import draft_review
 import gate_control
 from registry import KIND_MODES, _Boards, gate_mode
 from workspace import Conflict
@@ -32,6 +34,133 @@ def source(document, board_id, stage, card_id, revision_id, *, local=False):
     return board, card, revision
 
 
+def _frames(gates):
+    return {g["id"]: dict(cards=[], pick=None, evidence={}, approvals=[], approvalId=None) for g in gates}
+
+
+def _concept(workspace, project, path):
+    """A project picture as the first concept card, the way the page adds one."""
+    name, data = draft_review.candidate(path, project, workspace.root, "none")  # no job, so no job output folder
+    draft_review.picture(data)
+    file = workspace.upload(name, data)
+    title = Path(name).stem
+    revision = dict(id=str(uuid4()), title=title, kind="Concept reference", url=file["url"], sha256=file["sha256"],
+                    created=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    return dict(id=str(uuid4()), kind="draft", caption=title, revisionId=revision["id"], revisions=[revision],
+                x=0, y=22, w=280, h=158)
+
+
+def create_board(workspace, db, client, token, body, project):
+    """Make one asset board per request ID. A concept picture is chosen for the next gates, never approved."""
+    worker, request = gate_control.identify(body)
+    fields = {k: body[k] for k in ("title", "brief", "gates", "concept") if k in body}
+    payload = json.dumps(dict(fields, action="create_board"), sort_keys=True)
+    # The ID follows from the request, so a retry after a crash between the two databases finds the saved board.
+    board_id = str(uuid5(NAMESPACE_OID, "/".join((client, token, request))))
+    document = workspace.load("boards")
+    exists = any(b["id"] == board_id for b in document["data"].get("boards", []))
+    old = gate_control.find_command(db, client, token, request)
+    if old:
+        if old["payload"] != payload:
+            raise ValueError("Choose a new command ID for a different request.")
+        if not exists:
+            raise ValueError("This board was removed. Use a new request ID to make another one.")
+        return dict(board=board_id, revision=document["revision"], created=False)
+    title, brief, kinds = fields.get("title"), fields.get("brief", ""), fields.get("gates")
+    # The same limits as New storyboard in web/storyboard.js.
+    if not isinstance(title, str) or not 0 < len(title.strip()) <= 100:
+        raise ValueError("Name the board in up to 100 characters.")
+    if not isinstance(brief, str) or len(brief) > 4000:
+        raise ValueError("Use up to 4000 characters for the brief.")
+    if (not isinstance(kinds, list) or not kinds or any(not isinstance(k, str) or k not in DEFAULTS["gates"] for k in kinds)
+            or len(set(kinds)) != len(kinds)):
+        raise ValueError(f"Choose each gate once, in working order, from: {', '.join(DEFAULTS['gates'])}.")
+    if "concept" in kinds[1:]:
+        raise ValueError("Concept stays first.")
+    if "concept" in fields and kinds[0] != "concept":
+        raise ValueError("Add the concept gate for this picture.")
+    gates = [DEFAULTS["gates"][kind] for kind in kinds]
+    board = dict(id=board_id, title=title.strip(), recipe="asset", mode="asset", brief=brief.strip(), parent=None,
+                 gates=gates, finalReview=True, stage=gates[0]["id"], frames=_frames(gates))
+    if "concept" in fields:
+        card = _concept(workspace, project, fields["concept"])
+        board["frames"]["concept"].update(cards=[card], pick=card["id"])
+    for _ in range(3):
+        if exists:
+            break
+        document["data"].setdefault("boards", []).append(board)
+        try:
+            document = workspace.save("boards", document["revision"], document["data"], reconcile=True)
+            break
+        except Conflict:
+            document = workspace.load("boards")
+    else:
+        raise ValueError("Boards are being saved. Send the same request again.")
+    gate_control.record(db, (client, token, request), board_id, document["revision"], payload, "created",
+                        dict(worker=worker))
+    return dict(board=board_id, revision=document["revision"], created=True)
+
+
+def _lane_notes(frame, card, revision_id):
+    """The notes that apply to a card, kept with its approval. The same rule as laneNotes in web/alternatives.js."""
+    cards = {c.get("id"): c for c in frame["cards"]}
+
+    def applies(note):
+        pin = note.get("pin") or {}
+        if pin and (pin.get("revisionId") != revision_id or pin.get("from")):
+            return False
+        return note.get("global") is True or cards.get(pin.get("cardId"), note).get("branch") == card.get("branch")
+    return [c for c in frame["cards"] if c.get("kind") == "note" and applies(c)]
+
+
+def approve(db, document, board, command, client, previews):
+    """Approve one exact draft for a person who asked their chat to. The record always says that a chat made it.
+
+    Hoard cannot check what the person said, so their switch on the board decides, and nothing is overridden here."""
+    from connections import AGENTS
+    stage, card_id, revision_id = command["gate"], command.get("card"), command.get("revision_id")
+    gate = next(g for g in board["gates"] if g["id"] == stage)
+    frame = board["frames"][stage]
+    if board.get("chatApprovals") is not True:
+        raise ValueError("Approvals from a chat are off for this board. The designer can approve in Hoard or turn them on under Gates.")
+    if gate.get("locked"):
+        raise ValueError(f'Only the designer can approve {gate["label"]}. This gate is locked.')
+    if gate_control.launched(db) or (frame.get("run") and not frame["run"].get("error")):
+        raise ValueError("Wait for the current job before approving.")
+    asked = command.get("user_request")
+    if not isinstance(asked, str) or not 0 < len(asked.strip()) <= 500:
+        raise ValueError("Give what the user asked for in user_request, in up to 500 characters.")
+    _, card, revision = source(document, board["id"], stage, card_id, revision_id)
+    if frame.get("pick") not in (None, card_id):
+        raise ValueError("Another draft is chosen for this gate. The designer can choose this one on the board.")
+    if not frame.get("pick") and any(
+            pin.get("boardId") == board["id"] and board["frames"].get(pin["stage"], {}).get("pick") not in (None, pin["cardId"])
+            for pin in revision.get("dependencies") or []):
+        raise ValueError("This draft was made from other cards than the chosen ones. The designer can choose it on the board.")
+    if revision.get("asset"):
+        raise ValueError("This draft is a library file that Hoard first has to fingerprint. Approve it in Hoard.")
+    if (revision.get("assessment") or {}).get("passed") is False:
+        raise ValueError(f'A measured check failed. {revision["assessment"].get("summary", "")} Only the designer can override it.')
+    required, confirmed = gate.get("checks", []), command.get("checks", [])
+    if not isinstance(confirmed, list) or any(check not in confirmed for check in required):
+        raise ValueError("Confirm every check of this gate in checks: " + json.dumps(required, ensure_ascii=False))
+    boards = _Boards(document["data"])
+    earlier = boards.approval(board["id"], stage, card_id)
+    if earlier and earlier["revisionId"] == revision_id and not boards.stale(earlier):
+        raise ValueError("This draft is already approved.")
+    approval = dict(id=str(uuid4()), cardId=card_id, revisionId=revision_id, rationale="",
+                    by=dict(agent=AGENTS[client][0], request=asked.strip()), checks={check: True for check in required},
+                    dependencies=upstream(board, stage, skipped=(board.get("flow") or {}).get("skip", ()), previews=previews),
+                    created=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    snapshot=dict(caption=card.get("caption", ""), revision=revision, brief=board.get("brief", ""),
+                                  notes=_lane_notes(frame, card, revision_id)))
+    if boards.stale(approval):
+        raise ValueError("An earlier gate changed. Review that one first.")
+    frame.setdefault("approvals", []).append(approval)
+    frame.update(pick=card_id, approvalId=approval["id"])
+    frame.pop("passed", None)
+
+
 def ensure_workflow(workspace, body):
     """Reuse a linked board for the exact parent version. Never retarget an existing board."""
     mode = body.get("mode")
@@ -54,8 +183,7 @@ def ensure_workflow(workspace, body):
             raise ValueError("Board changed. Inspect the gates again.")
         setup = DEFAULTS["templates"][mode]
         title = card.get("caption") or parent["title"]
-        frames = {g["id"]: dict(cards=[], pick=None, evidence={}, approvals=[], approvalId=None)
-                  for g in setup["gates"]}
+        frames = _frames(setup["gates"])
         child = dict(**setup, id=str(uuid4()), title=title[:80] + (" · Animation" if mode == "animation_layered" else " · VFX"),
                      recipe=mode, brief=parent.get("brief", ""), parent=dict(pin, snapshot=revision),
                      stage=setup["gates"][0]["id"], frames=frames)

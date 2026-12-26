@@ -51,6 +51,7 @@ export function forkBranch(data, boardId, title) {
     delete board.flow;
     delete board.stops;
     if (board.control !== '') delete board.control;
+    delete board.chatApprovals;
     delete board.suggestedGates;
     delete board.runMessage;
     for (const frame of Object.values(board.frames || {})) setRuns(frame, []);

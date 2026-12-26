@@ -6,7 +6,7 @@
 
 import { branchOf, laneLabel, laneOf, MAIN, objectOf } from './alternatives.js';
 import { appliedText } from './blender.js';
-import { activeApproval } from './revisions.js';
+import { activeApproval, approvedLabel } from './revisions.js';
 import { captureText } from './unreal.js';
 
 const revisionsOf = (card) => (Array.isArray(card?.revisions) ? card.revisions : []).filter((r) => r && r.id);
@@ -107,7 +107,7 @@ function row(frame, card, revision, { summarize, stale, applies, ancestor = fals
   return {
     // A revision kept only with an approval is keyed by that approval too: two snapshots of one revision stay distinct (20-B).
     key: `${card.id}:${revision.id}${snapshot ? `:${snapshot.id}` : ''}`, cardId: card.id, revisionId: revision.id, caption: caption(card),
-    approvalId: snapshot?.id || '',
+    approvalId: snapshot?.id || '', approvedLabel: approval === 'approved' ? approvedLabel(activeApproval(frame)) : 'Approved earlier',
     version: versionOf(card, revision.id), title: revision.title || caption(card), kind: revision.kind || 'Draft',
     created: revision.created || snapshot?.created || '', author: revision.jobId ? 'agent' : 'person', jobId: revision.jobId || '',
     lane: (frame?.branches?.length) ? laneLabel(frame, card) : '', laneLetter: lane?.letter || '',
@@ -190,15 +190,13 @@ export function restoredDraft(card, revision, { id, stamp, from = null }) {
     notes: v ? `Restored from v${v}` : `Restored from ${revision.title || 'an earlier revision'}` };
 }
 
-const APPROVAL = { approved: 'Approved', earlier: 'Approved earlier' };
-
 // Markup for the Details timeline. Helpers come from the storyboard so the look matches the rest of the dialog.
 export function timelineMarkup(timeline, { esc, preview = () => '', button, dateLabel = (v) => v, thisCard }) {
   const { rows, related, merges = [], inMain = true } = timeline;
   if (!rows.length) return '';
   const meta = (r) => [r.author === 'agent' ? `Agent job${r.jobId ? ` ${r.jobId.slice(0, 8)}` : ''}` : 'You', r.lane,
     r.created ? dateLabel(r.created) : ''].filter(Boolean).join(' · ');
-  const badge = (r) => r.approval ? `<span class="sb-tl-badge is-${r.approval}${r.stale ? ' is-stale' : ''}">${APPROVAL[r.approval]}${r.stale ? ' · needs review' : ''}</span>` : '';
+  const badge = (r) => r.approval ? `<span class="sb-tl-badge is-${r.approval}${r.stale ? ' is-stale' : ''}">${esc(r.approvedLabel)}${r.stale ? ' · needs review' : ''}</span>` : '';
   let branchNoted = false;
   const items = rows.map((r) => {
     const head = r.ancestor && !branchNoted ? `<p class="sb-tl-branch">Before the branch · ${esc(r.caption)}${r.lane ? ` (${esc(r.lane)})` : ''}</p>` : '';

@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_bridge import PairedBridge
 from config import Config
 from registry import _Boards
+import gate_control
 from gate_control import check_move
 from progress import Progress
 import server
@@ -109,6 +110,32 @@ class GateControlTest(unittest.TestCase):
         self.assertEqual(self.codex.call("gates", {})["boards"][0]["suggested"], ["Pose"] * 3)
         with self.assertRaisesRegex(ValueError, "already wait"):
             self.codex.call("gate_command", {**ask, "request_id": "more", "revision": revision})
+
+    def test_edit_a_gate_without_the_page(self):
+        ask = dict(board="test", revision=self.request["revision"], request_id="edit", action="edit", gate="geometry",
+                   name="Final mesh", instructions="Keep it under 5000 triangles.", checks=["Triangles counted"], review=True)
+        for edit in (dict(name=" "), dict(instructions="x" * 1501), dict(checks="one"), dict(checks=["a\nb"]), dict(review="yes"),
+                     dict(gate="missing"), dict(revision=-1), dict(launch=True)):
+            with self.assertRaises(ValueError):
+                self.codex.call("gate_command", {**ask, **edit})
+        with self.assertRaisesRegex(ValueError, "at least one"):
+            self.codex.call("gate_command", {k: ask[k] for k in ("board", "revision", "request_id", "action", "gate")})
+        saved = self.codex.call("gate_command", ask)
+        self.assertEqual(saved["status"], "saved")
+        self.assertEqual(self.codex.call("gate_command", ask), {"status": "saved"})  # a retry changes nothing
+        ws = self.state.workspace
+        document = ws.load("boards")
+        self.assertEqual(document["revision"], saved["revision"])
+        board = document["data"]["boards"][0]
+        self.assertEqual(board["gates"][3], dict(id="geometry", kind="geometry", label="Final mesh", review=True,
+                                                 instructions="Keep it under 5000 triangles.", checks=["Triangles counted"]))
+        self.assertEqual(board["gates"][:3], self.board["gates"][:3])
+        with self.assertRaisesRegex(ValueError, "Board changed"):
+            self.codex.call("gate_command", dict(ask, request_id="late", name="Old"))
+        board["gates"][3]["locked"] = True
+        ask["revision"] = ws.save("boards", document["revision"], document["data"], reconcile=True)["revision"]
+        with self.assertRaisesRegex(ValueError, "Only the designer"):
+            self.codex.call("gate_command", dict(ask, request_id="locked"))
 
     def test_reorder_and_transitive_pins(self):
         boards = _Boards({"boards":[self.board]})

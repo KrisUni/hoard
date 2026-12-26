@@ -88,6 +88,7 @@ class PairedBridgeTests(unittest.TestCase):
                 "submit_draft": ["job_id","path"], "review_draft": ["job_id","path"], "get_picture": ["job_id"],
                 "show_in_hoard": ["board","stage","card"], "command_status": ["request_id"],
                 "publish_preview": ["job_id"],
+                "create_board": ["request_id","title","gates"],
                 "ensure_workflow": ["board","revision","stage","card","revision_id","mode"],
                 "get_run": ["job_id"], "save_checkpoint": ["job_id", "path"], "stop_run": ["job_id"],
                 "get_card_picture": ["board", "gate", "card", "revision_id"],

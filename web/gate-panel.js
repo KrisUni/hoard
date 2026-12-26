@@ -27,13 +27,20 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
   function access() {
     return `<label>Paired agent access<select name="client" ${busy() || b.flow ? 'disabled' : ''}>
       ${[['all','All paired agents'],['','Off · Private'],['claude','All · Prefer Claude Code'],['codex','All · Prefer Codex'],['antigravity','All · Prefer Antigravity']].map(([key,name]) => option(key,name,(b.control ?? 'all')===key)).join('')}</select>
-      <span class="sb-fieldhint">Workspace agents can see cards and request drafts. A preference only sets the default for manual runs. Off also hides linked boards. Private notes stay private.</span></label>`;
+      <span class="sb-fieldhint">Workspace agents can see cards and request drafts. A preference only sets the default for manual runs. Off also hides linked boards. Private notes stay private.</span></label>
+      ${b.gates ? check('chatApprovals','Let paired agents approve drafts when I ask them to',b.chatApprovals) +
+        '<p class="sb-fieldhint">For this board only. Hoard cannot check what you told the agent. It marks these approvals as made by the agent. A locked gate always waits for you.</p>' : ''}`;
   }
   function bindAccess() {
     const client = dialog.querySelector('[name=client]');
     client.onchange = () => {
       if (!busy() && !b.flow) edit(()=>{ b.control = client.value; },'Agent access updated');
     };
+    const approvals = dialog.querySelector('[name=chatApprovals]');
+    if (approvals) approvals.onchange = () => edit(()=>{
+      if (approvals.checked) b.chatApprovals = true;
+      else delete b.chatApprovals;
+    },approvals.checked ? 'Paired agents can approve on this board when you ask' : 'Only you can approve on this board');
   }
   function list() {
     if (!b.gates) {

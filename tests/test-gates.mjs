@@ -140,7 +140,8 @@ concept.pick='art';
 const state = {revision:1,data:{activeBoard:'b',boards:[b]}};
 const saved = ()=>state.data.boards[0];
 const requests=[],jobs=[];
-let command, meanwhile;
+let command, commandHandle, meanwhile;
+const codex={id:'codex',kind:'agent',connected:true,automatic:false,buildMethods:['python']};
 globalThis.fetch=async(path,opt={})=>{
   const response = obj=>({ok:true,json:async()=>structuredClone(obj)});
   const body = opt.body ? JSON.parse(opt.body) : {};
@@ -157,7 +158,7 @@ globalThis.fetch=async(path,opt={})=>{
     const c=command;
     command=null;
     if(c) await meanwhile?.();
-    return response({command:c});
+    return response({command:c,...(commandHandle && {commandHandle,client:'claude'})});
   }
   if(path==='/api/jobs' && opt.method==='POST'){
     requests.push(body);
@@ -165,7 +166,7 @@ globalThis.fetch=async(path,opt={})=>{
     jobs.push(job);
     return response(job);
   }
-  if(path==='/api/connections')return response({clients:[{id:'codex',kind:'agent',connected:true,automatic:false}]});
+  if(path==='/api/connections')return response({clients:[codex]});
   if(path==='/api/jobs')return response({jobs});
   if(path==='/api/catalogue'||path==='/api/workspace/library')return response({items:[],data:{}});
   if(path==='/api/previews')return response({sources:{},previews:{},blender:false});
@@ -180,7 +181,7 @@ const submit=async()=>{
   await wait();
   assert.ok(!root.querySelector('dialog .sb-error:not([hidden])'),root.querySelector('dialog .sb-error')?.textContent);
 };
-const mounted=await mountStoryboard(root,{runAgent});
+const mounted=await mountStoryboard(root,{runAgent,agentToConnect:async ready=>{ready([codex],codex);return '';}});
 q('[data-map-board="b"]').click();
 await wait();
 assert.equal(root.querySelectorAll('[data-sb-section]').length,8);
@@ -341,6 +342,63 @@ assert.equal(child.frames.gameplay,undefined);
 assert.equal(root.querySelectorAll('[data-sb-section]').length,6);
 assert.equal(requests.length,2);
 console.log('PASS explicit range on existing result and separate linked Animation board');
+
+// A chat can ask Hoard to launch its own CLI for a range. The page starts it, within the job limit, in one session.
+await mounted.goToMap();
+await wait(1000);
+q('[data-map-board="b"]').click();
+codex.automatic=true;
+commandHandle='h'.repeat(32);
+command={action:'run',gate:'materials',through:'lighting',budget:1,launch:true,agent:'codex',build_with:'python'};
+for(let i=0;i<50 && !/limit/.test(saved().flow?.reason);i++) await wait(100);
+assert.equal(requests.length,3,JSON.stringify(saved().flow));
+const paid=requests[2];
+assert.deepEqual([paid.stage,paid.launch,paid.agent,paid.buildWith,paid.commandHandle],['materials',true,'codex','python',commandHandle]);
+assert.deepEqual([saved().flow.continuous,saved().flow.limit,saved().flow.path],[true,1,['texturing','lighting']]);
+assert.match(saved().flow.reason,/Job limit reached/);
+assert.equal(saved().frames.materials.approvalId,null);
+click('flow-stop');
+await wait();
+console.log('PASS a chat-launched range with one session and a job limit');
+
+// A range waits at a review gate. A chat's approval, saved by the server, lets it go on.
+const chatApproves=async stage=>{
+  await wait(400);
+  const data=structuredClone(state.data), frame=data.boards[0].frames[stage], card=frame.cards.find(c=>c.id===frame.pick);
+  const id='chat-'+stage;
+  frame.approvals.push({id,cardId:card.id,revisionId:card.revisionId,checks:{},dependencies:[],rationale:'',by:{agent:'Codex',request:'Approve it'},snapshot:{caption:'',revision:card.revisions[0],notes:[]}});
+  frame.approvalId=id;
+  delete frame.passed;
+  Object.assign(state,{revision:state.revision+1,data});
+  assert.ok(await mounted.syncBoards());
+  await wait(400);
+};
+commandHandle=undefined;
+command={action:'review',gate:'materials',review:true};
+for(let i=0;i<50 && !saved().gates.find(g=>g.id==='materials').review;i++) await wait(100);
+commandHandle='k'.repeat(32);
+command={action:'run',gate:'materials',through:'lighting',budget:1,launch:true,agent:'codex',build_with:'python'};
+for(let i=0;i<50 && !/Waiting for your review/.test(saved().flow?.reason);i++) await wait(100);
+assert.equal(requests.length,3,'nothing runs before the approval');
+await chatApproves('materials');
+for(let i=0;i<50 && requests.length<4;i++) await wait(100);
+assert.deepEqual([requests.length,requests[3]?.stage],[4,'texturing'],JSON.stringify(saved().flow));
+assert.equal(saved().frames.materials.approvals.at(-1).by.agent,'Codex');
+for(let i=0;i<50 && saved().flow?.path[0]!=='lighting';i++) await wait(100);
+click('flow-stop');
+await wait();
+{
+  const byChat={by:{agent:'Codex'}};
+  assert.deepEqual([gates.needsPerson({},byChat),gates.needsPerson({locked:true},byChat),gates.needsPerson({},byChat,'every'),
+    gates.needsPerson({locked:true},{}),gates.needsPerson({locked:true})],[false,true,true,false,false]);
+  const board=gates.install({},gates.template('prop')), decision={id:'x',cardId:'c',revisionId:'r'};
+  board.gates[0].locked=true;
+  Object.assign(board.frames.concept,{cards:[{id:'c',revisionId:'r'}],pick:'c',approvals:[decision],approvalId:'x'});
+  assert.equal(gates.blockedBy(board,'geometry',()=>false),undefined);
+  Object.assign(decision,byChat);
+  assert.equal(gates.blockedBy(board,'geometry',()=>false).id,'concept','only a person opens a lock');
+}
+console.log('PASS a range goes on after an approval by a chat, and a lock waits for the person');
 const locked=gates.install({},gates.template('asset'));
 locked.gates.find(g=>g.id==='whitebox').locked=true;
 assert.equal(gates.blockedBy(locked,'geometry',()=>false).id,'whitebox');
