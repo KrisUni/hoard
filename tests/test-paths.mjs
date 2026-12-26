@@ -232,6 +232,10 @@ assert.ok(second && second!=='ok-W1');
 await tap('G1');
 assert.deepEqual(picks(),['A','W1','G1']);
 assert.deepEqual(['concept','whitebox','geometry'].map(id=>frames()[id].approvalId),['ok-A','ok-W1','ok-G1']);
+// Only the card in use looks approved. The other one says when it was.
+const badge=id=>{const el=q(`[data-sb-card="${id}"]`);return [el.querySelector('.sb-overlays .sb-chip').textContent,el.classList.contains('is-approved'),el.getAttribute('aria-label').split(', ').at(-1)]};
+assert.deepEqual(badge('W1'),['Approved',true,'approved']);
+assert.deepEqual(badge(made.id),['Approved earlier',false,'approved earlier']);
 await tap(made.id);
 assert.equal(frames().whitebox.approvalId,second);
 q('[data-sb-section=geometry] [data-sb-action=open-step]').click(); await wait();

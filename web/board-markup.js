@@ -300,13 +300,15 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     const selected = getSelection(stage).has(card.id);
     const accepted = decisionFor(getBoard(), stage, card.id);
     const approved = accepted?.cardId === card.id && accepted.revisionId === card.revisionId;
+    // With gates every card keeps its approval, but only one of them is the gate's own.
+    const current = approved && accepted.id === source.approvalId;
     const revision = liveRevision(activeRevision(card));
     const online = !revision?.asset?.offline;
     const archived = revision?.asset?.archived;
-    const css = `sb-card${selected ? ' is-selected' : ''}${chosen ? ' is-picked' : ''}${approved ? ' is-approved' : ''}${branchOf(source, card) ? ' is-alternative' : ''}${getBoard().gates && offPath(getBoard(), stage, card) ? ' is-off-path' : ''}`;
+    const css = `sb-card${selected ? ' is-selected' : ''}${chosen ? ' is-picked' : ''}${current ? ' is-approved' : ''}${branchOf(source, card) ? ' is-alternative' : ''}${getBoard().gates && offPath(getBoard(), stage, card) ? ' is-off-path' : ''}`;
     const resize = selected && getSelection(stage).size === 1 ?
       ['nw','ne','se','sw'].map(dir => `<span data-resize="${dir}" class="sb-resize" title="Drag to resize · Shift keeps proportions"></span>`).join('') : '';
-    const open = `<article class="${css}${card.kind === 'note' ? ' sb-note' : ''}" style="${position(card)}${card.kind === 'note' ? ';height:'+Number(card.h || 150)+'px' : ''}" data-sb-card="${esc(card.id)}" tabindex="0" aria-label="${esc(card.caption)}${chosen ? ', preferred' : ''}${approved ? (stale(accepted) ? ', needs review' : ', approved') : ''}">`;
+    const open = `<article class="${css}${card.kind === 'note' ? ' sb-note' : ''}" style="${position(card)}${card.kind === 'note' ? ';height:'+Number(card.h || 150)+'px' : ''}" data-sb-card="${esc(card.id)}" tabindex="0" aria-label="${esc(card.caption)}${chosen ? ', preferred' : ''}${approved ? (stale(accepted) ? ', needs review' : current ? ', approved' : ', approved earlier') : ''}">`;
     if (card.kind === 'note') {
       return `${open}<span class="sb-note-kicker">${esc(card.caption || 'Note')}</span><textarea class="sb-note-body" aria-label="Note text" placeholder="Write a note…" maxlength="1200" tabindex="-1">${esc(card.text || '')}</textarea>${card.pin ? `<span class="sb-pin">${icon('pin', 12)}${esc(source.cards.find(item => item.id === card.pin.cardId)?.caption || 'Pinned revision')}${card.pin.from ? ` · from v${Number(card.pin.from.version) || '?'} of the source` : ''}</span>` : ''}${resize}${arrowHandle}</article>`;
     }
@@ -318,7 +320,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       ? '<span class="sb-chip sb-amber">Not checked in Unreal</span>' : '';
     const missing = gates.missingParts(getBoard(), revision, source);
     const missingNote = missing.length ? `<span class="sb-chip sb-amber sb-missing" title="${esc(`In the model this was made from, but missing or renamed here: ${missing.join(', ')}`)}">${missing.length > 1 ? `${missing.length} parts missing` : `Missing: ${esc(missing[0])}`}</span>` : '';
-    const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : '<span class="sb-chip sb-mint">Approved</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
+    const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : current ? '<span class="sb-chip sb-mint">Approved</span>' : '<span class="sb-chip">Approved earlier</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
     return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}${activity}<div class="sb-overlays">${chip}${engineNote}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? `${moves(revision) ? `<button type="button" class="sb-chip sb-3d" data-sb-action="play-card" data-sb-value="${esc(card.id)}" title="Play the movement, or bend the bones of a rig, on this card">Play</button>` : ''}<button type="button" class="sb-chip sb-3d" data-sb-action="focus3d" data-sb-value="${esc(card.id)}" title="Inspect parts in 3D Focus">3D · Parts</button>` : ''}${missingNote}</div><div class="sb-caption">
       ${branchOf(source, card) ? `<span class="sb-option is-branch" title="${esc(laneLabel(source, card))}">${esc(branchOf(source, card).letter)}</span>` : card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div></div>${promptSticker(card, revision)}${resize}${arrowHandle}</article>`;
   }

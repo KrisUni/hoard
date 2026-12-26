@@ -78,6 +78,25 @@ class BrowserFreeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.codex.call("ensure_workflow", self.create)
 
+    def test_a_change_to_another_board_does_not_refuse_a_run_or_a_linked_board(self):
+        other = dict(id="other", title="Other", frames={"concept": {"cards": []}})
+        run = dict(board="test", revision=self.create["revision"], gate="geometry", action="run", request_id="one")
+
+        def save(**board):
+            doc = self.ws.load("boards")
+            doc["data"]["boards"] = [{**b, **board} if b["id"] == "test" else b for b in doc["data"]["boards"] if b["id"] != "other"]
+            return self.ws.save("boards", doc["revision"], {**doc["data"], "boards": [*doc["data"]["boards"], other]})
+
+        save()
+        # Another board also changes between the check and the new job.
+        brief = server_runs.brief
+        with patch("server_runs.brief", side_effect=lambda *args: (other.update(title="Again"), save(), brief(*args))[-1]):
+            self.assertEqual(self.codex.call("gate_command", run)["status"], "started")
+        self.assertTrue(self.codex.call("ensure_workflow", self.create)["created"])
+        save(title="Renamed")
+        with self.assertRaisesRegex(ValueError, "Board changed"):
+            self.codex.call("ensure_workflow", dict(self.create, mode="vfx_layered"))
+
     def test_private_notes_and_sibling_directions_stay_out_of_brief(self):
         doc = self.ws.load("boards")
         frame = doc["data"]["boards"][0]["frames"]["geometry"]

@@ -5,6 +5,8 @@ import {mountStoryboard} from '../web/storyboard.js';
 import {populateExample, sampleData} from './classic-board.mjs';
 const {window,document}=parseHTML('<html><body><main id="root"></main></body></html>');
 globalThis.window=window; globalThis.document=document;globalThis.ResizeObserver=class{observe(){} disconnect(){}};window.matchMedia=()=>({matches:true});
+const stored=new Map();
+Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:k=>stored.get(k)??null,setItem:(k,v)=>stored.set(k,v)}});
 globalThis.CSS={escape:s=>s}; globalThis.requestAnimationFrame=f=>setTimeout(f,1);
 const proto=window.HTMLElement.prototype;
 Object.defineProperties(proto,{clientWidth:{get(){return 1280}},clientHeight:{get(){return 650}}});
@@ -145,7 +147,7 @@ await click('overview');assert.equal(root.querySelectorAll('.sb-stagecard').leng
 await click('stage','.sb-stagecard[data-sb-value=whitebox]');
 await wait(420);
 assertPhaseAtTop('whitebox');
-assert.equal(current().stage,'whitebox');
+assert.equal(q('.sb-work.is-active').dataset.sbSection,'whitebox');
 // Reopen with several phases unlocked and the same camera across them.
 const reopened=document.createElement('main');
 document.body.appendChild(reopened);

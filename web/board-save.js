@@ -12,6 +12,9 @@ export function addChatWork(document, { boards, drafts }) {
 // The server returns object keys in another order.
 const sortKeys = (key, value) => value && typeof value === 'object' && !Array.isArray(value)
   ? Object.fromEntries(Object.keys(value).sort().map((name) => [name, value[name]])) : value;
+// The open phase and the older saved camera only say how someone looks at a board. The same rule as board_contents in workspace.py.
+const withoutView = ({ stage, viewport, ...board }) => board;
+export const boardContent = (board) => JSON.stringify(withoutView(board), sortKeys);
 const same = (one, other) => JSON.stringify(one, sortKeys) === JSON.stringify(other, sortKeys);
 
 // What server_runs.py saved for paired chats between two copies: linked boards, and drafts on the boards that were there.
@@ -41,8 +44,9 @@ export function createBoardSave({ getData, onStatus, onSaved, onChatWork }) {
   let editSerial = 0;
   const waiters = [];
 
-  // Board changes the server has not confirmed yet.
-  const unsaved = () => !!getData() && JSON.stringify(getData()) !== JSON.stringify(committed);
+  // Board changes the server has not confirmed yet. Opening a board or a phase is not one. It goes along with the next save.
+  const content = ({ activeBoard, boards, ...rest }) => JSON.stringify({ ...rest, boards: boards?.map(withoutView) });
+  const unsaved = () => !!getData() && content(getData()) !== content(committed);
   const pending = () => !!(saving || timer);
   const settled = () => !pending() && !error && !unsaved();
 

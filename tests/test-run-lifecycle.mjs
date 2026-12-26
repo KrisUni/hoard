@@ -212,7 +212,7 @@ const gate=gates.definition(knight,'geometry',{}).label;
 assert.deepEqual(words().sort(),[`Death Knight · ${gate} failed | Usage limit reached.`,`Death Knight · ${gate} ready`]);
 editor.goToMap(); await wait();
 assert.equal(notices().length,2,'they stay on the map');
-act('open-notice',good); await until(()=>state.data.activeBoard==='knight','the notice opens its board');
+act('open-notice',good); await until(()=>root.querySelector('.sb-viewport')?.dataset.board==='knight','the notice opens its board');
 assert.ok(q('[data-sb-section=geometry]').classList.contains('is-active'));
 assert.deepEqual(words(),[`Death Knight · ${gate} failed | Usage limit reached.`]);
 act('dismiss-step',bad); await settled();

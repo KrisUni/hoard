@@ -25,7 +25,8 @@ function card(id, revisionId) {
     revisions:[{id:'a',url:'/drafts/old.png',jobId:'origin'}, {id:'b',url:'/drafts/new.png',parent:'a'}]};
 }
 Object.assign(frames.concept,{cards:[card('first','b'),card('second','b')],pick:'second'});
-const data = {activeBoard:'b',boards:[{id:'b',title:'Desk',recipe:'location',stage:'concept',control:'codex',brief:'',frames}]};
+const data = {activeBoard:'b',boards:[{id:'b',title:'Desk',recipe:'location',stage:'concept',control:'codex',brief:'',frames},
+  {id:'other',title:'Lamp',recipe:'location',stage:'concept',brief:'',frames:{...structuredClone(frames),concept:{...frame(),cards:[card('bulb','b')]}}}]};
 let db = {revision:3,data};
 const next = {board:'b',stage:'concept',card:'second',revision:'b'};
 let state = {seq:3}, sent;
@@ -112,9 +113,25 @@ state = {seq:8, target:{...next, revision:'deleted'}};
 await poll();
 assert.match(toasts.pop(),/unavailable/);
 assert.equal(selected(),'second');
+// A card on another board waits for Open. So does any card while the map is open.
+const offer = q('.companion-offer'), [openOffer] = offer.querySelectorAll('button');
+const shownBoard = () => q('.sb-viewport')?.dataset.board;
+state = {seq:9, target:{...next, board:'other', card:'bulb'}};
+await poll();
+assert.equal(shownBoard(),'b');
+assert.equal(selected(),'second');
+assert.ok(!offer.hidden);
+assert.match(offer.textContent,/bulb <i>Draft<\/i>.*Lamp · Concept/);
+openOffer.click();
+assert.ok(offer.hidden);
+assert.equal(shownBoard(),'other');
+assert.equal(selected(),'bulb');
 editor.goToMap();
+state = {seq:10, target:next};
 await poll();
 assert.equal(sent.viewing,null);
+assert.equal(shownBoard(),undefined);
+assert.ok(!offer.hidden);
 await wait(300);
 // A drag on the map holds the page too.
 assert.ok(!editor.companionBusy());

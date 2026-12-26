@@ -38,7 +38,7 @@ PAIRED_TOOLS = {
     "get_picture": ("picture", "See a pinned reference by index or the latest rendered draft by view.", {
         "job_id":{"type":"string"}, "index":{"type":"integer","minimum":0},
         "view":{"type":"string","enum":["thumb","front","side","top"]}}),
-    "show_in_hoard": ("show_in_hoard", "Open a shared card in the Hoard page and return its link. An open page moves to the card by itself. Use IDs from inspect_gates.", {
+    "show_in_hoard": ("show_in_hoard", "Open a shared card in the Hoard page and return its link. A page with that board open moves to the card. Any other page shows the person a notice to open it. Use IDs from inspect_gates.", {
         "board": {"type":"string"}, "stage": {"type":"string"}, "card": {"type":"string"}, "revision": {"type":"string"}}),
     "command_status": ("command_status", "Check delivery and get the job_id to claim for your gate request. "
                        "A reason says what a delivered run waits for. Do not poll a stopped, stale or expired one.", {

@@ -1,9 +1,13 @@
-// Where the canvas looks: the view, its animations, and saving it on the board after a move.
+// Where the canvas looks: the view, its animations, and keeping it in this browser after a move.
 // One instance per mounted editor. The editor, board-gestures.js and board-view.js read `view` and change it only
 // through these functions. camera.js has the pure wheel and zoom rates.
 import { createWheelLock, wheelZoomFactor } from './camera.js';
 
 const DEFAULT_VIEW = { x: 0, y: 0, z: 1 };
+const viewKey = (id) => `hoard-board-view:${id}`;
+function savedView(id) {
+  try { return JSON.parse(localStorage.getItem(viewKey(id))); } catch { return null; }
+}
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
@@ -11,8 +15,9 @@ const reducedMotion = () => window.matchMedia?.('(prefers-reduced-motion: reduce
 //   getBoard()   the open board
 //   getLayout()  the phases drawn now, by stage, with their top, bottom, card origin y and folded
 //   getArea()    the canvas element, or null in the overview and on the map
+//   keepStage(board, stage)   makes a phase the open one, if the board still shows it
 //   onScroll()   after a wheel scroll moved the canvas
-export function createBoardCamera({ getBoard, getLayout, getArea, enqueueSave, onScroll }) {
+export function createBoardCamera({ getBoard, getLayout, getArea, keepStage, onScroll }) {
   let view = null;
   let boardId;
   let legacyView;
@@ -28,7 +33,10 @@ export function createBoardCamera({ getBoard, getLayout, getArea, enqueueSave, o
     if (boardId === board.id) return false;
     stop();
     boardId = board.id;
-    view = board.viewport ? { ...board.viewport } : null;
+    // Boards saved before the camera moved to the browser have one of their own, or one on each phase.
+    const saved = savedView(boardId) || board.viewport;
+    view = saved ? { x: saved.x, y: saved.y, z: saved.z } : null;
+    if (saved?.stage) keepStage(board, saved.stage);
     legacyView = view ? null : board.frames[board.stage].viewport;
     moved = false;
     return true;
@@ -42,9 +50,8 @@ export function createBoardCamera({ getBoard, getLayout, getArea, enqueueSave, o
 
   function save() {
     if (!view || !moved || boardId !== getBoard().id) return;
-    getBoard().viewport = { ...view };
     moved = false;
-    enqueueSave(220);
+    try { localStorage.setItem(viewKey(boardId), JSON.stringify({ ...view, stage: getBoard().stage })); } catch { /* The board opens at its older view. */ }
   }
 
   function remember() {

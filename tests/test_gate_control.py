@@ -178,6 +178,50 @@ class GateControlTest(unittest.TestCase):
         self.assertEqual(self.status()["status"], "expired")
         self.assertFalse(self.receive())
 
+    def test_only_a_change_to_the_boards_behind_a_command_refuses_it(self):
+        ws = self.state.workspace
+        boards = {"test": self.board, **{key: dict(id=key, title=key, frames={"concept": {"cards": []}})
+                                         for key in ("source", "reference", "other")}}
+        self.board["parent"] = dict(boardId="source", stage="concept", cardId="c", revisionId="r")
+        reference = dict(board="reference", stage="concept", card="c", revision_id="r")
+
+        def change(board):
+            boards[board]["brief"] = boards[board].get("brief", "") + "."
+            return ws.save("boards", ws.load("boards")["revision"], {"boards": list(boards.values())})["revision"]
+
+        def ask(request_id, **fields):
+            self.request = dict(board="test", revision=revision, request_id=request_id, **fields)
+            return self.codex.call("gate_command", self.request)
+
+        move = dict(action="move", gate="geometry", position=1)
+        revision = change("test")
+        change("other")
+        self.assertEqual(ask("move", **move)["status"], "queued")
+        change("other")
+        self.assertEqual(self.status()["status"], "queued")
+        change("source")
+        self.assertEqual(self.status()["status"], "stale")
+        # The source has no such card. That answer means the command got past the revision check.
+        run = dict(action="run", gate="geometry", references=[reference])
+        revision = ws.load("boards")["revision"]
+        change("other")
+        with self.assertRaisesRegex(ValueError, "Source"):
+            ask("run", **run)
+        for board in ("test", "source", "reference"):
+            revision = ws.load("boards")["revision"]
+            change(board)
+            with self.assertRaisesRegex(ValueError, "Board changed"):
+                ask("run", **run)
+        revision = ws.load("boards")["revision"] + 1
+        with self.assertRaisesRegex(ValueError, "Board changed"):
+            ask("future", **move)
+        # An older Hoard saves without recording what changed, so any board may have.
+        revision -= 1
+        with ws._connect(write=True) as db:
+            db.execute("UPDATE documents SET revision=revision+1 WHERE key='boards'")
+        with self.assertRaisesRegex(ValueError, "Board changed"):
+            ask("older", **move)
+
     def test_delivered_run_reports_its_pause_and_ends_if_the_editor_dropped_it(self):
         def elapse(seconds):
             with self.state.jobs._connect(write=True) as db:
