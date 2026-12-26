@@ -299,6 +299,40 @@ Path('output/model.glb').write_bytes({model()!r})
         self.assertEqual(b["continuation"], "Same session")
         self.assertEqual(a["runId"], b["runId"])
 
+    def set_gates(self, **gates):
+        current = self.ws.load("boards")
+        for gate in current["data"]["boards"][0]["gates"]:
+            gate.update(gates.get(gate["id"], {}))
+        self.ws.save("boards", current["revision"], current["data"], reconcile=True)
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_a_new_phase_of_work_starts_a_new_session(self):
+        # The type of the gate decides, not its ID or name. Both gates have the same model.
+        small = {"models": {"codex": "small", "claude": "other"}}
+        self.set_gates(whitebox=small, geometry={**small, "kind": "texturing", "label": "My own step"})
+        self.fake(f"""
+sys.stdin.read()
+assert 'resume' not in sys.argv and '--model=small' in sys.argv
+print(json.dumps(dict(type='thread.started', thread_id='{uuid4()}')))
+print(json.dumps(dict(type='item.completed', item=dict(type='agent_message', text='Keep the wide helmet.'))))
+Path('output/model.glb').write_bytes({model()!r})
+""")
+        self.range_step("codex")
+        b = self.range_step("codex", True)
+        self.assertEqual((b["continuation"], b["model"]), ("New phase", "small"))
+        kept = self.jobs._scripts(b["inputs"][0]["sha256"])
+        self.assertEqual(kept["report"], "Keep the wide helmet.")
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_a_chat_launch_uses_the_model_of_the_gate(self):
+        self.set_gates(whitebox={"models": {"claude": "small"}}, geometry={"models": {"codex": "other"}})
+        self.fake(f"Path('output/hat.glb').write_bytes({model()!r})")
+        for gate, name in (("whitebox", "small"), ("geometry", "opus")):
+            ask = dict(board="test", revision=self.ws.load("boards")["revision"], request_id=gate, action="run", gate=gate,
+                       launch=True, agent="claude", build_with="python")
+            job = self.wait(dict(id=self.claude.call("gate_command", ask)["job_id"]), lambda j: j["status"] in ("ready", "failed"))
+            self.assertEqual((job["status"], job["model"]), ("ready", name), job.get("message"))
+
     @unittest.skipUnless(os.name == "posix", "uses an executable script")
     def test_claude_resumes_at_same_cwd_with_clean_output(self):
         receipt = self.root / "receipt"

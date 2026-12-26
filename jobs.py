@@ -460,11 +460,11 @@ class Jobs:
         if parent:
             payload["dependencies"] = parent.get("dependencies", [])
         route = parent or body
+        board = next((b for b in document["data"].get("boards", []) if b["id"] == payload["board"]), {})
+        gate = next((g for g in gate_control.stages(board) if g["id"] == payload["stage"]), {})
         if rerun := route.get("rerun"):
             _, original = self._saved_run(rerun)
-            board = next((b for b in document["data"].get("boards", []) if b["id"] == payload["board"]), {})
-            kind = next((g["kind"] for g in gate_control.stages(board) if g["id"] == payload["stage"]), None)
-            if kind != "materials" or original["stage"] != payload["stage"]:
+            if gate.get("kind") != "materials" or original["stage"] != payload["stage"]:
                 raise ValueError("Only a Materials gate can run its saved script again.")
             payload["rerun"] = rerun
             route = {**route, "agent": original["agent"], "launch": True, "buildWith": "python", "model": ""}
@@ -480,6 +480,9 @@ class Jobs:
             if rerun and original.get("_pair") != fingerprint:
                 raise ValueError("This script was not made with the current pairing. Make it with an agent instead.")
             model = route["model"] if "model" in route else self.connections.describe(agent)["model"]
+            # A gate can name its own model per agent. The Ask agent form and a repeated job keep the one they were given.
+            if launch and not parent and ("gateIntent" in body or transaction is not None):
+                model = (gate.get("models") or {}).get(agent) or model
             payload.update(agent=agent, launch=launch, model=model_name(model), _pair=fingerprint)
         if agent and route.get("customRun") is True and not rerun and "gateIntent" not in body and not body.get("commandHandle"):
             payload["customRun"] = True
@@ -1126,8 +1129,12 @@ class Jobs:
     def _keep_run(self, job_id, content, scripts, report=""):
         """Keep the scripts and the closing report of a direct run with the draft it made."""
         if scripts or report:
-            self._save_scripts(_digest(content), {"job": job_id, "edited": False, "files": {
-                script: text.decode("utf-8", "replace") for script, text in scripts}, **({"report": report} if report else {})})
+            digest = _digest(content)
+            # A run can return the draft unchanged with only a report. The scripts that built it stay, with their own job.
+            earlier = None if scripts else self._scripts(digest)
+            kept = earlier or {"job": job_id, "edited": False, "files": {
+                script: text.decode("utf-8", "replace") for script, text in scripts}}
+            self._save_scripts(digest, {**kept, **({"report": report} if report else {})})
 
     def _save_scripts(self, digest, kept):
         folder = self.root / "scripts"

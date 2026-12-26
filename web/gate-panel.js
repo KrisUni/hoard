@@ -1,6 +1,7 @@
 import {modes,kindModes,gateMode,boardModes,library,instance,emptyFrame,template,copyTemplate,customize,range,promptFor,setPrompt,unused,
   useGate,addSet,missingFrom,startsWithConcept,assertIdle,assertNoFlow,moveGate,removeGate,restoreGate} from './gates.js';
 
+const AGENTS = {claude:'Claude Code', codex:'Codex', antigravity:'Antigravity'};
 const SETS = {asset:'Asset', character:'Character', prop:'Static prop', animation_layered:'Animation', vfx_layered:'VFX'};
 
 export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,button,submit,esc,uid,run,reset}) {
@@ -102,12 +103,18 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
         <label>Prompt<textarea name="prompt" rows="8" maxlength="1500">${esc(promptFor(base))}</textarea>
           <span class="sb-fieldhint">Clear the box to go back to the default.</span></label>
         <label>Review checks · one per line<textarea name="checks" maxlength="1000">${esc(base.checks.join('\n'))}</textarea></label>
+        <details><summary>Model</summary>${Object.entries(AGENTS).map(([id,name]) => `<label>${name}
+          <input name="model_${id}" type="text" maxlength="120" spellcheck="false" placeholder="From Connections" value="${esc(base.models?.[id])}"></label>`).join('')}
+          <small>For runs that Hoard starts. A paired chat uses its own model. Changing the model between gates starts a new agent session.</small></details>
         ${check('review','Pause here for my review',base.review)}
         ${check('locked','Lock later agent jobs until I approve this gate',base.locked)}`,footer:btn('gates','Back')+submit(gate?'Save gate':'Add gate'),
       onSubmit(v) {
         const item = {...base,kind:gate?.kind || v.get('kind'),label:v.get('label').trim(),
-          checks:v.get('checks').split('\n').map(s=>s.trim()).filter(Boolean),review:v.has('review'),locked:v.has('locked')};
+          checks:v.get('checks').split('\n').map(s=>s.trim()).filter(Boolean),review:v.has('review'),locked:v.has('locked'),
+          models:Object.fromEntries(Object.keys(AGENTS).map(id => [id,v.get('model_'+id).trim()]).filter(([,name]) => name))};
         if (!item.label) throw Error('Name the gate.');
+        if (Object.values(item.models).some(name => !/^[a-z0-9][\w.:/+@ -]*$/i.test(name)))
+          throw Error('Enter a model identifier without flags, or leave it empty.');
         setPrompt(item,v.get('prompt'));
         mutate(() => {
           if (gate) Object.assign(gate,item);
@@ -136,7 +143,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
           <option value="claude">Claude Code CLI</option><option value="codex">Codex CLI</option><option value="antigravity">Antigravity CLI</option>
           ${b.control && b.control !== 'all' ? option('paired','Wait for '+b.control+' via MCP',true) : ''}</select></label>
         ${check('continuous','Reuse the agent session across compatible gates',true)}
-        <small>Claude Code and Codex can keep local conversation history. Turn this off for isolated jobs. Each gate still saves a separate draft.</small>
+        <small>Claude Code and Codex can keep local conversation history within one phase of work, such as shape or surface. Turn this off for isolated jobs. Each gate still saves a separate draft.</small>
         <details><summary>Session limit</summary><label>Start a new session after this many new tokens
           <input type="number" min="0" max="100000000" name="sessionLimit" value="0"></label>
           <small>Checked between gates using reported input, output and cache writes. Zero keeps the session open. This does not cap billing.</small></details>

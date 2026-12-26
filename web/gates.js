@@ -73,6 +73,18 @@ const CHECKS = new Set(['gameplay','lighting','fairness','readability','vfx_opti
 const MODELS = new Set(['modular_kit','sockets','collision','optimization','rig']);
 // Every kind belongs to one mode, except the last three of each library.
 export const kindModes = Object.fromEntries(Object.entries(catalog).flatMap(([mode,entries]) => entries.map(([kind]) => [kind,mode])));
+// A run of several gates reuses an agent session only within one phase. A kind that is not listed belongs to the phase of its mode.
+const phases = {
+  direction: ['concept','palette','style_sheet'],
+  shape: ['whitebox','modular_kit','geometry','sculpt','collision','optimization'],
+  surface: ['uv','materials','texturing','variants'],
+  rigging: ['skinning','sockets','rig'],
+  animation_layered: ['animation'],
+  sound: ['sound_cue'],
+  checks: [...CHECKS],
+};
+export const kindPhases = {...kindModes,
+  ...Object.fromEntries(Object.entries(phases).flatMap(([phase,kinds]) => kinds.map(kind => [kind,phase])))};
 // A board can mix modes, so rules follow the gate. A shared gate looks at the work before it.
 export function gateMode(board, id) {
   const index = board.gates.findIndex(g => g.id === id);
