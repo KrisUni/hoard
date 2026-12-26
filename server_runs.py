@@ -48,7 +48,7 @@ def ensure_workflow(workspace, body):
             raise ValueError("Several linked boards match. Choose one from inspect_gates.")
         if matches:
             return dict(board=matches[0]["id"], revision=document["revision"], created=False)
-        if body.get("revision") != document["revision"]:
+        if workspace.changed_since({parent["id"]}, body.get("revision")):
             raise ValueError("Board changed. Inspect the gates again.")
         setup = DEFAULTS["templates"][mode]
         title = card.get("caption") or parent["title"]

@@ -73,7 +73,7 @@ const notes=id=>Object.values(saved(id).frames).flatMap(f=>f.cards).filter(c=>c.
   const before=state, live=structuredClone(state.data);
   const saves=createBoardSave({getData:()=>live,onStatus(){},onSaved(){}});
   saves.accept(state.revision,live);
-  const edit=id=>{ live.activeBoard=id; saves.enqueueSave(0); };
+  const edit=title=>{ live.boards[0].title=title; saves.enqueueSave(0); };
   const held=holdSave=hold();
   edit('other');
   await held.arrived.promise;
@@ -240,7 +240,7 @@ const refusedBy=async(change,what)=>{
   await until(()=>status()==='error',what);
   assert.equal(state.revision,theirs,what+' saves nothing');
   q('[data-sb-action=save-conflict]').click();
-  assert.match(root.querySelector('dialog').textContent,/changed in another tab/);
+  assert.match(root.querySelector('dialog').textContent,/Updates are paused/);
   q('dialog [data-sb-action=load-remote]').click();
   await until(()=>root.querySelector('.sb-status'),'the latest boards open');
   await settled();

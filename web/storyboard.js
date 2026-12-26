@@ -15,7 +15,7 @@ import { groupCards, ungroup, linkCards, unlink, pruneShapes,
 import { STAGES, RECIPES, stageKeys } from './board-stages.js';
 import { icon, esc, button, preview, setPreviews, mediaURL, tileURL, modelURL, drawable, moves, position, MODEL_FILE } from './board-elements.js';
 import { createBoardMarkup, inline } from './board-markup.js';
-import { addChatWork, createBoardSave, ENDPOINT } from './board-save.js';
+import { addChatWork, boardContent, createBoardSave, ENDPOINT } from './board-save.js';
 import { createBoardHistory } from './board-history.js';
 import { ZOOM_STEP } from './camera.js';
 import { createBoardCamera } from './board-camera.js';
@@ -145,6 +145,17 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     return index > 0 && !activeApproval(preceding) && !target.frames[stage].cards.length;
   }
 
+  function keepStage(target, stage) {
+    if (target?.frames[stage] && !locked(stage, target)) target.stage = stage;
+  }
+
+  // The saved boards also say what the last page that saved them had open. This page keeps its own board and phases.
+  function keepOpen(before) {
+    if (!before) return;
+    if (data.boards.some((item) => item.id === before.activeBoard)) data.activeBoard = before.activeBoard;
+    for (const { id, stage } of before.boards) keepStage(data.boards.find((item) => item.id === id), stage);
+  }
+
   function focusBoard() {
     resetTools();
     if (boardCamera.focus()) selectedByStage.clear();
@@ -156,7 +167,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const state = saves.error ? 'error' : saves.settled() ? 'saved' : 'saving';
     display.dataset.state = state;
     display.innerHTML = state === 'error'
-      ? button(saves.error.conflict ? 'save-conflict' : 'save-retry', 'Retry', '', { css: 'sb-quiet' })
+      ? `Not saved. Updates are paused.${saves.error.conflict ? button('save-conflict', 'Resolve', '', { css: 'sb-quiet' }) : button('save-retry', 'Retry', '', { css: 'sb-quiet' })}`
       : state === 'saving' ? 'Saving' : 'Saved';
   }
 
@@ -174,7 +185,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     }
   } });
   const { enqueueSave, persisted } = saves;
-  const boardCamera = createBoardCamera({ getBoard: board, getLayout: () => boardView.layout, getArea: viewport, enqueueSave, onScroll: trackCamera });
+  const boardCamera = createBoardCamera({ getBoard: board, getLayout: () => boardView.layout, getArea: viewport, keepStage, onScroll: trackCamera });
   // Closing or reloading the page while changes are unsaved asks the browser to confirm.
   window.addEventListener('beforeunload', (event) => {
     if (!root.isConnected || saves.settled()) return;
@@ -208,6 +219,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
 
   async function load() {
     host.innerHTML = '<div class="sb-loading"><h1>Loading boards…</h1></div>';
+    const before = data;
     try {
       const response = await fetch(ENDPOINT);
       if (!response.ok) throw new Error('Could not load boards');
@@ -227,6 +239,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         data = recovered;
         enqueueSave();
       }
+      keepOpen(before);
       selection = new Set();
       focusBoard();
       render();
@@ -239,9 +252,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (!board().frames[stage] || locked(stage)) return;
     foldAnimation = !!board().frames[stage].collapsed;
     focusPhase(stage);
-    frame().collapsed = false;
+    if (frame().collapsed) {
+      frame().collapsed = false;
+      enqueueSave();
+    }
     overview = false;
-    enqueueSave();
     render(true);
   }
 
@@ -362,7 +377,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     overview = false;
     selection = new Set();
     focusBoard();
-    enqueueSave();
     render();
     void refreshPreviews();
   }
@@ -1110,7 +1124,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     selection = selectedByStage.get(stage) || new Set();
     gestures.forgetPointer();
     boardView.markActive();
-    enqueueSave(250);
+    boardCamera.remember();
   }
 
   function focusSection(node) {
@@ -2294,7 +2308,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   }
 
   function conflictDialog() {
-    modal({ title: 'Board changed in another tab', body: '<p>Save a copy of your local edits before opening the latest saved workspace.</p>', footer: `${button('save-local', 'Download local edits', 'download')}${button('load-remote', 'Open latest saved boards', 'arrow', { css: 'sb-primary' })}` });
+    modal({ title: 'Updates are paused', body: '<p>An agent or another tab changed the boards before your last edit was saved. This page shows nothing new until you open the latest saved boards. That drops your unsaved edits, so download them first if you need them.</p>', footer: `${button('save-local', 'Download local edits', 'download')}${button('load-remote', 'Open latest saved boards', 'arrow', { css: 'sb-primary' })}` });
   }
 
   function verifySource(card) {
@@ -3349,14 +3363,16 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   async function pollGateCommands() {
     if (polling || !canReceive()) return;
     polling = true;
-    const target = board(), revision = saves.revision;
+    const asked = board(), content = boardContent(asked);
     try {
       const response = await fetch('/api/jobs/gate-command',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({revision,board:target.id})});
+        body:JSON.stringify({revision:saves.revision,board:asked.id})});
       if (!response.ok) return;
-      const {command:c, commandHandle, client = target.control} = await response.json();
+      const {command:c, commandHandle, client = asked.control} = await response.json();
       if (!c) return;
-      if (!canReceive() || target!==board() || revision!==saves.revision) {
+      // Other boards may have been loaded again meanwhile, so compare this one by what is on it.
+      const target = board();
+      if (!canReceive() || target.id!==asked.id || boardContent(target)!==content) {
         if (commandHandle) await fetch('/api/jobs/gate-command', {method:'POST',
           headers:{'Content-Type':'application/json'}, body:JSON.stringify({declineHandle:commandHandle})});
         return announce('Board changed. Request the client action again.');
@@ -3400,13 +3416,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     showAddedCard(card);
   }
 
-  // What the agent's link or message points at. Null when the card or that version is gone.
+  // What the agent's link or message points at, and if its board is the one open here. Null when the card or that version is gone.
   function companionTarget(link) {
-    const phase = data?.boards.find(b => b.id === link.board)?.frames[link.stage];
+    const target = data?.boards.find(b => b.id === link.board), phase = target?.frames[link.stage];
     const card = phase?.cards.find(c => c.id === link.card && c.kind !== 'note');
     const index = card ? card.revisions.findIndex(r => r.id === link.revision) : -1;
     if (index < 0) return null;
-    return { caption: card.caption || 'Untitled draft', version: index + 1, older: link.revision !== card.revisionId };
+    return { caption: card.caption || 'Untitled draft', version: index + 1, older: link.revision !== card.revisionId,
+      place: `${target.title} · ${detailsFor(link.stage, target).label}`, open: !mapActive && target === board() };
   }
 
   // What is open here, so a paired agent knows which card "this one" is.
@@ -3445,8 +3462,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (latest.revision <= saves.revision || companionBusy() || !latest.data?.boards?.length) return;
     // Never replace a live editing object during job startup or a local gate run.
     if (boardRuns.isStarting() || data.boards.some(b => b.flow || Object.values(b.frames).some(frameRunning))) return;
+    const before = data;
     data = latest.data;
     saves.accept(latest.revision, data);
+    keepOpen(before);
     boardHistory.clear();
     focusBoard();
     render();

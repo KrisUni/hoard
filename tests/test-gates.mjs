@@ -127,7 +127,7 @@ concept.pick='art';
 const state = {revision:1,data:{activeBoard:'b',boards:[b]}};
 const saved = ()=>state.data.boards[0];
 const requests=[],jobs=[];
-let command;
+let command, meanwhile;
 globalThis.fetch=async(path,opt={})=>{
   const response = obj=>({ok:true,json:async()=>structuredClone(obj)});
   const body = opt.body ? JSON.parse(opt.body) : {};
@@ -139,9 +139,11 @@ globalThis.fetch=async(path,opt={})=>{
     }
     return response(state);
   }
+  if(path==='/api/board-events')return response({revision:state.revision,runs:[]});
   if(path==='/api/jobs/gate-command'){
     const c=command;
     command=null;
+    if(c) await meanwhile?.();
     return response({command:c});
   }
   if(path==='/api/jobs' && opt.method==='POST'){
@@ -198,7 +200,17 @@ const suggested=async()=>{
   assert.match(q('.sb-suggestion').textContent,/Suggested gate: Pose after Geometry\. A stance reads better\./);
 };
 const before=saved().gates.length;
+// Something outside this board changes and this page loads it while the command is on its way. The command still applies.
+meanwhile=async()=>{
+  meanwhile=null;
+  const data=structuredClone(state.data);
+  data.boards[0]=Object.fromEntries(Object.entries(data.boards[0]).reverse());  // the server returns keys in another order
+  data.map={notes:[]};
+  Object.assign(state,{revision:state.revision+1,data});
+  assert.ok(await mounted.syncBoards());
+};
 await suggested();
+assert.equal(meanwhile,null);
 assert.equal(saved().gates.length,before);
 assert.equal(forkBranch(state.data,'b','copy').boards[0].suggestedGates,undefined);
 click('dismiss-gate');

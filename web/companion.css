@@ -3,3 +3,6 @@
 .cp-media:empty { display:none }
 .cp-media { margin-top:6px; padding:8px; text-align:center; background:#101515; color:#abb9b6; border-radius:7px }
 .cp-media img { display:block; width:100%; max-height:200px; object-fit:contain }
+.companion-offer { flex-wrap:wrap; align-items:center; gap:6px; padding:9px 13px }
+.companion-offer[hidden] { display:none }
+.companion-offer > div { flex:1 1 100%; display:grid; gap:2px; overflow-wrap:anywhere }

@@ -378,7 +378,8 @@ class Jobs:
             key: parent[key] for key in ("stage", "board", "revision", "context", "request", "maxVariants", "kind", "settings")
         }
         document = self.workspace.load("boards")
-        if board_revision is not None and document["revision"] != board_revision:
+        if board_revision is not None and self.workspace.changed_since(
+                {payload["board"], *(pin["boardId"] for pin in payload["dependencies"])}, board_revision):
             raise ValueError("Board changed. Inspect the gates again.")
         if transaction is not None or (parent and parent.get("_serverRun")):
             payload["_serverRun"] = True
@@ -919,7 +920,8 @@ class Jobs:
             return server_runs.ensure_workflow(self.workspace, body)
         if op in ("gates", "gate_command", "command_status"):
             with self._connect(write=op != "gates") as db:
-                return gate_control.paired(db, self.workspace.load("boards"), client, signature, body, self._dispatch, self._progress)
+                return gate_control.paired(db, self.workspace.load("boards"), client, signature, body, self._dispatch, self._progress,
+                                           self.workspace.changed_since)
         with self._connect(write=op not in ("list", "read", "brief")) as db:
             if op == "list":
                 rows = db.execute("SELECT data FROM jobs WHERE status IN ('queued','working') ORDER BY rowid DESC")

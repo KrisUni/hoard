@@ -33,7 +33,7 @@ try {
     revisions: [{ id: `${id}-1`, title: id, url: '/storyboard-art/concept.jpg', kind: 'Concept art' }] });
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.concept = frame([card('a', 20, 10), card('b', 360, 10), card('c', 700, 10)]);
-  // A board from before the camera was kept on the board: it has one on the phase only.
+  // A board from before each board had one camera: it has one on the phase only.
   const older = structuredClone(frames);
   older.concept.viewport = { x: 90, y: -12, z: .7 };
   const boards = { activeBoard: 'cam', boards: [{ id: 'cam', title: 'Camera', recipe: 'location', stage: 'concept', brief: '', frames },

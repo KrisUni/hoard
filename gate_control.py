@@ -8,6 +8,8 @@ import secrets
 import sqlite3
 import time
 
+from workspace import board_contents
+
 # Hidden tabs may poll only once per minute. A run is still bound to its inputs.
 RUN_TTL = 300
 EDIT_TTL = 45
@@ -98,12 +100,15 @@ def _summary(board, db, worker, progress):
             "remaining": flow.get("path", []), "status": flow.get("reason") or board.get("runMessage")}
 
 
-def _snapshot(document):
-    # Panning can also focus a different stage. A run names its own stage.
-    # Retain shared inputs, including changes to linked boards.
-    boards = [{k: v for k, v in board.items() if k not in ("viewport", "stage")}
-              for board in document["data"]["boards"]]
-    return hashlib.sha256(json.dumps(boards, sort_keys=True).encode()).hexdigest()
+def _depends_on(board, payload):
+    """The boards behind a command: its own, the one it was linked from and any it references."""
+    parent = (board.get("parent") or {}).get("boardId")
+    return sorted({board["id"], *filter(None, [parent]), *(ref["board"] for ref in payload.get("references", []))})
+
+
+def _snapshot(document, boards):
+    contents = board_contents(document["data"])
+    return hashlib.sha256(json.dumps([contents.get(board) for board in boards], sort_keys=True).encode()).hexdigest()
 
 
 def _commands(db, condition, params):
@@ -128,7 +133,8 @@ def _status(db, document, row):
     elif status == "queued" and late:
         status = "expired"
     elif status == "queued" and row["revision"] != document["revision"]:
-        if action != "suggest" and (action != "run" or json.loads(row["routing"])["snapshot"] != _snapshot(document)):
+        routing = json.loads(row["routing"])
+        if action != "suggest" and routing.get("snapshot") != _snapshot(document, routing.get("boards", [])):
             status = "stale"
     if status != row["status"]:
         db.execute("UPDATE gate_commands SET status=? WHERE rowid=?", (status, row["rowid"]))
@@ -152,7 +158,7 @@ def _check_alternate(board, payload):
             raise ValueError("Choose a card and its current revision. Inspect the gates again.")
 
 
-def paired(db, document, client, token, body, dispatch, progress):
+def paired(db, document, client, token, body, dispatch, progress, changed_since):
     boards = shared_boards(document)
     worker = body.get("worker")
     if body["op"] == "gates":
@@ -190,8 +196,14 @@ def paired(db, document, client, token, body, dispatch, progress):
             if reason := run.get("error") or flow.get("reason"):
                 result["reason"] = reason
         return result
-    revision = body.get("revision")
-    if type(revision) is not int or document["revision"] != revision:
+    if "references" in payload:
+        refs = payload["references"]
+        if not isinstance(refs, list) or len(refs) > 8 or any(
+                not isinstance(ref, dict) or not all(isinstance(ref.get(key), str) and ref[key]
+                for key in ("board", "stage", "card", "revision_id")) for ref in refs):
+            raise ValueError("Use up to eight pinned card references.")
+    revision, inputs = body.get("revision"), _depends_on(board, payload)
+    if changed_since(inputs, revision):
         raise ValueError("Board changed. Call inspect_gates again.")
     ids = [g["id"] for g in stages(board)]
     action = payload.get("action")
@@ -230,15 +242,9 @@ def paired(db, document, client, token, body, dispatch, progress):
     direct = action == "run" and end == gate and payload.get("dispatch") != "editor"
     if not direct and (not board.get("gates") or "references" in payload):
         raise ValueError("Use a single server gate for classic boards or extra references.")
-    if "references" in payload:
-        refs = payload["references"]
-        if not isinstance(refs, list) or len(refs) > 8 or any(
-                not isinstance(ref, dict) or not all(isinstance(ref.get(key), str) and ref[key]
-                for key in ("board", "stage", "card", "revision_id")) for ref in refs):
-            raise ValueError("Use up to eight pinned card references.")
-    routing = {"worker": worker}
+    routing = {"worker": worker, "boards": inputs, "snapshot": _snapshot(document, inputs)}
     if action == "run":
-        routing.update(snapshot=_snapshot(document), stages=[s for s in path if s not in skip], jobs={})
+        routing.update(stages=[s for s in path if s not in skip], jobs={})
     handle = secrets.token_urlsafe(24)
     ttl = RUN_TTL if action == "run" else EDIT_TTL
     db.execute("""INSERT INTO gate_commands
@@ -260,6 +266,7 @@ def receive(db, document, body):
             raise ValueError("Provide the original run handle.")
         db.execute("UPDATE gate_commands SET status='stale' WHERE handle=? AND status='delivered'", (handle,))
         return {}
+    # The editor saves its whole document, so it first loads what changed. The command waits for that.
     if type(body.get("revision")) is not int or body["revision"] != document["revision"]:
         return {}
     board = next((b for b in shared_boards(document) if b["id"] == body.get("board")), None)

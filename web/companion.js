@@ -1,5 +1,5 @@
-// Links the open board to the paired agents, with no mode to switch on. A card an agent shows opens here, a
-// finished draft gets a notice, and the interim preview of a run appears above the notices.
+// Links the open board to the paired agents, with no mode to switch on. A card an agent shows opens here if its board
+// is the open one. Otherwise it gets a notice, like a finished draft. The interim preview of a run appears above the notices.
 // In return Hoard learns which card is open, so an agent can tell which one "this" is.
 const keys = ['board', 'stage', 'card', 'revision'];
 
@@ -10,7 +10,12 @@ export function mountCompanion(editor) {
   panel.setAttribute('aria-label', 'Work in progress');
   panel.hidden = true;
   panel.innerHTML = '<strong>Work in progress</strong><span></span><div class="cp-media"></div>';
-  root.querySelector('.sb-notices').prepend(panel);
+  const offer = document.createElement('section');
+  offer.className = 'sb-notice companion-offer';
+  offer.hidden = true;
+  offer.innerHTML = '<div><strong></strong><span></span></div><button type="button" class="sb-btn sb-primary">Open</button><button type="button" class="sb-btn sb-quiet">Dismiss</button>';
+  root.querySelector('.sb-notices').prepend(panel, offer);
+  const [openOffer, dismissOffer] = offer.querySelectorAll('button');
   const media = panel.querySelector('.cp-media');
   const url = new URL(location.href);
   let seq = 0, pending = null, drafts = [], used = Date.now(), mediaURL, polling = false;
@@ -43,14 +48,23 @@ export function mountCompanion(editor) {
     });
   }
 
-  function show(target) {
+  // Only the person moves the page to another board, or from the map to one: with a link or with Open.
+  function show(target, asked) {
     const found = editor.companionTarget(target);
+    offer.hidden = true;
     if (!found) window.__hoardToast?.('The card your agent shared is unavailable.');
-    else {
+    else if (!asked && !found.open) {
+      offer.querySelector('strong').textContent = `Your agent wants to show you ${found.caption}`;
+      offer.querySelector('span').textContent = found.place;
+      openOffer.onclick = () => show(target, true);
+      offer.hidden = false;
+    } else {
       editor.reveal(target);
       if (found.older) window.__hoardToast?.(`Your agent means version ${found.version} of ${found.caption}. Open Details to see it.`);
     }
   }
+
+  dismissOffer.onclick = () => { offer.hidden = true; };
 
   const ask = () => fetch('/api/companion', {
     method:'POST', headers:{'Content-Type':'application/json'}, keepalive:true, body:JSON.stringify({after:seq, used, viewing:editor.viewing()})
@@ -90,7 +104,7 @@ export function mountCompanion(editor) {
     finally { polling = false; }
   }
 
-  if (keys.every(k => url.searchParams.has(k))) show(Object.fromEntries(keys.map(k => [k, url.searchParams.get(k)])));
+  if (keys.every(k => url.searchParams.has(k))) show(Object.fromEntries(keys.map(k => [k, url.searchParams.get(k)])), true);
   // A reload should not jump back to a card the person has left.
   for (const k of [...keys, 'companion', 'seq']) url.searchParams.delete(k);
   history.replaceState(null, '', url);

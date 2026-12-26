@@ -40,6 +40,12 @@ def _document(row):
     return {"revision": row["revision"], "data": json.loads(row["data"])}
 
 
+def board_contents(data):
+    """Each board by ID, without the open phase and the older saved camera: those only say how someone looks at it."""
+    return {b["id"]: {k: v for k, v in b.items() if k not in ("viewport", "stage")}
+            for b in data.get("boards") or [] if isinstance(b, dict) and isinstance(b.get("id"), str)}
+
+
 class Workspace:
     def __init__(self, root, *, read_only=False):
         self.root = Path(root)
@@ -125,7 +131,40 @@ class Workspace:
                 INSERT INTO documents VALUES (?, ?, ?)
                 ON CONFLICT(key) DO UPDATE SET revision = excluded.revision, data = excluded.data
             """, (key, revision + 1, encoded))
-        return {"revision": revision + 1, "data": json.loads(encoded)}
+            saved = json.loads(encoded)
+            if key == "boards":
+                self._track_changes(db, revision, current["data"], saved)
+        return {"revision": revision + 1, "data": saved}
+
+    @staticmethod
+    def _track_changes(db, revision, before, after):
+        """Keep the revision at which each board last changed. See changed_since."""
+        row = db.execute("SELECT data FROM documents WHERE key='board_changes' AND revision=?", (revision,)).fetchone()
+        known = json.loads(row["data"]) if row else {}
+        old, new = board_contents(before), board_contents(after)
+        changes = {board: known.get(board, revision) if old.get(board) == new.get(board) else revision + 1
+                   for board in {*known, *old, *new}}  # also the removed ones, which linked boards still name
+        db.execute("""
+            INSERT INTO documents VALUES ('board_changes', ?, ?)
+            ON CONFLICT(key) DO UPDATE SET revision = excluded.revision, data = excluded.data
+        """, (revision + 1, _json(changes)))
+
+    def changed_since(self, boards, revision):
+        """Whether one of these boards changed after this revision, which must be one the workspace has had.
+
+        Without a record for the saved revision, as after a save by an older Hoard, every board counts as changed."""
+        with self._connect() as db:
+            row = db.execute("""
+                SELECT b.revision, c.data FROM documents b
+                LEFT JOIN documents c ON c.key='board_changes' AND c.revision=b.revision
+                WHERE b.key='boards'""").fetchone()
+        current = row["revision"] if row else 0
+        if type(revision) is not int or revision > current:
+            return True
+        if not row or not row["data"]:
+            return revision != current
+        changes = json.loads(row["data"])
+        return any(changes.get(board, 0) > revision for board in boards)
 
     @staticmethod
     def _asset(row, canonical=None):
