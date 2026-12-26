@@ -21,7 +21,11 @@ def source(document, board_id, stage, card_id, revision_id):
     if not card or not revision_id or card.get("revisionId") != revision_id:
         raise ValueError("Source changed. Inspect the gates again.")
     revision = next((r for r in card["revisions"] if r["id"] == revision_id), None)
-    if not revision or revision.get("earlier") or _Boards(document["data"]).stale(revision):
+    boards = _Boards(document["data"])
+    approval = boards.approval(board_id, stage, card_id)
+    # A current approval of this revision is the review, even if a card it was made from is gone. Same as the page.
+    reviewed = approval and approval.get("revisionId") == revision_id and not boards.stale(approval)
+    if not revision or not reviewed and (revision.get("earlier") or boards.stale(revision)):
         raise ValueError("Review the changed source first.")
     return board, card, revision
 
