@@ -243,10 +243,29 @@ export function customize(board, stages, legacy) {
 export function range(board, start, end, skip = []) {
   const ids = board.gates.map(g => g.id);
   if (!ids.includes(start) || ids.indexOf(end) < ids.indexOf(start)) throw Error('Choose an end gate at or after the start.');
-  const path = ids.slice(ids.indexOf(start),ids.indexOf(end)+1).filter(id => !skip.includes(id));
+  const span = ids.slice(ids.indexOf(start),ids.indexOf(end)+1);
+  if (board.gates.some(g => g.locked && span.includes(g.id) && skip.includes(g.id)))
+    throw Error('A locked gate cannot be skipped.');
+  const path = span.filter(id => !skip.includes(id));
   if (!path.length) throw Error('All gates in this run were skipped. Nothing started.');
   return path;
 }
+// Rebuild the suffix from the current board order. Only explicitly checked gates can start work.
+export function replan(board, flow, selected, budget) {
+  const ids = board.gates.map(g=>g.id);
+  const start = ids.indexOf(flow.path[0]);
+  if (start < 0 || !Number.isInteger(budget) || budget < 0) throw Error('Check the current gate and job limit.');
+  const path = ids.slice(start).filter((key,i)=>!i || selected.includes(key));
+  const plan = flow.plan || flow.path;
+  const done = plan.slice(0,plan.indexOf(flow.path[0])).filter(id=>ids.includes(id));
+  if (done.some(id=>ids.indexOf(id)>=start)) throw Error('A finished gate moved after this step. Start a new range.');
+  const skip = ids.filter((id,i)=>i<start ? flow.skip?.includes(id) : i<=ids.indexOf(path.at(-1)) && !path.includes(id));
+  range(board, path[0], path.at(-1), skip);
+  if (flow.commandHandle && (path.join()!==flow.path.join() || budget!==flow.budget))
+    throw Error('Start a new command to change an assigned range.');
+  return {...flow, path, plan:[...done,...path], skip, budget, limit:(flow.limit ?? plan.length)-flow.budget+budget};
+}
+
 export function pauseAt(board, id, flow) {
   const gate = board.gates.find(g => g.id === id);
   return gate.locked || flow.policy === 'every' || (flow.policy !== 'none' && (gate.review ||

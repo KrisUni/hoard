@@ -100,7 +100,13 @@ def authorize(db, job, document):
     previous = history(db, job)
     if any(row["status"] in ("queued", "working", "stopping") for row in previous):
         raise ValueError("A production attempt is still running.")
-    if len(previous) >= flow.get("limit", len(path)) and not job.get("resumedFrom"):
+    order = [key for key in gates if key in path]
+    if path != order or flow["path"] != path[path.index(stage):]:
+        raise ValueError("The workflow order changed. Review the remaining gates.")
+    span = list(gates)[list(gates).index(path[0]):list(gates).index(path[-1])+1]
+    if any(gates[k].get("locked") and (k not in path or k in flow.get("skip", [])) for k in span):
+        raise ValueError("A locked gate cannot be skipped.")
+    if len(previous) >= flow.get("limit", len(path)):
         raise ValueError("Production job budget reached. Review the remaining gates.")
     registry = _Boards(document["data"])
     for key in path[:path.index(stage)]:

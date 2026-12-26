@@ -2090,6 +2090,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const gate = target.gates?.find(g=>g.id===stage);
     const flow = target.flow;
     if (flow && (flow.path[0] !== stage || frameRunning(target.frames[stage]))) { announce('Stop the current gate run first.'); return; }
+    if (flow && retry && !flow.budget && !flow.commandHandle) {
+      flow.budget++;
+      flow.limit = (flow.limit ?? flow.plan.length) + 1;
+    }
     if (flow && !flow.budget) return pauseFlow(target,'Job limit reached. Stop and start another run to change the limit.');
     const reason = (flow?.paired ? waitingFor(stage) : cannotStart(stage)) || missingInput(stage,card);
     if (reason) { if (flow) pauseFlow(target,reason); else announce(reason); return; }
@@ -2156,7 +2160,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (run?.replaces) forgetStop(target, run.replaces);
     (target.stops ??= []).push({id, stage, flow, job:job?.id, checkpoint:job?.checkpoint,
       failed:job?.status==='failed', client:job?.agent, paired:job?.agent && !job.launch,
-      card:run?.card, note:run?.note, dependencies:job?.dependencies, buildWith:job?.buildWith || ''});
+      sourceKey:run?.sourceKey, card:run?.card, note:run?.note, dependencies:job?.dependencies, buildWith:job?.buildWith || ''});
     if (job) clearLiveRun(id);
   }
 
@@ -2170,6 +2174,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       kind:'Checkpoint', dependencies:stop.dependencies, earlier:true, jobId:id}], {alternativeOf:stop.card});
     const card = frame().cards.at(-1);
     stop.reviewCard = card.id;
+    stop.reviewRevision = card.revisionId;
     enqueueSave();
     showAddedCard(card);
   }
@@ -2180,42 +2185,57 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const {stage} = stop;
     activate(stage);
     const label = fresh ? 'Start over' : 'Resume';
-    const flow = stop.flow && duplicate(stop.flow);
+    let flow = stop.flow && duplicate(stop.flow);
     const source = frame().cards.find(c=>c.id===stop.card);
     if (stop.card && !source) return announce('Restore the original source or make a new take.');
     const current = frame().cards.find(c=>c.id===stop.reviewCard);
-    const changed = current && activeRevision(current)?.url !== stop.checkpoint?.draft?.url;
+    const changed = current && current.revisionId !== stop.reviewRevision;
+    const updated = stop.sourceKey && stop.sourceKey !== sourceKey(stage,target,stop.dependencies);
+    const tail = flow && target.gates.slice(target.gates.findIndex(g=>g.id===stage)+1);
+    const budget = flow && flow.budget + (stop.job && !flow.commandHandle ? 1 : 0);
     modal({title:label+' · '+detailsFor(stage).label,
       description:fresh ? 'Launch a new attempt from the source. The earlier checkpoint stays in job history.'
         : stop.job ? 'Use saved work and current board edits. This starts a new paid attempt.' : 'Continue with the remaining gates.',
       body:`${stop.job ? '<label>New directions (optional)<textarea name="note" maxlength="2000" rows="3"></textarea></label>' : ''}
-        ${flow ? '<p>'+flow.path.map(key=>esc(detailsFor(key)?.label || key)).join(' → ')+'</p>' : ''}
+        ${flow && !flow.commandHandle ? `<details><summary>Remaining gates after ${esc(detailsFor(stage).label)}</summary>
+          ${tail.map(g=>`<label><input type="checkbox" name="remaining" value="${esc(g.id)}" ${flow.path.includes(g.id)?'checked':''}>${esc(g.label)}${g.locked?' (locked)':''}</label>`).join('')}</details>
+          <label>Maximum new jobs, including this attempt<input type="number" name="budget" min="${stop.job ? 1 : 0}" max="${Math.max(budget,target.gates.length)}" value="${budget}" required></label>`
+          : flow ? '<p>Assigned gates · '+flow.path.map(key=>esc(detailsFor(key)?.label || key)).join(' → ')+'</p>' : ''}
+        ${updated ? '<label><input type="checkbox" name="updated" required>Use changed board inputs and directions</label>' : ''}
         ${changed && !fresh ? '<p>Your edited checkpoint will take priority.</p>' : ''}`,
       footer:submitButton(label), onSubmit(values) {
         if (target!==board() || target.flow || Object.values(target.frames).some(frameRunning)) throw Error('Reopen the stopped run.');
-        if (flow && flow.path.some(key=>!target.frames[key])) throw Error('The remaining gates changed. Choose a new range.');
-        closeDialog();
+        if (updated && !values.has('updated')) throw Error('Review changed inputs before continuing.');
         if (flow) {
-          target.flow = flow;
-          if (stop.job) { flow.budget++; flow.limit = (flow.limit ?? flow.path.length) + 1; } // Explicit authorization for this replacement attempt.
+          flow = gates.replan(target,flow,flow.commandHandle ? flow.path : values.getAll('remaining'),
+            flow.commandHandle ? budget : Number(values.get('budget')));
+          if (stop.job && !flow.budget) throw Error('This run has no jobs left. Start a new range.');
         }
+        closeDialog();
+        if (flow) target.flow = flow;
         if (!stop.job) {
           forgetStop(target,id);
           advance(target);
           return;
         }
-        const note = [stop.note, trim(values.get('note'))].filter(Boolean).join('\n');
+        const note = trim(values.get('note')) || (fresh ? stop.note : '');
         void makeStep(stage, {card:changed && !fresh ? current : source, note, recovery:stop,
           resumeFrom:fresh ? undefined : stop.job, executorId:stop.client});
       }});
   }
 
   async function cancelStep(id) {
-    const { target } = boardRuns.find(id) || {};
+    const { target, stage } = boardRuns.find(id) || {};
     if (!target) return;
     if (target.flow) { target.flow.stopping = true; target.flow.reason = 'Stopping'; }
     await boardRuns.cancel(id);
     if (!boardRuns.find(id)) {
+      if (target.flow?.stopping) {
+        target.flow.budget++;
+        keepStopped({target,stage});
+        enqueueSave();
+        render();
+      }
       if (watched && watched.job === id) watched.cancelled = true;
       clearLiveRun(id);
     }
@@ -3124,7 +3144,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     'clear-run'() { delete board().runMessage; enqueueSave(); render(); },
     async 'flow-stop'() {
       const stage = board().flow.path[0];
-      if (board().frames[stage].run) await cancelStep(board().frames[stage].run.job);
+      if (frameRunning(board().frames[stage])) await cancelStep(board().frames[stage].run.job);
       else {keepStopped({target:board(), stage});enqueueSave();render();}
     },
     'flow-resume': () => advance(board()),
