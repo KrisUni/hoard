@@ -4,6 +4,12 @@ export const ENDPOINT = '/api/workspace/boards';
 const recoveryKey = 'hoard-pending-board-save';
 
 const cardsAt = (document, { board, stage }) => document.boards.find((entry) => entry.id === board)?.frames[stage]?.cards;
+export function acceptsChatWork(document, { boards, drafts }) {
+  const has = (id) => document.boards.some(b => b.id === id);
+  return drafts.every(draft => cardsAt(document, draft)) &&
+    boards.every(b => !has(b.id) && (!b.parent || has(b.parent.boardId) || boards.some(parent => parent.id === b.parent.boardId)));
+}
+
 export function addChatWork(document, { boards, drafts }) {
   document.boards.push(...structuredClone(boards));
   for (const draft of drafts) cardsAt(document, draft)?.push(structuredClone(draft.card));
@@ -19,7 +25,7 @@ const same = (one, other) => JSON.stringify(one, sortKeys) === JSON.stringify(ot
 
 // What server_runs.py saved for paired chats between two copies: linked boards, and drafts on the boards that were there.
 // Null when anything else changed too. A board made in another tab also changes activeBoard, so that stays a conflict.
-function chatWork(before, after) {
+export function chatWork(before, after) {
   const rest = structuredClone(after);
   const boards = rest.boards.filter(({ id }) => !before.boards?.some((entry) => entry.id === id));
   rest.boards = rest.boards.filter((entry) => !boards.includes(entry));
@@ -90,13 +96,33 @@ export function createBoardSave({ getData, onStatus, onSaved, onChatWork }) {
     return local?.revision === revision && local.data?.boards?.length ? local.data : null;
   }
 
+  // Two tabs may collect the same job. IDs and timestamps come from the job.
+  // Local thumbnail encoders can disagree. Only coalesce otherwise identical documents.
+  function sameDelivery(local, remote) {
+    function canonical({ boards, activeBoard, ...rest }) {
+      return { ...rest, boards: boards.map(board => {
+        const copy = structuredClone(withoutView(board));
+        for (const frame of Object.values(copy.frames)) for (const card of frame.cards)
+          for (const rev of card.revisions || []) if (rev.jobId && rev.id?.startsWith('result-')) delete rev.preview;
+        return copy;
+      }) };
+    }
+    return same(canonical(local), canonical(remote));
+  }
+
   async function post(snapshot) {
     const response = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, data: snapshot }) });
     if (response.status === 409) {
       const { current } = await response.json();
+      if (current && sameDelivery(snapshot, current.data)) {
+        revision = current.revision;
+        committed = snapshot;
+        error = null;
+        return;
+      }
       const work = current && chatWork(committed, current.data);
       // A draft for a board or gate that was removed here has no place to go, so that stays a conflict.
-      if (work?.drafts.every((draft) => cardsAt(snapshot, draft) && cardsAt(getData(), draft))) {
+      if (work && acceptsChatWork(snapshot, work) && acceptsChatWork(getData(), work)) {
         addChatWork(snapshot, work);
         onChatWork(work);
         revision = current.revision;
@@ -176,5 +202,6 @@ export function createBoardSave({ getData, onStatus, onSaved, onChatWork }) {
   }
 
   return { enqueueSave, persisted, retry, submit, accept, recovered, discard, pending, settled,
+    additions: next => chatWork(committed, next),
     get revision() { return revision; }, get error() { return error; } };
 }

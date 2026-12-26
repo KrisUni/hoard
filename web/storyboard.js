@@ -15,7 +15,7 @@ import { groupCards, ungroup, linkCards, unlink, pruneShapes,
 import { STAGES, RECIPES, stageKeys } from './board-stages.js';
 import { icon, esc, button, preview, setPreviews, mediaURL, tileURL, modelURL, drawable, moves, position, MODEL_FILE } from './board-elements.js';
 import { createBoardMarkup, inline } from './board-markup.js';
-import { addChatWork, boardContent, createBoardSave, ENDPOINT } from './board-save.js';
+import { acceptsChatWork, addChatWork, boardContent, createBoardSave, ENDPOINT } from './board-save.js';
 import { createBoardHistory } from './board-history.js';
 import { ZOOM_STEP } from './camera.js';
 import { createBoardCamera } from './board-camera.js';
@@ -167,7 +167,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const state = saves.error ? 'error' : saves.settled() ? 'saved' : 'saving';
     display.dataset.state = state;
     display.innerHTML = state === 'error'
-      ? `Not saved. Updates are paused.${saves.error.conflict ? button('save-conflict', 'Resolve', '', { css: 'sb-quiet' }) : button('save-retry', 'Retry', '', { css: 'sb-quiet' })}`
+      ? `Not saved. Updates are paused.${saves.error.conflict ? " Run status may be out of date." : ""}${saves.error.conflict ? button('save-conflict', 'Resolve', '', { css: 'sb-quiet' }) : button('save-retry', 'Retry', '', { css: 'sb-quiet' })}`
       : state === 'saving' ? 'Saving' : 'Saved';
   }
 
@@ -176,7 +176,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     previewTimer = setTimeout(refreshPreviews, 1500);  // new 3D drafts are discovered after a save
   }, onChatWork(work) {
     addChatWork(data, work);
-    boardHistory.amend(snapshot => addChatWork(snapshot, work));
+    boardHistory.amend(snapshot => addChatWork(snapshot, work), snapshot => acceptsChatWork(snapshot, work));
     // Drawing the board again takes the caret out of a note, so leave it alone when only other boards changed.
     // The selected card also lists the boards made from it.
     if (mapActive || work.drafts.some(draft => draft.board === board().id) || work.boards.some(item => item.parent?.boardId === board().id)) {
@@ -699,27 +699,37 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     return kind === 'lighting' || (kind !== 'rig' && gates.clipRequest(board(),stage)) ? 'Waiting for Blender' : '';
   }
   // Set while no agent can run a step: the Make buttons then open Connections instead of failing.
-  let connectLabel = '';
+  let connectLabel = '', executors = [], automatic;
   async function refreshAgents() {
-    const label = await agentToConnect?.().catch(() => connectLabel) ?? '';
+    const label = await agentToConnect?.((ready, selected) => { executors = ready; automatic = selected; }).catch(() => connectLabel) ?? '';
     if (label === connectLabel) return;
     connectLabel = label;
     refreshDeferred = true;
     refreshHeaders();
   }
   const makesModel = (stage) => !board().gates || detailsFor(stage).makesModel;
+  function executor(stage) {
+    const client = board().flow?.client;
+    return client ? executors.find(c => c.id === client) : automatic;
+  }
+  function canBuildBlender(stage) {
+    return blenderFound && !!executor(stage)?.buildMethods?.includes('blender');
+  }
   function buildWith(stage) {
+    if (board().flow?.paired) return '';
     let choice = null;
     try { choice = localStorage.getItem(`${BUILD_KEY}.${stage}`); } catch { /* Uses the default. */ }
     if (choice === 'hoard' && makesModel(stage)) return '';
     if (choice === 'python') return 'python';
+    if (choice === 'blender') return 'blender';
     if (!choice && (detailsFor(stage)?.kind || stage) === 'whitebox') return '';
-    return blenderFound ? 'blender' : 'python';
+    return canBuildBlender(stage) ? 'blender' : 'python';
   }
   function buildChoice(stage) {
     const value = buildWith(stage);
-    return `<label class="sb-build">Build with<select data-sb-build="${stage}">
-      <option value="blender"${value==='blender' ? ' selected' : ''}${blenderFound ? '' : ' disabled'}>Blender${blenderFound ? '' : ' (not found)'}</option>
+    const available = canBuildBlender(stage);
+    return `<label class="sb-build">Build with${executor(stage) ? ' · ' + esc(executor(stage).name || executor(stage).id) : ''}<select data-sb-build="${stage}">
+      <option value="blender"${value==='blender' ? ' selected' : ''}${available ? '' : ' disabled'}>Blender${available ? '' : blenderFound ? ' (requires Claude Code on macOS or Linux)' : ' (not found)'}</option>
       <option value="python"${value==='python' ? ' selected' : ''}>Python script</option>
       ${makesModel(stage) ? `<option value="hoard"${!value ? ' selected' : ''}>Hoard parts</option>` : ''}</select>
       <small data-build-notice${value==='python' ? '' : ' hidden'}>The agent runs local code with your account’s permissions.</small></label>`;
@@ -744,6 +754,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   };
   function runState(run) {
     const { progress, status } = live.get(run.job) || {};
+    if (run.cancelling) return 'Cancelling…';
+    if (run.cancelFailed) return 'Cancellation unconfirmed. Try Cancel again.';
+    if (run.confirming) return 'Confirming launch…';
+    if (progress?.finalizing) return 'Finalizing';
     if (!answering) return 'Hoard is not answering. Check that it is running.';
     if (status === 'queued' && run.paired) return 'Waiting for the paired client to claim this job';
     if (status === 'queued') return 'Queued';
@@ -1268,6 +1282,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     edit(() => {
       inputs.forEach((input, i) => {
         const revision = draftRevision(input, { kind: toStage === 'concept' ? 'Concept reference' : toStage === 'whitebox' ? 'Blockout draft' : 'Manual draft' });
+        if (input.delivery) {
+          revision.id = 'result-' + input.delivery;
+          revision.created = input.created;
+        }
         if (parentCard && i === 0) {
           revision.parent = priorRevisionId || parentCard.revisionId;
           parentCard.revisions.push(revision);
@@ -1277,6 +1295,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
           const inLane = lane && !point ? lanePlacement(dest, lane) : null;
           const place = point ? { x: point.x + i * 300, y: point.y } : inLane ? { x: inLane.x + i * 300, y: inLane.y } : placement(dest);
           lastCard = makeCard(revision, place);
+          if (input.delivery) lastCard.id = 'draft-' + input.delivery;
           // A draft returned to an alternative joins that lane; Main and an unknown lane leave it in Main.
           if (lane && lane !== MAIN && branchById(dest, lane)) lastCard.branch = lane;
           if (alternativeOf) lastCard.alternativeOf = alternativeOf;
@@ -2068,11 +2087,18 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const reason = (flow?.paired ? waitingFor(stage) : cannotStart(stage)) || missingInput(stage,card);
     if (reason) { if (flow) pauseFlow(target,reason); else announce(reason); return; }
     const brief = agentBrief(card, { direct: true });
+    if (gate) brief.gateIntent = { ...(card && {card:card.id, revision_id:brief.revision}), ...(note && {note}) };
     // Navigation can change the active board and executor settings while the save is pending.
     const prompt = gate && (gates.clipRequest(target, stage) || gates.promptFor(gate));
     const request = stepRequest(stage, {prompt, revise: !!card, note});
     const build = buildWith(stage);
-    const options = {commandHandle: flow?.commandHandle, client: flow?.client, paired: flow?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
+    if (build === 'blender' && !canBuildBlender(stage)) {
+      const message = 'Blender is unavailable for this executor. Choose another build method or connect Claude Code with Blender.';
+      if (flow) pauseFlow(target, message);
+      else announce(message);
+      return;
+    }
+    const options = {commandHandle: flow?.commandHandle, client: flow?.client || automatic?.id, paired: flow?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
     if (flow) flow.budget--;
     const lighting = (card ? activeRevision(card) : inheritedReference(stage)?.revision)?.lighting;
     const run = { started: stamp(),
@@ -2110,9 +2136,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const { target } = boardRuns.find(id) || {};
     if (!target) return;
     if (target.flow) stopFlow(target,'Run cancelled');
-    if (watched && watched.job === id) watched.cancelled = true;
-    clearLiveRun(id);
     await boardRuns.cancel(id);
+    if (!boardRuns.find(id)) {
+      if (watched && watched.job === id) watched.cancelled = true;
+      clearLiveRun(id);
+    }
     await refreshWatch();
   }
 
@@ -2185,7 +2213,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const target = data.boards.find(b=>b.id===boardId);
     const changed = run.sourceKey && run.sourceKey !== sourceKey(stage,target,job.dependencies);
     const earlier = !!changed || (!target.gates && !!card && activeRevision(card)?.id !== job.route?.revision);
-    createCandidates(drafts.map((draft) => ({ ...draft, earlier })), { toBoard: target, toStage: stage, [target.gates ? 'alternativeOf' : 'revisionCardId']: card?.id });
+    createCandidates(drafts.map((draft, i) => ({ ...draft, earlier, delivery: job.id + "-" + i })), { toBoard: target, toStage: stage, [target.gates ? 'alternativeOf' : 'revisionCardId']: card?.id });
     const added = phase.cards.find((entry) => entry.revisions?.some((revision) => revision.jobId === job.id));
     if (added && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { phase.pick = added.id; enqueueSave(); render(); }
     if (run.flowId && target.flow?.id===run.flowId && added) {
@@ -3394,7 +3422,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) void pollGateCommands(); });
   window.addEventListener('focus', pollGateCommands);
-  setInterval(pollGateCommands,2000)?.unref?.();
+  setInterval(pollGateCommands,750)?.unref?.();
   void refreshAssets();
   void refreshBlenderSends();
   // unref: under Node (tests) the poll must not keep the process alive; browsers return a number and skip it.
@@ -3455,11 +3483,21 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       }
     }
     if (!revision || revision <= saves.revision) return true;
+    if (document.hasFocus?.() && document.activeElement?.closest('#boardRoot textarea, #boardRoot input')) return;
     if (companionBusy()) return;
     const response = await fetch(ENDPOINT, {cache:'no-store'});
     if (!response.ok) return;
     const latest = await response.json();
     if (latest.revision <= saves.revision || companionBusy() || !latest.data?.boards?.length) return;
+    const work = saves.additions(latest.data);
+    if (work && acceptsChatWork(data, work)) {
+      addChatWork(data, work);
+      boardHistory.amend(snapshot => addChatWork(snapshot, work), snapshot => acceptsChatWork(snapshot, work));
+      saves.accept(latest.revision, data);
+      render();
+      void refreshPreviews();
+      return true;
+    }
     // Never replace a live editing object during job startup or a local gate run.
     if (boardRuns.isStarting() || data.boards.some(b => b.flow || Object.values(b.frames).some(frameRunning))) return;
     const before = data;

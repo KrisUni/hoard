@@ -89,6 +89,7 @@ class PairedBridgeTests(unittest.TestCase):
                 "show_in_hoard": ["board","stage","card"], "command_status": ["request_id"],
                 "publish_preview": ["job_id"],
                 "ensure_workflow": ["board","revision","stage","card","revision_id","mode"],
+                "get_card_picture": ["board", "gate", "card", "revision_id"],
                 "inspect_gates": [], "gate_command": ["board","revision","request_id","action","gate"],
                 "check_connection": [], "list_jobs": [], "get_brief": ["job_id"],
                 "read_input": ["job_id", "index"], "claim_job": ["job_id"],

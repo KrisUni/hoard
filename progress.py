@@ -57,6 +57,7 @@ class Progress:
         self.listening = False
         self._unread = {}
         self._answered = False
+        self.final_result = None  # monotonic time and success of the last completed Claude turn
 
     def start(self, prompt):
         """The request itself. From here on the person watching can add messages."""
@@ -82,6 +83,9 @@ class Progress:
 
     def _heard(self, event):
         """The client repeats each message when it reads it. It ends once it has answered and nothing is unread."""
+        if event.get("type") in ("user", "assistant", "stream_event"):
+            self.final_result = None
+            self._answered = False
         if event.get("type") == "user" and event.get("uuid") in self._unread:
             self._unread.pop(event["uuid"])["waiting"] = False
             self._answered = False
@@ -91,6 +95,8 @@ class Progress:
                 # An answer to a late message adds to the report. It does not replace it.
                 self.report = f"{self.report}\n\n{text}".strip()[-MAX_REPORT:]
         if self._answered and not self._unread:
+            if event.get("type") == "result":
+                self.final_result = (time.monotonic(), not event.get("is_error"))
             self._hang_up()
 
     def _hang_up(self):
@@ -129,7 +135,8 @@ class Progress:
 
     def public(self):
         with self._lock:
-            return {"lines": list(self._lines), "idle": round(time.monotonic() - self._seen), "model": self._version}
+            return {"lines": list(self._lines), "idle": round(time.monotonic() - self._seen), "model": self._version,
+                    **({"finalizing": True} if self.final_result else {})}
 
     def tokens(self):
         with self._lock:

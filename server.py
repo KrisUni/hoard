@@ -124,6 +124,7 @@ class State:
         self.scan()
         self.jobs = Jobs(root, self.workspace, read_input=self.read_input)
         self.previews = Previews(self.workspace, root, self.preview_source, blender_path(cfg.blender))
+        self.jobs.preview_index = self.previews.index
 
     def scan(self):
         with self.scan_lock:
