@@ -28,6 +28,69 @@ class BrowserFreeTests(unittest.TestCase):
         self.pin = dict(board="test", stage="geometry", card="knight", revision_id="r1")
         self.create = dict(self.pin, revision=revision, mode="animation_layered")
 
+    def test_card_image_needs_a_current_shared_card_and_no_job(self):
+        doc = self.ws.load("boards")
+        board = doc["data"]["boards"][0]
+        png = b"\x89PNG\r\n\x1a\npreview"
+        card = board["frames"]["geometry"]["cards"][0]
+        card["revisions"][0]["preview"] = self.ws.upload("preview.png", png)["url"]
+        saved = self.ws.save("boards", doc["revision"], doc["data"], reconcile=True)
+        args = dict(board="test", gate="geometry", card=card["id"], revision_id=card["revisionId"])
+        response = self.codex.respond(dict(jsonrpc="2.0", id=1, method="tools/call",
+                                           params=dict(name="get_card_picture", arguments=args)))
+        image = response["content"][0]
+        self.assertEqual(image["type"], "image")
+        self.assertEqual(base64.b64decode(image["data"]), png)
+        self.assertFalse(self.codex.call("list", {})["jobs"])
+        with self.assertRaises(ValueError):
+            self.codex.call("card_picture", dict(args, revision_id="old"))
+        board["control"] = ""
+        self.ws.save("boards", saved["revision"], doc["data"], reconcile=True)
+        with self.assertRaises(ValueError):
+            self.codex.call("card_picture", args)
+
+    def test_browser_and_bridge_share_the_saved_graph_and_review(self):
+        doc = self.ws.load("boards")
+        board = doc["data"]["boards"][0]
+        board["gates"].insert(0, dict(id="concept", kind="concept", label="Concept"))
+        def image(key):
+            revision = dict(self.ws.upload(key + ".png", key.encode()), id=key + "-1", title=key)
+            return dict(id=key, caption=key, revisionId=revision["id"], revisions=[revision])
+        tower, arches, roof = map(image, ("tower", "arches", "roof"))
+        tower["revisions"][0]["markup"] = {"layers":[{"type":"note", "text":"Stone"}]}
+        board["frames"]["concept"] = dict(cards=[tower, arches, roof,
+            dict(kind="note", id="shared", text="Keep three arches"),
+            dict(kind="note", id="secret", text="private note", private=True),
+            dict(kind="note", id="other", text="Only ice", branch="ice")],
+            pick="tower", groups=[dict(id="g", title="Study", cardIds=["tower","secret"])],
+            links=[{"from":"tower", "to":"arches"}, {"from":"secret", "to":"arches"}])
+        board["links"] = [{"from":dict(stage="concept", cardId="tower"),
+                           "to":dict(stage="geometry", cardId="knight")}]
+        revision = self.ws.save("boards", doc["revision"], doc["data"], reconcile=True)["revision"]
+        details = self.codex.call("gates", dict(board="test", gate="concept", details=True))
+        self.assertEqual(len(details["boards"][0]["gates"]), 1)
+        self.assertIn("Keep three arches", json.dumps(details))
+        self.assertNotIn("secret", json.dumps(details))
+        self.assertNotIn("private note", json.dumps(details))
+        self.assertNotIn("Keep three arches", json.dumps(self.codex.call("gates", {})))
+        pin = dict(boardId="test", stage="concept", cardId="tower", revisionId="tower-1", cardOnly=True)
+        request = dict(board="test", boardRevision=revision, gateIntent=dict(note="At dusk"),
+                       dependencies=[pin], stage="whitebox", context="", requestId="a"*32)
+        direct = self.state.jobs.handle("POST", "/api/jobs", request)
+        self.state.jobs.handle("POST", "/api/jobs/"+direct["id"]+"/cancel", {})
+        started = self.codex.call("gate_command", dict(board="test", gate="whitebox", action="run", note="At dusk",
+                                                      request_id="same", revision=revision))
+        paired = self.codex.call("claim", dict(job_id=started["job_id"]))
+        for key in ("inputs", "context", "request", "revision", "route"):
+            self.assertEqual(direct[key], paired[key])
+        self.assertEqual([i["name"] for i in paired["inputs"]], ["tower", "arches", "knight", "Saved review annotations"])
+        for text in ("Keep three arches", "tower -> Concept / arches", "Stone", "Study"):
+            self.assertIn(text, paired["context"])
+        for text in ("Only ice", "private note", "secret"):
+            self.assertNotIn(text, json.dumps(paired))
+        with self.assertRaisesRegex(ValueError, "inputs changed"):
+            self.state.jobs.handle("POST", "/api/jobs", dict(request, dependencies=[]))
+
     def test_create_run_submit_and_review(self):
         child = self.codex.call("ensure_workflow", self.create)
         self.assertTrue(child["created"])
@@ -90,7 +153,7 @@ class BrowserFreeTests(unittest.TestCase):
         save()
         # Another board also changes between the check and the new job.
         brief = server_runs.brief
-        with patch("server_runs.brief", side_effect=lambda *args: (other.update(title="Again"), save(), brief(*args))[-1]):
+        with patch("server_runs.brief", side_effect=lambda *args, **kwargs: (other.update(title="Again"), save(), brief(*args, **kwargs))[-1]):
             self.assertEqual(self.codex.call("gate_command", run)["status"], "started")
         self.assertTrue(self.codex.call("ensure_workflow", self.create)["created"])
         save(title="Renamed")

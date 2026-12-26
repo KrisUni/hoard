@@ -45,20 +45,20 @@ export function createBoardRuns({ getData, saves, runAgent, render, paused, onPo
       await saves.persisted();
       if (!current()) return;
       starting.set(id, 'launching');
-      const job = await runAgent(brief, request, id, buildWith, options);
-      const agentName = [job.agentName, job.model, job.buildWith === 'python' ? 'Python script' : job.buildWith && 'Blender'].filter(Boolean).join(' · ');
-      // Cancelled while it was starting: stop the job too.
-      if (current()) current().agentName = agentName; else await cancelJob(id);
+      const job = await runAgent(brief, request, id, buildWith, { ...options, boardRevision: saves.revision });
+      if (current()) current().agentName = [job.agentName, job.model, job.buildWith === 'python' ? 'Python script' : job.buildWith && 'Blender'].filter(Boolean).join(' · ');
+      else await cancelJob(id);
     } catch (error) {
-      // The job may exist even though its answer was lost; then keep waiting for it.
-      const found = starting.get(id) === 'launching' && await fetch(`/api/jobs/${id}`, { cache: 'no-store' }).then((response) => response.ok).catch(() => false);
       if (current()) {
-        if (!found) {
-          const reason = error.message || 'Hoard could not start this step.';
+        const reason = error.message || 'Hoard could not start this step.';
+        if (starting.get(id) === 'launching' && !error.rejected) {
+          // A lost response is not a rejection. Follow this same ID through reloads.
+          current().confirming = reason;
+        } else {
           failRun(phaseOf(boardId, stage), id, reason);
           onEnd({ boardId, stage, job: id, error: reason });
         }
-      } else if (found) await cancelJob(id).catch(() => {});
+      }
     } finally {
       starting.delete(id);
     }
@@ -66,38 +66,88 @@ export function createBoardRuns({ getData, saves, runAgent, render, paused, onPo
     void watch();
   }
 
-  // Stops a job on the server only. It may have no run on any board here.
-  const cancelJob = (id) => fetch(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const post = (id, action) => fetch(`/api/jobs/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(15000)
+  });
+  const cancelJob = id => post(id, 'cancel');
+  const stopping = new Set();
+
+  function remove(id) {
+    const entry = find(id);
+    if (entry) { dropRun(entry.phase, id); changed(); }
+  }
 
   async function cancel(id) {
-    dropRun(find(id).phase, id);
+    const run = findRun(find(id)?.phase, id);
+    if (!run || stopping.has(id)) return;
+    if (starting.get(id) === 'saving') return remove(id);
+    run.cancelling = true;
+    delete run.cancelFailed;
     changed();
-    // While its board is being saved there is no job yet, and launch() stops before making one.
-    if (starting.get(id) !== 'saving' && !(await cancelJob(id)).ok) throw new Error('Hoard could not cancel this run.');
+    // Launch may still be uploading files. Cancel once it is discoverable.
+    if (starting.has(id)) return;
+    stopping.add(id);
+    try {
+      const response = await cancelJob(id);
+      if (!response.ok) throw Error();
+      const result = await response.json();
+      if (result.status === 'cancelled') remove(id);
+      else if (['ready','failed'].includes(result.status)) {
+        const current = findRun(find(id)?.phase, id);
+        if (current) { delete current.cancelling; changed(); }
+      } else throw Error();
+    } catch {
+      const current = findRun(find(id)?.phase, id);
+      if (current) {
+        delete current.cancelling;
+        current.cancelFailed = true;
+        changed();
+      }
+    } finally {
+      stopping.delete(id);
+    }
   }
 
   async function collect(updates) {
-    for (const { boardId, stage, jobId, job } of updates) {
+    for (let { boardId, stage, jobId, job } of updates) {
       if (paused()) break;
       // An earlier result may have waited for a preview while the user cancelled or retried this one.
       const waiting = () => {
         const run = findRun(phaseOf(boardId, stage), jobId);
         return run && !run.error ? run : null;
       };
-      if (!waiting()) continue;
+      const pendingRun = waiting();
+      if (!pendingRun || stopping.has(jobId)) continue;
+      if (!job) {
+        // A second tab can see the saved run while the first is still uploading.
+        if (!pendingRun.confirming && Date.now() - Date.parse(pendingRun.started) < 60000) continue;
+        try {
+          const answer = await post(jobId, 'resolve-launch');
+          if (!answer.ok) continue;
+          job = await answer.json();
+          if (!waiting() || stopping.has(jobId) || job.id !== jobId) continue;
+        } catch { continue; }
+      }
+      const active = waiting();
+      if (active.cancelling || (active.cancelFailed && job.status === 'cancelled')) {
+        if (['cancelled', 'missing'].includes(job.status)) { remove(jobId); continue; }
+        if (['queued','working'].includes(job.status)) { await cancel(jobId); continue; }
+        delete active.cancelling;
+      }
+      if (active.confirming && job.status !== 'missing') { delete active.confirming; changed(); }
       onJob(jobId, job);
       if (job?.status === 'queued' || job?.status === 'working') continue;
       if (job?.status === 'ready' && job.results?.length) {
         const drafts = await prepare(job, waiting());
         const run = waiting();
-        if (!run) continue;
+        if (!run || run.cancelling) continue;
         dropRun(phaseOf(boardId, stage), jobId);
         deliver({ boardId, stage, job, run, drafts });
         onEnd({ boardId, stage, job: jobId });
       } else {
         const reason = job?.status === 'ready'
           ? 'The agent finished without a draft. Retry to generate one.'
-          : job?.message || 'This run was interrupted. Try again.';
+          : job?.message || waiting().confirming || 'This run was interrupted. Try again.';
         failRun(phaseOf(boardId, stage), jobId, reason);
         changed();
         // Cancelled from the header, another tab or by removing the connection.

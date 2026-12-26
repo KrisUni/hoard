@@ -19,11 +19,12 @@ import sys
 import threading
 from urllib.parse import unquote, urlsplit
 
+import agent_context
 import draft_review
 import gate_control
 import model_checks
 import server_runs
-from connections import AGENTS, executable, model_name
+from connections import AGENTS, build_methods, executable, model_name
 from progress import Progress
 from workspace import DRAFT_EXTENSIONS, DRAFT_FILENAME
 
@@ -100,6 +101,7 @@ class Jobs:
         self.root.mkdir(parents=True, exist_ok=True)
         self.workspace = workspace
         self.read_input = read_input
+        self.preview_index = dict
         self.database = self.root / "jobs.sqlite3"
         blender = executable("blender")
         self.blender = str(Path(blender).resolve()) if blender else None
@@ -120,6 +122,8 @@ class Jobs:
                 id TEXT PRIMARY KEY, board TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL,
                 requested TEXT NOT NULL, data TEXT NOT NULL
             )""")
+            # A request with a lost response may still be on its way to the writer.
+            db.execute("CREATE TABLE IF NOT EXISTS abandoned_launches (id TEXT PRIMARY KEY)")
             gate_control.initialize(db)
             db.execute("CREATE INDEX IF NOT EXISTS jobs_next ON jobs(kind, status)")
         # Recover interrupted direct runs without replaying a provider request.
@@ -366,14 +370,52 @@ class Jobs:
         }
 
     def _dispatch(self, db, document, board, command, client, handle):
-        payload = server_runs.brief(self.workspace, document, board, command)
+        payload = server_runs.brief(self.workspace, document, board, command, previews=self.preview_index())
         payload.update(agent=client, commandHandle=handle, requestId=secrets.token_hex(16), model="")
         return self._create(payload, transaction=db, board_revision=document["revision"])
+
+    def _board_request(self, body, document):
+        """Rebuild from the saved revision. The browser only contributes rendered overlays."""
+        board_id, stage = body.get("board"), body.get("stage")
+        local = body.get("launch") is True
+        boards = document["data"]["boards"] if local else gate_control.shared_boards(document)
+        board = next((b for b in boards if b["id"] == board_id), None)
+        if not board or not any(g["id"] == stage for g in board.get("gates", [])):
+            raise ValueError("This board or gate is no longer available.")
+        intent = body["gateIntent"]
+        if not isinstance(intent, dict):
+            raise ValueError("Invalid gate request.")
+        command = dict(gate=stage, action="run", **{k: intent[k] for k in ("card", "revision_id", "note") if k in intent})
+        gate_control._check_alternate(board, command)
+        skipped = (board.get("flow") or {}).get("skip", [])
+        brief = server_runs.brief(self.workspace, document, board, command, local=local,
+                                  previews=self.preview_index(), skipped=skipped,
+                                  spatial=_text(body.get("context") or "", "Spatial directions", 27000, optional=True))
+        if body.get("dependencies") != brief["dependencies"]:
+            raise ValueError("The chosen inputs changed. Review them before starting this gate.")
+        # PNG masks and normalized spatial review files are produced in the browser.
+        if not isinstance(body.get("inputs", []), list):
+            raise ValueError("Invalid gate attachments.")
+        for item in body.get("inputs", []):
+            if not isinstance(item, dict) or not item.get("role"):
+                raise ValueError("Only rendered review attachments can accompany a gate request.")
+            existing = next((v for v in brief["inputs"] if v["url"] == item.get("url")), None)
+            if existing is None:
+                brief["inputs"].append(item)
+            else:
+                existing.pop("background", None)
+                existing["role"] = item["role"]
+        return {**body, **brief}
 
     def _create(self, body, parent=None, *, transaction=None, board_revision=None):
         request_id = body.get("requestId")
         if not isinstance(request_id, str) or not JOB_ID.fullmatch(request_id):
             raise ValueError("A 32-character request ID is required.")
+        if "gateIntent" in body and not parent:
+            board_revision = body.get("boardRevision")
+            if type(board_revision) is not int:
+                raise ValueError("Save the board before launching a gate.")
+            body = self._board_request(body, self.workspace.load("boards"))
         payload = self._prepare(body) if not parent else {
             key: parent[key] for key in ("stage", "board", "revision", "context", "request", "maxVariants", "kind", "settings")
         }
@@ -422,8 +464,8 @@ class Jobs:
         elif route.get("buildWith"):
             if route["buildWith"] != "blender" or agent != "claude" or not launch:
                 raise ValueError("Only a direct Claude Code run can build with Blender.")
-            if not self.blender:
-                raise ValueError("Blender was not found. Install it, restart Hoard, or build without Blender.")
+            if "blender" not in build_methods(agent, self.blender):
+                raise ValueError("Blender was not found or is unsupported on this platform. Install it, restart Hoard, or build without Blender.")
             payload["buildWith"] = "blender"
         handle = body.get("commandHandle")
         if "commandHandle" in body and (parent or launch or not agent or not _token(handle)):
@@ -446,6 +488,8 @@ class Jobs:
                 if previous["_fingerprint"] != fingerprint:
                     raise ValueError("This request ID already belongs to a different brief.")
                 return self._public(previous)
+            if db.execute("SELECT 1 FROM abandoned_launches WHERE id=?", (request_id,)).fetchone():
+                raise ValueError("This launch was already confirmed missing. Start a fresh run.")
             if db.execute("""SELECT 1 FROM jobs WHERE board=? AND status IN ('queued','working')
                           AND (json_extract(data,'$._serverRun') = 1 OR ?) AND kind='manual'""",
                           (payload["board"], bool(payload.get("_serverRun")))).fetchone():
@@ -471,7 +515,7 @@ class Jobs:
                     shutil.rmtree(self.root / request_id, ignore_errors=True)
                     raise
                 input_origin = original["inputOrigin"] if rerun else request_id
-                if payload.get("_serverRun") and any(item.get("unavailable") and not item.get("textOnly") for item in snapshots):
+                if (payload.get("_serverRun") or "gateIntent" in body) and any(item.get("unavailable") and not item.get("textOnly") for item in snapshots):
                     shutil.rmtree(self.root / request_id, ignore_errors=True)
                     raise ValueError("A pinned file is unavailable. Reconnect its source before running.")
             now = _stamp()
@@ -908,12 +952,38 @@ class Jobs:
         private = {b["id"] for b in document["data"].get("boards", [])} - visible
         return not required.intersection(private)
 
+    def _card_picture(self, body):
+        """Read a saved image from a shared card. Clients supply IDs, never a URL."""
+        document = self.workspace.load("boards")
+        board = next((b for b in gate_control.shared_boards(document) if b["id"] == body.get("board")), None)
+        frame = board and board["frames"].get(_text(body.get("gate"), "Gate", 100))
+        card = frame and agent_context.public_cards(frame).get(_text(body.get("card"), "Card", 240))
+        rev = agent_context.current(card) if card and card.get("kind") != "note" else None
+        if not rev or rev["id"] != body.get("revision_id"):
+            raise ValueError("This card is unavailable or has changed. Inspect the gates again.")
+        source, view = agent_context.media(rev, self.preview_index())
+        url = view or source or ""
+        try:
+            if url.startswith("/drafts/"):
+                path = self.workspace.draft(url.removeprefix("/drafts/"))
+                if path.resolve().is_relative_to(self.workspace.root.resolve()):
+                    with path.open("rb") as stream:
+                        return draft_review.picture(stream.read(12 * 1024**2 + 1))
+            elif url.startswith(INPUT_ROUTES) and self.read_input:
+                if data := self.read_input(url):
+                    return draft_review.picture(data)
+        except OSError:
+            pass
+        raise ValueError("No saved picture is available for this card.")
+
     def paired(self, client, signature, body):
         """Check assignment inside the same transaction used to claim/write."""
         def permitted(job):
             return self._permitted(job, client, signature, body)
 
         op = body.get("op")
+        if op == "card_picture":
+            return self._card_picture(body)
         if op in ("review", "picture", "file"):
             return self._exchange_file(body, permitted)
         if op == "ensure_workflow":
@@ -1118,6 +1188,14 @@ class Jobs:
         if method != "POST" or len(parts) != 4:
             raise ValueError("Unknown job endpoint.")
         op = parts[3]
+        if op == "resolve-launch":
+            # Serialize with _create. Either the job exists, or this ID can never launch later.
+            with self._connect(write=True) as db:
+                row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
+                if row:
+                    return self._public(json.loads(row[0]))
+                db.execute("INSERT OR IGNORE INTO abandoned_launches VALUES (?)", (job_id,))
+                return {"id": job_id, "status": "missing"}
         if op == "message":
             text, progress = body.get("text"), self._progress.get(job_id)
             if not isinstance(text, str) or not 0 < len(text := text.strip()) <= 4000:

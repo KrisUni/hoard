@@ -233,6 +233,15 @@ q('[data-sb-action=undo]').click(); await settled();
 assert.ok(!notes('spare').includes('With the chat drafts'));
 assert.ok(has('spare','C2')&&has('knight','C1')&&has('linked','C4'));
 
+// A clean page receives additive chat work without invalidating either history stack.
+chatDraft('incoming','spare');
+await editor.syncBoards();
+assert.ok(root.querySelector('[data-sb-card=incoming]'));
+q('[data-sb-action=redo]').click(); await settled();
+assert.ok(has('spare','incoming') && notes('spare').includes('With the chat drafts'));
+q('[data-sb-action=undo]').click(); await settled();
+assert.ok(has('spare','incoming') && !notes('spare').includes('With the chat drafts'));
+
 // The same draft next to another tab's edit is still a conflict, and so is one for a board that was removed here.
 const refusedBy=async(change,what)=>{
   chatDraft('C3-'+what,'other');

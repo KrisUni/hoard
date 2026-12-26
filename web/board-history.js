@@ -49,7 +49,14 @@ export function createBoardHistory() {
   }
 
   // Puts work that arrived from outside in every step, so undo and redo cannot take it out.
-  function amend(change) { for (const snapshot of [...undos, ...redos]) change(snapshot); }
+  function amend(change, compatible = () => true) {
+    for (const stack of [undos, redos]) {
+      // Never undo past the creation of a gate that now holds someone else's work.
+      const last = stack.findLastIndex(snapshot => !compatible(snapshot));
+      if (last >= 0) stack.splice(0, last + 1);
+      for (const snapshot of stack) change(snapshot);
+    }
+  }
 
   return { push, clear, withdraw, amend,
     undo: current => step(undos, redos, current),

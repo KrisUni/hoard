@@ -1,9 +1,10 @@
-"""Single-gate requests from paired chats. No provider launch and no browser required."""
+"""Gate briefs shared by the browser and paired chats, and browser-free draft delivery."""
 import json
 from contextlib import suppress
 from pathlib import Path
 from uuid import uuid4
 
+import agent_context
 import gate_control
 from registry import KIND_MODES, _Boards, gate_mode
 from workspace import Conflict
@@ -12,12 +13,13 @@ from workspace import Conflict
 DEFAULTS = json.loads(Path(__file__).with_name("workflow_defaults.json").read_text(encoding="utf-8"))
 
 
-def source(document, board_id, stage, card_id, revision_id):
-    board = next((b for b in gate_control.shared_boards(document) if b["id"] == board_id), None)
+def source(document, board_id, stage, card_id, revision_id, *, local=False):
+    visible = document["data"]["boards"] if local else gate_control.shared_boards(document)
+    board = next((b for b in visible if b["id"] == board_id), None)
     if not board or stage not in board.get("frames", {}):
         raise ValueError("Source board or gate is unavailable.")
     card = next((c for c in board["frames"][stage]["cards"]
-                 if c.get("id") == card_id and c.get("kind") != "note"), None)
+                 if c.get("id") == card_id and c.get("kind") != "note" and not c.get("private")), None)
     if not card or not revision_id or card.get("revisionId") != revision_id:
         raise ValueError("Source changed. Inspect the gates again.")
     revision = next((r for r in card["revisions"] if r["id"] == revision_id), None)
@@ -66,11 +68,12 @@ def ensure_workflow(workspace, body):
     raise ValueError("Board changed. Inspect the gates again.")
 
 
-def is_model(rev):
-    return str(rev.get("url", "")).lower().endswith((".glb", ".obj", ".fbx", ".blend"))
+def is_model(rev, index=None):
+    url, _ = agent_context.media(rev, index or {})
+    return str(url).lower().endswith((".glb", ".gltf", ".obj", ".fbx", ".blend"))
 
 
-def thread(board, stage, models=None):
+def thread(board, stage, models=None, skipped=()):
     """The accepted or picked card of every earlier gate, nearest first, then the linked source.
 
     `models` is gate -> card id for cards that stand in for the picked one."""
@@ -78,6 +81,8 @@ def thread(board, stage, models=None):
     index = next(i for i, g in enumerate(gates) if g["id"] == stage)
     choices = []
     for gate in reversed(gates[:index]):
+        if gate["id"] in skipped:
+            continue
         frame = board["frames"][gate["id"]]
         approved = next((a for a in frame.get("approvals", []) if a["id"] == frame.get("approvalId")), None)
         decision = frame.get("passed") or approved
@@ -102,11 +107,11 @@ def thread(board, stage, models=None):
     return choices
 
 
-def upstream(board, stage, models=None):
+def upstream(board, stage, models=None, skipped=(), previews=None):
     """The part of the thread a job is pinned to: when it changes, the result needs review."""
     gates = gate_control.stages(board)
     index = next(i for i, g in enumerate(gates) if g["id"] == stage)
-    choices = thread(board, stage, models)
+    choices = thread(board, stage, models, skipped)
 
     # Match web/gates.js sources. A palette is a reference, never a base model.
     def first(kind):
@@ -116,7 +121,7 @@ def upstream(board, stage, models=None):
     direction = first("concept")
     primary = next((pin for key, pin, _ in choices if key != "palette"), None)
     mode = gate_mode(board, stage)
-    meshes = [(key, pin) for key, pin, rev in choices if is_model(rev)]
+    meshes = [(key, pin) for key, pin, rev in choices if is_model(rev, previews)]
     motion = model = None
     if mode == "asset":
         mesh = next((pin for _, pin in meshes), None)
@@ -133,17 +138,34 @@ def upstream(board, stage, models=None):
     return selected
 
 
-def brief(workspace, document, board, command):
+def brief(workspace, document, board, command, *, local=False, previews=None, skipped=(), spatial=""):
+    """Canonical saved gate brief. Local direct runs may also use the person's private boards."""
+    previews = previews or {}
     stage = command["gate"]
     gate = next(g for g in gate_control.stages(board) if g["id"] == stage)
     prompt = gate.get("instructions") or DEFAULTS["prompts"].get(gate["kind"]) or gate["label"]
     note = command.get("note", "").strip()
     context = [board["title"], board.get("brief", ""), gate["label"]]
-    inputs, pins, reviews, route = [], [], [], {}
+    inputs, pins, reviews, route = [], [], [], {"lane": "@main"}
+
+    def add_file(name, url, background=False, role=None):
+        if not url:
+            return
+        shared = next((item for item in inputs if item["url"] == url), None)
+        if shared is None:
+            shared = dict(name=name[:240], url=url)
+            if background:
+                shared["background"] = True
+            inputs.append(shared)
+        if not background:
+            shared.pop("background", None)
+        if role:
+            shared["role"] = role
+
     revision_id = command.get("revision_id") or f"stage:{board['id']}:{stage}"
 
     def include(pin, direct=False, pinned=True):
-        owner, card, rev = source(document, pin["boardId"], pin["stage"], pin["cardId"], pin["revisionId"])
+        owner, card, rev = source(document, pin["boardId"], pin["stage"], pin["cardId"], pin["revisionId"], local=local)
         if direct:
             route.update(card=card["id"], revision=rev["id"], cardName=card.get("caption", ""),
                          lane=card.get("branch") or "@main")
@@ -151,16 +173,31 @@ def brief(workspace, document, board, command):
             pins.append(pin)
         label = card.get("caption") or rev.get("title") or "Reference"
         context.append(f"{owner['title']} / {pin['stage']} / {label}")
-        url = rev.get("url") or (rev.get("asset") or {}).get("url")
-        shared = next((i for i in inputs if i["url"] == url), None)
-        if url and not shared:
-            # Hoard may leave a background file out when the job is full.
-            inputs.append(dict(name=label[:240], url=url, **({} if pinned else {"background": True})))
-        elif shared and pinned:
-            shared.pop("background", None)
-        detail = {k:rev[k] for k in ("notes", "time", "cues", "markup", "spatial3d", "lighting") if k in rev}
-        if detail and pinned:
-            reviews.append(dict(source=pin, **detail))
+        url, view = agent_context.media(rev, previews)
+        spatial = rev.get("spatial3d") or {}
+        if direct and not url:
+            raise ValueError("The selected draft has no file. Reconnect its source or start a fresh take.")
+        add_file(label, url, not pinned, "spatial-attachment" if spatial and pinned else None)
+        if view and view != url:
+            add_file(label + " · view", view, True)
+        if not pinned:
+            return
+        if spatial:
+            add_file(label + " · 3D review", spatial.get("view"), role="spatial-attachment")
+        detail = agent_context.fields(rev, "notes", "time", "cues", "markup", "spatial3d", "lighting", "assessment")
+        if detail:
+            reviews.append(dict(source=pin, file=url, **detail))
+            for text in [rev.get("notes"), (rev.get("assessment") or {}).get("summary")]:
+                if text:
+                    context.append(text)
+            for cue in rev.get("cues") or []:
+                context.append(f"{cue.get('time')} s · {cue.get('label')}")
+            for item in [*spatial.get("pins", []), *(rev.get("markup") or {}).get("layers", [])]:
+                if item.get("text"):
+                    context.append(f"{item.get('object') or label}: {item['text']}")
+        approval = _Boards(document["data"]).approval(owner["id"], pin["stage"], card["id"])
+        if approval and approval.get("revisionId") == rev["id"] and approval.get("rationale"):
+            context.append(approval["rationale"])
 
     if command.get("card"):
         include(dict(boardId=board["id"], stage=stage, cardId=command["card"], revisionId=revision_id), True)
@@ -169,16 +206,22 @@ def brief(workspace, document, board, command):
                        cardOnly=True) for ref in command.get("references", [])]
     models = {pin["stage"]: pin["cardId"] for pin in references if pin["boardId"] == board["id"] and
               is_model(source(document, *(pin[k] for k in ("boardId", "stage", "cardId", "revisionId")))[2])}
-    behind = upstream(board, stage, models)
+    behind = upstream(board, stage, models, skipped, previews)
     # Match missingInput in web/storyboard.js: without a chosen concept these would run on its file name alone.
-    if gate["kind"] in ("palette", "style_sheet") and not any(kind == "concept" for kind, _, _ in thread(board, stage)):
-        concept = next((g["id"] for g in gate_control.stages(board) if g["kind"] == "concept"), None)
+    if gate["kind"] in ("palette", "style_sheet") and not any(kind == "concept" for kind, _, _ in thread(board, stage, skipped=skipped)):
+        concept = next((g["id"] for g in gate_control.stages(board) if g["kind"] == "concept" and g["id"] not in skipped), None)
         if concept and any(c.get("kind") != "note" for c in board["frames"][concept]["cards"]):
             raise ValueError("Choose a concept on the board first.")
     for pin in behind:
         include(pin)
+
+    def linked(pin):
+        with suppress(ValueError):
+            include(pin, pinned=False)
+
+    context.extend(agent_context.describe(board, stage, route, pins, linked, skipped))
     # The rest of the thread is reference only, so an outdated one is left out instead of stopping the run.
-    for _, pin, _ in thread(board, stage):
+    for _, pin, _ in thread(board, stage, skipped=skipped):
         if pin not in behind:
             with suppress(ValueError):
                 include(pin, pinned=False)
@@ -187,25 +230,36 @@ def brief(workspace, document, board, command):
     for pin in references:
         if pin not in pins:
             include(pin)
-    for item in board["frames"][stage]["cards"]:
-        pin = item.get("pin") or {}
-        if item.get("kind") != "note" or item.get("private") or pin.get("from"):
-            continue
-        if pin and (pin.get("cardId") != route.get("card") or pin.get("revisionId") != revision_id):
-            continue
-        if not pin and not item.get("global") and (item.get("branch") or "@main") != route.get("lane", "@main"):
-            continue
-        context.append(item.get("text", ""))
-        if item.get("id"):
-            route.setdefault("globalNotes" if item.get("global") else "notes", []).append(item["id"])
     if reviews:
         attachment = workspace.upload("reviews.json", json.dumps({"reviews": reviews}).encode())
-        inputs.append(dict(name="Saved review annotations", url=attachment["url"], role="spatial-data"))
-    if gate_mode(board, stage) == "animation_layered":
+        add_file("Saved review annotations", attachment["url"], role="spatial-data")
+        context.append("Use reviews.json for saved annotations, masks, cues and transforms (Z up, metres).")
+    if route.get("card"):
+        prompt += ("\n\nRevise the selected draft in the first input. Preserve human edits and every unmentioned part. "
+                   "Reuse existing parts and scripts where helpful. Check the change and its boundaries.")
+        lane = _Boards(document["data"]).lane_name(board["id"], stage, route["card"])
+        if lane:
+            route["laneName"] = lane
+            context.append(f"Work only on the {lane} alternative.")
+    mode = gate_mode(board, stage)
+    kind = gate["kind"]
+    if mode in ("animation_layered", "vfx_layered") and kind not in (
+            "anim_brief", "vfx_concept", "anim_integration", "vfx_integration", "in_game", "sound_cue",
+            "evidence", "vfx_optimization"):
+        output = ("a rigged GLB" if kind == "rig" else "a pose or preview sheet as PNG, or a playback clip"
+                  if kind in ("key_poses", "shape", "vfx_color") else "an MP4 or WebM playback clip")
+        prompt += f" Use the pinned inputs and event markers. Return {output}. Keep earlier work intact."
+    if mode == "animation_layered":
         context.append("Keep the pinned rig and bone names. For a playable animation return an animated GLB. "
                        "Use MP4 or WebM for a requested playback preview.")
+    context.append(spatial)
+    summary = "\n".join(dict.fromkeys(line for line in context if line))
+    if len(summary) > 27000:
+        full = workspace.upload("context.json", json.dumps({"context": summary}).encode())
+        add_file("Full board context.json", full["url"], role="spatial-data")
+        summary = summary[:26500] + "\nFull context continues in the attached context.json."
     return dict(board=board["id"], stage=stage, revision=revision_id, route=route, dependencies=pins,
-                inputs=inputs, context="\n".join(context), request=prompt + ("\n\nChange this: " + note if note else ""))
+                inputs=inputs, context=summary, request=prompt + ("\n\nChange this: " + note if note else ""))
 
 
 def attach(workspace, job, result):

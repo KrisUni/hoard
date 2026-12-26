@@ -272,6 +272,33 @@ class LocalAgentRunnerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no longer take messages"):
             progress.tell("Too late.")
 
+    def test_final_result_with_lingering_process_and_new_turn(self):
+        client = self.fixture("""
+            import json, sys, time
+            from pathlib import Path
+            print(sys.stdin.readline().strip(), flush=True)
+            print(json.dumps({"type":"result"}), flush=True)
+            print(json.dumps({"type":"assistant","message":{"content":[]}}), flush=True)
+            time.sleep(.65)
+            Path("output/result.png").write_bytes(b"second turn")
+            print(json.dumps({"type":"result"}), flush=True)
+            time.sleep(8)
+            sys.exit(2)
+        """)
+        with patch("cli_runner.RESULT_GRACE", .25):
+            result, _ = cli_runner.run_client(client, dict(self.job, agent="claude"), [], lambda: False)
+        self.assertEqual(result, [("result.png", b"second turn")])
+
+    def test_error_result_never_promotes_a_draft(self):
+        client = self.fixture("""
+            import json, sys, time
+            print(sys.stdin.readline().strip(), flush=True)
+            print(json.dumps({"type":"result", "is_error":True, "result":"usage limit"}), flush=True)
+            time.sleep(8)
+        """)
+        with patch("cli_runner.RESULT_GRACE", .15), self.assertRaisesRegex(ValueError, "usage limit"):
+            cli_runner.run_client(client, dict(self.job, agent="claude"), [], lambda: False)
+
     def test_a_message_sent_near_the_end_keeps_the_run_open(self):
         progress = Progress()
         progress.start("Build it.")
@@ -364,6 +391,24 @@ class LocalAgentRunnerTest(unittest.TestCase):
         self.assertTrue(guided)
         self.assertEqual(sheet, {"name": "Sheet", "file": "inputs/input-1", "report": progress.report})
         self.assertNotIn("report", plain)
+
+    def test_revision_keeps_only_the_selected_report_inline(self):
+        client = self.fixture("""
+            import json, sys
+            from pathlib import Path
+            prompt = sys.stdin.read()
+            assert "in one pass" in prompt and "two or three stages" not in prompt
+            assert "Old geometry report" not in prompt
+            selected, previous = json.loads(prompt.split("Hoard brief:\\n")[1])["inputs"]
+            assert selected["report"] == "Preserve the ring"
+            assert Path(previous["reportFile"]).read_text() == "Old geometry report"
+            Path("output/seen.png").write_bytes(b"ok")
+        """)
+        records = [{"name": "Cloak", "scripts": {"report": "Preserve the ring"}},
+                   {"name": "Base", "scripts": {"report": "Old geometry report"}}]
+        job = dict(self.job, route={"card": "cloak"}, inputs=records)
+        drafts, _ = cli_runner.run_client(client, job, [("Cloak", b"one"), ("Base", b"two")], lambda: False)
+        self.assertEqual(drafts, [("seen.png", b"ok")])
 
     def test_a_revision_gets_the_scripts_of_its_input_and_the_edited_model(self):
         client = self.fixture("""

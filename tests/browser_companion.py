@@ -27,6 +27,11 @@ def exercise(page, state):
     page.locator('.sb-card.is-selected[data-sb-card="almos-geometry"]').wait_for()
     page.wait_for_timeout(2500)  # the next poll reports the open card
     assert other.call("gates", {})["viewing"] == target
+    with page.expect_response(lambda r: r.url.endswith("/api/workspace/boards") and r.request.method == "POST"):
+        page.locator('[data-sb-action="note"]').first.click()
+    page.keyboard.press("Tab")
+    undo = page.locator('[data-sb-action="undo"]').first
+    assert undo.is_enabled()
     gates = agent.call("gates", {})
     command = dict(board="demo-almos", gate="geometry", revision=gates["revision"],
                    card="almos-geometry", revision_id="almos-geometry-1", request_id="first",
@@ -46,9 +51,13 @@ def exercise(page, state):
     agent.call("file", dict(job, path=str(draft)))
     agent.call("finish", job)
     page.locator(f'[data-sb-notice="{job["job_id"]}"]').wait_for()
+    assert undo.is_enabled()
+    with page.expect_response(lambda r: r.url.endswith("/api/workspace/boards") and r.request.method == "POST"):
+        undo.click()
     boards = state.workspace.load("boards")["data"]["boards"]
     phase = next(b for b in boards if b["id"] == "demo-almos")["frames"]["geometry"]
     assert phase["approvalId"] == "example-geometry" and phase["pick"] == "almos-geometry"
+    assert any(any(r.get("jobId") == job["job_id"] for r in c.get("revisions", [])) for c in phase["cards"])
     # A linked board that did not exist when the tab opened gets its notice too.
     child = agent.call("ensure_workflow", dict(board="demo-almos", stage="geometry", card="almos-geometry",
                        revision_id="almos-geometry-1", mode="animation_layered", revision=agent.call("gates", {})["revision"]))

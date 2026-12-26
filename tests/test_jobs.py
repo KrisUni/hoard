@@ -50,6 +50,18 @@ class JobQueueTest(unittest.TestCase):
     def call(self, job, action, body=None):
         return self.jobs.handle("POST", f"/api/jobs/{job['id']}/{action}", body or {})
 
+    def test_resolving_a_lost_launch_fences_late_arrivals(self):
+        missing = brief()
+        lookup = lambda request: self.call({"id": request["requestId"]}, "resolve-launch")
+        self.assertEqual(lookup(missing)["status"], "missing")
+        self.assertEqual(lookup(missing)["status"], "missing")
+        with self.assertRaisesRegex(ValueError, "confirmed missing"):
+            self.jobs.handle("POST", "/api/jobs", missing)
+        accepted = brief()
+        created = self.jobs.handle("POST", "/api/jobs", accepted)
+        self.assertEqual(lookup(accepted), created)
+        self.assertEqual(self.jobs.handle("POST", "/api/jobs", accepted), created)
+
     def test_spatial_review_data_travels_complete_and_attachments_must_be_available(self):
         document = {"format": "hoard-spatial-review-v1", "axes": "z-up", "units": "metres",
                     "transforms": [{"object": f"Object_{i}"} for i in range(120)]}

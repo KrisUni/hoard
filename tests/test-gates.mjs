@@ -255,7 +255,11 @@ for(const input of root.querySelectorAll('dialog [name=check]')) input.checked=t
 await submit();
 await wait(600);
 assert.deepEqual(requests.map(r=>r.stage),['whitebox','geometry']);
-assert.ok(requests[1].inputs.some(x=>x.url==='/drafts/whitebox.obj'));
+const sourcePin=requests[1].dependencies.find(pin=>pin.stage==='whitebox');
+assert.equal(sourcePin.cardId,saved().frames.whitebox.pick);
+assert.equal(saved().frames.whitebox.cards[0].revisions.find(r=>r.id===sourcePin.revisionId).url,'/drafts/whitebox.obj');
+assert.deepEqual(requests[1].gateIntent,{});
+assert.ok(requests[1].boardRevision > requests[0].boardRevision);
 assert.equal(saved().frames.gameplay.cards.length,0);
 assert.ok(saved().frames.whitebox.approvalId);
 assert.equal(saved().frames.geometry.approvalId,null);
