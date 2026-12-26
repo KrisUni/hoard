@@ -126,7 +126,7 @@ async function uploadSpatialData({name, document}, signal) {
 }
 
 // Used when no model is set in Connections: the CLI's own default can be one that needs paid credits.
-const STEP_MODEL = 'opus';
+const STEP_MODEL = 'opus';  // the same as STEP_MODEL in jobs.py
 
 // What the Make buttons offer while no agent can run a step, like "Connect Claude Code". Empty when one can.
 function chooseAgent(clients, preferred) {
@@ -160,7 +160,7 @@ export async function runAgent({stage, board, gateIntent, revision = '', context
     throw Object.assign(new Error(`${agentNames.get(client.id)} cannot use ${buildWith} for this run. Choose another method.`), {rejected:true});
   const payload = {board, stage, revision, kind: 'manual', dependencies, request, route, context, inputs: [...inputs],
     maxVariants: 1, agent: client.id, model: paired ? '' : client.model || (client.id === 'claude' ? STEP_MODEL : ''), launch: !paired, requestId,
-    ...(paired && {commandHandle, maxReviews, reviewTokenBudget}),
+    commandHandle, ...(paired && {maxReviews, reviewTokenBudget}),
     ...(resumeFrom && {resumeFrom}), ...(attemptFrom && {attemptFrom}), ...(buildWith && {buildWith})};
   if (gateIntent) Object.assign(payload, {gateIntent, boardRevision, context: '', inputs: []});
   const sourceURL = imageURL(spatial?.url);

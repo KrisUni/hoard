@@ -370,6 +370,9 @@ export function clipCompatible(kind,url,stats) {
     (['key_poses','shape','vfx_color'].includes(kind) && /\.(png|jpe?g|webp)$/i.test(url));
 }
 
+// A chat's approval is not enough for a locked gate, or for a run that stops at every gate. The same rule as authorize in production.py.
+export const needsPerson = (gate,approval,policy) => !!approval?.by && (!!gate?.locked || policy === 'every');
+
 export function blockedBy(board,id,stale) {
   for (const gate of board.gates || []) {
     if (gate.id===id) break;
@@ -377,7 +380,7 @@ export function blockedBy(board,id,stale) {
     const f=board.frames[gate.id];
     const decision=f.approvals.find(a=>a.id===f.approvalId);
     const card=f.cards.find(c=>c.id===f.pick);
-    if (!decision || !card || decision.cardId!==card.id || decision.revisionId!==card.revisionId || stale(decision))
+    if (!decision || !card || decision.cardId!==card.id || decision.revisionId!==card.revisionId || stale(decision) || needsPerson(gate,decision))
       return gate;
   }
 }

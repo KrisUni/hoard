@@ -127,6 +127,115 @@ Path('output/final.glb').write_bytes(next(f.read_bytes() for f in files if f.rea
         self.assertTrue(restored["inputs"][-1]["checkpoint"])
         self.assertFalse(self.ws.load("boards")["data"]["boards"][0]["frames"]["whitebox"].get("approvalId"))
 
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_a_chat_launches_one_explicit_run_and_follows_it(self):
+        from agent_bridge import PairedBridge
+        starts = self.root / "starts"
+        self.fake(f"""
+with open({str(starts)!r}, 'a') as log: log.write(' '.join(sys.argv[1:]) + '\\n')
+sys.stdin.readline()
+while not Path({str(self.root / "go")!r}).exists(): time.sleep(.02)
+Path('output/model.glb').write_bytes({model()!r})
+print(json.dumps(dict(type='result', result='Done', total_cost_usd=.5)), flush=True)
+""")
+        ask = dict(board="test", revision=self.request["revision"], request_id="paid", action="run", gate="whitebox",
+                   launch=True, agent="claude", build_with="python")
+        for edit in (dict(launch="yes"), dict(launch=False), dict(agent=[]), dict(agent="codex", build_with="blender"),
+                     dict(build_with="hoard"), dict(action="review", review=True)):
+            with self.assertRaises(ValueError):
+                self.codex.call("gate_command", {**ask, **edit})
+        started = self.codex.call("gate_command", ask)
+        job = dict(job_id=started["job_id"])
+        self.assertEqual(self.codex.call("gate_command", ask), started)  # a retry never pays twice
+        # Not to be done or read by a chat, and followed only by the one that asked.
+        self.assertFalse(self.codex.call("list", {})["jobs"])
+        self.assertFalse(self.claude.call("list", {})["jobs"])
+        for bridge, op in ((self.codex, "claim"), (self.codex, "brief"), (self.claude, "get_run"),
+                           (PairedBridge(self.state.connections._path("codex")), "stop_run")):
+            with self.assertRaises(ValueError):
+                bridge.call(op, job)
+        # One paid run at a time, on any board, also when the launched CLI itself asks.
+        with self.assertRaisesRegex(ValueError, "already running a job it launched"):
+            self.claude.call("gate_command", dict(ask, request_id="more", gate="geometry"))
+        (self.root / "go").touch()
+        self.assertEqual(self.wait(dict(id=job["job_id"]), lambda j: j["status"] not in ("queued", "working"))["status"], "ready")
+        run = self.codex.call("get_run", job)
+        self.assertEqual((run["startedByHoard"], run["status"], run["reportedUSD"]), (True, "ready", .5))
+        self.assertEqual(len(starts.read_text().splitlines()), 1)
+        self.assertIn("--model=opus", starts.read_text())
+        frame = self.ws.load("boards")["data"]["boards"][0]["frames"]["whitebox"]
+        self.assertEqual(sum(c["kind"] == "draft" for c in frame["cards"]), 1)
+        self.assertFalse(frame.get("approvals") or frame.get("pick"))
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_a_chat_stops_and_resumes_a_launched_run(self):
+        self.fake(f"Path('output/hat.glb').write_bytes({model()!r})\ntime.sleep(30)")
+        ask = dict(board="test", revision=self.request["revision"], request_id="paid", action="run", gate="whitebox",
+                   launch=True, agent="codex", build_with="python")
+        job = dict(job_id=self.claude.call("gate_command", ask)["job_id"])
+        self.wait(dict(id=job["job_id"]), lambda j: j.get("checkpoint"))
+        self.claude.call("stop_run", job)
+        self.wait(dict(id=job["job_id"]), lambda j: j["status"] == "stopped")
+        self.assertEqual(self.claude.call("stop_run", job)["status"], "stopped")
+        self.fake(f"Path('output/hat.glb').write_bytes({model(2)!r})")
+        again = self.claude.call("gate_command", dict(ask, request_id="again", resume_from=job["job_id"]))
+        self.assertEqual(self.wait(dict(id=again["job_id"]), lambda j: j["status"] not in ("queued", "working"))["status"], "ready")
+        self.assertEqual(len(self.claude.call("get_run", dict(job_id=again["job_id"]))["attempts"]), 2)
+
+    def test_a_queued_command_only_launches_what_it_asked_for(self):
+        paired = dict(self.request, request_id="paired")
+        launched = dict(self.request, request_id="launched", launch=True, agent="claude", build_with="python")
+        job = dict(board="test", stage="whitebox", revision="")
+        cli = dict(launch=True, agent="claude", buildWith="python")
+        document = self.ws.load("boards")
+        for ask, refused in ((paired, [cli, dict(agent="claude")]),
+                             (launched, [dict(agent="codex"), dict(cli, agent="codex"), dict(cli, buildWith="blender")])):
+            self.assertEqual(self.codex.call("gate_command", ask)["status"], "queued")
+            handle = self.jobs.handle("POST", "/api/jobs/gate-command", ask)["commandHandle"]
+            for other in refused:
+                with self.jobs._connect(write=True) as db, self.assertRaisesRegex(ValueError, "unavailable for this job"):
+                    gates.gate_control.bind_run(db, document, handle, {**job, **other}, "a" * 32)
+        with self.jobs._connect(write=True) as db:
+            gates.gate_control.bind_run(db, document, handle, {**job, **cli}, "a" * 32)
+            with self.assertRaisesRegex(ValueError, "already has a job"):
+                gates.gate_control.bind_run(db, document, handle, {**job, **cli}, "b" * 32)
+            # A person's retry replaces the failed attempt and stays within the limit.
+            gates.gate_control.bind_run(db, document, handle, {**job, **cli}, "b" * 32, "a" * 32)
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_a_person_can_retry_a_failed_step_of_a_launched_range(self):
+        ask = dict(self.request, launch=True, agent="claude", build_with="python", budget=1)
+        self.codex.call("gate_command", ask)
+        handle = self.jobs.handle("POST", "/api/jobs/gate-command", ask)["commandHandle"]
+        path = ["whitebox", "g_copy", "geometry"]
+        flow = dict(id="range", commandHandle=handle, client="claude", path=path, plan=path, skip=["gameplay"],
+                    budget=0, limit=1, continuous=True, policy="default")
+
+        def step(**options):
+            """What the page does: save the run on the gate, then start it."""
+            job = uuid4().hex
+            document = self.ws.load("boards")
+            board = document["data"]["boards"][0]
+            board["flow"] = flow
+            board["frames"]["whitebox"]["run"] = dict(job=job, flowId="range")
+            self.ws.save("boards", document["revision"], document["data"], reconcile=True)
+            job = self.post(requestId=job, agent="claude", commandHandle=handle, **options)
+            return self.wait(job, lambda j: j["status"] not in ("queued", "working"))
+        self.fake("sys.exit(1)")
+        failed = step()
+        self.assertEqual(failed["status"], "failed")
+        self.fake(f"""
+sys.stdin.readline()
+Path('output/model.glb').write_bytes({model()!r})
+print(json.dumps(dict(type='result', result='Done')), flush=True)
+""")
+        with self.assertRaisesRegex(ValueError, "already has a job"):
+            step()
+        flow["limit"] = 2  # The page adds one job for the person's Retry.
+        again = step(attemptFrom=failed["id"])
+        self.assertEqual((again["status"], again["runId"]), ("ready", "range"), again.get("message"))
+        self.assertEqual(self.codex.call("command_status", dict(request_id="first"))["job_id"], again["id"])
+
     def test_server_enforces_path_and_review_even_if_client_advances(self):
         board = self.board
         board["gates"][0]["review"] = True

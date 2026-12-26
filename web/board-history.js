@@ -8,9 +8,12 @@ const LIMIT = 50;
 function keepLiveState(restored, current) {
   const live = new Map(current.boards.map(board => [board.id, board]));
   for (const board of restored.boards) {
-    const { flow, stops, frames = {} } = live.get(board.id) || {};
+    const { flow, stops, chatApprovals, frames = {} } = live.get(board.id) || {};
     if (stops) board.stops = structuredClone(stops);
     else delete board.stops;
+    // Undoing other edits must not let chats approve again.
+    if (chatApprovals) board.chatApprovals = true;
+    else delete board.chatApprovals;
     if (flow && flow.path.every(id => board.frames[id]) && (!flow.paired || board.control !== '')) board.flow = flow;
     else delete board.flow;
     for (const [stage, phase] of Object.entries(board.frames)) {

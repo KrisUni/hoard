@@ -4,6 +4,7 @@ import base64
 import binascii
 from contextlib import contextmanager, nullcontext, suppress
 from datetime import datetime, timezone
+from functools import partial
 import hashlib
 import hmac
 import json
@@ -42,6 +43,7 @@ TOKEN = re.compile(r"[a-zA-Z0-9_-]{20,128}")
 INPUT_ROUTES = ("/thumb/", "/file/", "/storyboard-art/")
 METHODS = {"manual", "blender"}
 TERMINAL = {"ready", "cancelled", "failed", "stopped"}
+STEP_MODEL = "opus"  # for a Claude Code run without a model in Connections, the same as STEP_MODEL in web/agents.js
 
 
 def _stamp():
@@ -378,12 +380,20 @@ class Jobs:
             "kind": method, "settings": settings, "dependencies": pins, "route": _route(body.get("route")),
         }
 
-    def _dispatch(self, db, document, board, command, client, handle):
+    def _dispatch(self, launches, db, document, board, command, client, handle):
+        """Make the job for a single gate. One that Hoard launches starts only after this transaction."""
         payload = server_runs.brief(self.workspace, document, board, command, previews=self.preview_index())
         if command.get("resume_from"):
             payload["resumeFrom"] = command["resume_from"]
         payload.update(agent=client, commandHandle=handle, requestId=secrets.token_hex(16), model="")
-        return self._create(payload, transaction=db, board_revision=document["revision"])
+        if command.get("launch"):
+            agent = command["agent"]
+            payload.update(agent=agent, launch=True, buildWith=command["build_with"],
+                           model=self.connections.describe(agent)["model"] or (STEP_MODEL if agent == "claude" else ""))
+        job = self._create(payload, transaction=db, board_revision=document["revision"])
+        if job.get("launch"):
+            launches.append(self._get(db, job["id"]))
+        return job
 
     def _board_request(self, body, document):
         """Rebuild from the saved revision. The browser only contributes rendered overlays."""
@@ -487,8 +497,8 @@ class Jobs:
                 raise ValueError("Blender was not found or is unsupported on this platform. Install it, restart Hoard, or build without Blender.")
             payload["buildWith"] = "blender"
         handle = body.get("commandHandle")
-        if "commandHandle" in body and (parent or launch or not agent or not _token(handle)):
-            raise ValueError("A gate command requires an assigned paired job.")
+        if "commandHandle" in body and (parent or not agent or not _token(handle)):
+            raise ValueError("A gate command requires an assigned job.")
         if parent and parent.get("_targetWorker"):
             if parent["_pair"] != payload.get("_pair"):
                 raise ValueError("Pairing changed. Request a new run.")
@@ -501,7 +511,7 @@ class Jobs:
             raise ValueError("Choose a stopped attempt to resume.")
         attempt = body.get("attemptFrom")
         if attempt is not None and (not isinstance(attempt, str) or not JOB_ID.fullmatch(attempt)
-                                    or "gateIntent" not in body or parent or resume or handle or rerun or not agent):
+                                    or "gateIntent" not in body or parent or resume or (handle and not launch) or rerun or not agent):
             raise ValueError("Choose one earlier gate attempt.")
         identity = [payload, inputs, parent and parent["id"], resume]
         if attempt:
@@ -524,7 +534,7 @@ class Jobs:
                           (payload["board"], bool(payload.get("_serverRun")))).fetchone():
                 raise ValueError("This board is already running. Finish or cancel the current job first.")
             if handle:
-                gate_control.bind_run(db, document, handle, payload, request_id, resume)
+                gate_control.bind_run(db, document, handle, payload, request_id, resume or attempt)
             if parent:
                 if parent.get("_targetWorker"):
                     db.execute("""UPDATE gate_commands SET routing=json_set(routing, '$.latest', ?)
@@ -574,14 +584,17 @@ class Jobs:
             prior_context = job.pop("_priorContext", None)
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
                        (job["id"], job["board"], job["kind"], job["status"], now, json.dumps(job)))
-        if launch:
-            # Only a new explicit request starts an external process. Queue replay,
-            # idempotent retries, backups and server restarts cannot trigger one.
-            worker = threading.Thread(target=self._run_direct, args=(job, prior_context), daemon=True)
-            self._direct[request_id] = worker
-            worker.start()
+        if launch and transaction is None:
+            self._launch(job, prior_context)
         self._wake.set()
         return self._public(job)
+
+    def _launch(self, job, prior_context=None):
+        """Only a new explicit request starts an external process. Queue replay,
+        idempotent retries, backups and server restarts cannot trigger one."""
+        worker = threading.Thread(target=self._run_direct, args=(job, prior_context), daemon=True)
+        self._direct[job["id"]] = worker
+        worker.start()
 
     def create_extension(self, *, request_id, board, stage, route, result, cameras, source, note=""):
         """What the Blender extension sends (Canvas 1.22): a ready draft job routed to its card and lane.
@@ -1007,10 +1020,14 @@ class Jobs:
             raise ValueError("Review token budget reached.")
 
     def _permitted(self, job, client, signature, body):
-        """Keep legacy paired queues shared. Targeted requests stay with their bridge even before claim."""
-        if job.get("agent") != client or job.get("_pair") != signature or job.get("launch"):
-            return False
+        """Keep legacy paired queues shared. Targeted requests stay with their bridge even before claim.
+        That bridge can follow and stop a run Hoard launched for it, but never do or change its work."""
         worker = job.get("_targetWorker")
+        if job.get("launch"):
+            if not worker or body.get("op") not in ("get_run", "stop_run"):
+                return False
+        elif job.get("agent") != client or job.get("_pair") != signature:
+            return False
         if worker and worker != body.get("worker"):
             return False
         document = self.workspace.load("boards")
@@ -1058,10 +1075,18 @@ class Jobs:
             return self._exchange_file(body, permitted)
         if op == "ensure_workflow":
             return server_runs.ensure_workflow(self.workspace, body)
+        if op == "create_board":
+            with self._connect(write=True) as db:
+                return server_runs.create_board(self.workspace, db, client, signature, body,
+                                                getattr(self.connections.cfg, "base", self.root.parent))
         if op in ("gates", "gate_command", "command_status"):
+            launches = []
             with self._connect(write=op != "gates") as db:
-                return gate_control.paired(db, self.workspace.load("boards"), client, signature, body, self._dispatch, self._progress,
-                                           self.workspace.changed_since)
+                result = gate_control.paired(db, self.workspace.load("boards"), client, signature, body,
+                                             partial(self._dispatch, launches), self._progress, self.workspace, self.preview_index)
+            for job in launches:
+                self._launch(job)
+            return result
         with self._connect(write=op not in ("list", "read", "brief")) as db:
             if op == "list":
                 rows = db.execute("SELECT data FROM jobs WHERE status IN ('queued','working') ORDER BY rowid DESC")
@@ -1078,11 +1103,17 @@ class Jobs:
                 board, flow = production.flow_for(self.workspace.load("boards"), latest)
                 if flow.get("id") == latest["runId"]:
                     result.update(remaining=flow.get("path"), waiting=flow.get("reason"))
-                if latest["status"] == "queued":
+                if latest.get("launch"):
+                    result.update(startedByHoard=True, status=latest["status"], message=latest["message"])
+                elif latest["status"] == "queued":
                     result["next_job_id"] = latest["id"]
                 return result
-            if op == "stop_run" and permitted(job) and job.get("_worker") == body.get("worker") and job.get("runId"):
-                if job["status"] == "working":
+            if op == "stop_run" and permitted(job) and job.get("runId") and (
+                    job.get("launch") or job.get("_worker") == body.get("worker")):
+                if job.get("launch"):
+                    if job["status"] not in TERMINAL:
+                        self._cancel(db, job)
+                elif job["status"] == "working":
                     self._state(db, job, "stopped", "Stopped by the paired agent.")
                 return dict(status=job["status"], checkpoint=job.get("checkpoint"))
             if not permitted(job) or (job["status"] in TERMINAL and not (
@@ -1349,12 +1380,7 @@ class Jobs:
                 job["dismissed"] = True
                 self._save(db, job)
             elif op == "cancel" and job["status"] not in TERMINAL:
-                if job.get("_gateRun") or job.get("customRun"):
-                    waiting = job.get("launch") and job["status"] in ("working", "stopping")
-                    self._state(db, job, "stopping" if waiting else "stopped",
-                                "Stopping and saving work." if waiting else "Stopped. Saved checkpoints are retained.")
-                else:
-                    self._state(db, job, "cancelled", "Cancelled. Existing and late drafts are still available for review.")
+                self._cancel(db, job)
             elif job.get("launch") and op in {"result", "finish"}:
                 raise ValueError("This direct run accepts only its own results.")
             elif op == "result" and job["kind"] == "manual":
@@ -1364,6 +1390,14 @@ class Jobs:
             elif op != "cancel":
                 raise ValueError("Unknown job action.")
             return self._public(job)
+
+    def _cancel(self, db, job):
+        if job.get("_gateRun") or job.get("customRun"):
+            waiting = job.get("launch") and job["status"] in ("working", "stopping")
+            self._state(db, job, "stopping" if waiting else "stopped",
+                        "Stopping and saving work." if waiting else "Stopped. Saved checkpoints are retained.")
+        else:
+            self._state(db, job, "cancelled", "Cancelled. Existing and late drafts are still available for review.")
 
     def _claim_local(self):
         with self._connect(write=True) as db:

@@ -130,6 +130,206 @@
       "finalReview": true
     }
   },
+  "gates": {
+    "concept": {
+      "id": "concept",
+      "kind": "concept",
+      "label": "Concept",
+      "checks": [
+        "Visual direction chosen"
+      ],
+      "review": false
+    },
+    "palette": {
+      "id": "palette",
+      "kind": "palette",
+      "label": "Color palette",
+      "checks": [
+        "Colors and what each is for agreed"
+      ],
+      "review": true
+    },
+    "style_sheet": {
+      "id": "style_sheet",
+      "kind": "style_sheet",
+      "label": "Style sheet",
+      "checks": [
+        "Palette and views agreed"
+      ],
+      "review": false
+    },
+    "whitebox": {
+      "id": "whitebox",
+      "kind": "whitebox",
+      "label": "Whitebox",
+      "checks": [
+        "Scale and proportions checked"
+      ],
+      "review": false
+    },
+    "gameplay": {
+      "id": "gameplay",
+      "kind": "gameplay",
+      "label": "Gameplay",
+      "checks": [
+        "Clearance, sightlines and interaction checked"
+      ],
+      "review": false
+    },
+    "modular_kit": {
+      "id": "modular_kit",
+      "kind": "modular_kit",
+      "label": "Modular kit",
+      "checks": [
+        "Grid and seams checked"
+      ],
+      "review": false
+    },
+    "geometry": {
+      "id": "geometry",
+      "kind": "geometry",
+      "label": "Geometry",
+      "checks": [
+        "Topology, UVs and pivot checked"
+      ],
+      "review": false
+    },
+    "sculpt": {
+      "id": "sculpt",
+      "kind": "sculpt",
+      "label": "High-poly sculpt",
+      "checks": [
+        "Forms and detail checked"
+      ],
+      "review": false
+    },
+    "uv": {
+      "id": "uv",
+      "kind": "uv",
+      "label": "UVs & baking",
+      "checks": [
+        "Seams and required bakes checked"
+      ],
+      "review": false
+    },
+    "materials": {
+      "id": "materials",
+      "kind": "materials",
+      "label": "Materials",
+      "checks": [
+        "Surface zones and material parameters checked"
+      ],
+      "review": false
+    },
+    "texturing": {
+      "id": "texturing",
+      "kind": "texturing",
+      "label": "Texturing",
+      "checks": [
+        "Maps, seams and tiling checked"
+      ],
+      "review": false
+    },
+    "skinning": {
+      "id": "skinning",
+      "kind": "skinning",
+      "label": "Skinning",
+      "checks": [
+        "Bones and deformations reviewed"
+      ],
+      "review": false
+    },
+    "animation": {
+      "id": "animation",
+      "kind": "animation",
+      "label": "Animation",
+      "checks": [
+        "Weight, foot contacts and loop checked"
+      ],
+      "review": false
+    },
+    "sockets": {
+      "id": "sockets",
+      "kind": "sockets",
+      "label": "Sockets & parts",
+      "checks": [
+        "Attachments checked"
+      ],
+      "review": false
+    },
+    "variants": {
+      "id": "variants",
+      "kind": "variants",
+      "label": "Variants & damage",
+      "checks": [
+        "Variants compared"
+      ],
+      "review": false
+    },
+    "lighting": {
+      "id": "lighting",
+      "kind": "lighting",
+      "label": "Lighting",
+      "checks": [
+        "Preview lighting and reflections compared"
+      ],
+      "review": false
+    },
+    "collision": {
+      "id": "collision",
+      "kind": "collision",
+      "label": "Collision",
+      "checks": [
+        "Collision and clearance checked"
+      ],
+      "review": false
+    },
+    "optimization": {
+      "id": "optimization",
+      "kind": "optimization",
+      "label": "Optimization",
+      "checks": [
+        "Triangle and memory budgets verified"
+      ],
+      "review": false
+    },
+    "integration": {
+      "id": "integration",
+      "kind": "integration",
+      "label": "Engine integration",
+      "checks": [
+        "Target engine capture reviewed"
+      ],
+      "review": false
+    },
+    "sound_cue": {
+      "id": "sound_cue",
+      "kind": "sound_cue",
+      "label": "Sound cue",
+      "checks": [
+        "Cue and sync reviewed"
+      ],
+      "review": false
+    },
+    "in_game": {
+      "id": "in_game",
+      "kind": "in_game",
+      "label": "In-game look",
+      "checks": [
+        "Real play distance and lighting reviewed"
+      ],
+      "review": false
+    },
+    "evidence": {
+      "id": "evidence",
+      "kind": "evidence",
+      "label": "Evidence",
+      "checks": [
+        "Evidence reviewed"
+      ],
+      "review": false
+    }
+  },
   "kindModes": {
     "concept": "asset",
     "palette": "asset",

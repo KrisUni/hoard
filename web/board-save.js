@@ -4,15 +4,33 @@ export const ENDPOINT = '/api/workspace/boards';
 const recoveryKey = 'hoard-pending-board-save';
 
 const cardsAt = (document, { board, stage }) => document.boards.find((entry) => entry.id === board)?.frames[stage]?.cards;
-export function acceptsChatWork(document, { boards, drafts }) {
+const gateAt = (document, { board, before }) => document.boards.find((entry) => entry.id === board)?.gates?.find((gate) => gate.id === before.id);
+const frameAt = (document, { board, stage }) => document.boards.find((entry) => entry.id === board)?.frames[stage];
+// What an approval by a chat changes on a gate, besides adding itself.
+const decision = ({ pick = null, approvalId = null, passed = null }) => ({ pick, approvalId, passed });
+export function acceptsChatWork(document, { boards, drafts, edits, approvals }) {
   const has = (id) => document.boards.some(b => b.id === id);
-  return drafts.every(draft => cardsAt(document, draft)) &&
+  // A gate that was also changed here is the person's to decide.
+  return drafts.every(draft => cardsAt(document, draft)) && edits.every(edit => same(gateAt(document, edit), edit.before)) &&
+    // Another choice or a new version here is the person's to decide.
+    approvals.every(({ approval, before, ...place }) => {
+      const cards = [...cardsAt(document, place) || [], ...drafts.filter(draft => draft.board === place.board && draft.stage === place.stage).map(draft => draft.card)];
+      return cards.some(card => card.id === approval.cardId && card.revisionId === approval.revisionId) &&
+        same(decision(frameAt(document, place)), before);
+    }) &&
     boards.every(b => !has(b.id) && (!b.parent || has(b.parent.boardId) || boards.some(parent => parent.id === b.parent.boardId)));
 }
 
-export function addChatWork(document, { boards, drafts }) {
+export function addChatWork(document, { boards, drafts, edits, approvals }) {
   document.boards.push(...structuredClone(boards));
   for (const draft of drafts) cardsAt(document, draft)?.push(structuredClone(draft.card));
+  for (const edit of edits) Object.assign(gateAt(document, edit), structuredClone(edit.after));
+  for (const { approval, ...place } of approvals) {
+    const frame = frameAt(document, place);
+    (frame.approvals ||= []).push(structuredClone(approval));
+    Object.assign(frame, { pick: approval.cardId, approvalId: approval.id });
+    delete frame.passed;
+  }
 }
 
 // The server returns object keys in another order.
@@ -23,14 +41,24 @@ const withoutView = ({ stage, viewport, ...board }) => board;
 export const boardContent = (board) => JSON.stringify(withoutView(board), sortKeys);
 const same = (one, other) => JSON.stringify(one, sortKeys) === JSON.stringify(other, sortKeys);
 
-// What server_runs.py saved for paired chats between two copies: linked boards, and drafts on the boards that were there.
+// What the server saved for paired chats between two copies: new boards, and drafts, gate edits and approvals on the boards that were there.
 // Null when anything else changed too. A board made in another tab also changes activeBoard, so that stays a conflict.
 export function chatWork(before, after) {
   const rest = structuredClone(after);
   const boards = rest.boards.filter(({ id }) => !before.boards?.some((entry) => entry.id === id));
   rest.boards = rest.boards.filter((entry) => !boards.includes(entry));
-  const drafts = [];
-  for (const { id: board, frames } of rest.boards) {
+  const drafts = [], edits = [], approvals = [];
+  for (const { id: board, frames, gates } of rest.boards) {
+    const gatesBefore = before.boards?.find((entry) => entry.id === board)?.gates;
+    gates?.forEach((gate, index) => {
+      const old = gatesBefore?.[index];
+      if (old?.id !== gate.id || same(old, gate)) return;
+      // Only what _edited in gate_control.py can change.
+      const { label, instructions, checks, review } = gate;
+      if (!same({ ...old, label, instructions, checks, review }, gate)) return;
+      edits.push({ board, before: old, after: gate });
+      gates[index] = old;
+    });
     for (const [stage, frame] of Object.entries(frames)) {
       const known = cardsAt(before, { board, stage });
       frame.cards = frame.cards.filter((card) => {
@@ -39,9 +67,18 @@ export function chatWork(before, after) {
         if (added) drafts.push({ board, stage, card });
         return !added;
       });
+      // Only what approve in server_runs.py can change.
+      const old = frameAt(before, { board, stage }), approval = frame.approvals?.at(-1);
+      if (approval?.by && old && !old.approvals?.some((entry) => entry.id === approval.id) &&
+          same(decision(frame), decision({ pick: approval.cardId, approvalId: approval.id }))) {
+        approvals.push({ board, stage, approval, before: decision(old) });
+        frame.approvals.pop();
+        for (const key of ['pick', 'approvalId', 'passed']) if (key in old) frame[key] = old[key]; else delete frame[key];
+        if (!old.approvals && !frame.approvals.length) delete frame.approvals;
+      }
     }
   }
-  return same(before, rest) ? { boards, drafts } : null;
+  return same(before, rest) ? { boards, drafts, edits, approvals } : null;
 }
 
 // onChatWork(work) puts it on the live document with addChatWork. The save then continues.

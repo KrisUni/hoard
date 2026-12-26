@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
-import {createBoardSave} from '../web/board-save.js';
+import {acceptsChatWork,chatWork,createBoardSave} from '../web/board-save.js';
 import * as gates from '../web/gates.js';
 const {window,document}=parseHTML('<html><body><main></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
@@ -241,6 +241,67 @@ q('[data-sb-action=redo]').click(); await settled();
 assert.ok(has('spare','incoming') && notes('spare').includes('With the chat drafts'));
 q('[data-sb-action=undo]').click(); await settled();
 assert.ok(has('spare','incoming') && !notes('spare').includes('With the chat drafts'));
+
+// A gate that a chat edited joins the unsaved edits and stays after undo. The same gate edited on both sides is a conflict.
+await open('knight'); await settled();
+const chatEdit=change=>chatSaves(()=>Object.assign(saved('knight').gates.at(-1),change));
+chatEdit({label:'Final look',instructions:'Match the concept.',checks:['Colors match'],review:true});
+note('With the chat edit');
+await until(()=>notes('knight').includes('With the chat edit'),'the note is saved');
+await settled();
+assert.deepEqual([saved('knight').gates.at(-1).label,saved('knight').gates.at(-1).instructions],['Final look','Match the concept.']);
+assert.match(root.querySelector('.sb-toast').textContent,/chat changed Final look in Knight/);
+q('[data-sb-action=undo]').click(); await settled();
+assert.ok(!notes('knight').includes('With the chat edit'));
+assert.equal(saved('knight').gates.at(-1).label,'Final look');
+chatEdit({instructions:'Keep the wear.'});
+await editor.syncBoards(); await settled();
+assert.equal(saved('knight').gates.at(-1).instructions,'Keep the wear.');
+{
+  const before={boards:[{id:'k',frames:{},gates:[{id:'g',label:'A',locked:true}]}]}, change=fields=>({boards:[{...before.boards[0],gates:[{...before.boards[0].gates[0],...fields}]}]});
+  const work=chatWork(before,change({label:'B'}));
+  assert.ok(acceptsChatWork(before,work));
+  assert.ok(!acceptsChatWork(change({label:'C'}),work),'the person changed this gate too');
+  assert.equal(chatWork(before,change({locked:false})),null,'a chat never unlocks a gate');
+}
+
+// A chat's approval joins the unsaved edits, keeps its mark, and stays after undo. The switch stays off after undo.
+{
+  const approve=(id,by={agent:'Codex',request:'Approve the look'})=>chatSaves(()=>{
+    const frame=saved('knight').frames.geometry;
+    if (!frame.cards.some(c=>c.id==='look')) frame.cards.push(card('look','/look.png'));
+    (frame.approvals ||= []).push({id,cardId:'look',revisionId:'look-1',checks:{},dependencies:[],...(by && {by}),snapshot:{caption:'look',revision:card('look','/look.png').revisions[0],notes:[]}});
+    Object.assign(frame,{pick:'look',approvalId:id});
+  });
+  state={revision:state.revision+1,data:structuredClone(state.data)};
+  saved('knight').frames.geometry.cards.push(card('look','/look.png'));
+  await editor.syncBoards(); await settled();
+  approve('chat');
+  note('With the approval');
+  await until(()=>notes('knight').includes('With the approval'),'the note is saved');
+  await settled();
+  assert.equal(saved('knight').frames.geometry.approvalId,'chat');
+  assert.match(root.querySelector('.sb-toast').textContent,/Codex approved Geometry in Knight on your instruction/);
+  assert.match(q('[data-sb-card=look] .sb-overlays').textContent,/Approved by agent/);
+  q('[data-sb-action=undo]').click(); await settled();
+  assert.ok(!notes('knight').includes('With the approval'));
+  assert.equal(saved('knight').frames.geometry.approvals.length,1);
+
+  q('[data-sb-action=gates]').click();
+  const allow=async on=>{ const box=q('dialog [name=chatApprovals]'); box.checked=on; box.onchange(); await settled(); };
+  await allow(true); assert.equal(saved('knight').chatApprovals,true);
+  await allow(false); assert.equal(saved('knight').chatApprovals,undefined);
+  q('dialog form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true})); await wait();
+  q('[data-sb-action=undo]').click(); await settled();
+  assert.equal(saved('knight').chatApprovals,undefined,'undo never lets chats approve again');
+
+  const doc=(frame,gate={})=>({boards:[{id:'k',gates:[{id:'g',label:'A',...gate}],frames:{g:{cards:[card('look','/look.png'),card('B','/b.png')],...frame}}}]});
+  const after=by=>doc({approvals:[{id:'x',cardId:'look',revisionId:'look-1',...by}],pick:'look',approvalId:'x'});
+  const work=chatWork(doc(),after({by:{agent:'Codex'}}));
+  assert.ok(acceptsChatWork(doc(),work));
+  assert.ok(!acceptsChatWork(doc({pick:'B'}),work),'the person chose another draft');
+  assert.equal(chatWork(doc(),after({})),null,'an approval without the mark is not from a chat');
+}
 
 // The same draft next to another tab's edit is still a conflict, and so is one for a board that was removed here.
 const refusedBy=async(change,what)=>{
