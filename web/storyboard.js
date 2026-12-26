@@ -21,6 +21,7 @@ import { ZOOM_STEP } from './camera.js';
 import { createBoardCamera } from './board-camera.js';
 import { createBoardGestures } from './board-gestures.js';
 import { createBoardView } from './board-view.js';
+import { appTitle } from './version.js';
 import { mountMap } from './map.js';
 import { foldMap, coverPosition, finishFold, isFolding, foldEnd } from './folds.js';
 import { openFocus } from './focus.js';
@@ -2980,7 +2981,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   // What each data-sb-action does. handle() below runs them; the gate-… actions are in gate-panel.js.
   // An error goes to the person, except from the calls marked void: those are not waited for.
   const actions = {
-    help: () => modal({title:'Canvas shortcuts',description:'Hoard 2.1',body:shortcutsMarkup}),
+    help: () => modal({title:'Canvas shortcuts',description:appTitle(),body:shortcutsMarkup}),
     close: () => closeDialog(),
 
     // Saving and loading

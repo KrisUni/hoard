@@ -90,8 +90,8 @@
 .hm-viewport:focus-visible { outline-offset: -3px; }
 .hm-viewport.is-dragging, .hm-viewport.is-dragging * { cursor: grabbing !important; }
 .hm-world { position: absolute; top: 0; left: 0; width: 0; height: 0; transform-origin: 0 0; }
-.hm-viewport[data-mode=pan] .hm-cover, .hm-viewport.is-holding-space .hm-cover { cursor: grab; }
 .hm-viewport[data-mode=link] .hm-cover { cursor: crosshair; }
+.hm-viewport.is-holding-space .hm-cover { cursor: grab; }
 
 /* Folded project strips. Offset page edges sit outside the hit area. */
 .hm .hm-cover {

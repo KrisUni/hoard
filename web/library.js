@@ -11,6 +11,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { FBXLoader } from './FBXLoader.js';
+import { appTitle } from './version.js';
 import { markTab } from './tabs.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1089,7 +1090,7 @@ async function poll() {
 
 async function init() {
   await Promise.all([load(), loadPicks()]);
-  document.title = `${lib_name} · Hoard 2.1`;
+  document.title = appTitle(lib_name);
   if (params.get('q')) $('lbSearch').value = params.get('q');
   const want = params.get('list');
   const l = want && lists.find((x) => x.name === want);

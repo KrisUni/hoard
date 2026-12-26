@@ -1,10 +1,11 @@
 """Package the real Hoard front end with the in-browser server stand-in, for the interactive demo artifact.
 Usage: python3 tools/demo/build.py [recording dir] [output dir]   (record first with record.mjs)"""
-import json, re, shutil, sys
+import json, shutil, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 WEB = HERE.parent.parent / 'web'
+VERSION = (WEB.parent / 'VERSION').read_text(encoding='ascii').strip()
 REC = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / 'build' / 'rec'
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / 'build' / 'site'
 shutil.rmtree(OUT, ignore_errors=True)
@@ -39,7 +40,7 @@ server = (HERE / 'mock-server.js').read_text().replace('/*FIXTURES*/null', json.
 
 html = (WEB / 'index.html').read_text()
 html = html.replace('/__ui__/', 'ui/').replace('"/vendor/', '"./vendor/')
-html = re.sub(r'<title>Hoard · Canvas [\d.]+</title>', '<title>Hoard demo</title>', html, count=1)
+html = html.replace('__HOARD_VERSION__', VERSION)
 html = html.replace('<meta charset="utf-8">', '<meta charset="utf-8">\n<script src="ui/mock-server.js"></script>', 1)
 banner = '''<div id="demoPill" style="position:fixed;right:14px;bottom:14px;z-index:50;display:flex;gap:8px;align-items:center;background:#1d2524;color:#cfe0d8;border:1px solid #2f3b39;border-radius:999px;padding:6px 8px 6px 14px;font:12px/1.3 system-ui,sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.35)">
 <span>Demo · changes stay in this browser</span>
@@ -47,6 +48,6 @@ banner = '''<div id="demoPill" style="position:fixed;right:14px;bottom:14px;z-in
 </body>'''
 html = html.replace('</body>', banner, 1)
 (OUT / 'app.html').write_text(html)
-shutil.copy(HERE / 'launcher.html', OUT / 'index.html')
+(OUT / 'index.html').write_text((HERE / 'launcher.html').read_text().replace('__HOARD_VERSION__', VERSION))
 assert '/__ui__' not in html
 print('files', sum(1 for p in OUT.rglob('*') if p.is_file()), 'bytes', sum(p.stat().st_size for p in OUT.rglob('*') if p.is_file()))
