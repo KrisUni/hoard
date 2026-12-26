@@ -39,7 +39,7 @@ Your saved markup, cues and 3D notes go with the request. Previews appear in the
 
 ## Who does the work and who pays
 
-By default the chat that sends a `run` does the work, so its cost is part of that chat. To let Hoard start its own CLI run, as the Make button does, add all three of `launch=true`, `agent` (`claude`, `codex` or `antigravity`) and `build_with` (`blender` or `python`). That run is charged to your account for that CLI. It uses the model set in Connections. Only ask for it when the user did.
+By default the chat that sends a `run` does the work, so its cost is part of that chat. To let Hoard start its own CLI run, as the Make button does, add all three of `launch=true`, `agent` (`claude`, `codex` or `antigravity`) and `build_with` (`blender` or `python`). That run is charged to your account for that CLI. It uses the model set on the gate, or else the one in Connections. Only ask for it when the user did.
 
 - The `agent` must be paired in Connections and its CLI installed. `blender` needs Claude Code and Blender.
 - Hoard refuses a launch while any CLI run it started is active, on any board. The same request ID never starts a second run.
@@ -62,7 +62,9 @@ Only you approve work, unless you turn on **Gates → Let paired agents approve 
 
 Choose **Run…** on a modular board. Pick a gate range, executor, skip list, review policy and maximum job count. The editor drives the range, so keep it open for automatic progression. Each gate saves its own result. Locked gates still require approval. Reopening the browser collects a job already in flight. Hoard never relaunches an interrupted paid job on startup.
 
-With **Reuse the agent session** enabled, compatible consecutive Claude Code or Codex jobs use the same provider conversation ID. This allows the client to retain local conversation history. Each gate still invokes the CLI in a clean directory, with current saved inputs. Changing the model, connection, build method or plan can start a fresh conversation. The optional session threshold counts reported uncached input, output and cache writes between gates. It cannot enforce a billing limit. Antigravity uses separate invocations. Paired chats own their own conversation.
+With **Reuse the agent session** enabled, compatible consecutive Claude Code or Codex jobs use the same provider conversation ID. This allows the client to retain local conversation history. Each gate still invokes the CLI in a clean directory, with current saved inputs. A new phase of work always starts a fresh conversation: direction, shape, surface, rigging, animation, effects, sound or checks. The type of a gate decides its phase, so gates can be renamed, added or removed. The new agent gets the saved inputs and the closing report of the previous one. Changing the model, connection, build method or plan also starts a fresh conversation. The optional session threshold counts reported uncached input, output and cache writes between gates. It cannot enforce a billing limit. Antigravity uses separate invocations. Paired chats own their own conversation.
+
+To use another model for one gate, open **Gates → Edit → Model** and enter it for each agent you use. An empty field follows Connections. It applies to runs that Hoard starts from the gate, also when a chat asks for them with `launch=true`. The Ask agent form keeps its own model field, and a paired chat uses its own model.
 
 **Stop** ends active work and keeps the last saved files. Direct runs check the working folders periodically and again on stop. Hoard retains supported artifacts and build scripts within size limits. An interrupted write, work still in memory or a file outside the monitored folders can be missing. A paired agent needs to call `save_checkpoint` on complete files while it works. Stopping a paired job closes its submission in Hoard. The client must stop any external work too.
 

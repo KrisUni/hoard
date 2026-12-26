@@ -134,6 +134,16 @@ class JobQueueTest(unittest.TestCase):
         self.assertEqual([(line["text"], line["waiting"]) for line in sent["lines"]], [("Wider.", True)])
         self.assertEqual(self.jobs.handle("GET", f"/api/jobs/{job['id']}")["messages"], ["Wider."])
 
+    def test_a_run_with_only_a_report_keeps_the_scripts_of_an_unchanged_draft(self):
+        digest = sha256(b"model").hexdigest()
+        self.jobs._keep_run("maker", b"model", [("build.py", b"size = 1")], "The size is a guess.")
+        self.jobs._keep_run("checker", b"model", [], "The size is right.")
+        # The script names the job that made it, because running it again needs that job's inputs.
+        self.assertEqual(self.jobs._scripts(digest), {"job": "maker", "edited": False, "files": {"build.py": "size = 1"},
+                                                      "report": "The size is right."})
+        self.jobs._keep_run("rebuilder", b"model", [("build.py", b"size = 1.0")])
+        self.assertEqual(self.jobs._scripts(digest), {"job": "rebuilder", "edited": False, "files": {"build.py": "size = 1.0"}})
+
     def test_token_counts_survive_job_completion_but_are_not_copied_to_retries(self):
         job = self.jobs.handle("POST", "/api/jobs", brief())
         progress = self.jobs._progress[job["id"]] = Progress()

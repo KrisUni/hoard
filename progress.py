@@ -97,6 +97,8 @@ class Progress:
             if not event.get("is_error") and isinstance(text := event.get("result"), str):
                 # An answer to a late message adds to the report. It does not replace it.
                 self.report = f"{self.report}\n\n{text}".strip()[-MAX_REPORT:]
+        elif event.get("type") == "item.completed" and event["item"].get("type") == "agent_message":
+            self.report = event["item"]["text"][-MAX_REPORT:]  # Codex. Its last message is the closing one.
         if self._answered and not self._unread:
             if event.get("type") == "result":
                 self.final_result = (time.monotonic(), not event.get("is_error"))

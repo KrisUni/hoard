@@ -19,6 +19,7 @@ def identify(job, document, parent=None):
     active = frame.get("run") or {}
     # Only join a range via its saved, current job. Standalone takes never share context.
     if flow and active.get("job") == job["id"] and active.get("flowId") == flow.get("id"):
+        from server_runs import DEFAULTS
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", str(flow.get("id", ""))):
             raise ValueError("Invalid production run.")
         limit = flow.get("sessionLimit", 0)
@@ -26,6 +27,9 @@ def identify(job, document, parent=None):
             raise ValueError("Invalid session token threshold.")
         job.update(runId=flow["id"], remaining=flow["path"], continuous=flow.get("continuous") is True,
                    sessionLimit=limit)
+        # Follows the type of the gate, so renamed, added and removed gates need no setup.
+        job["_phase"] = next((DEFAULTS["kindPhases"].get(g["kind"]) for g in board.get("gates") or []
+                              if g["id"] == job["stage"]), None)
     elif parent and parent.get("runId"):
         job.update(runId=parent["runId"], remaining=parent.get("remaining", [job["stage"]]))
     else:
@@ -143,7 +147,7 @@ def authorize(db, job, document):
 
 
 def session(db, job, runtime):
-    """Reuse only the immediate predecessor, with the same connection and execution permissions."""
+    """Reuse only the immediate predecessor, in the same phase of work, with the same connection and execution permissions."""
     import uuid
     if not job.get("continuous") or not job.get("launch") or job["agent"] not in ("codex", "claude"):
         return
@@ -154,6 +158,9 @@ def session(db, job, runtime):
     reusable = (last and last.get("_session") and last.get("status") == "ready" and
                 last.get("continuous") and all(job.get(k) == last.get(k) for k in same)
                 and job["stage"] in last.get("remaining", [])[1:] and not job.get("resumedFrom"))
+    if reusable and job.get("_phase") != last.get("_phase"):
+        reusable = False
+        job["continuation"] = "New phase"
     if reusable and job.get("sessionLimit"):
         used = sum(sum((row.get("tokens") or {}).get(key, 0) for key in ("input", "cacheWrite", "output"))
                    for row in earlier if row.get("_session") == last["_session"])
