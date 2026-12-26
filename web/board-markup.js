@@ -62,9 +62,15 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       ${button('flow-stop','Stop run','close')}</div>`;
   }
 
-  function suggestionBar({id,after,label,reason}) {
-    const place = getBoard().gates.find(g=>g.id===after)?.label;
-    return `<div class="sb-run-bar sb-suggestion"><span role="status"><b>Suggested gate: ${esc(label)}</b>${place ? ' after '+esc(place) : ''}. ${esc(reason)}</span>
+  function suggestionBar({id,after,label,reason,kind}) {
+    const board = getBoard();
+    const previous = board.gates.find(g=>g.id===after);
+    const place = previous?.label;
+    const tool = kind || previous?.kind;
+    const mode = gates.modes[gates.kindModes[tool]];
+    const toolset = tool ? ` Toolset: ${gates.instance(tool).label}${mode ? ' ('+mode+')' : ''}` : '';
+    const repeated = board.gates.some(g=>g.kind===kind) ? ', already on this board' : '';
+    return `<div class="sb-run-bar sb-suggestion"><span role="status"><b>Suggested gate: ${esc(label)}</b>${place ? ' after '+esc(place) : ''}. ${esc(reason)}${toolset && esc(toolset+repeated)+'.'}</span>
       ${button('accept-gate','Accept','check',{value:id})}${button('dismiss-gate','Dismiss','close',{value:id})}</div>`;
   }
 

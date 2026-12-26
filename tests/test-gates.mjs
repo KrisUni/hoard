@@ -50,6 +50,19 @@ for (const key of Object.keys(gates.presets)) {
   assert.deepEqual(b.gates.map(g=>g.kind),order,'Every unused gate lands in its place');
   assert.deepEqual(gates.unused(b),[]);
 }
+// A suggestion with a tool becomes that type of gate, after the gate it names, also when the board has one.
+{
+  const b = gates.install({},gates.template('character')), before = structuredClone(b.gates);
+  for (const id of ['g_1','g_2']) {
+    gates.suggestGate(b,{gate:'skinning',name:'Walk',reason:'It has to move.',instructions:'Make a walk.',tool:'animation'},id);
+    assert.ok(!b.gates.some(g=>g.id===id),'It waits for the person');
+    gates.answerSuggestion(b,id,true);
+    assert.deepEqual(b.gates[b.gates.findIndex(g=>g.id==='skinning')+1],
+      {...gates.instance('animation',id),label:'Walk',instructions:'Make a walk.'});
+    assert.deepEqual(b.frames[id].cards,[]);
+  }
+  assert.deepEqual(b.gates.filter(g=>g.kind!=='animation'),before);
+}
 for (const mode of Object.keys(gates.modes)) for (const {kind} of gates.library(mode)) {
   const gate = gates.instance(kind), prompt = gates.promptFor(gate);
   assert.match(prompt,/^This is the .+\.$/,kind);
@@ -197,7 +210,7 @@ const suggestion={action:'suggest',gate:'geometry',name:'Pose',reason:'A stance 
 const suggested=async()=>{
   command=suggestion;
   for(let i=0;i<50 && !saved().suggestedGates?.length;i++) await wait(100);
-  assert.match(q('.sb-suggestion').textContent,/Suggested gate: Pose after Geometry\. A stance reads better\./);
+  assert.match(q('.sb-suggestion').textContent,/Suggested gate: Pose after Geometry\. A stance reads better\. Toolset: Geometry \(Asset Build\)\./);
 };
 const before=saved().gates.length;
 // Something outside this board changes and this page loads it while the command is on its way. The command still applies.

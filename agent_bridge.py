@@ -46,7 +46,8 @@ PAIRED_TOOLS = {
     "publish_preview": ("publish_preview", "Show temporary progress for your claimed job. Supply text or a project PNG, JPEG or GLB path.", {
         "job_id": {"type":"string"}, "text": {"type":"string"}, "path": {"type":"string"}}),
     "ensure_workflow": ("ensure_workflow", "Find or create the Animation or VFX board linked to a saved source. "
-                        "Use the returned board ID with inspect_gates and gate_command. Never approves or changes the source.", {
+                        "Use the returned board ID with inspect_gates and gate_command. Never approves or changes the source. "
+                        "To keep the work on the same board, use gate_command suggest with a tool instead.", {
         "board": {"type":"string"}, "revision":{"type":"integer"}, "stage":{"type":"string"},
         "card":{"type":"string"}, "revision_id":{"type":"string"},
         "mode":{"type":"string","enum":["animation_layered","vfx_layered"]}}),
@@ -58,8 +59,7 @@ PAIRED_TOOLS = {
         "board": {"type": "string"}, "revision": {"type": "integer"},
         "request_id": {"type": "string", "description": "Unique request ID. Reuse for retries."},
         "action": {"type": "string", "enum": ["run", "move", "review", "suggest"]},
-        "gate": {"type": "string", "description": "Gate ID from inspect_gates. A suggested gate goes after "
-                 "this one and works with the same tool."},
+        "gate": {"type": "string", "description": "Gate ID from inspect_gates. A suggested gate goes after this one."},
         "card": {"type":"string", "description":"Revise this card as a separate alternative. Supply revision_id too."},
         "revision_id": {"type":"string"}, "note": {"type":"string", "maxLength":2000},
         "dispatch": {"type":"string", "enum":["server","editor"], "description":"Single runs use the server by default."},
@@ -72,6 +72,8 @@ PAIRED_TOOLS = {
         "budget": {"type": "integer", "minimum": 1},
         "position": {"type": "integer", "minimum": 1}, "review": {"type": "boolean"},
         "name": {"type": "string", "description": "Suggest: the new gate's name."},
+        "tool": {"type": "string", "description": "Suggest: the new gate's type, as tool in inspect_gates, such as animation, "
+                 "skinning, lighting, blocking or shape. Left out, it is the type of the gate it follows. An unknown one returns the full list."},
         "reason": {"type": "string", "description": "Suggest: why, in one short sentence for the designer."},
         "instructions": {"type": "string", "description": "Suggest: the prompt an agent gets when this gate runs."},
     }),

@@ -91,15 +91,19 @@ class GateControlTest(unittest.TestCase):
     def test_a_suggested_gate_needs_words_and_waits_for_the_designer(self):
         ask = dict(board="test", revision=self.request["revision"], request_id="pose", action="suggest", gate="geometry",
                    name="Pose", reason="A stance tells more than a T-pose.", instructions="Pose the approved mesh.")
-        for edit in (dict(name=" "), dict(reason=None), dict(instructions="x" * 1501), dict(gate="missing")):
+        for edit in (dict(name=" "), dict(reason=None), dict(instructions="x" * 1501), dict(gate="missing"), dict(tool=None), dict(tool=[])):
             with self.assertRaises(ValueError):
                 self.codex.call("gate_command", {**ask, **edit})
+        with self.assertRaisesRegex(ValueError, "skinning, .*blocking, .*vfx_timing, .*evidence"):
+            self.codex.call("gate_command", {**ask, "tool": "dance"})
+        ask["tool"] = "key_poses"
         self.assertEqual(self.codex.call("gate_command", ask)["status"], "queued")
         # Panning the board in the meantime saves a new revision.
         ws = self.state.workspace
         moved = ws.save("boards", ask["revision"], {"boards": [{**self.board, "title": "Moved"}]}, reconcile=True)["revision"]
         command = self.state.jobs.handle("POST", "/api/jobs/gate-command", {**ask, "revision": moved})["command"]
-        self.assertEqual((command["action"], command["name"], command["gate"]), ("suggest", "Pose", "geometry"))
+        self.assertEqual((command["action"], command["name"], command["gate"], command["tool"]),
+                         ("suggest", "Pose", "geometry", "key_poses"))
         self.board["suggestedGates"] = [{"id": str(i), "label": "Pose"} for i in range(3)]
         revision = ws.save("boards", ws.load("boards")["revision"], {"boards": [self.board]}, reconcile=True)["revision"]
         self.assertEqual(self.codex.call("gates", {})["boards"][0]["suggested"], ["Pose"] * 3)

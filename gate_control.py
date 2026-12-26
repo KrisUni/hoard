@@ -169,7 +169,7 @@ def paired(db, document, client, token, body, dispatch, progress, changed_since)
     if not isinstance(request, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", request):
         raise ValueError("Use a unique command ID of 1–80 letters, digits, underscores or dashes.")
     payload = {k: body[k] for k in ("action", "gate", "through", "skip", "position", "review", "budget",
-                                    "name", "reason", "instructions", "card", "revision_id", "note", "dispatch", "references")
+                                    "name", "reason", "instructions", "tool", "card", "revision_id", "note", "dispatch", "references")
                if k in body}
     encoded = json.dumps(payload, sort_keys=True)
     identity = client, token, request
@@ -233,6 +233,10 @@ def paired(db, document, client, token, body, dispatch, progress, changed_since)
         for field, limit in SUGGESTION.items():
             if not isinstance(payload.get(field), str) or not 0 < len(payload[field].strip()) <= limit:
                 raise ValueError(f"A suggested gate needs {field} of up to {limit} characters.")
+        from server_runs import DEFAULTS
+        tools = DEFAULTS["prompts"]  # every gate type has a default prompt
+        if "tool" in payload and (not isinstance(payload["tool"], str) or payload["tool"] not in tools):
+            raise ValueError(f"Unknown tool. Choose one of: {', '.join(tools)}.")
         if len(board.get("suggestedGates", [])) >= 3:
             raise ValueError("Three suggestions already wait for the designer. Let them decide first.")
     elif type(payload.get("review")) is not bool:

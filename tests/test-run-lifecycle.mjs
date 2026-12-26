@@ -19,9 +19,9 @@ const proto=window.HTMLElement.prototype;
 Object.defineProperties(proto,{clientWidth:{get(){return 1280}},clientHeight:{get(){return 4000}}});
 proto.getClientRects=()=>[{}]; proto.setPointerCapture=()=>{}; proto.getBoundingClientRect=()=>({left:0,top:0,width:1280,height:4000});
 proto.showModal=proto.show=function(){this.open=true}; proto.close=function(){this.open=false};
-// The job list is read every two seconds. Here it is read every 20 ms.
-const later=globalThis.setTimeout;
-globalThis.setTimeout=(f,ms,...rest)=>later(f,ms===2000?20:ms,...rest);
+// The job list is read every two seconds. Here it is read every 20 ms. Notices fade when the test says so.
+const later=globalThis.setTimeout, fades=[];
+globalThis.setTimeout=(f,ms,...rest)=>ms===5000 ? fades.push(f) : later(f,ms===2000?20:ms,...rest);
 
 const card=(id,url)=>({id,kind:'draft',caption:id,x:0,y:0,w:280,h:150,revisionId:id+'-1',revisions:[{id:id+'-1',title:id,url}]});
 const knight=gates.install({id:'knight',recipe:'asset',title:'Death Knight',brief:''},gates.template('prop'));
@@ -217,6 +217,16 @@ assert.ok(q('[data-sb-section=geometry]').classList.contains('is-active'));
 assert.deepEqual(words(),[`Death Knight · ${gate} failed | Usage limit reached.`]);
 act('dismiss-step',bad); await settled();
 assert.equal(notices().length,0,'dismissing the failed run clears its notice');
+// A notice goes by itself after 5 seconds. The timers of notices closed before do nothing, and a failure stays on its gate.
+const unseen=await launch();
+await open('other');
+Object.assign(jobs.find(j=>j.id===unseen),{status:'failed',message:'The agent stopped.'});
+await until(()=>notices().length===1,'the failed run gets a notice');
+fades.forEach(fade=>fade());
+assert.equal(notices().length,0,'the notice fades');
+await open('knight');
+assert.match(q('.sb-run-bar.is-error[data-run-stage=geometry]').textContent,/The agent stopped\./);
+act('dismiss-step',unseen); await settled();
 
 // A run cancelled here, or on the server from the header or another tab, is not news.
 const mine=await launch(), elsewhere=await launch();

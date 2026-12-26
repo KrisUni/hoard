@@ -1,4 +1,5 @@
-// The runs that finished or failed. Each notice stays until the person opens or dismisses it.
+// The runs that finished or failed. Each notice goes after 5 seconds, or when the person opens or dismisses it.
+// A failed run keeps its message, log and Retry on its gate.
 // They live in this page only: the monitor hands every run over once, so a reload does not bring them back.
 export function createNotices(panel, { button, esc }) {
   const told = new Map();
@@ -11,6 +12,7 @@ export function createNotices(panel, { button, esc }) {
     panel.insertAdjacentHTML('beforeend', `<div class="sb-notice${error ? ' is-error' : ''}" data-sb-notice="${esc(job)}">
       <button type="button" data-sb-action="open-notice" data-sb-value="${esc(job)}"><strong>${esc(title)}</strong>${error ? `<span>${esc(error)}</span>` : ''}</button>
       ${button('close-notice', 'Dismiss', 'close', { value: job, iconOnly: true, css: 'sb-quiet' })}</div>`);
+    setTimeout(() => close(job), 5000);
   }
 
   return { add, close, placeOf: (job) => told.get(job) };
