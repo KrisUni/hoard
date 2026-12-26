@@ -238,7 +238,7 @@ class Jobs:
             brief["outputDirectory"] = str(directory)
             brief["review"] = dict(limit=job.get("maxReviews",2), used=job.get("reviewCount",0),
                 tokenBudget=job.get("reviewTokenBudget",0), blender=bool(self.blender),
-                instructions="Use get_picture for references. Review GLB with review_draft, inspect views, compare with the brief, correct within budget, then submit_draft. Never approve.")
+                instructions="Use get_picture for references. Review GLB with review_draft, inspect views, compare with the brief, correct within budget, then submit_draft. Approval requires separate explicit designer direction.")
         if job.get("presentation"):
             brief["presentation"] = job["presentation"]
         brief["destination"] = "Hoard job drafts"
@@ -1056,6 +1056,10 @@ class Jobs:
             return self._card_picture(body)
         if op in ("review", "picture", "file", "checkpoint"):
             return self._exchange_file(body, permitted)
+        if op in ("create_board", "set_gate_prompt", "approve_gate"):
+            import board_commands
+            with self._connect(write=True) as db:
+                return board_commands.execute(self, db, client, body)
         if op == "ensure_workflow":
             return server_runs.ensure_workflow(self.workspace, body)
         if op in ("gates", "gate_command", "command_status"):

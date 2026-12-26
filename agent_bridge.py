@@ -53,6 +53,19 @@ PAIRED_TOOLS = {
         "request_id": {"type":"string"}}),
     "publish_preview": ("publish_preview", "Show temporary progress for your claimed job. Supply text or a project PNG, JPEG or GLB path.", {
         "job_id": {"type":"string"}, "text": {"type":"string"}, "path": {"type":"string"}}),
+    "create_board": ("create_board", "Create a standalone storyboard from an editor preset on user direction. Get the workspace revision with inspect_gates first.", {
+        "revision":{"type":"integer"}, "title":{"type":"string","maxLength":100},
+        "template":{"type":"string","enum":["asset","character","prop","animation_layered","vfx_layered"]},
+        "brief":{"type":"string","maxLength":4000}}),
+    "set_gate_prompt": ("set_gate_prompt", "Set an existing gate's saved instructions. Empty prompt restores the default. Use inspect_gates with details=true to read it.", {
+        "revision":{"type":"integer"}, "board":{"type":"string"}, "gate":{"type":"string"},
+        "prompt":{"type":"string","maxLength":1500}}),
+    "approve_gate": ("approve_gate", "Record the designer's explicit decision on this exact revision. Never infer approval from generation or review. Supply all completed check labels from inspect_gates details. Does not launch work.", {
+        "revision":{"type":"integer"}, "board":{"type":"string"}, "gate":{"type":"string"},
+        "card":{"type":"string"}, "revision_id":{"type":"string"}, "confirmed":{"type":"boolean","const":True},
+        "checks":{"type":"array","items":{"type":"string"}}, "rationale":{"type":"string","maxLength":4000},
+        "override_failed":{"type":"boolean","description":"Only on explicit instruction to override a failed assessment."},
+        "accept_reference":{"type":"boolean","description":"Allow a fingerprint when the catalogue source cannot be copied."}}),
     "ensure_workflow": ("ensure_workflow", "Find or create the Animation or VFX board linked to a saved source. "
                         "Use the returned board ID with inspect_gates and gate_command. Never approves or changes the source. "
                         "To keep the work on the same board, use gate_command suggest with a tool instead.", {
@@ -65,7 +78,7 @@ PAIRED_TOOLS = {
     "gate_command": ("gate_command", "Request a run for this client, move a gate, change its review setting "
                      "or suggest a new gate. Single runs need no browser. Ranges and edits need the open editor. Use only on user direction, except suggest: it adds nothing "
                      "until the designer accepts it on the board. A run defaults to one gate and one job. "
-                     "Use command_status then claim_job. The designer approves in Hoard.", {
+                     "Use command_status then claim_job. Use approve_gate only for an explicit designer decision.", {
         "board": {"type": "string"}, "revision": {"type": "integer"},
         "request_id": {"type": "string", "description": "Unique request ID. Reuse for retries."},
         "action": {"type": "string", "enum": ["run", "move", "review", "suggest"]},
@@ -106,6 +119,9 @@ PAIRED_REQUIRED.update(get_run=["job_id"], save_checkpoint=["job_id", "path"], s
 PAIRED_REQUIRED["get_card_picture"] = ["board", "gate", "card", "revision_id"]
 PAIRED_REQUIRED.update(show_in_hoard=["board","stage","card"], command_status=["request_id"],
                        publish_preview=["job_id"])
+PAIRED_REQUIRED["create_board"] = ["revision","title","template"]
+PAIRED_REQUIRED["set_gate_prompt"] = ["revision","board","gate","prompt"]
+PAIRED_REQUIRED["approve_gate"] = ["revision","board","gate","card","revision_id","checks","confirmed"]
 PAIRED_REQUIRED["ensure_workflow"] = ["board","revision","stage","card","revision_id","mode"]
 PAIRED_REQUIRED["gate_command"] = ["board", "revision", "request_id", "action", "gate"]
 
@@ -211,6 +227,8 @@ class PairedBridge(Bridge):
     instructions = (
         "For board work call inspect_gates first. Find the requested character and rig. Use ensure_workflow "
         "for linked Animation or VFX work, reuse its source and include existing clips as references. "
+        "Create standalone boards with create_board. Use set_gate_prompt on existing gates. Only call approve_gate "
+        "when the designer explicitly approves the exact revision and checks. "
         "Save progress with save_checkpoint. Use get_run after submission for the next assigned job. Stop when waiting for review. "
         "Request a single gate with gate_command, claim the returned job_id, and submit a draft. "
         "Hoard starts on demand. No browser or per-board client selection is needed. "

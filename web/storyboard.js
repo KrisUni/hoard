@@ -3636,7 +3636,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       return true;
     }
     // Never replace a live editing object during job startup or a local gate run.
-    if (boardRuns.isStarting() || data.boards.some(b => b.flow || Object.values(b.frames).some(frameRunning))) return;
+    if (boardRuns.isStarting() || data.boards.some(b => (b.flow && !b.flow.reason) || Object.values(b.frames).some(frameRunning))) return;
     const before = data;
     data = latest.data;
     saves.accept(latest.revision, data);

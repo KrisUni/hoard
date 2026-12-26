@@ -1,5 +1,5 @@
 """Single gates dispatch on the server. Interactive ranges and edits stay with the editor.
-Only a person can approve work. Queued editor commands expire if the board stays closed.
+A designer can approve in the editor or direct a paired client to record the decision. Queued editor commands expire if the board stays closed.
 """
 import hashlib
 import json
@@ -93,7 +93,10 @@ def _summary(board, db, worker, progress, *, details=False, gate=None):
         extra = {}
         if details:
             extra = agent_context.details(f)
+            from server_runs import DEFAULTS
             extra.update(agent_context.fields(g, "instructions", "checks"))
+            extra["prompt"] = g.get("instructions") or DEFAULTS["prompts"].get(g["kind"], "")
+            extra.setdefault("checks", [])
             extra["approvals"] = [agent_context.fields(a, "id", "cardId", "revisionId", "checks", "rationale")
                                   for a in f.get("approvals", [])]
         return {**extra, "id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],

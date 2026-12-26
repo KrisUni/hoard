@@ -5,7 +5,7 @@ import { kindModes, template } from '../web/gates.js';
 import { PROMPTS } from '../web/prompts.js';
 
 const templates = {};
-for (const mode of ['animation_layered', 'vfx_layered']) {
+for (const mode of ['animation_layered', 'vfx_layered', 'asset', 'character', 'prop']) {
   templates[mode] = template(mode);
 }
 const file = new URL('../workflow_defaults.json', import.meta.url);

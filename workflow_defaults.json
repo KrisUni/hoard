@@ -128,6 +128,231 @@
         }
       ],
       "finalReview": true
+    },
+    "asset": {
+      "mode": "asset",
+      "gates": [
+        {
+          "id": "concept",
+          "kind": "concept",
+          "label": "Concept",
+          "checks": [
+            "Visual direction chosen"
+          ],
+          "review": false
+        },
+        {
+          "id": "palette",
+          "kind": "palette",
+          "label": "Color palette",
+          "checks": [
+            "Colors and what each is for agreed"
+          ],
+          "review": true
+        },
+        {
+          "id": "whitebox",
+          "kind": "whitebox",
+          "label": "Whitebox",
+          "checks": [
+            "Scale and proportions checked"
+          ],
+          "review": true
+        },
+        {
+          "id": "gameplay",
+          "kind": "gameplay",
+          "label": "Gameplay",
+          "checks": [
+            "Clearance, sightlines and interaction checked"
+          ],
+          "review": false
+        },
+        {
+          "id": "geometry",
+          "kind": "geometry",
+          "label": "Geometry",
+          "checks": [
+            "Topology, UVs and pivot checked"
+          ],
+          "review": false
+        },
+        {
+          "id": "materials",
+          "kind": "materials",
+          "label": "Materials",
+          "checks": [
+            "Surface zones and material parameters checked"
+          ],
+          "review": false
+        },
+        {
+          "id": "texturing",
+          "kind": "texturing",
+          "label": "Texturing",
+          "checks": [
+            "Maps, seams and tiling checked"
+          ],
+          "review": false
+        },
+        {
+          "id": "lighting",
+          "kind": "lighting",
+          "label": "Lighting",
+          "checks": [
+            "Preview lighting and reflections compared"
+          ],
+          "review": false
+        }
+      ],
+      "finalReview": true
+    },
+    "character": {
+      "mode": "asset",
+      "gates": [
+        {
+          "id": "concept",
+          "kind": "concept",
+          "label": "Concept",
+          "checks": [
+            "Visual direction chosen"
+          ],
+          "review": false
+        },
+        {
+          "id": "palette",
+          "kind": "palette",
+          "label": "Color palette",
+          "checks": [
+            "Colors and what each is for agreed"
+          ],
+          "review": true
+        },
+        {
+          "id": "style_sheet",
+          "kind": "style_sheet",
+          "label": "Style sheet",
+          "checks": [
+            "Palette and views agreed"
+          ],
+          "review": false
+        },
+        {
+          "id": "whitebox",
+          "kind": "whitebox",
+          "label": "Whitebox",
+          "checks": [
+            "Scale and proportions checked"
+          ],
+          "review": false
+        },
+        {
+          "id": "geometry",
+          "kind": "geometry",
+          "label": "Geometry",
+          "checks": [
+            "Topology, UVs and pivot checked"
+          ],
+          "review": true
+        },
+        {
+          "id": "uv",
+          "kind": "uv",
+          "label": "UVs & baking",
+          "checks": [
+            "Seams and required bakes checked"
+          ],
+          "review": false
+        },
+        {
+          "id": "materials",
+          "kind": "materials",
+          "label": "Materials",
+          "checks": [
+            "Surface zones and material parameters checked"
+          ],
+          "review": false
+        },
+        {
+          "id": "texturing",
+          "kind": "texturing",
+          "label": "Texturing",
+          "checks": [
+            "Maps, seams and tiling checked"
+          ],
+          "review": false
+        },
+        {
+          "id": "skinning",
+          "kind": "skinning",
+          "label": "Skinning",
+          "checks": [
+            "Bones and deformations reviewed"
+          ],
+          "review": false
+        },
+        {
+          "id": "lighting",
+          "kind": "lighting",
+          "label": "Lighting",
+          "checks": [
+            "Preview lighting and reflections compared"
+          ],
+          "review": false
+        }
+      ],
+      "finalReview": true
+    },
+    "prop": {
+      "mode": "asset",
+      "gates": [
+        {
+          "id": "concept",
+          "kind": "concept",
+          "label": "Concept",
+          "checks": [
+            "Visual direction chosen"
+          ],
+          "review": false
+        },
+        {
+          "id": "palette",
+          "kind": "palette",
+          "label": "Color palette",
+          "checks": [
+            "Colors and what each is for agreed"
+          ],
+          "review": true
+        },
+        {
+          "id": "geometry",
+          "kind": "geometry",
+          "label": "Geometry",
+          "checks": [
+            "Topology, UVs and pivot checked"
+          ],
+          "review": true
+        },
+        {
+          "id": "materials",
+          "kind": "materials",
+          "label": "Materials",
+          "checks": [
+            "Surface zones and material parameters checked"
+          ],
+          "review": false
+        },
+        {
+          "id": "texturing",
+          "kind": "texturing",
+          "label": "Texturing",
+          "checks": [
+            "Maps, seams and tiling checked"
+          ],
+          "review": false
+        }
+      ],
+      "finalReview": true
     }
   },
   "kindModes": {

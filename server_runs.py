@@ -35,7 +35,7 @@ def source(document, board_id, stage, card_id, revision_id, *, local=False):
 def ensure_workflow(workspace, body):
     """Reuse a linked board for the exact parent version. Never retarget an existing board."""
     mode = body.get("mode")
-    if not isinstance(mode, str) or mode not in DEFAULTS["templates"]:
+    if mode not in ("animation_layered", "vfx_layered"):
         raise ValueError("Choose animation_layered or vfx_layered.")
     fields = ("board", "stage", "card", "revision_id")
     if any(not isinstance(body.get(key), str) or not body[key] for key in fields):

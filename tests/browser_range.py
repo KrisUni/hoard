@@ -58,6 +58,17 @@ def exercise_range(page, state):
         page.locator('dialog[open] button[type="submit"]').last.click()
         wait_for(lambda: board().get("flow",{}).get("path")==["texturing"])
         assert len(calls)==2 and not board()["frames"]["texturing"]["approvalId"]
+        agent = bc.PairedBridge(connections._path("codex"))
+        scope = dict(board="demo-almos",gate="texturing")
+        info = agent.call("gates",dict(scope,details=True))
+        gate = info["boards"][0]["gates"][0]
+        agent.call("approve_gate",dict(scope,revision=info["revision"],card=gate["picked"],
+                   revision_id=gate["revision_id"],confirmed=True,checks=gate["checks"]))
+        page.get_by_text("Approved in chat.", exact=False).first.wait_for()
+        assert len(calls)==2
+        page.locator('[data-sb-action="flow-resume"]').first.click()
+        wait_for(lambda: not board().get("flow"))
+        assert board()["frames"]["texturing"]["approvalId"] and len(calls)==2
 
 
 if __name__ == "__main__":
