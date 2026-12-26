@@ -112,6 +112,7 @@ class Jobs:
         )}
         self.tools["antigravity"] |= shutil.which("antigravity") is not None
         self.connections = None
+        self._runtime = secrets.token_hex(16)
         self._direct = {}
         self._progress = {}  # job ID -> what its direct run is doing now
         self._logs = {}  # job ID -> what a finished direct run said and did, until Hoard closes
@@ -552,6 +553,7 @@ class Jobs:
                 production.restore(job, previous, self.workspace)
             if job.get("runId"):
                 production.authorize(db, job, document)
+                production.session(db, job, self._runtime)
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
                        (job["id"], job["board"], job["kind"], job["status"], now, json.dumps(job)))
         if launch:
@@ -1183,6 +1185,8 @@ class Jobs:
                 current = self._get(db, job_id)
                 if current["status"] != "working" or self._stop.is_set():
                     return
+                if current.get("continuous") and agent == "codex" and progress.session_id:
+                    current["_session"] = progress.session_id
                 for name, raw in results:
                     self._attach(db, current, name, raw)
                     self._keep_run(writer, raw, scripts, progress.report)

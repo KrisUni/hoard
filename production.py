@@ -118,3 +118,23 @@ def authorize(db, job, document):
         if revision.get("earlier") or (revision.get("assessment") or {}).get("passed") is False:
             raise ValueError("An unfinished or failed assessment cannot advance this run.")
     job["plan"] = path
+
+
+def session(db, job, runtime):
+    """Reuse only the immediate predecessor, with the same connection and execution permissions."""
+    import uuid
+    if not job.get("continuous") or not job.get("launch") or job["agent"] not in ("codex", "claude"):
+        return
+    earlier = history(db, job)
+    last = earlier[-1] if earlier else None
+    job["_runtime"] = runtime
+    same = ("agent", "model", "_pair", "buildWith", "plan", "_runtime")
+    reusable = (last and last.get("_session") and last.get("status") == "ready" and
+                last.get("continuous") and all(job.get(k) == last.get(k) for k in same)
+                and job["stage"] in last.get("remaining", [])[1:] and not job.get("resumedFrom"))
+    if reusable:
+        job.update(_session=last["_session"], _folder=last["_folder"], _resumeSession=True, continuation="Same session")
+    else:
+        job.update(_folder=str(uuid.uuid4()), continuation="Restored files" if earlier else "New session")
+        if job["agent"] == "claude":
+            job["_session"] = str(uuid.uuid4())

@@ -1,11 +1,12 @@
 """Run an installed agent client in a disposable Hoard draft workspace."""
 
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, contextmanager, suppress
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import signal
 import stat
 import sys
@@ -99,14 +100,37 @@ class ProcessFailed(ValueError):
         self.ending = ending
 
 
-def _command(executable, agent, model, prompt, blender=False, python_model=False):
+@contextmanager
+def _directory(job):
+    # Stable cwd for provider project lookup. Never inherit executable files from another turn.
+    if not job.get("_folder"):
+        with tempfile.TemporaryDirectory(prefix="hoard-agent-") as directory:
+            yield directory
+        return
+    folder = job["_folder"]
+    if not re.fullmatch(r"[a-f0-9-]{36}", folder):
+        raise ValueError("Invalid run directory.")
+    path = Path(tempfile.gettempdir()) / ("hoard-agent-" + folder)
+    path.mkdir(mode=0o700)
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def _command(executable, agent, model, prompt, blender=False, python_model=False, *, job=None):
+    job = job or {}
+    session = job.get("_session")
+    resume = job.get("_resumeSession")
     model_args = [f"--model={model}"] if model else []
     if agent == "codex":
         return [executable, "exec", "--sandbox", "workspace-write", "--skip-git-repo-check",
-                "--ephemeral", "--json", *model_args, "-"]
+                *([] if job.get("_folder") else ["--ephemeral"]), "--json", *model_args,
+                *(["resume", session] if resume else []), "-"]
     if agent == "claude":
         return [executable, "-p", "--permission-mode=acceptEdits",
-                "--no-session-persistence", "--output-format=stream-json", "--verbose", "--include-partial-messages",
+                *(["--resume" if resume else "--session-id", session] if session else ["--no-session-persistence"]),
+                "--output-format=stream-json", "--verbose", "--include-partial-messages",
                 "--input-format=stream-json", "--replay-user-messages",
                 *model_args, *(["--allowedTools=Bash(./blender:*)"] if blender else
                                ["--allowedTools=Bash(./python-model)"] if python_model else [])]
@@ -418,7 +442,7 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
         + (MESSAGE_GUIDE + REPORT_GUIDE if agent == "claude" else "")
     )
     try:
-        with tempfile.TemporaryDirectory(prefix="hoard-agent-") as temporary, ExitStack() as cleanup:
+        with _directory(job) as temporary, ExitStack() as cleanup:
             directory = Path(temporary).resolve()
             output = directory / "output"
             output.mkdir()
@@ -459,7 +483,7 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
                     runner = directory / "python-model"
                     runner.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} {' '.join(PYTHON_FLAGS)} build.py\n")
                     runner.chmod(0o700)
-            command = _command(str(executable), agent, job.get("model"), prompt, bool(blender), python_model)
+            command = _command(str(executable), agent, job.get("model"), prompt, bool(blender), python_model, job=job)
             env = _environment(directory, CLIENT_HOME.get(agent))
             latest_model = _latest_model(output, output_fd, MAX_INPUT)
             collector = checkpoints.Collector(getattr(progress, "checkpoint", None))

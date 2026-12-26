@@ -128,6 +128,8 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
         <label>Executor<select name="executor"><option value="">Automatic CLI</option>
           <option value="claude">Claude Code CLI</option><option value="codex">Codex CLI</option><option value="antigravity">Antigravity CLI</option>
           ${b.control && b.control !== 'all' ? option('paired','Wait for '+b.control+' via MCP',true) : ''}</select></label>
+        ${check('continuous','Reuse the agent session across compatible gates',true)}
+        <small>Claude Code and Codex can keep local conversation history. Turn this off for isolated jobs. Each gate still saves a separate draft.</small>
         <label>Pause for review<select name="policy"><option value="default">Use gate settings</option>
           <option value="every">Every gate</option><option value="none">Continue without approval</option></select></label>
         <label>Maximum new jobs<input name="budget" type="number" min="0" max="${b.gates.length}" value="${b.gates.length}" required></label>
@@ -142,7 +144,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
         const path = range(b,v.get('start'),v.get('end'),skip);
         for (const g of b.gates) setPrompt(g,v.get('prompt_'+g.id));
         const executor = v.get('executor');
-        run({path,skip,maxReviews:Number(v.get('reviews') ?? 2),reviewTokenBudget:Number(v.get('reviewTokens')),policy:v.get('policy'),budget:Number(v.get('budget')),client:executor==='paired' ? b.control : executor,paired:executor==='paired'});
+        run({path,skip,continuous:v.has('continuous'),maxReviews:Number(v.get('reviews') ?? 2),reviewTokenBudget:Number(v.get('reviewTokens')),policy:v.get('policy'),budget:Number(v.get('budget')),client:executor==='paired' ? b.control : executor,paired:executor==='paired'});
       }});
   }
   return (action,id) => {

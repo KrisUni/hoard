@@ -146,3 +146,68 @@ Path('output/final.glb').write_bytes(next(f.read_bytes() for f in files if f.rea
                 production.authorize(db, job, doc)
             with self.assertRaisesRegex(ValueError, "authorized"):
                 production.authorize(db, dict(job, stage="g_copy"), doc)
+
+    def range_step(self, agent, second=False, **options):
+        request = uuid4().hex
+        current = self.ws.load("boards")
+        board = current["data"]["boards"][0]
+        path = ["whitebox", "geometry"]
+        stage = path[int(second)]
+        flow = dict(id="range-"+agent, path=path[int(second):], plan=path, budget=int(not second),
+                    limit=2, continuous=True, client=agent, policy="default", **options)
+        board["flow"] = flow
+        board["frames"][stage]["run"] = dict(job=request, flowId=flow["id"])
+        deps = []
+        if second:
+            first = board["frames"]["whitebox"]
+            first.pop("run")
+            revision = dict(self.ws.upload("first.glb", model()), id="r1")
+            first["cards"].append(dict(id="hat", revisionId="r1", revisions=[revision]))
+            first.update(pick="hat", passed=dict(cardId="hat", revisionId="r1", automatic=True))
+            deps.append(dict(boardId="test", stage="whitebox", cardId="hat", revisionId="r1", cardOnly=True))
+        self.ws.save("boards", current["revision"], current["data"], reconcile=True)
+        job = self.post(agent=agent, requestId=request, stage=stage, dependencies=deps)
+        result = self.wait(job, lambda j: j["status"] in ("failed", "ready"))
+        self.assertEqual(result["status"], "ready", result.get("message"))
+        self.assertNotIn("_session", result)
+        return result
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_codex_resumes_the_exact_thread_after_an_authorized_gate(self):
+        session = str(uuid4())
+        self.fake(f"""
+text = sys.stdin.read()
+assert '--ephemeral' not in sys.argv and 'workspace-write' in sys.argv
+if 'geometry' in json.loads(text.split('Hoard brief:\\n')[-1])['stage']:
+    assert sys.argv[-3:] == ['resume', '{session}', '-']
+else:
+    assert 'resume' not in sys.argv
+print(json.dumps(dict(type='thread.started', thread_id='{session}')))
+Path('output/model.glb').write_bytes({model()!r})
+""")
+        a = self.range_step("codex")
+        b = self.range_step("codex", True)
+        self.assertEqual(b["continuation"], "Same session")
+        self.assertEqual(a["runId"], b["runId"])
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_claude_resumes_at_same_cwd_with_clean_output(self):
+        receipt = self.root / "receipt"
+        self.fake(f"""
+line = sys.stdin.readline()
+print(line.strip(),flush=True)
+proof = Path({str(receipt)!r})
+assert '--no-session-persistence' not in sys.argv
+if proof.exists():
+    assert not list(Path('output').iterdir())
+    assert proof.read_text() == str(Path.cwd()) + sys.argv[sys.argv.index('--resume')+1]
+else:
+    proof.write_text(str(Path.cwd()) + sys.argv[sys.argv.index('--session-id')+1])
+Path('output/model.glb').write_bytes({model()!r})
+print(json.dumps(dict(type='result', total_cost_usd=.12)),flush=True)
+""")
+        a = self.range_step("claude")
+        b = self.range_step("claude", True)
+        self.assertEqual(b["continuation"], "Same session")
+        stats = self.jobs.handle("GET", "/api/jobs/"+b["id"]+"/run")
+        self.assertEqual(stats["reportedUSD"], .24)
