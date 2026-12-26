@@ -104,6 +104,7 @@ globalThis.fetch=async(path,opt={})=>{
     if(jobs.length===1 && !releasePoll) await new Promise(resolve=>{ releasePoll=resolve; });
   } else if(path==='/api/jobs/'+jobs[0]?.id+'/cancel'){
     jobs[0].status='cancelled';
+    data=jobs[0];
   }
   else if(path.startsWith('/api/jobs/'))return {ok:false,status:404};
   return {ok:true,json:async()=>structuredClone(data)};

@@ -2,7 +2,7 @@
 // can tell the editor that an expected job is missing.
 async function loadJobs() {
   try {
-    const response = await fetch('/api/jobs', { cache: 'no-store' });
+    const response = await fetch('/api/jobs', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
     if (!response.ok) return null;
     const { jobs } = await response.json();
     return Array.isArray(jobs) ? jobs : null;

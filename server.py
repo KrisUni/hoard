@@ -38,12 +38,13 @@ from parts import edit_glb
 from config import Config  # noqa: E402
 
 WEB = HERE / "web"
+APP_VERSION = (HERE / "VERSION").read_text(encoding="ascii").strip()
 STATIC = {"/": "index.html", **{"/" + p.relative_to(WEB).as_posix(): p.relative_to(WEB).as_posix()
                             for p in WEB.rglob("*") if p.is_file() and p.suffix in
                             {".js", ".css", ".jpg", ".html"}}}
 # Make relative module imports share the same content-specific URL prefix.
 def ui_prefix():
-    digest = hashlib.sha256()
+    digest = hashlib.sha256(APP_VERSION.encode())
     for name in sorted(set(STATIC.values())):
         if name.endswith((".html", ".js", ".css")) and not name.startswith("vendor/"):
             digest.update(name.encode())
@@ -124,6 +125,7 @@ class State:
         self.scan()
         self.jobs = Jobs(root, self.workspace, read_input=self.read_input)
         self.previews = Previews(self.workspace, root, self.preview_source, blender_path(cfg.blender))
+        self.jobs.preview_index = self.previews.index
 
     def scan(self):
         with self.scan_lock:
@@ -476,7 +478,7 @@ class Handler(SimpleHTTPRequestHandler):
         if file.suffix in UI_TYPES:
             content = file.read_bytes()
             if file.suffix == ".html":
-                content = content.replace(b"/__ui__/", UI_PREFIX.encode())
+                content = content.replace(b"/__ui__/", UI_PREFIX.encode()).replace(b"__HOARD_VERSION__", APP_VERSION.encode())
             # Ignore conditional requests from older installs, including same-mtime ZIPs.
             return self.send_bytes(content, UI_TYPES[file.suffix])
         self.path = "/" + relative
@@ -680,7 +682,7 @@ def main():
     args = ap.parse_args()
     if args.demo:
         # The default workspace is keyed by this folder. Moving it would hide the boards people already have.
-        cfg = Config(None, {"name":"Hoard demo", "libraries":[
+        cfg = Config(None, {"name":"Hoard", "libraries":[
             {"id":"examples", "label":"Almos concepts", "path":str(WEB / "storyboard-art"), "kind":"files"}]},
             base=WEB / "storyboard-art")
     else:
@@ -701,7 +703,8 @@ def main():
         url = f"http://127.0.0.1:{server.server_port}/?tab=board&build={UI_PREFIX.split('/')[2]}"
         if args.demo:
             url += "&demo=1"
-        print(f"Hoard 2.1 · {cfg.name} · {HERE}", flush=True)
+        name = "" if args.demo else f" · {cfg.name}"
+        print(f"Hoard {APP_VERSION}{name} · {HERE}", flush=True)
         print(url, flush=True)
         if args.open:
             def launch():

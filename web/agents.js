@@ -29,7 +29,8 @@ async function json(path, body, signal) {
     method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), signal,
   });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || 'Hoard could not complete this job action.');
+  if (!response.ok) throw Object.assign(new Error(result.error || 'Hoard could not complete this job action.'),
+    {rejected:response.status >= 400 && response.status < 500 && response.status !== 408});
   return result;
 }
 
@@ -128,43 +129,55 @@ async function uploadSpatialData({name, document}, signal) {
 const STEP_MODEL = 'opus';
 
 // What the Make buttons offer while no agent can run a step, like "Connect Claude Code". Empty when one can.
-export async function agentToConnect() {
+function chooseAgent(clients, preferred) {
+  return preferred ? clients.find(c => c.id === preferred) : clients.find(c => c.id === 'claude') || clients[0];
+}
+
+export async function agentToConnect(onReady) {
   const response = await fetch('/api/connections', {cache: 'no-store'});
   if (!response.ok) return '';
   const agents = (await response.json()).clients.filter(({id, kind}) => kind === 'agent' && agentNames.has(id));
-  if (agents.some(({connected, automatic}) => connected && automatic)) return '';
+  const ready = agents.filter(c => c.connected && c.automatic);
+  onReady?.(ready, chooseAgent(ready));
+  if (ready.length) return '';
   const found = agents.filter(({connected, automatic}) => automatic && !connected);
   const client = found.find(({id}) => id === 'claude') || found[0];
   return `Connect ${client ? agentNames.get(client.id) : 'an agent'}`;
 }
 
 // Start the paired CLI on a board step without opening the drawer. Returns the new job.
-export async function runAgent({stage, board, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId, buildWith = '', {client: preferred, paired = false, commandHandle, maxReviews, reviewTokenBudget, rerun} = {}) {
+export async function runAgent({stage, board, gateIntent, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId, buildWith = '', {boardRevision, client: preferred, paired = false, commandHandle, maxReviews, reviewTokenBudget, rerun} = {}) {
+  // Bound the launch handshake only. The job itself can take as long as needed.
+  const signal = AbortSignal.timeout(60000);
   // Hoard runs a saved script by itself.
-  if (rerun) return {...await json('', {board, stage, revision, kind: 'manual', dependencies, request, route, context, inputs, requestId, rerun}), agentName: 'Saved script', buildWith: ''};
-  const response = await fetch('/api/connections', {cache: 'no-store'});
+  if (rerun) return {...await json('', {board, stage, revision, kind: 'manual', dependencies, request, route, context, inputs, requestId, rerun}, signal), agentName: 'Saved script', buildWith: ''};
+  const response = await fetch('/api/connections', {cache: 'no-store', signal});
   const ready = response.ok ? (await response.json()).clients.filter(({id, kind, connected, automatic}) =>
     kind === 'agent' && connected && (paired || automatic) && agentNames.has(id)) : [];
-  const client = preferred ? ready.find(({id})=>id===preferred) : ready.find(({id}) => id === 'claude') || ready[0];
-  if (!client) throw new Error((agentNames.get(preferred) || 'An automatic agent') + ' is unavailable. Check Connections or choose another executor.');
+  const client = chooseAgent(ready, preferred);
+  if (!client) throw Object.assign(new Error((agentNames.get(preferred) || 'An automatic agent') + ' is unavailable. Check Connections or choose another executor.'), {rejected:true});
+  if (buildWith && (paired || !client.buildMethods?.includes(buildWith)))
+    throw Object.assign(new Error(`${agentNames.get(client.id)} cannot use ${buildWith} for this run. Choose another method.`), {rejected:true});
   const payload = {board, stage, revision, kind: 'manual', dependencies, request, route, context, inputs: [...inputs],
     maxVariants: 1, agent: client.id, model: paired ? '' : client.model || (client.id === 'claude' ? STEP_MODEL : ''), launch: !paired, requestId,
     ...(paired && {commandHandle, maxReviews, reviewTokenBudget}),
-    ...(!paired && buildWith && (client.id === 'claude' || buildWith === 'python') && {buildWith})};
+    ...(buildWith && {buildWith})};
+  if (gateIntent) Object.assign(payload, {gateIntent, boardRevision, context: '', inputs: []});
   const sourceURL = imageURL(spatial?.url);
   const names = sourceURL && spatial.markup ? spatialFileNames(spatial.markup) : [];
   if (names.length) {
     const original = {url: sourceURL, name: spatial.name || 'Original image', role: 'spatial-original'};
     payload.inputs = payload.inputs.filter(({url}) => url !== sourceURL);
-    payload.inputs.push(...await uploadSpatial(original, spatial.markup, names));
+    payload.inputs.push(...await uploadSpatial(original, spatial.markup, names, signal));
     payload.context += `\n\nSpatial brief\nOriginal image: ${original.name}\n${spatialInstructions(spatial.markup)}`;
   }
   if (spatialData) {
-    const url = await uploadSpatialData(spatialData);
+    const url = await uploadSpatialData(spatialData, signal);
+    if (gateIntent) payload.inputs.push(...inputs.filter(i => (spatialData.files || []).includes(i.url)));
     payload.inputs = payload.inputs.map((input) => (spatialData.files || []).includes(input.url) ? {...input, role: 'spatial-attachment'} : input);
     payload.inputs.push({name: spatialData.name, url, role: 'spatial-data'});
   }
-  return {...await json('', payload), agentName: agentNames.get(client.id)};
+  return {...await json('', payload, signal), agentName: agentNames.get(client.id)};
 }
 
 export function openAgent({stage, board, revision = '', request = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route, onResult}) {

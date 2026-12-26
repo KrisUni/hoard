@@ -52,6 +52,11 @@ def write_private(path, content):
         tmp.unlink(missing_ok=True)
 
 
+def build_methods(client, blender):
+    """Methods the direct runner can actually provide for this client."""
+    return ["hoard", "python"] + (["blender"] if client == "claude" and blender and os.name == "posix" else [])
+
+
 class Connections:
     def __init__(self, root, port, jobs, cfg=None):
         self.cfg = cfg
@@ -255,6 +260,8 @@ class Connections:
         else:
             detail = f"No {command} CLI on PATH. Use manual setup for a compatible app."
         extra = {}
+        if agent:
+            extra["buildMethods"] = build_methods(client, self.jobs.blender) if exe else []
         if client in ENGINES:
             extra = {"extension": bool(self.extension(client)), "extensionLive": self.extension_live(client)}
         return {**extra, "id":client, "name":name, "kind":"agent" if agent else "engine",

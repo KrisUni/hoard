@@ -38,6 +38,7 @@ globalThis.fetch=async(path,opt={})=>{
   else if(path==='/api/workspace/library') data={data:{}};
   else if(path==='/api/previews') data={sources:{},previews:{}};
   else if(path==='/api/jobs') data={jobs};
+  else if(path.endsWith('/cancel')) data={status:'cancelled'};
   return {ok:true,json:async()=>structuredClone(data)};
 };
 const root=document.querySelector('main');

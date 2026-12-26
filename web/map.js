@@ -1,3 +1,4 @@
+import {appTitle} from './version.js';
 import {modesLabel} from './gates.js';
 const COVER = { width: 1080, height: 116 };
 const ROW = COVER.height + 60;
@@ -11,8 +12,6 @@ const ICONS = {
   search: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   minus: '<path d="M5 12h14"/>',
-  cursor: '<path d="m5 3 14 10-7 1-3 7-4-18Z"/>',
-  hand: '<path d="M7 12V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6c0 3-2 6-5 6h-2c-2 0-3-1-4-2l-4-4a1.5 1.5 0 0 1 2-2z"/>',
   note: '<path d="M5 3h14a2 2 0 0 1 2 2v10l-6 6H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM15 21v-6h6M7 8h10M7 12h5"/>',
   link: '<path d="m10 13 4-4m-6 6-2 2a3.5 3.5 0 0 1-5-5l5-5a3.5 3.5 0 0 1 5 0m2 2 2-2a3.5 3.5 0 0 1 5 5l-5 5a3.5 3.5 0 0 1-5 0" transform="translate(1 0)"/>',
   fit: '<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
@@ -107,7 +106,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
 
   host.innerHTML = `<section class="hm" aria-label="Storyboard map">
     <header class="hm-header">
-      <div class="hm-heading"><div class="hm-project-line"><span class="hm-project">${icon('map', 15)}<span>${esc(project)}</span></span><span class="hm-version">Hoard 2.1</span></div><h1>Storyboard map</h1></div>
+      <div class="hm-heading"><div class="hm-project-line"><span class="hm-project">${icon('map', 15)}<span>${esc(project)}</span></span><span class="hm-version">${esc(appTitle())}</span></div><h1>Storyboard map</h1></div>
       <div class="hm-header-actions">
         <span class="sb-status hm-status" role="status">${esc(status)}</span>
         ${button('search', 'Find storyboard', 'search', {compact: true, pressed: false, disabled: !boards.length})}
@@ -132,9 +131,6 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
       ${boards.length ? '' : `<div class="hm-empty"><h2>Create a storyboard</h2>${button('new', 'New storyboard', 'plus', {primary: true})}</div>`}
       <div class="hm-bottom">
         <div class="hm-tools" role="group" aria-label="Map tools">
-          ${button('select', 'Select and move', 'cursor', {compact: true, pressed: true})}
-          ${button('pan', 'Pan canvas', 'hand', {compact: true, pressed: false})}
-          <span class="hm-tool-rule" aria-hidden="true"></span>
           ${button('note', 'Add note', 'note')}
           ${button('link', 'Connect storyboards', 'link', {compact: true, pressed: false, disabled: boards.length < 2})}
         </div>
@@ -289,7 +285,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     mode = next;
     connectFrom = from;
     viewport.dataset.mode = mode;
-    for (const name of ['select', 'pan', 'link']) action(name).setAttribute('aria-pressed', String(mode === name));
+    action('link').setAttribute('aria-pressed', String(mode === 'link'));
     for (const [id, cover] of covers) cover.classList.toggle('is-link-source', id === from);
     instructions.textContent = mode === 'link' ? (from ? 'Choose a second storyboard · Esc to cancel' : 'Choose a storyboard to connect · Esc to cancel')
       : 'Drag to reorder · Swipe left to delete · Scroll to pan · Ctrl + scroll to zoom';
@@ -377,7 +373,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     if (result) return locate(result.dataset.mapResult);
     const cover = target.closest('[data-map-board]');
     if (cover) {
-      if ((dragged || mode === 'pan' || space) && event.detail) return;
+      if ((dragged || space) && event.detail) return;
       if (mode === 'select' && target.closest('.hm-name strong')) return renameBoard(cover.dataset.mapBoard);
       return activateBoard(cover.dataset.mapBoard);
     }
@@ -410,7 +406,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
       newBoard();
     }
     else if (command === 'note') addNote();
-    else if (command === 'select' || command === 'pan' || command === 'link') setMode(mode === command ? 'select' : command);
+    else if (command === 'link') setMode(mode === 'link' ? 'select' : 'link');
     else if (command === 'in' || command === 'out') zoomTo(camera.z * (command === 'in' ? 1.24 : 1 / 1.24));
     else if (command === 'fit') {
       automaticCamera = false;
@@ -468,7 +464,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     if (event.target.closest('textarea, [data-map-delete-note], .hm-unlink, .hm-delete')) return;
     const picked = movable(event.target);
     if (mode === 'link' && picked?.cover && event.button === 0 && !space) return;
-    const item = (mode === 'pan' || space || event.button === 1) ? null : picked;
+    const item = (space || event.button === 1) ? null : picked;
     pointer = {id: event.pointerId, item, startX: event.clientX, startY: event.clientY,
       base: {...(item ? item.point : camera)}, capture: viewport};
     if (!picked) viewport.focus({preventScroll: true});

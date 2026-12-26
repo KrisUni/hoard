@@ -8,6 +8,7 @@ import secrets
 import sqlite3
 import time
 
+import agent_context
 from workspace import board_contents
 
 # Hidden tabs may poll only once per minute. A run is still bound to its inputs.
@@ -46,7 +47,7 @@ def stages(board):
         for key in board.get("frames", {})]
 
 
-def _summary(board, db, worker, progress):
+def _summary(board, db, worker, progress, *, details=False, gate=None):
     gates = stages(board)
     active = {stage: job for stage, job in db.execute("""
         SELECT json_extract(data, '$.stage'), id FROM jobs
@@ -68,7 +69,7 @@ def _summary(board, db, worker, progress):
         run = f.get("run") or {}
         cards = []
         for card in f["cards"]:
-            if card.get("kind") == "note" or not card.get("id"):
+            if card.get("kind") == "note" or card.get("private") or not card.get("id"):
                 continue
             rev = next((r for r in card.get("revisions", []) if r["id"] == card.get("revisionId")), {})
             entry = dict(id=card["id"], revision_id=card.get("revisionId"), caption=card.get("caption", ""))
@@ -79,11 +80,23 @@ def _summary(board, db, worker, progress):
             if rev.get("modelStats"):
                 entry["model"] = {k:v for k,v in rev["modelStats"].items() if k in
                                   ("weighted", "bones", "clips", "parts")}
+            if details:
+                entry.update(agent_context.fields(card, "x", "y", "w", "h", "branch", "alternativeOf"))
+                entry["history"] = [agent_context.fields(r, "id", "title", "kind", "created", "parent", "earlier")
+                                    for r in card.get("revisions", [])]
+                entry["review"] = agent_context.fields(rev, "notes", "cues", "time", "assessment", "spatial3d",
+                                                        "lighting", "markup", "dependencies", "modelStats")
             cards.append(entry)
         revision = next((c["revision_id"] for c in cards if c["id"] == f.get("pick")), None)
         visible = visible_run(run.get("job") or active.get(g["id"]))
         others = [visible_run(other.get("job")) for other in f.get("otherRuns", [])]
-        return {"id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],
+        extra = {}
+        if details:
+            extra = agent_context.details(f)
+            extra.update(agent_context.fields(g, "instructions", "checks"))
+            extra["approvals"] = [agent_context.fields(a, "id", "cardId", "revisionId", "checks", "rationale")
+                                  for a in f.get("approvals", [])]
+        return {**extra, "id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],
                 "review": g.get("review") or bool(board.get("finalReview") and g == gates[-1]),
                 "picked": f.get("pick"), "approval": f.get("approvalId"),
                 "drafts": len(cards), "cards": cards, "revision_id": revision,
@@ -93,9 +106,13 @@ def _summary(board, db, worker, progress):
 
     flow = board.get("flow") or {}
     parent = board.get("parent") or {}
-    return {"parent": {k: parent[k] for k in ("boardId","stage","cardId","revisionId") if k in parent},
+    extra = {}
+    if details:
+        extra = dict(brief=board.get("brief", ""), links=[{"from": a, "to": b} for a,b in agent_context.cross_links(board)
+                     if gate is None or gate in (a[0], b[0])])
+    return {**extra, "parent": {k: parent[k] for k in ("boardId","stage","cardId","revisionId") if k in parent},
             "board": board["id"], "title": board["title"], "mode": board.get("mode") or board.get("recipe", "classic"),
-            "classic": not bool(board.get("gates")), "gates": [describe(g) for g in gates],
+            "classic": not bool(board.get("gates")), "gates": [describe(g) for g in gates if gate is None or gate == g["id"]],
             "suggested": [s["label"] for s in board.get("suggestedGates", [])],
             "remaining": flow.get("path", []), "status": flow.get("reason") or board.get("runMessage")}
 
@@ -162,7 +179,9 @@ def paired(db, document, client, token, body, dispatch, progress, changed_since)
     boards = shared_boards(document)
     worker = body.get("worker")
     if body["op"] == "gates":
-        return {"revision": document["revision"], "boards": [_summary(b, db, worker, progress) for b in boards]}
+        return {"revision": document["revision"], "boards": [
+            _summary(b, db, worker, progress, details=body.get("details") is True, gate=body.get("gate"))
+            for b in boards if "board" not in body or b["id"] == body["board"]]}
     if not isinstance(worker, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{20,128}", worker):
         raise ValueError("A bridge session is required.")
     request = body.get("request_id")

@@ -1,0 +1,62 @@
+name: Bump Hoard version
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Identify the merged pull request
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A direct push has no matching merge SHA. Allow time for GitHub to index the merge.
+          for delay in 0 5 15; do
+            sleep "$delay"
+            pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+              jq -r --arg sha "$GITHUB_SHA" 'first(.[] | select(.base.ref == "main" and .merged_at and .merge_commit_sha == $sha) | .number) // empty')
+            if [[ "$pr" =~ ^[0-9]+$ ]]; then
+              echo "pr=$pr" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+
+      - uses: actions/checkout@v4
+        if: steps.merge.outputs.pr
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Increment the minor version once per PR
+        if: steps.merge.outputs.pr
+        env:
+          PR: ${{ steps.merge.outputs.pr }}
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          message="Bump Hoard after PR #$PR"
+          # Retry competing pushes from the latest main. Never overwrite another merge.
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git switch --detach FETCH_HEAD
+            if git log --format=%s -- VERSION | grep -Fx "$message"; then
+              exit 0
+            fi
+            version=$(cat VERSION)
+            [[ "$version" =~ ^([0-9]+)\.([0-9]+)$ ]] || exit 1
+            printf '%s.%d\n' "${BASH_REMATCH[1]}" "$((10#${BASH_REMATCH[2]} + 1))" > VERSION
+            git add VERSION
+            git commit -m "$message"
+            if git push origin HEAD:main; then
+              exit 0
+            fi
+            sleep "$attempt"
+          done
+          exit 1

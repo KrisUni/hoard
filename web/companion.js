@@ -117,6 +117,14 @@ export function mountCompanion(editor) {
     if (document.hidden && document.body.dataset.tab === 'board') ask().catch(() => {});
     else void poll();
   });
-  setInterval(poll, 1800)?.unref?.();
+  // Report the selection after editor handlers have run. Coalesce key repeats.
+  let selectionTimer;
+  const report = () => {
+    clearTimeout(selectionTimer);
+    selectionTimer = setTimeout(poll, 80);
+  };
+  window.addEventListener('pointerup', report, true);
+  window.addEventListener('keyup', report, true);
+  setInterval(poll, 500)?.unref?.();
   void poll();
 }

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import {appTitle} from '../web/version.js';
 import {mountMap} from '../web/map.js';
 
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
-const {window, document} = parseHTML('<html><body><main></main></body></html>');
+const {window, document} = parseHTML('<html data-version="2.10"><body><main></main></body></html>');
 globalThis.window = window;
 globalThis.document = document;
 Object.defineProperties(window.HTMLElement.prototype, {
@@ -52,7 +53,11 @@ const mount = (boards, layout) => mountMap(root, {
 
 let dispose = mount([east]);
 assert.equal(root.querySelectorAll('[data-map-board]').length, 1);
-assert.equal(q('.hm-version').textContent, 'Hoard 2.1');
+assert.equal(q('.hm-version').textContent, 'Hoard 2.10');
+assert.equal(appTitle('Hoard'), 'Hoard 2.10');
+assert.equal(appTitle('Hoard demo'), 'Hoard 2.10');
+assert.equal(appTitle('Archtree'), 'Archtree · Hoard 2.10');
+assert.equal(root.querySelector('[data-map-action="select"], [data-map-action="pan"]'), null);
 assert.equal(q('.hm-cover img').getAttribute('src'), '/tower.jpg');
 assert.equal(root.querySelectorAll('.hm-folds i').length, 3);
 assert.equal(q('.hm-pip-approved').title, 'Concept, approved');
@@ -126,10 +131,14 @@ action('in').click();
 assert.notEqual(q('output').textContent, zoom);
 const position = Number.parseFloat(cover('east').style.left);
 const previousCamera = q('.hm-world').style.transform;
-action('pan').click();
-gesture(cover('east'), -90, 60);
-assert.equal(Number.parseFloat(cover('east').style.left), position);
+gesture(q('.hm-viewport'), -40, 20);
 assert.notEqual(q('.hm-world').style.transform, previousCamera);
+const movedCamera = q('.hm-world').style.transform;
+dispatch(q('.hm-viewport'), 'keydown', {code: 'Space', key: ' '});
+gesture(cover('east'), -90, 60);
+dispatch(window, 'keyup', {code: 'Space', key: ' '});
+assert.equal(Number.parseFloat(cover('east').style.left), position);
+assert.notEqual(q('.hm-world').style.transform, movedCamera);
 q('.hm-unlink').click();
 assert.deepEqual(saved.links, []);
 q('[data-map-delete-note]').click();
