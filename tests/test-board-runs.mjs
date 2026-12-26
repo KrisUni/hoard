@@ -134,7 +134,7 @@ await wait(240);
 assert.equal(root.querySelector('.sb-prompt-text'),null);
 q('[data-sb-action="tokens"]').click();
 assert.match(q('[data-sb-usage]').textContent,/65 new tokens · 1 of 1 runs reported usage/);
-assert.doesNotMatch(q('[data-sb-usage]').textContent,/40 cache read/);
+assert.match(q('[data-sb-usage]').textContent,/40 cache read/);
 q('dialog [data-sb-action="close"]').click();
 select('tower');
 click('pick');

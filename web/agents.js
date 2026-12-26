@@ -6,7 +6,7 @@ import {validSpatialData} from './spatial3d.js';
 
 const STATUS = {
   queued: 'Queued', working: 'Working', ready: 'Ready to review',
-  cancelled: 'Cancelled', failed: 'Failed',
+  cancelled: 'Cancelled', stopping: 'Saving progress', stopped: 'Stopped', failed: 'Failed',
 };
 const FILES = '.png,.jpg,.jpeg,.gif,.webp,.bmp,.tga,.exr,.tif,.tiff,.mp4,.webm,.glb,.fbx,.obj,.blend,.zip';
 const ACTIVE = new Set(['queued', 'working']);
@@ -146,7 +146,7 @@ export async function agentToConnect(onReady) {
 }
 
 // Start the paired CLI on a board step without opening the drawer. Returns the new job.
-export async function runAgent({stage, board, gateIntent, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId, buildWith = '', {boardRevision, client: preferred, paired = false, commandHandle, maxReviews, reviewTokenBudget, rerun} = {}) {
+export async function runAgent({stage, board, gateIntent, revision = '', context = '', inputs = [], dependencies = [], spatial, spatialData, route}, request, requestId, buildWith = '', {boardRevision, client: preferred, paired = false, commandHandle, maxReviews, reviewTokenBudget, rerun, resumeFrom} = {}) {
   // Bound the launch handshake only. The job itself can take as long as needed.
   const signal = AbortSignal.timeout(60000);
   // Hoard runs a saved script by itself.
@@ -161,7 +161,7 @@ export async function runAgent({stage, board, gateIntent, revision = '', context
   const payload = {board, stage, revision, kind: 'manual', dependencies, request, route, context, inputs: [...inputs],
     maxVariants: 1, agent: client.id, model: paired ? '' : client.model || (client.id === 'claude' ? STEP_MODEL : ''), launch: !paired, requestId,
     ...(paired && {commandHandle, maxReviews, reviewTokenBudget}),
-    ...(buildWith && {buildWith})};
+    ...(resumeFrom && {resumeFrom}), ...(buildWith && {buildWith})};
   if (gateIntent) Object.assign(payload, {gateIntent, boardRevision, context: '', inputs: []});
   const sourceURL = imageURL(spatial?.url);
   const names = sourceURL && spatial.markup ? spatialFileNames(spatial.markup) : [];
@@ -414,7 +414,7 @@ export function openAgent({stage, board, revision = '', request = '', context = 
           ${prompt ? '<button type="button" data-action="prompt">Copy MCP prompt</button>' : ''}
           <button type="button" data-action="brief">Copy brief</button>
           ${offered ? `<label class="agent-file">Import result<input type="file" accept="${FILES}" data-action="import" aria-label="Import result"></label>` : ''}
-          ${ACTIVE.has(job.status) ? '<button type="button" data-action="cancel">Cancel job</button>' : ''}
+          ${ACTIVE.has(job.status) ? `<button type="button" data-action="cancel">${job.runId ? 'Stop' : 'Cancel job'}</button>` : ''}
           ${['failed', 'cancelled'].includes(job.status) ? '<button type="button" data-action="retry">Retry</button>' : ''}
           ${job.kind === 'manual' && ACTIVE.has(job.status) && job.results.length ? '<button type="button" data-action="finish">Finish job</button>' : ''}
         </div>

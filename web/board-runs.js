@@ -11,7 +11,7 @@ import { dropRun, failRun, findRun, runsOf, setRuns } from './runs.js';
 //   prepare(job, run)   the drafts with their previews; it may wait
 //   deliver(result)     puts the drafts on the board; it must not wait, or the run could be cancelled in between
 //   onEnd(run)          a run finished, or failed when it has an error; a cancelled one is not reported
-export function createBoardRuns({ getData, saves, runAgent, render, paused, onPoll, onJob, prepare, deliver, onEnd }) {
+export function createBoardRuns({ getData, saves, runAgent, render, paused, onPoll, onJob, prepare, deliver, onEnd, onStop }) {
   // Jobs that have no answer from the executor yet: 'saving', then 'launching'. The monitor leaves them alone.
   const starting = new Map();
   const watch = createRunMonitor(pending, (jobs, updates) => onPoll(jobs, () => collect(updates)));
@@ -77,6 +77,15 @@ export function createBoardRuns({ getData, saves, runAgent, render, paused, onPo
     if (entry) { dropRun(entry.phase, id); changed(); }
   }
 
+  function preserve(job) {
+    const entry = find(job.id);
+    if (!entry) return;
+    const run = findRun(entry.phase, job.id);
+    dropRun(entry.phase, job.id);
+    onStop?.({...entry, run, job});
+    changed();
+  }
+
   async function cancel(id) {
     const run = findRun(find(id)?.phase, id);
     if (!run || stopping.has(id)) return;
@@ -91,7 +100,9 @@ export function createBoardRuns({ getData, saves, runAgent, render, paused, onPo
       const response = await cancelJob(id);
       if (!response.ok) throw Error();
       const result = await response.json();
-      if (result.status === 'cancelled') remove(id);
+      if (result.status === 'stopping') return;
+      if (result.status === 'stopped') preserve(result);
+      else if (result.status === 'cancelled') remove(id);
       else if (['ready','failed'].includes(result.status)) {
         const current = findRun(find(id)?.phase, id);
         if (current) { delete current.cancelling; changed(); }
@@ -129,6 +140,11 @@ export function createBoardRuns({ getData, saves, runAgent, render, paused, onPo
         } catch { continue; }
       }
       const active = waiting();
+      if (job.status === 'stopping') continue;
+      if (job.status === 'stopped' || (job.status === 'failed' && job.checkpoint && onStop)) {
+        preserve(job);
+        continue;
+      }
       if (active.cancelling || (active.cancelFailed && job.status === 'cancelled')) {
         if (['cancelled', 'missing'].includes(job.status)) { remove(jobId); continue; }
         if (['queued','working'].includes(job.status)) { await cancel(jobId); continue; }

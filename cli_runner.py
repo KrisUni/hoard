@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 
+import checkpoints
 import parts
 from progress import Progress
 from workspace import DRAFT_EXTENSIONS
@@ -264,7 +265,7 @@ def _is_script(name):
     return name.endswith(".py") and name not in MODEL_HELPERS
 
 
-def _collect(directory, directory_fd, maximum, max_result, wanted=_is_draft):
+def _collect(directory, directory_fd, maximum, max_result, wanted=_is_draft, *, budget=None):
     if not directory.is_dir() or directory.resolve() != directory:
         return []
     if directory_fd is not None and not os.path.samestat(directory.lstat(), os.fstat(directory_fd)):
@@ -281,7 +282,8 @@ def _collect(directory, directory_fd, maximum, max_result, wanted=_is_draft):
                 continue
             try:
                 info = entry.stat(follow_symlinks=False)
-                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= max_result:
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 0 < info.st_size <= max_result
+                        or (budget is not None and info.st_size > budget)):
                     continue
                 with os.fdopen(os.open(entry.path, flags, dir_fd=directory_fd), "rb") as file:
                     opened = os.fstat(file.fileno())
@@ -294,6 +296,8 @@ def _collect(directory, directory_fd, maximum, max_result, wanted=_is_draft):
                 if name.lower().endswith(parts.SUFFIX):
                     name, data = name[:-len(parts.SUFFIX)] + ".glb", _build(name, data)
                 results.append((name, data))
+                if budget is not None:
+                    budget -= len(data)
             if len(results) >= maximum:
                 break
     return sorted(results)
@@ -458,6 +462,15 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
             command = _command(str(executable), agent, job.get("model"), prompt, bool(blender), python_model)
             env = _environment(directory, CLIENT_HOME.get(agent))
             latest_model = _latest_model(output, output_fd, MAX_INPUT)
+            collector = checkpoints.Collector(getattr(progress, "checkpoint", None))
+
+            def snapshot(force=False):
+                model = latest_model()
+                try:
+                    collector.capture(directory, output, output_fd, model, built_with, force)
+                except (OSError, ValueError):
+                    progress.say("Checkpoint could not be saved. Earlier copies are still available.")
+                return model
 
             def built_with():
                 if not python_model and not blender:
@@ -471,11 +484,13 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
                     source.write(prompt.encode("utf-8"))
                     source.seek(0)
                 try:
-                    _run(command, client, directory, source, env, cancelled, cleanup, progress, latest_model)
+                    _run(command, client, directory, source, env, cancelled, cleanup, progress, snapshot)
                 except ValueError as error:
-                    if not cancelled() and (model := latest_model()):
+                    model = snapshot(True)
+                    if not cancelled() and model:
                         raise UnfinishedRun(str(error), model, built_with()) from None
                     raise
+            snapshot(True)
             if cancelled():
                 raise ValueError("The local agent run was cancelled.")
             results = _collect(output, output_fd, maximum, MAX_INPUT)

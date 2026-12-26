@@ -406,7 +406,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const reported = jobs.filter(job => job.tokens);
     const count = reported.reduce((total, job) => total + tokenCount(job.tokens), 0);
     const summary = reported.length ? `${count.toLocaleString()} new tokens${reported.length < jobs.length ? ' (partial)' : ''} · ${reported.length} of ${jobs.length} runs reported usage` : 'No token counts reported yet';
-    return `<h3>${summary}</h3><p>New tokens only: cache reads, where an agent rereads its own conversation, are left out. Running totals can change. Runs without reported counts are excluded.</p>
+    return `<h3>${summary}</h3><p>The headline counts new tokens. Each attempt lists cache reads separately. Running totals can change. Runs without reported counts are excluded.</p>
       ${[...new Set(jobs.map(j=>j.runId).filter(Boolean))].map(id=>{
         const attempts = jobs.filter(j=>j.runId===id);
         const priced = attempts.filter(j=>Number.isFinite(j.providerUSD));
@@ -761,7 +761,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   };
   function runState(run) {
     const { progress, status } = live.get(run.job) || {};
-    if (run.cancelling) return 'Cancelling…';
+    if (run.cancelling) return 'Stopping and saving…';
     if (run.cancelFailed) return 'Cancellation unconfirmed. Try Cancel again.';
     if (run.confirming) return 'Confirming launch…';
     if (progress?.finalizing) return 'Finalizing';
@@ -2074,7 +2074,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   }
 
   const boardRuns = createBoardRuns({ getData: () => data, saves, runAgent, render, paused: () => gestures.active,
-    onPoll: showPoll, onJob: showJob, prepare: prepareDrafts, deliver: addStepDrafts, onEnd: noticeRun });
+    onPoll: showPoll, onJob: showJob, prepare: prepareDrafts, deliver: addStepDrafts, onEnd: noticeRun, onStop: keepStopped });
 
   function clearLiveRun(id) {
     const url = live.get(id)?.shot?.url;
@@ -2084,7 +2084,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
 
   // Have the paired agent make the open phase.
   // With a card it revises that draft; without one it makes a new take from the approved work only.
-  async function makeStep(stage, { card = null, note = '', retry } = {}) {
+  async function makeStep(stage, { card = null, note = '', retry, resumeFrom, executorId, recovery } = {}) {
     const target = board();
     if (activeStage() !== stage) return;
     const gate = target.gates?.find(g=>g.id===stage);
@@ -2098,17 +2098,17 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     // Navigation can change the active board and executor settings while the save is pending.
     const prompt = gate && (gates.clipRequest(target, stage) || gates.promptFor(gate));
     const request = stepRequest(stage, {prompt, revise: !!card, note});
-    const build = buildWith(stage);
+    const build = recovery ? recovery.buildWith : buildWith(stage);
     if (build === 'blender' && !canBuildBlender(stage)) {
       const message = 'Blender is unavailable for this executor. Choose another build method or connect Claude Code with Blender.';
       if (flow) pauseFlow(target, message);
       else announce(message);
       return;
     }
-    const options = {commandHandle: flow?.commandHandle, client: flow?.client || automatic?.id, paired: flow?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
+    const options = {resumeFrom, commandHandle: flow?.commandHandle, client: executorId || flow?.client || automatic?.id, paired: flow?.paired || recovery?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
     if (flow) flow.budget--;
     const lighting = (card ? activeRevision(card) : inheritedReference(stage)?.revision)?.lighting;
-    const run = { started: stamp(),
+    const run = { started: stamp(), ...(recovery && {replaces:recovery.id}),
       ...(gate && {sourceKey:sourceKey(stage,target), paired:flow?.paired || false,flowId:flow?.id}), ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) };
     return boardRuns.launch({ boardId: target.id, stage, run, retry, brief, request, buildWith: build, options });
   }
@@ -2139,10 +2139,81 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       request: `Run the saved script of ${card.caption} again on ${mesh.title}. No agent.`, options: { rerun } });
   }
 
+  function forgetStop(target, id) {
+    target.stops = (target.stops || []).filter(stop=>stop.id!==id);
+    if (!target.stops.length) delete target.stops;
+  }
+
+  function keepStopped({target, stage, run, job}) {
+    const flow = target.flow && (!run || target.flow.id===run.flowId) ? target.flow : null;
+    if (flow) {
+      delete target.flow;
+      delete flow.stopping;
+      delete flow.reason;
+    }
+    const id = job?.id || flow?.id;
+    if (!id) return;
+    if (run?.replaces) forgetStop(target, run.replaces);
+    (target.stops ??= []).push({id, stage, flow, job:job?.id, checkpoint:job?.checkpoint,
+      failed:job?.status==='failed', client:job?.agent, paired:job?.agent && !job.launch,
+      card:run?.card, note:run?.note, dependencies:job?.dependencies, buildWith:job?.buildWith || ''});
+    if (job) clearLiveRun(id);
+  }
+
+  function reviewStopped(id) {
+    const stop = board().stops?.find(s=>s.id===id);
+    if (!stop?.checkpoint?.draft) return;
+    activate(stop.stage);
+    const prior = frame().cards.find(c=>c.id===stop.reviewCard);
+    if (prior) return showAddedCard(prior);
+    createCandidates([{...stop.checkpoint.draft, title:'Unfinished · '+detailsFor(stop.stage).label,
+      kind:'Checkpoint', dependencies:stop.dependencies, earlier:true, jobId:id}], {alternativeOf:stop.card});
+    const card = frame().cards.at(-1);
+    stop.reviewCard = card.id;
+    enqueueSave();
+    showAddedCard(card);
+  }
+
+  function resumeStopped(id, fresh) {
+    const target = board(), stop = target.stops?.find(s=>s.id===id);
+    if (!stop || target.flow || Object.values(target.frames).some(frameRunning)) return announce('Finish the active run first.');
+    const {stage} = stop;
+    activate(stage);
+    const label = fresh ? 'Start over' : 'Resume';
+    const flow = stop.flow && duplicate(stop.flow);
+    const source = frame().cards.find(c=>c.id===stop.card);
+    if (stop.card && !source) return announce('Restore the original source or make a new take.');
+    const current = frame().cards.find(c=>c.id===stop.reviewCard);
+    const changed = current && activeRevision(current)?.url !== stop.checkpoint?.draft?.url;
+    modal({title:label+' · '+detailsFor(stage).label,
+      description:fresh ? 'Launch a new attempt from the source. The earlier checkpoint stays in job history.'
+        : stop.job ? 'Use saved work and current board edits. This starts a new paid attempt.' : 'Continue with the remaining gates.',
+      body:`${stop.job ? '<label>New directions (optional)<textarea name="note" maxlength="2000" rows="3"></textarea></label>' : ''}
+        ${flow ? '<p>'+flow.path.map(key=>esc(detailsFor(key)?.label || key)).join(' → ')+'</p>' : ''}
+        ${changed && !fresh ? '<p>Your edited checkpoint will take priority.</p>' : ''}`,
+      footer:submitButton(label), onSubmit(values) {
+        if (target!==board() || target.flow || Object.values(target.frames).some(frameRunning)) throw Error('Reopen the stopped run.');
+        if (flow && flow.path.some(key=>!target.frames[key])) throw Error('The remaining gates changed. Choose a new range.');
+        closeDialog();
+        if (flow) {
+          target.flow = flow;
+          if (stop.job) flow.budget++; // Explicit authorization for this replacement attempt.
+        }
+        if (!stop.job) {
+          forgetStop(target,id);
+          advance(target);
+          return;
+        }
+        const note = [stop.note, trim(values.get('note'))].filter(Boolean).join('\n');
+        void makeStep(stage, {card:changed && !fresh ? current : source, note, recovery:stop,
+          resumeFrom:fresh ? undefined : stop.job, executorId:stop.client});
+      }});
+  }
+
   async function cancelStep(id) {
     const { target } = boardRuns.find(id) || {};
     if (!target) return;
-    if (target.flow) stopFlow(target,'Run cancelled');
+    if (target.flow) { target.flow.stopping = true; target.flow.reason = 'Stopping'; }
     await boardRuns.cancel(id);
     if (!boardRuns.find(id)) {
       if (watched && watched.job === id) watched.cancelled = true;
@@ -2224,7 +2295,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const added = phase.cards.find((entry) => entry.revisions?.some((revision) => revision.jobId === job.id));
     if (added && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { phase.pick = added.id; enqueueSave(); render(); }
     if (run.flowId && target.flow?.id===run.flowId && added) {
-      if (target.flow.directed) {
+      if (target.flow.stopping) {
+        keepStopped({target, stage});
+        enqueueSave();
+        render();
+      } else if (target.flow.directed) {
         stopFlow(target, earlier ? 'Inputs changed. Review the earlier result.' : 'Draft ready for review.');
         enqueueSave();
         render();
@@ -2262,6 +2337,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   }
 
   function showJob(id, job) {
+    const entry = boardRuns.find(id);
+    const replaced = findRun(entry?.phase,id)?.replaces;
+    if (replaced && entry.target.stops?.some(stop=>stop.id===replaced) && ['queued','working','ready'].includes(job?.status)) {
+      forgetStop(entry.target,replaced);
+      enqueueSave();
+      render();
+    }
     if (job?.status !== 'queued' && job?.status !== 'working') return clearLiveRun(id);
     live.set(id, Object.assign(live.get(id) || {}, { progress: job.progress, status: job.status, reviewStatus:job.reviewStatus }));
     if (job.progress?.model) void shootModel(id, job.progress.model);
@@ -3043,9 +3125,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     async 'flow-stop'() {
       const stage = board().flow.path[0];
       if (board().frames[stage].run) await cancelStep(board().frames[stage].run.job);
-      else {stopFlow(board(),'Run stopped');enqueueSave();render();}
+      else {keepStopped({target:board(), stage});enqueueSave();render();}
     },
     'flow-resume': () => advance(board()),
+    'review-stop': id => reviewStopped(id),
+    'resume-stop': id => resumeStopped(id, false),
+    'restart-stop': id => resumeStopped(id, true),
+    'hide-stop': id => { forgetStop(board(), id); enqueueSave(); render(); },
     'use-model': () => useModel(),
     'measure-gate': value => recordMeasurement(named(value)),
     'clip-cues': value => clipCues(named(value)),
