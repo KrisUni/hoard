@@ -473,7 +473,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (b.flow || Object.values(b.frames).some(frameRunning)) throw Error('A job is already running on this board.');
     closeDialog();
     delete b.runMessage;
-    b.flow = {...options,id:uid()};
+    b.flow = {...options,id:uid(), plan:[...options.path], limit:options.budget};
     advance(b);
   }
   function finishGate(target) {
@@ -2197,7 +2197,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         closeDialog();
         if (flow) {
           target.flow = flow;
-          if (stop.job) flow.budget++; // Explicit authorization for this replacement attempt.
+          if (stop.job) { flow.budget++; flow.limit = (flow.limit ?? flow.path.length) + 1; } // Explicit authorization for this replacement attempt.
         }
         if (!stop.job) {
           forgetStop(target,id);

@@ -103,3 +103,46 @@ Path('output/final.glb').write_bytes(next(f.read_bytes() for f in files if f.rea
         self.assertEqual(result["status"], "ready", result.get("message"))
         self.assertEqual(result["runId"], saved["runId"])
         self.assertEqual(len(self.jobs.handle("GET", "/api/jobs/"+new["id"]+"/run")["attempts"]), 2)
+
+    def test_paired_checkpoint_stop_and_restore_stays_with_its_owner(self):
+        from agent_bridge import PairedBridge
+        other = PairedBridge(self.state.connections._path("codex"))
+        command = {**self.request, "through":"whitebox", "skip":[], "budget":1}
+        first = self.codex.call("gate_command", command)
+        job = dict(job_id=first["job_id"])
+        brief = self.codex.call("claim", job)
+        path = Path(brief["outputDirectory"]) / "work.glb"
+        path.write_bytes(model())
+        checkpoint = self.codex.call("checkpoint", dict(job, path=str(path)))
+        self.assertEqual(self.codex.call("stop_run", job)["status"], "stopped")
+        self.assertEqual(self.codex.call("get_run", job)["attempts"][0]["checkpoint"], checkpoint)
+        with self.assertRaises(ValueError):
+            other.call("get_run", job)
+        follow = dict(command, request_id="second", resume_from=first["job_id"])
+        with self.assertRaises(ValueError):
+            other.call("gate_command", follow)
+        new = self.codex.call("gate_command", follow)
+        restored = self.codex.call("claim", dict(job_id=new["job_id"]))
+        self.assertEqual(restored["runId"], brief["runId"])
+        self.assertTrue(restored["inputs"][-1]["checkpoint"])
+        self.assertFalse(self.ws.load("boards")["data"]["boards"][0]["frames"]["whitebox"].get("approvalId"))
+
+    def test_server_enforces_path_and_review_even_if_client_advances(self):
+        board = self.board
+        board["gates"][0]["review"] = True
+        frame = board["frames"]["whitebox"]
+        frame.update(pick="first", passed=dict(cardId="first", revisionId="v1", automatic=True))
+        frame["cards"].append(dict(id="first", revisionId="v1", revisions=[dict(id="v1")]))
+        board["flow"] = dict(id="range", path=["geometry"], plan=["whitebox","geometry"], budget=1)
+        job = dict(stage="geometry", board="test", runId="range", _gateRun=True)
+        doc = dict(data=dict(boards=[board]))
+        with self.jobs._connect() as db:
+            with self.assertRaisesRegex(ValueError, "Review whitebox"):
+                production.authorize(db, job, doc)
+            frame.update(approvalId="ok", approvals=[dict(id="ok", cardId="first", revisionId="v1")])
+            production.authorize(db, job, doc)
+            frame["cards"][-1]["revisionId"] = "v2"
+            with self.assertRaisesRegex(ValueError, "source"):
+                production.authorize(db, job, doc)
+            with self.assertRaisesRegex(ValueError, "authorized"):
+                production.authorize(db, dict(job, stage="g_copy"), doc)

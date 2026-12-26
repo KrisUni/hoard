@@ -225,6 +225,8 @@ class Jobs:
     def _brief(self, job):
         fields = ("id", "board", "stage", "revision", "context", "request", "inputs", "maxVariants", "status")
         brief = {key: job[key] for key in fields}
+        if job.get("runId"):
+            brief["runId"] = job["runId"]
         if job.get("route"):
             brief["route"] = job["route"]
         if job.get("agent"):
@@ -377,6 +379,8 @@ class Jobs:
 
     def _dispatch(self, db, document, board, command, client, handle):
         payload = server_runs.brief(self.workspace, document, board, command, previews=self.preview_index())
+        if command.get("resume_from"):
+            payload["resumeFrom"] = command["resume_from"]
         payload.update(agent=client, commandHandle=handle, requestId=secrets.token_hex(16), model="")
         return self._create(payload, transaction=db, board_revision=document["revision"])
 
@@ -505,7 +509,7 @@ class Jobs:
                           (payload["board"], bool(payload.get("_serverRun")))).fetchone():
                 raise ValueError("This board is already running. Finish or cancel the current job first.")
             if handle:
-                gate_control.bind_run(db, document, handle, payload, request_id)
+                gate_control.bind_run(db, document, handle, payload, request_id, resume)
             if parent:
                 if parent.get("_targetWorker"):
                     db.execute("""UPDATE gate_commands SET routing=json_set(routing, '$.latest', ?)
@@ -546,6 +550,8 @@ class Jobs:
                 if db.execute("SELECT 1 FROM jobs WHERE json_extract(data, '$.resumedFrom')=? AND status IN ('queued','working','stopping')", (resume,)).fetchone():
                     raise ValueError("The checkpoint is already running.")
                 production.restore(job, previous, self.workspace)
+            if job.get("runId"):
+                production.authorize(db, job, document)
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
                        (job["id"], job["board"], job["kind"], job["status"], now, json.dumps(job)))
         if launch:
@@ -911,6 +917,15 @@ class Jobs:
 
         # Rendering and large file reads must leave cancellation and polling responsive.
         name, data = draft_review.candidate(body.get("path"), getattr(self.connections.cfg, "base", self.root.parent), self.root.parent, job_id)
+        if op == "checkpoint":
+            files = checkpoints.save(self.workspace, [(name, data)])
+            if not files:
+                raise ValueError("Choose a supported complete model or texture for this checkpoint.")
+            with self._connect(write=True) as db:
+                job = claimed(db)
+                if checkpoints.record(job, files, _stamp()):
+                    self._save(db, job)
+                return job["checkpoint"]
         if op == "file":
             with self._connect(write=True) as db:
                 return self._attach(db, claimed(db), name, data)
@@ -1002,7 +1017,7 @@ class Jobs:
         op = body.get("op")
         if op == "card_picture":
             return self._card_picture(body)
-        if op in ("review", "picture", "file"):
+        if op in ("review", "picture", "file", "checkpoint"):
             return self._exchange_file(body, permitted)
         if op == "ensure_workflow":
             return server_runs.ensure_workflow(self.workspace, body)
@@ -1019,6 +1034,20 @@ class Jobs:
             if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
                 raise ValueError("Choose an assigned job ID.")
             job = self._get(db, job_id)
+            if op == "get_run" and permitted(job) and job.get("runId"):
+                visible = [j for j in production.history(db, job) if permitted(j)]
+                result = production.summary(visible)
+                latest = visible[-1]
+                board, flow = production.flow_for(self.workspace.load("boards"), latest)
+                if flow.get("id") == latest["runId"]:
+                    result.update(remaining=flow.get("path"), waiting=flow.get("reason"))
+                if latest["status"] == "queued":
+                    result["next_job_id"] = latest["id"]
+                return result
+            if op == "stop_run" and permitted(job) and job.get("_worker") == body.get("worker") and job.get("runId"):
+                if job["status"] == "working":
+                    self._state(db, job, "stopped", "Stopped by the paired agent.")
+                return dict(status=job["status"], checkpoint=job.get("checkpoint"))
             if not permitted(job) or (job["status"] in TERMINAL and not (
                     job["status"] == "ready" and op == "finish")):
                 raise ValueError("This job is unavailable to this connection.")

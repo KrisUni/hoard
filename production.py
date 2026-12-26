@@ -30,7 +30,7 @@ def identify(job, document, parent=None):
 
 def history(db, job):
     rows = db.execute("""SELECT data FROM jobs WHERE board=? AND json_extract(data, '$.runId')=?
-                         ORDER BY rowid""", (job["board"], job.get("runId", job["id"])))
+                         ORDER BY rowid""", (job["board"], job["runId"]))
     return [json.loads(row[0]) for row in rows]
 
 
@@ -75,3 +75,46 @@ def restore(job, previous, workspace):
                                   sha256=entry["sha256"], draft=name, bytes=size, checkpoint=True))
     job["_savedFiles"] = previous["_savedFiles"]
     job["checkpoint"] = previous["checkpoint"]
+
+
+def authorize(db, job, document):
+    """The editor proposes a transition. Only a saved, permitted, reviewed path can launch it."""
+    from registry import _Boards
+    board, flow = flow_for(document, job)
+    if not flow or not job.get("_gateRun"):
+        return
+    stage = job["stage"]
+    if (job["runId"] != flow.get("id") or not flow.get("path") or flow["path"][0] != stage
+            or flow.get("stopping") or flow.get("budget", -1) < 0):
+        raise ValueError("This gate is not the next authorized step. Refresh the board.")
+    if flow.get("client") and job["agent"] != flow["client"]:
+        raise ValueError("The executor changed. Check the remaining gates.")
+    gates = {gate["id"]: gate for gate in board["gates"]}
+    path = flow.get("plan", flow["path"])
+    if stage not in path or len(set(path)) != len(path) or not all(i in gates for i in path):
+        raise ValueError("The workflow changed. Review the remaining gates.")
+    previous = history(db, job)
+    if any(row["status"] in ("queued", "working", "stopping") for row in previous):
+        raise ValueError("A production attempt is still running.")
+    if len(previous) >= flow.get("limit", len(path)) and not job.get("resumedFrom"):
+        raise ValueError("Production job budget reached. Review the remaining gates.")
+    registry = _Boards(document["data"])
+    for key in path[:path.index(stage)]:
+        gate = gates[key]
+        if key in flow.get("skip", []) and not gate.get("locked"):
+            continue
+        frame = board["frames"][key]
+        approval = next((a for a in frame.get("approvals", []) if a.get("id") == frame.get("approvalId")), None)
+        required = (gate.get("locked") or flow.get("policy") == "every" or
+                    (gate.get("review") and flow.get("policy") != "none"))
+        decision = approval if required else frame.get("passed") or approval
+        if not decision or (required and decision.get("automatic")):
+            raise ValueError(f"Review {gate['label']} before continuing.")
+        card = registry.card(board["id"], key, decision["cardId"])
+        if (not card or card.get("revisionId") != decision["revisionId"] or registry.stale(decision)
+                or (required and frame.get("pick") != card["id"])):
+            raise ValueError(f"The source for {gate['label']} changed. Review it first.")
+        revision = next((r for r in card["revisions"] if r["id"] == decision["revisionId"]), {})
+        if revision.get("earlier") or (revision.get("assessment") or {}).get("passed") is False:
+            raise ValueError("An unfinished or failed assessment cannot advance this run.")
+    job["plan"] = path
