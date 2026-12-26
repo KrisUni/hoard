@@ -23,6 +23,7 @@ import agent_context
 import draft_review
 import gate_control
 import model_checks
+import production
 import server_runs
 from connections import AGENTS, build_methods, executable, model_name
 from progress import Progress
@@ -188,8 +189,10 @@ class Jobs:
 
     def _state(self, db, job, status, message=None):
         job["status"] = status
-        if status in TERMINAL and (progress := self._progress.get(job["id"])):
-            if tokens := progress.tokens():
+        if status in TERMINAL:
+            progress = self._progress.get(job["id"])
+            production.finish(job, progress, _stamp())
+            if progress and (tokens := progress.tokens()):
                 job["tokens"] = tokens
         job["message"] = message
         job["activity"].append({"at": _stamp(), "status": status, "message": message})
@@ -528,6 +531,7 @@ class Jobs:
                 "bridgeKey": "k" + secrets.token_urlsafe(32) if payload["kind"] == "manual" and not agent else None,
                 "_fingerprint": fingerprint, "_worker": None, "_launchPid": os.getpid() if launch else None,
             }
+            production.identify(job, document, parent)
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
                        (job["id"], job["board"], job["kind"], job["status"], now, json.dumps(job)))
         if launch:
@@ -1182,6 +1186,12 @@ class Jobs:
         if len(parts) < 3 or not JOB_ID.fullmatch(parts[2]):
             raise ValueError("Unknown job endpoint.")
         job_id = parts[2]
+        if method == "GET" and parts[3:] == ["run"]:
+            with self._connect() as db:
+                job = self._get(db, job_id)
+                if not job.get("runId"):
+                    raise ValueError("This job has no production history.")
+                return production.summary([self._public(j) for j in production.history(db, job)])
         if method == "GET" and len(parts) == 3:
             with self._connect() as db:
                 return self._public(self._get(db, job_id))

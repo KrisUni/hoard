@@ -393,8 +393,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   }
   function updateUsage(jobs) {
     if (!Array.isArray(jobs)) return;
-    usageJobs = new Map(jobs.filter(job => job.launch || job.agent || job.tokens).map(({ id, board, stage, model, agent, status, created, tokens, request, messages, buildWith, rerun }) =>
-      [id, { board, stage, model, agent, status, created, tokens, request, messages, buildWith, rerun }]));
+    usageJobs = new Map(jobs.filter(job => job.launch || job.agent || job.tokens).map(({ id, board, stage, model, agent, status, created, tokens, request, messages, buildWith, rerun, runId, providerUSD, elapsedSeconds, continuation }) =>
+      [id, { board, stage, model, agent, status, created, tokens, request, messages, buildWith, rerun, runId, providerUSD, elapsedSeconds, continuation }]));
     const label = host.querySelector('[data-sb-action="tokens"] span');
     if (label) label.textContent = usageLabel();
     const details = dialog.querySelector('[data-sb-usage]');
@@ -407,8 +407,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const count = reported.reduce((total, job) => total + tokenCount(job.tokens), 0);
     const summary = reported.length ? `${count.toLocaleString()} new tokens${reported.length < jobs.length ? ' (partial)' : ''} · ${reported.length} of ${jobs.length} runs reported usage` : 'No token counts reported yet';
     return `<h3>${summary}</h3><p>New tokens only: cache reads, where an agent rereads its own conversation, are left out. Running totals can change. Runs without reported counts are excluded.</p>
-      ${jobs.map(({stage, model, agent, status, created, tokens}) => {
-        const name = [detailsFor(stage)?.label || board().removedGates?.find(item=>item.gate.id===stage)?.gate.label || stage, agent, model, dateLabel(created), status].filter(Boolean).join(' · ');
+      ${[...new Set(jobs.map(j=>j.runId).filter(Boolean))].map(id=>{
+        const attempts = jobs.filter(j=>j.runId===id);
+        const priced = attempts.filter(j=>Number.isFinite(j.providerUSD));
+        const cost = priced.length ? '$'+priced.reduce((sum,j)=>sum+j.providerUSD,0).toFixed(3)+' reported for '+priced.length+'/'+attempts.length+' jobs' : 'Cost unavailable';
+        return `<p>Run ${esc(id.slice(0,8))} · ${attempts.length} jobs · ${attempts.reduce((sum,j)=>sum+(j.elapsedSeconds||0),0)}s recorded · ${cost}</p>`;
+      }).join('')}
+      ${jobs.map(({stage, model, agent, status, created, tokens, runId, providerUSD, continuation}) => {
+        const name = [detailsFor(stage)?.label || board().removedGates?.find(item=>item.gate.id===stage)?.gate.label || stage, agent, model, dateLabel(created), status, runId?.slice(0,8), continuation, Number.isFinite(providerUSD) && '$'+providerUSD.toFixed(3)].filter(Boolean).join(' · ');
         const pending = status === 'queued' || status === 'working';
         return `<div class="sb-usage-row"><span>${esc(name)}</span>
           <strong>${tokens ? esc(tokenLabel(tokens)) : pending ? 'Waiting for usage' : 'Usage unavailable'}</strong>
