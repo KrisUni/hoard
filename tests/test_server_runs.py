@@ -128,6 +128,30 @@ class BrowserFreeTests(unittest.TestCase):
             self.assertEqual([pin["cardId"] for pin in brief["dependencies"]], expected)
             self.assertIn("old", brief["context"], "the picked card still travels with the job")
 
+    def test_an_approved_model_runs_after_the_card_it_was_made_from_is_removed(self):
+        doc = self.ws.load("boards")
+        board = doc["data"]["boards"][0]
+        kinds = ("texturing", "skinning", "animation")
+        board["gates"] = [dict(id=kind, kind=kind, label=kind) for kind in kinds]
+        board["frames"] = {kind: dict(cards=[]) for kind in kinds}
+        for kind in ("texturing", "skinning"):
+            revision = dict(self.ws.upload(kind + ".glb", self.model), id=kind, title=kind)
+            board["frames"][kind] = dict(pick=kind, cards=[dict(id=kind, caption=kind, revisionId=kind, revisions=[revision])])
+        pin = lambda card: dict(boardId="test", stage="texturing", cardId=card, revisionId=card, cardOnly=True)
+        skinning = board["frames"]["skinning"]
+        skinning["cards"][0]["revisions"][0]["dependencies"] = [pin("removed")]
+        run = lambda: server_runs.brief(self.ws, doc, board, dict(gate="animation"))
+        with self.assertRaisesRegex(ValueError, "Review the changed source"):
+            run()
+        approval = dict(id="ok", cardId="skinning", revisionId="skinning", dependencies=[pin("texturing")])
+        skinning.update(approvals=[approval], approvalId="ok")
+        self.assertEqual([item["cardId"] for item in run()["dependencies"]], ["skinning"])
+        reference = dict(board="test", stage="skinning", card="skinning", revision_id="skinning")
+        for change in (dict(revisionId="other"), dict(dependencies=[pin("removed")])):
+            skinning["approvals"] = [dict(approval, **change)]
+            with self.assertRaisesRegex(ValueError, "Review the changed source|Source changed"):
+                server_runs.brief(self.ws, doc, board, dict(gate="animation", references=[reference]))
+
     def test_a_mixed_board_pins_the_model_and_the_motion(self):
         doc = self.ws.load("boards")
         board = doc["data"]["boards"][0]
