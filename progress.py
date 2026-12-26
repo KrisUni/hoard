@@ -3,6 +3,7 @@
 from collections import deque
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import PurePosixPath
 import queue
 import threading
@@ -52,6 +53,8 @@ class Progress:
         self._messages = {}
         self._streams = {}
         self._result = None
+        self.cost = None
+        self.session_id = None
         # What a client that reads messages while it works still has to get, as lines for its input. None ends the input.
         self.outbox = queue.SimpleQueue()
         self.listening = False
@@ -148,7 +151,12 @@ class Progress:
 
     def _usage(self, event):
         kind = event.get("type")
+        if kind == "thread.started" and isinstance(event.get("thread_id"), str):
+            self.session_id = str(uuid.UUID(event["thread_id"]))
         if kind == "result":
+            amount = event.get("total_cost_usd")
+            if type(amount) in (float, int) and 0 <= amount < 10**9 and math.isfinite(amount):
+                self.cost = amount
             # The final model totals cover the whole Claude run. Never add
             # them to the provisional stream counts for the same messages.
             models = event.get("modelUsage")

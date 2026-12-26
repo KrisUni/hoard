@@ -20,9 +20,11 @@ import threading
 from urllib.parse import unquote, urlsplit
 
 import agent_context
+import checkpoints
 import draft_review
 import gate_control
 import model_checks
+import production
 import server_runs
 from connections import AGENTS, build_methods, executable, model_name
 from progress import Progress
@@ -39,7 +41,7 @@ JOB_ID = re.compile(r"[a-f0-9]{32}")
 TOKEN = re.compile(r"[a-zA-Z0-9_-]{20,128}")
 INPUT_ROUTES = ("/thumb/", "/file/", "/storyboard-art/")
 METHODS = {"manual", "blender"}
-TERMINAL = {"ready", "cancelled", "failed"}
+TERMINAL = {"ready", "cancelled", "failed", "stopped"}
 
 
 def _stamp():
@@ -110,6 +112,7 @@ class Jobs:
         )}
         self.tools["antigravity"] |= shutil.which("antigravity") is not None
         self.connections = None
+        self._runtime = secrets.token_hex(16)
         self._direct = {}
         self._progress = {}  # job ID -> what its direct run is doing now
         self._logs = {}  # job ID -> what a finished direct run said and did, until Hoard closes
@@ -128,10 +131,12 @@ class Jobs:
             db.execute("CREATE INDEX IF NOT EXISTS jobs_next ON jobs(kind, status)")
         # Recover interrupted direct runs without replaying a provider request.
         with self._connect(write=True) as db:
-            rows = db.execute("SELECT data FROM jobs WHERE kind='manual' AND status IN ('working','queued')").fetchall()
+            rows = db.execute("SELECT data FROM jobs WHERE kind='manual' AND status IN ('working','queued','stopping')").fetchall()
             for raw, in rows:
                 job = json.loads(raw)
-                if job.get("launch") and os.name == "posix" and job.get("_launchPid"):
+                if job.get("launch") and (job.get("_gateRun") or job.get("customRun")):
+                    self._state(db, job, "stopped", "Hoard restarted. Review saved progress before resuming.")
+                elif job.get("launch") and os.name == "posix" and job.get("_launchPid"):
                     try:
                         os.kill(job["_launchPid"], 0)
                     except ProcessLookupError:
@@ -161,7 +166,7 @@ class Jobs:
                 for job_id in list(self._direct):
                     job = self._get(db, job_id)
                     if job["status"] not in TERMINAL:
-                        self._state(db, job, "failed", "Hoard stopped during the run. Retry to start a new job.")
+                        self._state(db, job, "stopping" if job.get("_gateRun") or job.get("customRun") else "failed", "Hoard stopped during the run.")
         if self._worker:
             self._worker.join(timeout=1)
         for thread in list(self._direct.values()):
@@ -188,8 +193,10 @@ class Jobs:
 
     def _state(self, db, job, status, message=None):
         job["status"] = status
-        if status in TERMINAL and (progress := self._progress.get(job["id"])):
-            if tokens := progress.tokens():
+        if status in TERMINAL:
+            progress = self._progress.get(job["id"])
+            production.finish(job, progress, _stamp())
+            if progress and (tokens := progress.tokens()):
                 job["tokens"] = tokens
         job["message"] = message
         job["activity"].append({"at": _stamp(), "status": status, "message": message})
@@ -219,6 +226,8 @@ class Jobs:
     def _brief(self, job):
         fields = ("id", "board", "stage", "revision", "context", "request", "inputs", "maxVariants", "status")
         brief = {key: job[key] for key in fields}
+        if job.get("runId"):
+            brief["runId"] = job["runId"]
         if job.get("route"):
             brief["route"] = job["route"]
         if job.get("agent"):
@@ -371,6 +380,8 @@ class Jobs:
 
     def _dispatch(self, db, document, board, command, client, handle):
         payload = server_runs.brief(self.workspace, document, board, command, previews=self.preview_index())
+        if command.get("resume_from"):
+            payload["resumeFrom"] = command["resume_from"]
         payload.update(agent=client, commandHandle=handle, requestId=secrets.token_hex(16), model="")
         return self._create(payload, transaction=db, board_revision=document["revision"])
 
@@ -385,7 +396,7 @@ class Jobs:
         intent = body["gateIntent"]
         if not isinstance(intent, dict):
             raise ValueError("Invalid gate request.")
-        command = dict(gate=stage, action="run", **{k: intent[k] for k in ("card", "revision_id", "note") if k in intent})
+        command = dict(gate=stage, action="run", **{k: intent[k] for k in ("card", "revision_id", "note", "only_parts") if k in intent})
         gate_control._check_alternate(board, command)
         skipped = (board.get("flow") or {}).get("skip", [])
         brief = server_runs.brief(self.workspace, document, board, command, local=local,
@@ -405,6 +416,8 @@ class Jobs:
             else:
                 existing.pop("background", None)
                 existing["role"] = item["role"]
+        if "onlyParts" in body:
+            raise ValueError("Choose parts on the saved gate.")
         return {**body, **brief}
 
     def _create(self, body, parent=None, *, transaction=None, board_revision=None):
@@ -423,6 +436,10 @@ class Jobs:
         if board_revision is not None and self.workspace.changed_since(
                 {payload["board"], *(pin["boardId"] for pin in payload["dependencies"])}, board_revision):
             raise ValueError("Board changed. Inspect the gates again.")
+        if parent and parent.get("onlyParts"):
+            payload["onlyParts"] = parent["onlyParts"]
+        elif body.get("onlyParts") and (transaction is not None or "gateIntent" in body):
+            payload["onlyParts"] = body["onlyParts"]
         if transaction is not None or (parent and parent.get("_serverRun")):
             payload["_serverRun"] = True
         gate_control.check_lock(document, payload["board"], payload["stage"],
@@ -453,6 +470,8 @@ class Jobs:
                 raise ValueError("This script was not made with the current pairing. Make it with an agent instead.")
             model = route["model"] if "model" in route else self.connections.describe(agent)["model"]
             payload.update(agent=agent, launch=launch, model=model_name(model), _pair=fingerprint)
+        if agent and route.get("customRun") is True and not rerun and "gateIntent" not in body and not body.get("commandHandle"):
+            payload["customRun"] = True
         if agent and not launch:
             for field, default, maximum in (("maxReviews", 2, 5), ("reviewTokenBudget", 0, 1000000)):
                 value = route.get(field, default)
@@ -476,7 +495,17 @@ class Jobs:
             payload["_targetWorker"] = parent["_targetWorker"]
             gate_control.check_target(document, payload)
         inputs = body.get("inputs", [])
-        identity = [payload, inputs, parent and parent["id"]]
+        resume = body.get("resumeFrom")
+        if resume is not None and (not isinstance(resume, str) or not JOB_ID.fullmatch(resume)
+                                   or not agent or rerun or (parent and (not parent.get("customRun") or resume != parent["id"]))):
+            raise ValueError("Choose a stopped attempt to resume.")
+        attempt = body.get("attemptFrom")
+        if attempt is not None and (not isinstance(attempt, str) or not JOB_ID.fullmatch(attempt)
+                                    or "gateIntent" not in body or parent or resume or handle or rerun or not agent):
+            raise ValueError("Choose one earlier gate attempt.")
+        identity = [payload, inputs, parent and parent["id"], resume]
+        if attempt:
+            identity.append(attempt)
         if handle:
             identity.append(handle)
         fingerprint = _digest(json.dumps(identity, sort_keys=True).encode())
@@ -495,13 +524,13 @@ class Jobs:
                           (payload["board"], bool(payload.get("_serverRun")))).fetchone():
                 raise ValueError("This board is already running. Finish or cancel the current job first.")
             if handle:
-                gate_control.bind_run(db, document, handle, payload, request_id)
+                gate_control.bind_run(db, document, handle, payload, request_id, resume)
             if parent:
                 if parent.get("_targetWorker"):
                     db.execute("""UPDATE gate_commands SET routing=json_set(routing, '$.latest', ?)
                                   WHERE status='started' AND json_extract(routing, '$.latest')=?""",
                                (request_id, parent["id"]))
-                snapshots = parent["inputs"]
+                snapshots = [item for item in parent["inputs"] if not item.get("checkpoint")]
                 input_origin = parent.get("inputOrigin", parent["id"])
             else:
                 try:
@@ -528,12 +557,27 @@ class Jobs:
                 "bridgeKey": "k" + secrets.token_urlsafe(32) if payload["kind"] == "manual" and not agent else None,
                 "_fingerprint": fingerprint, "_worker": None, "_launchPid": os.getpid() if launch else None,
             }
+            production.identify(job, document, parent)
+            if job.get("runId") and ("gateIntent" in body or job.get("_serverRun") or (resume and not parent)):
+                job["_gateRun"] = True
+            if attempt:
+                previous = self._get(db, attempt)
+                production.link_attempt(job, previous)
+            if resume:
+                previous = self._get(db, resume)
+                if db.execute("SELECT 1 FROM jobs WHERE json_extract(data, '$.resumedFrom')=? AND status IN ('queued','working','stopping')", (resume,)).fetchone():
+                    raise ValueError("The checkpoint is already running.")
+                production.restore(job, previous, self.workspace)
+            if job.get("runId"):
+                production.authorize(db, job, document)
+                production.session(db, job, self._runtime)
+            prior_context = job.pop("_priorContext", None)
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
                        (job["id"], job["board"], job["kind"], job["status"], now, json.dumps(job)))
         if launch:
             # Only a new explicit request starts an external process. Queue replay,
             # idempotent retries, backups and server restarts cannot trigger one.
-            worker = threading.Thread(target=self._run_direct, args=(job,), daemon=True)
+            worker = threading.Thread(target=self._run_direct, args=(job, prior_context), daemon=True)
             self._direct[request_id] = worker
             worker.start()
         self._wake.set()
@@ -784,12 +828,26 @@ class Jobs:
             raise ValueError("A draft result must be nonempty and at most 16 MiB.")
         return self._attach(db, job, name, content)
 
+    def _combine(self, job, name, content):
+        if not job.get("onlyParts"):
+            return content
+        import part_revision
+        from model_checks import inspect
+        if not name.lower().endswith(".glb"):
+            raise ValueError("Return a GLB with the selected parts.")
+        original = self.workspace.draft(job["inputs"][0]["draft"]).read_bytes()
+        combined = part_revision.compose(original, job["onlyParts"], content)
+        if inspect(combined).get("error"):
+            raise ValueError("Could not verify the combined GLB.")
+        return combined
+
     def _attach(self, db, job, name, content):
+        content = self._combine(job, name, content)
         digest = _digest(content)
         prior = next((result for result in job["results"] if result["sha256"] == digest and result["name"] == name), None)
         if prior:
             return prior
-        if job["status"] in {"ready", "failed"} or len(job["results"]) >= job["maxVariants"]:
+        if job["status"] in {"ready", "failed", "stopped", "stopping"} or len(job["results"]) >= job["maxVariants"]:
             raise ValueError("This job has reached its result limit. Start a new brief to add another alternative.")
         review = job.get("_review")
         if review and name.lower().endswith(".glb"):
@@ -893,6 +951,17 @@ class Jobs:
 
         # Rendering and large file reads must leave cancellation and polling responsive.
         name, data = draft_review.candidate(body.get("path"), getattr(self.connections.cfg, "base", self.root.parent), self.root.parent, job_id)
+        if op == "checkpoint":
+            if name.lower().endswith(".glb"):
+                data = self._combine(job, name, data)
+            files = checkpoints.save(self.workspace, [(name, data)])
+            if not files:
+                raise ValueError("Choose a supported complete model or texture for this checkpoint.")
+            with self._connect(write=True) as db:
+                job = claimed(db)
+                if checkpoints.record(job, files, _stamp()):
+                    self._save(db, job)
+                return job["checkpoint"]
         if op == "file":
             with self._connect(write=True) as db:
                 return self._attach(db, claimed(db), name, data)
@@ -908,6 +977,7 @@ class Jobs:
             self._save(db, job)
         try:
             from model_checks import inspect
+            data = self._combine(job, name, data)
             review = draft_review.render(data, self.blender, self.workspace)
             review["modelStats"] = inspect(data)
         except (ValueError, RecursionError, TypeError) as exc:
@@ -984,7 +1054,7 @@ class Jobs:
         op = body.get("op")
         if op == "card_picture":
             return self._card_picture(body)
-        if op in ("review", "picture", "file"):
+        if op in ("review", "picture", "file", "checkpoint"):
             return self._exchange_file(body, permitted)
         if op == "ensure_workflow":
             return server_runs.ensure_workflow(self.workspace, body)
@@ -1001,6 +1071,20 @@ class Jobs:
             if not isinstance(job_id, str) or not JOB_ID.fullmatch(job_id):
                 raise ValueError("Choose an assigned job ID.")
             job = self._get(db, job_id)
+            if op == "get_run" and permitted(job) and job.get("runId"):
+                visible = [j for j in production.history(db, job) if permitted(j)]
+                result = production.summary(visible)
+                latest = visible[-1]
+                board, flow = production.flow_for(self.workspace.load("boards"), latest)
+                if flow.get("id") == latest["runId"]:
+                    result.update(remaining=flow.get("path"), waiting=flow.get("reason"))
+                if latest["status"] == "queued":
+                    result["next_job_id"] = latest["id"]
+                return result
+            if op == "stop_run" and permitted(job) and job.get("_worker") == body.get("worker") and job.get("runId"):
+                if job["status"] == "working":
+                    self._state(db, job, "stopped", "Stopped by the paired agent.")
+                return dict(status=job["status"], checkpoint=job.get("checkpoint"))
             if not permitted(job) or (job["status"] in TERMINAL and not (
                     job["status"] == "ready" and op == "finish")):
                 raise ValueError("This job is unavailable to this connection.")
@@ -1078,7 +1162,14 @@ class Jobs:
                 if job.get("agent") == agent:
                     self._state(db, job, "cancelled", "Connection revoked. Pair again to retry.")
 
-    def _run_direct(self, requested):
+    def _checkpoint(self, job_id, files, scripts):
+        saved = checkpoints.save(self.workspace, files, scripts)
+        with self._connect(write=True) as db:
+            job = self._get(db, job_id)
+            if job["status"] in ("working", "stopping") and checkpoints.record(job, saved, _stamp()):
+                self._save(db, job)
+
+    def _run_direct(self, requested, prior_context=None):
         job_id = requested["id"]
         agent = requested["agent"]
 
@@ -1086,7 +1177,7 @@ class Jobs:
             if self._stop.is_set():
                 return True
             with self._connect() as db:
-                return self._get(db, job_id)["status"] in TERMINAL
+                return self._get(db, job_id)["status"] in TERMINAL | {"stopping"}
 
         try:
             from cli_runner import UNFINISHED, UnfinishedRun, run_client
@@ -1099,6 +1190,8 @@ class Jobs:
                 if job["status"] != "queued":
                     return
                 self._state(db, job, "working", f"Running the {'saved script' if job.get('rerun') else 'selected CLI'} in a temporary directory.")
+            if prior_context is not None:
+                job["_priorContext"] = prior_context
             inputs = []
             for item in job["inputs"]:
                 if item.get("textOnly"):
@@ -1115,6 +1208,13 @@ class Jobs:
                 if kept := self._scripts(item["sha256"]):
                     item["scripts"] = kept  # for this run only: this copy of the job is never saved
             progress = self._progress[job_id] = Progress()
+            if job.get("runId"):
+                def save_progress(files, scripts):
+                    if job.get("onlyParts"):
+                        files = [(n, self._combine(job, n, data) if n.lower().endswith(".glb") else data)
+                                 for n, data in files]
+                    self._checkpoint(job_id, files, scripts)
+                progress.checkpoint = save_progress
             blender = self.blender if job.get("buildWith") == "blender" else None
             writer = job_id  # the agent run that the scripts and their input names belong to
             if job.get("rerun"):
@@ -1127,6 +1227,8 @@ class Jobs:
                 current = self._get(db, job_id)
                 if current["status"] != "working" or self._stop.is_set():
                     return
+                if current.get("continuous") and agent == "codex" and progress.session_id:
+                    current["_session"] = progress.session_id
                 for name, raw in results:
                     self._attach(db, current, name, raw)
                     self._keep_run(writer, raw, scripts, progress.report)
@@ -1134,8 +1236,10 @@ class Jobs:
         except Exception as exc:
             with self._connect(write=True) as db:
                 job = self._get(db, job_id)
-                if job["status"] not in TERMINAL:
+                if job["status"] not in TERMINAL and job["status"] != "stopping":
                     message = str(exc) if isinstance(exc, ValueError) else "Agent run failed. Check CLI setup and sign-in."
+                    if job.get("_resumeSession") and not job.get("checkpoint"):
+                        message += " Retry to restore the saved gate inputs in a fresh session."
                     if isinstance(exc, UnfinishedRun):
                         with suppress(OSError, ValueError):  # the run still has to end as failed
                             # Not through _attach: a full job would become ready, and a flow would build on this draft.
@@ -1146,6 +1250,10 @@ class Jobs:
                                         "choose Custom agent request and add it to the board.")
                     self._state(db, job, "failed", message)
         finally:
+            with self._connect(write=True) as db:
+                current = self._get(db, job_id)
+                if current["status"] == "stopping":
+                    self._state(db, current, "stopped", "Stopped. Review the saved work before continuing.")
             self._direct.pop(job_id, None)
             if progress := self._progress.get(job_id):
                 self._logs[job_id] = progress.log()
@@ -1182,6 +1290,12 @@ class Jobs:
         if len(parts) < 3 or not JOB_ID.fullmatch(parts[2]):
             raise ValueError("Unknown job endpoint.")
         job_id = parts[2]
+        if method == "GET" and parts[3:] == ["run"]:
+            with self._connect() as db:
+                job = self._get(db, job_id)
+                if not job.get("runId"):
+                    raise ValueError("This job has no production history.")
+                return production.summary([self._public(j) for j in production.history(db, job)])
         if method == "GET" and len(parts) == 3:
             with self._connect() as db:
                 return self._public(self._get(db, job_id))
@@ -1208,14 +1322,18 @@ class Jobs:
                 job.setdefault("messages", []).append(text)
                 self._save(db, job)
             return self.run_log(job_id)
-        if op == "retry":
+        if op in ("retry", "resume"):
             with self._connect() as db:
                 job = self._get(db, job_id)
             if job["kind"] == "capture":
                 raise ValueError("Request a new capture instead of retrying.")
             if job["kind"] == "apply":
                 raise ValueError("Stage the plan again instead of retrying.")
-            if job["status"] not in {"cancelled", "failed"}:
+            if op == "resume":
+                if not job.get("customRun"):
+                    raise ValueError("Resume from the original gate or paired chat.")
+                return self._create(dict(requestId=body.get("requestId"), resumeFrom=job_id), parent=job)
+            if job["status"] not in {"cancelled", "failed"} and not (job.get("customRun") and job["status"]=="stopped"):
                 raise ValueError("Only a cancelled or failed job can be retried.")
             return self._create(body, parent=job)
         with self._connect(write=True) as db:
@@ -1231,7 +1349,12 @@ class Jobs:
                 job["dismissed"] = True
                 self._save(db, job)
             elif op == "cancel" and job["status"] not in TERMINAL:
-                self._state(db, job, "cancelled", "Cancelled. Existing and late drafts are still available for review.")
+                if job.get("_gateRun") or job.get("customRun"):
+                    waiting = job.get("launch") and job["status"] in ("working", "stopping")
+                    self._state(db, job, "stopping" if waiting else "stopped",
+                                "Stopping and saving work." if waiting else "Stopped. Saved checkpoints are retained.")
+                else:
+                    self._state(db, job, "cancelled", "Cancelled. Existing and late drafts are still available for review.")
             elif job.get("launch") and op in {"result", "finish"}:
                 raise ValueError("This direct run accepts only its own results.")
             elif op == "result" and job["kind"] == "manual":

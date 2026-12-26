@@ -49,6 +49,7 @@ export function forkBranch(data, boardId, title) {
   for (const board of boards) {
     remapPins(board, ids);
     delete board.flow;
+    delete board.stops;
     if (board.control !== '') delete board.control;
     delete board.suggestedGates;
     delete board.runMessage;

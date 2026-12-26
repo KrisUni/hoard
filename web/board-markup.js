@@ -47,7 +47,21 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       ${button('overview', 'History', 'history', { ...compact, pressed: overview })}
       ${gates.modeFor(getBoard().recipe) ? button('gates','Gates','list',compact) : ''}
       ${getBoard().gates && !getBoard().flow ? button('gate-run','Run…','sparkle',compact) : ''}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button>
-      </div><div class="sb-actions">${button('tokens', usageLabel(), '', { css:'sb-quiet', title:'View token usage for this board' })}<span class="sb-status" role="status"></span></div></header>${flowBar()}${(getBoard().suggestedGates || []).map(suggestionBar).join('')}${stageKeys(getBoard()).map(runBar).join('')}`;
+      </div><div class="sb-actions">${button('tokens', usageLabel(), '', { css:'sb-quiet', title:'View token usage for this board' })}<span class="sb-status" role="status"></span></div></header>${flowBar()}${(getBoard().stops || []).map(stoppedBar).join('')}${(getBoard().suggestedGates || []).map(suggestionBar).join('')}${stageKeys(getBoard()).map(runBar).join('')}`;
+  }
+
+  function stoppedBar(stop) {
+    const action = {value:stop.id, css:'sb-quiet'};
+    const stage = getBoard().frames[stop.stage] && detailsFor(stop.stage)?.label;
+    const checkpoint = stop.checkpoint;
+    const state = stop.failed ? 'Interrupted' : 'Stopped';
+    const detail = checkpoint ? checkpoint.files+(checkpoint.files===1 ? ' file saved' : ' files saved') : stop.job ? 'No saved draft' : 'Progress saved';
+    return `<div class="sb-run-bar" data-stopped="${esc(stop.id)}">
+      <span role="status">${esc(stage || 'Removed gate')} · ${state} · ${detail}</span>
+      ${stage && checkpoint?.draft ? button('review-stop','Review draft','image',action) : ''}
+      ${stage && (checkpoint || !stop.job) ? button('resume-stop','Resume','sparkle',action) : ''}
+      ${stage && stop.job && !stop.flow?.commandHandle ? button('restart-stop','Start over','redo',action) : ''}
+      ${button('hide-stop','Dismiss','close',{...action, iconOnly:true})}</div>`;
   }
 
   function flowBar() {
@@ -88,7 +102,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       ${button('stage', label, 'down', { ...action, value: stage, title: `Show ${name}` })}
       ${run.error
         ? `<span role="alert" title="${esc(run.error)}">${esc(run.error)}</span>${button('watch-step','Log','list',action)}${button('retry-step','Retry','sparkle',action)}${button('dismiss-step','Dismiss','close',{...action, iconOnly:true})}`
-        : `<span role="status" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</span>${button('watch-step','Watch','list',action)}${button('cancel-step','Cancel','close',action)}`}
+        : `<span role="status" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</span>${button('watch-step','Watch','list',action)}${button('cancel-step','Stop','close',action)}`}
     </div>`;
   }
 
@@ -177,7 +191,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     if (run && !run.error) {
       const active = runsOf(getBoard().frames[stage]).filter(run => !run.error).length, several = active > 1;
       const by = several ? ` · ${active} runs` : run.agentName ? ` · ${run.agentName}` : '';
-      return `<div class="sb-dropzone is-step has-run"><div class="sb-empty is-row"><h2 role="status">${verb === 'Check' ? 'Checking' : 'Making'} ${esc(label)}${esc(by)}</h2><div class="sb-inline">${several ? '' : button('watch-step', 'Watch', 'list', { value: run.job, css: 'sb-primary' }) + button('cancel-step', 'Cancel', 'close', { value: run.job })}${
+      return `<div class="sb-dropzone is-step has-run"><div class="sb-empty is-row"><h2 role="status">${verb === 'Check' ? 'Checking' : 'Making'} ${esc(label)}${esc(by)}</h2><div class="sb-inline">${several ? '' : button('watch-step', 'Watch', 'list', { value: run.job, css: 'sb-primary' }) + button('cancel-step', 'Stop', 'close', { value: run.job })}${
         wait || getBoard().flow ? '' : button('open-step', 'Make another', 'sparkle', { value: stage })}</div></div></div>`;
     }
     const copy = run ? run.error : wait ? `${wait}. You can add your own file or ask an agent that has its own tools.` : getConnectLabel() ? 'An agent makes this step. Connect one first.' : 'Uses the selected inputs, shared notes and arrows.';
@@ -279,7 +293,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
           : getConnectLabel() ? button('connect-agent', getConnectLabel(), 'branch')
           : button('revise-step', 'Alternate', 'branch', { value: stage, title: 'Make another version next to this one' }) : '';
       if (active.length > 1) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${active.length} versions</span>${change || openStep}`;
-      else if (active.length) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${run.card ? (target.gates ? 'an alternate' : 'a revision') : 'another take'}${run.agentName ? `<span class="sb-run-agent"> · ${esc(run.agentName)}</span>` : ''}</span><span class="sb-stat sb-live-line" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</span>${button('cancel-step', 'Cancel', 'close', { css: 'sb-quiet', value: run.job })}${change || openStep}`;
+      else if (active.length) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${run.card ? (target.gates ? 'an alternate' : 'a revision') : 'another take'}${run.agentName ? `<span class="sb-run-agent"> · ${esc(run.agentName)}</span>` : ''}</span><span class="sb-stat sb-live-line" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</span>${button('cancel-step', 'Stop', 'close', { css: 'sb-quiet', value: run.job })}${change || openStep}`;
       else if (change) progress = `${run ? `<span class="sb-progress-reason" title="${esc(run.error)}">${esc(run.error)}</span>${button('retry-step', 'Retry', 'sparkle', { value: run.job })}` : ''}${change}${progress}`;
       const again = !active.length && !run?.rerun && !target.flow && rerunCard(stage);
       if (again) progress = `${button('run-again', 'Run again', 'redo', { value: stage, title: `Run the saved script of ${again.caption} on the new model. Uses no agent and no tokens. The script runs on this computer with your account’s permissions.` })}${progress}`;

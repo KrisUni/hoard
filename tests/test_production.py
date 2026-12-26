@@ -1,0 +1,317 @@
+"""Offline production lifecycle and accounting."""
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import production
+from progress import Progress
+
+
+class Accounting(unittest.TestCase):
+    def test_partial_cost_and_cache_reads(self):
+        progress = Progress()
+        progress.feed(b'{"type":"result","total_cost_usd":0.42,"usage":{"cache_read_input_tokens":9}}\n')
+        job = dict(runId="one", created="2026-01-01T10:00:00+00:00", tokens=progress.tokens())
+        production.finish(job, progress, "2026-01-01T10:00:09+00:00")
+        stats = production.summary([job, dict(runId="one", status="failed")])
+        self.assertEqual(stats["reportedUSD"], .42)
+        self.assertEqual(stats["costsReported"], 1)
+        self.assertEqual(stats["elapsedSeconds"], 9)
+        self.assertEqual(stats["tokens"]["cacheRead"], 9)
+        self.assertIsNone(production.summary([dict(runId="one")])["reportedUSD"])
+
+
+import json
+import os
+import tempfile
+import time
+from unittest.mock import patch
+from uuid import uuid4
+
+import parts
+import test_gate_control as gates
+
+
+def model(size=1):
+    return parts.build_glb({"format": parts.FORMAT, "parts": [
+        dict(name="Helmet", shape="box", position=[0,0,1], size=[size,1,1]),
+        dict(name="Cloak", shape="box", position=[0,1,0], size=[2,2,2])]})
+
+
+class ProductionTest(unittest.TestCase):
+    def setUp(self):
+        gates.GateControlTest.setUp(self)
+        self.jobs = self.state.jobs
+        self.ws = self.state.workspace
+        self.root = self.ws.root
+        self.cli = self.root / "example-client"
+        for name in ("jobs.executable", "connections.executable"):
+            p = patch(name, return_value=str(self.cli))
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fake(self, code):
+        self.cli.write_text(f"#!{sys.executable}\nimport sys, time, json\nfrom pathlib import Path\n" + code)
+        self.cli.chmod(0o700)
+
+    def post(self, **kw):
+        request = dict(board="test", stage="whitebox", dependencies=[], gateIntent={},
+                       requestId=uuid4().hex, launch=True, agent="codex", buildWith="python",
+                       boardRevision=self.ws.load("boards")["revision"])
+        return self.jobs.handle("POST", "/api/jobs", {**request, **kw})
+
+    def wait(self, job, condition):
+        for _ in range(160):
+            current = self.jobs.handle("GET", "/api/jobs/"+job["id"])
+            if condition(current):
+                return current
+            time.sleep(.05)
+        self.fail(str(current)[:1000])
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_stop_and_cold_resume(self):
+        self.fake(f"""
+Path('build.py').write_text('helmet = 3')
+Path('output/helmet.glb').write_bytes({model()!r})
+Path('cloak.png').write_bytes(b'texture')
+time.sleep(30)
+""")
+        j = self.post()
+        check = self.wait(j, lambda x: x.get("checkpoint"))
+        self.assertEqual(check["checkpoint"]["files"], 3)
+        self.jobs.handle("POST", "/api/jobs/"+j["id"]+"/cancel", {})
+        saved = self.wait(j, lambda x: x["status"] == "stopped")
+        self.assertEqual(saved["results"], [])
+        self.assertTrue(saved["checkpoint"]["draft"]["url"].endswith(".glb"))
+        self.assertFalse(self.ws.load("boards")["data"]["boards"][0]["frames"]["whitebox"].get("approvalId"))
+        self.fake("""
+prompt = sys.stdin.read()
+assert 'shorter' in prompt
+files = [Path(i['file']) for i in json.loads(prompt.split('Hoard brief:\\n')[-1])['inputs']]
+assert any(b'helmet = 3' in f.read_bytes() for f in files)
+assert any(f.read_bytes()==b'texture' for f in files)
+Path('output/final.glb').write_bytes(next(f.read_bytes() for f in files if f.read_bytes().startswith(b'glTF')))
+""")
+        from jobs import Jobs
+        self.jobs.close()
+        self.jobs = Jobs(self.root, self.ws, start_worker=False)
+        self.jobs.connections = self.state.connections
+        self.addCleanup(self.jobs.close)
+        new = self.post(resumeFrom=j["id"], gateIntent={"note":"shorter"})
+        result = self.wait(new, lambda x: x["status"] in ("failed", "ready"))
+        self.assertEqual(result["status"], "ready", result.get("message"))
+        self.assertEqual(result["runId"], saved["runId"])
+        self.assertEqual(len(self.jobs.handle("GET", "/api/jobs/"+new["id"]+"/run")["attempts"]), 2)
+
+    def test_paired_checkpoint_stop_and_restore_stays_with_its_owner(self):
+        from agent_bridge import PairedBridge
+        other = PairedBridge(self.state.connections._path("codex"))
+        command = {**self.request, "through":"whitebox", "skip":[], "budget":1}
+        first = self.codex.call("gate_command", command)
+        job = dict(job_id=first["job_id"])
+        brief = self.codex.call("claim", job)
+        path = Path(brief["outputDirectory"]) / "work.glb"
+        path.write_bytes(model())
+        checkpoint = self.codex.call("checkpoint", dict(job, path=str(path)))
+        self.assertEqual(self.codex.call("stop_run", job)["status"], "stopped")
+        self.assertEqual(self.codex.call("get_run", job)["attempts"][0]["checkpoint"], checkpoint)
+        with self.assertRaises(ValueError):
+            other.call("get_run", job)
+        follow = dict(command, request_id="second", resume_from=first["job_id"])
+        with self.assertRaises(ValueError):
+            other.call("gate_command", follow)
+        new = self.codex.call("gate_command", follow)
+        restored = self.codex.call("claim", dict(job_id=new["job_id"]))
+        self.assertEqual(restored["runId"], brief["runId"])
+        self.assertTrue(restored["inputs"][-1]["checkpoint"])
+        self.assertFalse(self.ws.load("boards")["data"]["boards"][0]["frames"]["whitebox"].get("approvalId"))
+
+    def test_server_enforces_path_and_review_even_if_client_advances(self):
+        board = self.board
+        board["gates"][0]["review"] = True
+        frame = board["frames"]["whitebox"]
+        frame.update(pick="first", passed=dict(cardId="first", revisionId="v1", automatic=True))
+        frame["cards"].append(dict(id="first", revisionId="v1", revisions=[dict(id="v1")]))
+        board["flow"] = dict(id="range", path=["geometry"], plan=["whitebox","geometry"], budget=1)
+        job = dict(stage="geometry", board="test", runId="range", _gateRun=True)
+        doc = dict(data=dict(boards=[board]))
+        with self.jobs._connect() as db:
+            with self.assertRaisesRegex(ValueError, "Review whitebox"):
+                production.authorize(db, job, doc)
+            frame.update(approvalId="ok", approvals=[dict(id="ok", cardId="first", revisionId="v1")])
+            production.authorize(db, job, doc)
+            frame["cards"][-1]["revisionId"] = "v2"
+            with self.assertRaisesRegex(ValueError, "source"):
+                production.authorize(db, job, doc)
+            with self.assertRaisesRegex(ValueError, "authorized"):
+                production.authorize(db, dict(job, stage="g_copy"), doc)
+
+    def range_step(self, agent, second=False, **options):
+        request = uuid4().hex
+        current = self.ws.load("boards")
+        board = current["data"]["boards"][0]
+        path = ["whitebox", "geometry"]
+        stage = path[int(second)]
+        flow = dict(id="range-"+agent, path=path[int(second):], plan=path, budget=int(not second),
+                    limit=2, continuous=True, client=agent, policy="default", **options)
+        board["flow"] = flow
+        board["frames"][stage]["run"] = dict(job=request, flowId=flow["id"])
+        deps = []
+        if second:
+            first = board["frames"]["whitebox"]
+            first.pop("run")
+            revision = dict(self.ws.upload("first.glb", model()), id="r1")
+            first["cards"].append(dict(id="hat", revisionId="r1", revisions=[revision]))
+            first.update(pick="hat", passed=dict(cardId="hat", revisionId="r1", automatic=True))
+            deps.append(dict(boardId="test", stage="whitebox", cardId="hat", revisionId="r1", cardOnly=True))
+        self.ws.save("boards", current["revision"], current["data"], reconcile=True)
+        job = self.post(agent=agent, requestId=request, stage=stage, dependencies=deps)
+        result = self.wait(job, lambda j: j["status"] in ("failed", "ready"))
+        self.assertEqual(result["status"], "ready", result.get("message"))
+        self.assertNotIn("_session", result)
+        return result
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_codex_resumes_the_exact_thread_after_an_authorized_gate(self):
+        session = str(uuid4())
+        self.fake(f"""
+text = sys.stdin.read()
+assert '--ephemeral' not in sys.argv and 'workspace-write' in sys.argv
+if 'geometry' in json.loads(text.split('Hoard brief:\\n')[-1])['stage']:
+    assert sys.argv[-3:] == ['resume', '{session}', '-']
+else:
+    assert 'resume' not in sys.argv
+print(json.dumps(dict(type='thread.started', thread_id='{session}')))
+Path('output/model.glb').write_bytes({model()!r})
+""")
+        a = self.range_step("codex")
+        b = self.range_step("codex", True)
+        self.assertEqual(b["continuation"], "Same session")
+        self.assertEqual(a["runId"], b["runId"])
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_claude_resumes_at_same_cwd_with_clean_output(self):
+        receipt = self.root / "receipt"
+        self.fake(f"""
+line = sys.stdin.readline()
+print(line.strip(),flush=True)
+proof = Path({str(receipt)!r})
+assert '--no-session-persistence' not in sys.argv
+if proof.exists():
+    assert not list(Path('output').iterdir())
+    assert proof.read_text() == str(Path.cwd()) + sys.argv[sys.argv.index('--resume')+1]
+else:
+    proof.write_text(str(Path.cwd()) + sys.argv[sys.argv.index('--session-id')+1])
+Path('output/model.glb').write_bytes({model()!r})
+print(json.dumps(dict(type='result', total_cost_usd=.12)),flush=True)
+""")
+        a = self.range_step("claude")
+        b = self.range_step("claude", True)
+        self.assertEqual(b["continuation"], "Same session")
+        stats = self.jobs.handle("GET", "/api/jobs/"+b["id"]+"/run")
+        self.assertEqual(stats["reportedUSD"], .24)
+
+    def test_incompatible_session_or_token_limit_restores_files(self):
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE jobs (board TEXT, data TEXT)")
+        first = dict(board="b", runId="r", stage="first", continuous=True, launch=True, agent="codex",
+                     _runtime="local", _session=str(uuid4()), _folder=str(uuid4()), context="old",
+                     status="ready", remaining=["first", "second"], tokens={"input":10}, buildWith="python")
+        db.execute("INSERT INTO jobs VALUES ('b',?)", (json.dumps(first),))
+        for options, label in [({"sessionLimit":10},"Context reset"), ({"model":"new"},"Restored files"),
+                               ({"buildWith":"blender"},"Restored files"), ({"sessionLimit":11},"Same session")]:
+            job = dict(board="b", runId="r", stage="second", continuous=True, launch=True, agent="codex")
+            job.update({"buildWith":"python", **options})
+            production.session(db, job, "local")
+            self.assertEqual(job["continuation"], label)
+            self.assertEqual(bool(job.get("_resumeSession")), label == "Same session")
+
+    def select_parts(self):
+        frame = self.board["frames"]["whitebox"]
+        frame.update(pick="unit")
+        frame["cards"].append(dict(id="unit", kind="draft", caption="Knight", revisionId="v1",
+                                   revisions=[dict(self.ws.upload("unit.glb", model()), id="v1")]))
+        gates.GateControlTest.save_board(self)
+        return dict(card="unit", revision_id="v1", note="Wider", only_parts=["Helmet"])
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_scoped_cli_reassembles_locally(self):
+        intent = self.select_parts()
+        with self.assertRaisesRegex(ValueError, "exact selected"):
+            self.post(gateIntent=dict(intent,only_parts=["Helmet 2"]))
+        self.fake("""
+prompt = sys.stdin.read()
+file = json.loads(prompt.split('Hoard brief:\\n')[-1])['inputs'][1]['parts']
+doc = json.loads(Path(file).read_text())
+assert len(doc['parts'])==1 and doc['parts'][0]['name']=='Helmet'
+doc['parts'][0]['size'][0] = 4
+Path('output/wider.parts.json').write_text(json.dumps(doc))
+""")
+        result = self.wait(self.post(gateIntent=intent),lambda x:x["status"] in ("failed","ready"))
+        self.assertEqual(result["status"],"ready", result.get("message"))
+        self.assertEqual(result["results"][0]["modelStats"]["names"],["Helmet","Cloak"])
+        self.assertEqual(self.ws.draft(result["results"][0]["url"].split("/")[-1]).read_bytes(), model(4))
+
+    def test_scoped_bridge_discards_unrequested_changes(self):
+        intent = self.select_parts()
+        command = dict(self.request,through="whitebox",budget=1,skip=[],**intent)
+        job = dict(job_id=self.codex.call("gate_command",command)["job_id"])
+        brief = self.codex.call("claim", job)
+        self.assertEqual(brief["inputs"][1]["name"],"selection.glb")
+        path = Path(brief["outputDirectory"]) / "work.glb"
+        draft = parts.read_parts(model(2))
+        draft["parts"][1]["size"][0] = 10
+        path.write_bytes(parts.build_glb(draft))
+        self.codex.call("file",dict(job,path=str(path)))
+        result = self.jobs.handle("GET","/api/jobs/"+job["job_id"])["results"][0]
+        self.assertEqual(self.ws.draft(result["url"].split("/")[-1]).read_bytes(),model(2))
+
+    def test_almos_neck_round_trip(self):
+        import demo_almos
+        import model_checks
+        import part_revision
+        for file in ("geometry.glb","textured.glb"):
+            original = (demo_almos.FOLDER/file).read_bytes()
+            part = part_revision.compose(original,["Neck"])
+            self.assertLess(len(part),len(original))
+            self.assertEqual(model_checks.inspect(part)["names"],["Neck"])
+            final = part_revision.compose(original,["Neck"],part)
+            self.assertEqual(model_checks.inspect(original),model_checks.inspect(final))
+
+    def test_custom_stop_resume_is_explicit_and_idempotent(self):
+        calls = []
+        def client(exe, job, inputs, cancelled, progress, blender):
+            calls.append(job["id"])
+            if len(calls)==1:
+                progress.checkpoint([("work.glb",model())],[])
+                while not cancelled():
+                    time.sleep(.02)
+                return [],[]
+            assert inputs == [("Checkpoint · work.glb", model())]
+            return [("final.glb",model(2))],[]
+        with patch("cli_runner.run_client",side_effect=client):
+            job = self.jobs.handle("POST","/api/jobs",dict(requestId=uuid4().hex,agent="codex",launch=True,
+                                board="test",stage="whitebox",customRun=True,request="Make a knight"))
+            self.wait(job,lambda x:x.get("checkpoint"))
+            path = "/api/jobs/"+job["id"]
+            self.jobs.handle("POST",path+"/cancel",{})
+            self.wait(job,lambda x:x["status"]=="stopped")
+            request = dict(requestId=uuid4().hex)
+            new = self.jobs.handle("POST",path+"/resume",request)
+            self.assertEqual(self.jobs.handle("POST",path+"/resume",request)["id"],new["id"])
+            result = self.wait(new,lambda x:x["status"] in ("failed","ready"))
+            self.assertEqual(result["status"],"ready",result.get("message"))
+            self.assertEqual(calls, [job["id"],new["id"]])
+
+    def test_start_over_groups_cost_without_reading_checkpoint(self):
+        started = self.post(launch=False,buildWith="")
+        self.jobs.handle("POST","/api/jobs/"+started["id"]+"/cancel",{})
+        new = self.post(launch=False,buildWith="",attemptFrom=started["id"])
+        self.assertEqual(new["runId"],started["runId"])
+        self.assertNotIn("resumedFrom",new)
+        self.assertEqual(len(self.jobs.handle("GET","/api/jobs/"+new["id"]+"/run")["attempts"]),2)
+        with self.assertRaisesRegex(ValueError,"original board"):
+            self.post(launch=False,buildWith="",agent="claude",attemptFrom=started["id"])

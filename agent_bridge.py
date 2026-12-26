@@ -32,6 +32,12 @@ REQUIRED = {"read_input": ["index"], "submit_result": ["name", "data"]}
 PAIRED_TOOLS = {
     "submit_draft": ("file", "Attach a local file from the project or the job output directory. 100 MiB maximum.", {
         "job_id": {"type":"string"}, "path":{"type":"string"}}),
+    "get_run": ("get_run", "Check this production run, saved progress, usage and the next assigned job. Only work on a claimed job.", {
+        "job_id":{"type":"string"}}),
+    "save_checkpoint": ("checkpoint", "Save an unfinished model or texture from the job output directory without submitting it. Call after meaningful edits.", {
+        "job_id":{"type":"string"}, "path":{"type":"string"}}),
+    "stop_run": ("stop_run", "On user request, stop your own assigned job and keep saved checkpoints. Stop local work too.", {
+        "job_id":{"type":"string"}}),
     "review_draft": ("review", "Check a GLB before submission. Inspect returned views with get_picture, correct and repeat within the brief budget.", {
         "job_id":{"type":"string"}, "path":{"type":"string"},
         "tokens_used":{"type":"integer","minimum":0,"description":"Cumulative reported review tokens for this job."}}),
@@ -66,6 +72,9 @@ PAIRED_TOOLS = {
         "gate": {"type": "string", "description": "Gate ID from inspect_gates. A suggested gate goes after this one."},
         "card": {"type":"string", "description":"Revise this card as a separate alternative. Supply revision_id too."},
         "revision_id": {"type":"string"}, "note": {"type":"string", "maxLength":2000},
+        "only_parts": {"type":"array", "items":{"type":"string"}, "maxItems":500,
+                       "description":"Revise only these named parts of a flat static GLB. Requires card and revision_id."},
+        "resume_from": {"type":"string", "description":"Single gate only. Continue this bridge's stopped checkpoint by job ID."},
         "dispatch": {"type":"string", "enum":["server","editor"], "description":"Single runs use the server by default."},
         "references": {"type":"array", "maxItems":8, "description":"Extra saved inputs such as a walk clip for an animation. "
                        "A model replaces the card picked in its gate as the source.",
@@ -93,6 +102,7 @@ PAIRED_TOOLS = {
 }
 PAIRED_REQUIRED = {name: ["job_id", *REQUIRED.get(name, [])] for name in TOOLS}
 PAIRED_REQUIRED.update(submit_draft=["job_id","path"], review_draft=["job_id","path"], get_picture=["job_id"])
+PAIRED_REQUIRED.update(get_run=["job_id"], save_checkpoint=["job_id", "path"], stop_run=["job_id"])
 PAIRED_REQUIRED["get_card_picture"] = ["board", "gate", "card", "revision_id"]
 PAIRED_REQUIRED.update(show_in_hoard=["board","stage","card"], command_status=["request_id"],
                        publish_preview=["job_id"])
@@ -201,6 +211,7 @@ class PairedBridge(Bridge):
     instructions = (
         "For board work call inspect_gates first. Find the requested character and rig. Use ensure_workflow "
         "for linked Animation or VFX work, reuse its source and include existing clips as references. "
+        "Save progress with save_checkpoint. Use get_run after submission for the next assigned job. Stop when waiting for review. "
         "Request a single gate with gate_command, claim the returned job_id, and submit a draft. "
         "Hoard starts on demand. No browser or per-board client selection is needed. "
         "Use check_connection to confirm Hoard is running and list_jobs to find jobs assigned to this client. "

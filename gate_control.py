@@ -159,6 +159,11 @@ def _status(db, document, row):
 
 
 def _check_alternate(board, payload):
+    if "only_parts" in payload:
+        names = payload["only_parts"]
+        if (not payload.get("card") or not isinstance(names, list) or not 1 <= len(names) <= 500
+                or not all(isinstance(n, str) and 0 < len(n) <= 120 for n in names)):
+            raise ValueError("Choose a saved card and named parts.")
     if not any(k in payload for k in ("card", "revision_id", "note")):
         return
     gate = payload["gate"]
@@ -188,7 +193,7 @@ def paired(db, document, client, token, body, dispatch, progress, changed_since)
     if not isinstance(request, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", request):
         raise ValueError("Use a unique command ID of 1–80 letters, digits, underscores or dashes.")
     payload = {k: body[k] for k in ("action", "gate", "through", "skip", "position", "review", "budget",
-                                    "name", "reason", "instructions", "tool", "card", "revision_id", "note", "dispatch", "references")
+                                    "name", "reason", "instructions", "tool", "card", "revision_id", "note", "dispatch", "references", "resume_from", "only_parts")
                if k in body}
     encoded = json.dumps(payload, sort_keys=True)
     identity = client, token, request
@@ -263,6 +268,10 @@ def paired(db, document, client, token, body, dispatch, progress, changed_since)
     if payload.get("dispatch", "server") not in ("server", "editor"):
         raise ValueError("Choose server or editor dispatch.")
     direct = action == "run" and end == gate and payload.get("dispatch") != "editor"
+    if "only_parts" in payload and not direct:
+        raise ValueError("Revise named parts in one server gate.")
+    if "resume_from" in payload and not direct:
+        raise ValueError("Resume one gate at a time.")
     if not direct and (not board.get("gates") or "references" in payload):
         raise ValueError("Use a single server gate for classic boards or extra references.")
     routing = {"worker": worker, "boards": inputs, "snapshot": _snapshot(document, inputs)}
@@ -310,7 +319,7 @@ def receive(db, document, body):
     return {}
 
 
-def bind_run(db, document, handle, job, job_id):
+def bind_run(db, document, handle, job, job_id, resume=None):
     """Consume one authorized stage in the very transaction inserting its job."""
     row = db.execute("""SELECT payload,routing FROM gate_commands WHERE handle=? AND client=? AND token=?
                         AND board=? AND status IN ('delivered','started')""",
@@ -319,9 +328,10 @@ def bind_run(db, document, handle, job, job_id):
         raise ValueError("This command is unavailable for this job.")
     command, routing = map(json.loads, row)
     stage = job["stage"]
-    if stage not in routing.get("stages", []) or stage in routing["jobs"]:
+    replacing = resume and routing["jobs"].get(stage) == resume
+    if stage not in routing.get("stages", []) or (stage in routing["jobs"] and not replacing):
         raise ValueError("This gate was not requested or already has a job.")
-    if len(routing["jobs"]) >= command.get("budget", 1):
+    if not replacing and len(routing["jobs"]) >= command.get("budget", 1):
         raise ValueError("This command has reached its job limit.")
     if command.get("card") and (job.get("route", {}).get("card") != command["card"]
                                 or job["revision"] != command["revision_id"]):

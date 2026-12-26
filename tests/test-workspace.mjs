@@ -46,6 +46,7 @@ const pickTheme = name => {
 };
 assert.equal(theme(),'black');
 // The tab shell and unrendered study cards don't use Three.js.
+globalThis.appTitle = (await import('../web/version.js')).appTitle;
 globalThis.markTab = (await import('../web/tabs.js')).markTab;
 const library = source('library.js').replace(/^import .*?;/gm,'');
 await import('data:text/javascript;base64,'+Buffer.from(library).toString('base64'));

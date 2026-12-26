@@ -252,6 +252,22 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
     if mode == "animation_layered":
         context.append("Keep the pinned rig and bone names. For a playable animation return an animated GLB. "
                        "Use MP4 or WebM for a requested playback preview.")
+    if "only_parts" in command:
+        import part_revision
+        url = inputs[0]["url"]
+        if not url.startswith("/drafts/") or not url.endswith(".glb"):
+            raise ValueError("Select parts on a saved GLB draft.")
+        original = workspace.draft(url.removeprefix("/drafts/")).read_bytes()
+        subset = part_revision.compose(original, command["only_parts"])
+        selected = workspace.upload("selection.glb", subset)
+        if selected["modelStats"].get("error"):
+            raise ValueError(part_revision.UNSUPPORTED)
+        inputs.insert(1, dict(name="selection.glb", url=selected["url"]))
+        prompt = ("Edit only selection.glb (input 2). The full first input is for alignment and reference. "
+                  "Return just the selected nodes in their original coordinate system with the same exact names. "
+                  "Hoard combines them locally with every untouched part. Preserve existing texture maps. "
+                  "Use .parts.json if the selection has an editable parts file.\n" +
+                  (note or "Follow the saved review notes and spatial annotations."))
     context.append(spatial)
     summary = "\n".join(dict.fromkeys(line for line in context if line))
     if len(summary) > 27000:
@@ -259,7 +275,8 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
         add_file("Full board context.json", full["url"], role="spatial-data")
         summary = summary[:26500] + "\nFull context continues in the attached context.json."
     return dict(board=board["id"], stage=stage, revision=revision_id, route=route, dependencies=pins,
-                inputs=inputs, context=summary, request=prompt + ("\n\nChange this: " + note if note else ""))
+                **({"onlyParts":command["only_parts"]} if "only_parts" in command else {}),
+                inputs=inputs, context=summary, request=prompt + ("\n\nChange this: " + note if note and "only_parts" not in command else ""))
 
 
 def attach(workspace, job, result):

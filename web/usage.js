@@ -9,5 +9,5 @@ export function tokenLabel(tokens) {
 
 export function tokenDetails(tokens) {
   return [`${tokens.input.toLocaleString()} uncached input`, `${tokens.output.toLocaleString()} output`,
-    `${tokens.cacheWrite.toLocaleString()} cache write`].join(' · ');
+    `${tokens.cacheWrite.toLocaleString()} cache write`, `${(tokens.cacheRead || 0).toLocaleString()} cache read`].join(' · ');
 }

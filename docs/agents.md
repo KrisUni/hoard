@@ -33,3 +33,41 @@ Your saved markup, cues and 3D notes go with the request. Previews appear in the
 - For one draft, call `gate_command` with `action="run"`, `board`, current `revision`, `gate`, a unique `request_id` and the requested change in `note`. For an alternate, include `card` and `revision_id`. Extra `references` such as a walk clip each take `board`, `stage`, `card` and `revision_id`. Reuse the same request ID for retries. Claim the returned `job_id` with `claim_job`, then use `read_input` for the pinned files.
 - Ranges and gate edits still need the board open in the editor. Check `command_status` for the job ID or pause reason. Queued runs survive panning and expire after five minutes. Inspect again if the request becomes stale, stopped or expired.
 - Use `publish_preview` on a claimed job for progress text, PNG, JPEG or self-contained GLB. The latest preview is temporary. Use `submit_draft` and `finish_job` to keep the result. Approval stays with the designer.
+
+## Production runs
+
+Choose **Run…** on a modular board. Pick a gate range, executor, skip list, review policy and maximum job count. The editor drives the range, so keep it open for automatic progression. Each gate saves its own result. Locked gates still require approval. Reopening the browser collects a job already in flight. Hoard never relaunches an interrupted paid job on startup.
+
+With **Reuse the agent session** enabled, compatible consecutive Claude Code or Codex jobs use the same provider conversation ID. This allows the client to retain local conversation history. Each gate still invokes the CLI in a clean directory, with current saved inputs. Changing the model, connection, build method or plan can start a fresh conversation. The optional session threshold counts reported uncached input, output and cache writes between gates. It cannot enforce a billing limit. Antigravity uses separate invocations. Paired chats own their own conversation.
+
+**Stop** ends active work and keeps the last saved files. Direct runs check the working folders periodically and again on stop. Hoard retains supported artifacts and build scripts within size limits. An interrupted write, work still in memory or a file outside the monitored folders can be missing. A paired agent needs to call `save_checkpoint` on complete files while it works. Stopping a paired job closes its submission in Hoard. The client must stop any external work too.
+
+- **Review draft** opens an unfinished candidate. Checkpointing never grants approval. Edit the candidate or update the board, then choose **Resume** and add directions. The original source stays available.
+- **Resume** between gates can change the remaining selection and job budget. New gates require explicit selection. Assigned chat ranges retain their original scope. A resumed interrupted job starts a new attempt from saved files and can incur charges.
+- **Start over** makes another attempt without the checkpoint. If no file has been saved yet, this is the available action. **Dismiss** hides the stopped item from the board.
+- In the paired chat, use `get_run` with the job ID to see progress and usage. Call `stop_run` for your claimed job. To continue a single gate, send a new `gate_command` with a new request ID, the latest board revision and `resume_from` set to the stopped job ID. Use the same bridge, board, gate, part selection and connection.
+
+## Small changes
+
+Choose **Alternate → Limit edits to named parts**, or send a single-gate MCP request with `card`, `revision_id`, `note` and `only_parts` such as `["Neck"]`. The first file is the full reference. Edit the second file, `selection.glb`, and keep the exact names. Hoard assembles the selected nodes with the untouched original nodes locally. A model with embedded Hoard parts should return a parts file. Leave the selection empty for rigged models, animation, hierarchies, unsupported extensions, additions or renames. Check the assembled boundaries and shared textures before approval.
+
+## Comparing cost
+
+Open **Tokens → Save report** for a run. It includes each attempt, cache reads and the USD amount when a provider reports it. Missing measurements stay unknown. Reported elapsed seconds include queue time and can include sleep. Do not mix those timings with manually measured awake time.
+
+For a matched comparison, randomly alternate which side goes first. Use an identical starting file, brief, model, tool access and pricing. Keep all retries on each side. Have reviewers score geometry and texture separately from 1 to 5 with the source hidden. Record whether the result met the brief and whether unrelated parts stayed unchanged. Repeat across multiple trial IDs.
+
+Run `python3 tools/benchmark.py trials.json`. Use a JSON array with one record per side per trial. Copy each report's attempts array, or supply consistent list-price amounts for **all** attempts on both sides. This illustrative pair uses synthetic numbers.
+
+```json
+[
+  {"case":"neck","trial":"1","source":"same-file-digest","brief":"Shorten the neck","model":"example","pricing":"list",
+   "side":"hoard","accepted":true,"untouched":true,"geometry":4,"texture":3,
+   "attempts":[{"providerUSD":0.2,"elapsedSeconds":10},{"providerUSD":0.4,"elapsedSeconds":20}]},
+  {"case":"neck","trial":"1","source":"same-file-digest","brief":"Shorten the neck","model":"example","pricing":"list",
+   "side":"one-shot","accepted":true,"untouched":true,"geometry":4,"texture":3,
+   "attempts":[{"providerUSD":0.6,"elapsedSeconds":30}]}
+]
+```
+
+A negative median paired cost difference favors Hoard. Cost per accepted result includes all attempts in the numerator. The denominator counts accepted results that preserved unrelated parts. Check both quality scores and the acceptance rate alongside cost.

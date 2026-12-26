@@ -123,10 +123,11 @@ def _prepare_copy(path, jobs=False):
             db.execute("DROP TABLE IF EXISTS companion_feedback")
             for key,raw in db.execute("SELECT id,data FROM jobs").fetchall():
                 job = json.loads(raw)
-                if job["status"] not in ("ready","failed","cancelled"):
+                if job["status"] not in ("ready","failed","cancelled","stopped"):
                     raise ValueError("Finish or cancel outstanding jobs before taking a copy.")
                 job.update(bridgeKey=None,_worker=None,_pair=None)
-                job.pop("_targetWorker", None)
+                for field in ("_targetWorker", "_session", "_folder", "_runtime", "_resumeSession"):
+                    job.pop(field, None)
                 db.execute("UPDATE jobs SET data=? WHERE id=?", (json.dumps(job), key))
         else:
             db.execute("CREATE TABLE IF NOT EXISTS transfer_history (digest TEXT PRIMARY KEY)")
