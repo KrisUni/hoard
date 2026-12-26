@@ -59,7 +59,9 @@ PAIRED_TOOLS = {
         "request_id": {"type":"string", "description":"Unique request ID. Reuse for retries, so they never make a second board."},
         "title": {"type":"string", "maxLength":100}, "brief": {"type":"string", "maxLength":4000},
         "gates": {"type":"array", "items":{"type":"string"},
-                  "description":"Gate types in working order, such as concept, whitebox, geometry, materials. An unknown one returns the full list."},
+                  "description":"Gate types in working order, such as concept, whitebox, geometry, materials. An unknown one returns the full list. Required for an asset board."},
+        "mode": {"type":"string", "enum":["asset","animation_layered","vfx_layered"],
+                 "description":"Default asset. The others come with all gates of that workflow, so leave out gates and concept."},
         "concept": {"type":"string", "description":"Path of a PNG, JPEG or WebP inside the project. Needs the concept gate."}}),
     "ensure_workflow": ("ensure_workflow", "Find or create the Animation or VFX board linked to a saved source. "
                         "Use the returned board ID with inspect_gates and gate_command. Never approves or changes the source. "
@@ -123,7 +125,7 @@ PAIRED_REQUIRED.update(get_run=["job_id"], save_checkpoint=["job_id", "path"], s
 PAIRED_REQUIRED["get_card_picture"] = ["board", "gate", "card", "revision_id"]
 PAIRED_REQUIRED.update(show_in_hoard=["board","stage","card"], command_status=["request_id"],
                        publish_preview=["job_id"])
-PAIRED_REQUIRED["create_board"] = ["request_id", "title", "gates"]
+PAIRED_REQUIRED["create_board"] = ["request_id", "title"]
 PAIRED_REQUIRED["ensure_workflow"] = ["board","revision","stage","card","revision_id","mode"]
 PAIRED_REQUIRED["gate_command"] = ["board", "revision", "request_id", "action", "gate"]
 
@@ -227,7 +229,7 @@ class PairedBridge(Bridge):
     required = PAIRED_REQUIRED
     server_name = "hoard"
     instructions = (
-        "For board work call inspect_gates first. Find the requested character and rig. Use create_board for a new asset board and ensure_workflow "
+        "For board work call inspect_gates first. Find the requested character and rig. Use create_board for a new board and ensure_workflow "
         "for linked Animation or VFX work, reuse its source and include existing clips as references. "
         "Save progress with save_checkpoint. Use get_run after submission for the next assigned job. Stop when waiting for review. "
         "Request a single gate with gate_command, claim the returned job_id, and submit a draft. "
