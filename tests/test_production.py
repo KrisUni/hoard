@@ -211,3 +211,20 @@ print(json.dumps(dict(type='result', total_cost_usd=.12)),flush=True)
         self.assertEqual(b["continuation"], "Same session")
         stats = self.jobs.handle("GET", "/api/jobs/"+b["id"]+"/run")
         self.assertEqual(stats["reportedUSD"], .24)
+
+    def test_incompatible_session_or_token_limit_restores_files(self):
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("CREATE TABLE jobs (board TEXT, data TEXT)")
+        first = dict(board="b", runId="r", stage="first", continuous=True, launch=True, agent="codex",
+                     _runtime="local", _session=str(uuid4()), _folder=str(uuid4()), context="old",
+                     status="ready", remaining=["first", "second"], tokens={"input":10}, buildWith="python")
+        db.execute("INSERT INTO jobs VALUES ('b',?)", (json.dumps(first),))
+        for options, label in [({"sessionLimit":10},"Context reset"), ({"model":"new"},"Restored files"),
+                               ({"buildWith":"blender"},"Restored files"), ({"sessionLimit":11},"Same session")]:
+            job = dict(board="b", runId="r", stage="second", continuous=True, launch=True, agent="codex")
+            job.update({"buildWith":"python", **options})
+            production.session(db, job, "local")
+            self.assertEqual(job["continuation"], label)
+            self.assertEqual(bool(job.get("_resumeSession")), label == "Same session")

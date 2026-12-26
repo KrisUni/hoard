@@ -130,6 +130,9 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
           ${b.control && b.control !== 'all' ? option('paired','Wait for '+b.control+' via MCP',true) : ''}</select></label>
         ${check('continuous','Reuse the agent session across compatible gates',true)}
         <small>Claude Code and Codex can keep local conversation history. Turn this off for isolated jobs. Each gate still saves a separate draft.</small>
+        <details><summary>Session limit</summary><label>Start a new session after this many new tokens
+          <input type="number" min="0" max="100000000" name="sessionLimit" value="0"></label>
+          <small>Checked between gates using reported input, output and cache writes. Zero keeps the session open. This does not cap billing.</small></details>
         <label>Pause for review<select name="policy"><option value="default">Use gate settings</option>
           <option value="every">Every gate</option><option value="none">Continue without approval</option></select></label>
         <label>Maximum new jobs<input name="budget" type="number" min="0" max="${b.gates.length}" value="${b.gates.length}" required></label>
@@ -144,7 +147,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
         const path = range(b,v.get('start'),v.get('end'),skip);
         for (const g of b.gates) setPrompt(g,v.get('prompt_'+g.id));
         const executor = v.get('executor');
-        run({path,skip,continuous:v.has('continuous'),maxReviews:Number(v.get('reviews') ?? 2),reviewTokenBudget:Number(v.get('reviewTokens')),policy:v.get('policy'),budget:Number(v.get('budget')),client:executor==='paired' ? b.control : executor,paired:executor==='paired'});
+        run({path,skip,continuous:v.has('continuous'),sessionLimit:Number(v.get('sessionLimit') || 0),maxReviews:Number(v.get('reviews') ?? 2),reviewTokenBudget:Number(v.get('reviewTokens')),policy:v.get('policy'),budget:Number(v.get('budget')),client:executor==='paired' ? b.control : executor,paired:executor==='paired'});
       }});
   }
   return (action,id) => {

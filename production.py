@@ -21,7 +21,11 @@ def identify(job, document, parent=None):
     if flow and active.get("job") == job["id"] and active.get("flowId") == flow.get("id"):
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", str(flow.get("id", ""))):
             raise ValueError("Invalid production run.")
-        job.update(runId=flow["id"], remaining=flow["path"], continuous=bool(flow.get("continuous")))
+        limit = flow.get("sessionLimit", 0)
+        if type(limit) is not int or not 0 <= limit <= 100000000:
+            raise ValueError("Invalid session token threshold.")
+        job.update(runId=flow["id"], remaining=flow["path"], continuous=flow.get("continuous") is True,
+                   sessionLimit=limit)
     elif parent and parent.get("runId"):
         job.update(runId=parent["runId"], remaining=parent.get("remaining", [job["stage"]]))
     else:
@@ -132,9 +136,17 @@ def session(db, job, runtime):
     reusable = (last and last.get("_session") and last.get("status") == "ready" and
                 last.get("continuous") and all(job.get(k) == last.get(k) for k in same)
                 and job["stage"] in last.get("remaining", [])[1:] and not job.get("resumedFrom"))
+    if reusable and job.get("sessionLimit"):
+        used = sum(sum((row.get("tokens") or {}).get(key, 0) for key in ("input", "cacheWrite", "output"))
+                   for row in earlier if row.get("_session") == last["_session"])
+        if used >= job["sessionLimit"]:
+            reusable = False
+            job["continuation"] = "Context reset"
     if reusable:
+        job["_priorContext"] = last["context"]
         job.update(_session=last["_session"], _folder=last["_folder"], _resumeSession=True, continuation="Same session")
     else:
-        job.update(_folder=str(uuid.uuid4()), continuation="Restored files" if earlier else "New session")
+        job["_folder"] = str(uuid.uuid4())
+        job.setdefault("continuation", "Restored files" if earlier or job.get("resumedFrom") else "New session")
         if job["agent"] == "claude":
             job["_session"] = str(uuid.uuid4())

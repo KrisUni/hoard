@@ -554,12 +554,13 @@ class Jobs:
             if job.get("runId"):
                 production.authorize(db, job, document)
                 production.session(db, job, self._runtime)
+            prior_context = job.pop("_priorContext", None)
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
                        (job["id"], job["board"], job["kind"], job["status"], now, json.dumps(job)))
         if launch:
             # Only a new explicit request starts an external process. Queue replay,
             # idempotent retries, backups and server restarts cannot trigger one.
-            worker = threading.Thread(target=self._run_direct, args=(job,), daemon=True)
+            worker = threading.Thread(target=self._run_direct, args=(job, prior_context), daemon=True)
             self._direct[request_id] = worker
             worker.start()
         self._wake.set()
@@ -1134,7 +1135,7 @@ class Jobs:
             if job["status"] in ("working", "stopping") and checkpoints.record(job, saved, _stamp()):
                 self._save(db, job)
 
-    def _run_direct(self, requested):
+    def _run_direct(self, requested, prior_context=None):
         job_id = requested["id"]
         agent = requested["agent"]
 
@@ -1155,6 +1156,8 @@ class Jobs:
                 if job["status"] != "queued":
                     return
                 self._state(db, job, "working", f"Running the {'saved script' if job.get('rerun') else 'selected CLI'} in a temporary directory.")
+            if prior_context is not None:
+                job["_priorContext"] = prior_context
             inputs = []
             for item in job["inputs"]:
                 if item.get("textOnly"):
@@ -1196,6 +1199,8 @@ class Jobs:
                 job = self._get(db, job_id)
                 if job["status"] not in TERMINAL and job["status"] != "stopping":
                     message = str(exc) if isinstance(exc, ValueError) else "Agent run failed. Check CLI setup and sign-in."
+                    if job.get("_resumeSession") and not job.get("checkpoint"):
+                        message += " Retry to restore the saved gate inputs in a fresh session."
                     if isinstance(exc, UnfinishedRun):
                         with suppress(OSError, ValueError):  # the run still has to end as failed
                             # Not through _attach: a full job would become ready, and a flow would build on this draft.
