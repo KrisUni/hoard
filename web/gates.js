@@ -138,17 +138,19 @@ export function restoreGate(board, id) {
   board.frames[id] = item.frame;
   (board.links ||= []).push(...item.links.filter(l => board.frames[l.from.stage] && board.frames[l.to.stage]));
 }
-// An agent's proposal, made with the tool of the gate it follows. Nothing changes until the person accepts it.
-export function suggestGate(board, {gate:after, name, reason, instructions}, id) {
-  (board.suggestedGates ||= []).push({id, after, label:name.trim(), reason:reason.trim(), instructions:instructions.trim()});
+// An agent's proposal, made with its own tool or that of the gate it follows. Nothing changes until the person accepts it.
+export function suggestGate(board, {gate:after, name, reason, instructions, tool}, id) {
+  (board.suggestedGates ||= []).push({id, after, label:name.trim(), reason:reason.trim(), instructions:instructions.trim(), kind:tool});
 }
 export function answerSuggestion(board, id, accepted) {
-  const {after, label, instructions} = board.suggestedGates.find(s => s.id === id);
+  const {after, label, instructions, kind} = board.suggestedGates.find(s => s.id === id);
   const index = board.gates.findIndex(g => g.id === after);
   if (accepted) {
     assertIdle(board);
     if (index < 0) throw Error('The gate before it is gone. Dismiss this suggestion.');
-    const gate = {...instance(board.gates[index].kind,id), label, instructions, checks:[label+' checked'], review:false};
+    // A chosen tool brings its usual checks. A copied one is a variation, so those would not fit.
+    const gate = kind ? {...instance(kind,id), label, instructions}
+      : {...instance(board.gates[index].kind,id), label, instructions, checks:[label+' checked'], review:false};
     board.gates.splice(index+1,0,gate);
     board.frames[id] = emptyFrame(gate);
   }
