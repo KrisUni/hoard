@@ -13,6 +13,8 @@ import tempfile
 import threading
 import time
 
+from blender_link import extension_zip
+from client_models import client_models
 from companion import Companion
 from gate_control import shared_boards
 from previews import blender_path
@@ -22,6 +24,7 @@ AGENTS = {"codex": ("Codex", "codex"), "claude": ("Claude Code", "claude"),
 ENGINES = {"blender": ("Blender", "blender"), "unreal": ("Unreal Engine", "UnrealEditor")}
 CLIENTS = {**AGENTS, **ENGINES}
 SCRIPT = Path(__file__).with_name("agent_bridge.py").resolve()
+BLENDER_CONNECT = SCRIPT.parent / "executors" / "blender_connect.py"
 
 
 def model_name(value):
@@ -40,6 +43,15 @@ def executable(client):
             if found:
                 break
     return os.path.abspath(found) if found else None
+
+
+def blender_open():
+    """Whether a Blender window is open. Hoard's own background renders do not count. Always False on Windows."""
+    if os.name != "posix":
+        return False
+    listing = subprocess.run(["ps", "-axo", "ucomm=,args="], capture_output=True, text=True, errors="replace", timeout=10).stdout
+    return any(line.lower().startswith("blender ") and not {"-b", "--background"} & set(line.split())
+               for line in listing.splitlines())
 
 
 def write_private(path, content):
@@ -72,6 +84,7 @@ class Connections:
         self.lock = threading.RLock()
         self.seen = {}
         self.probes = {}
+        self.model_lists = {}
         self.script = self.directory / "agent_bridge.py"
         self.name = "hoard_" + hashlib.sha256(os.fsencode(self.directory)).hexdigest()[:10]
         # This folder is deliberately outside backup exports. A restored workspace
@@ -229,6 +242,17 @@ class Connections:
         except (OSError, subprocess.SubprocessError) as exc:
             raise ValueError(f"{CLIENTS[client][0]} could not update {self.name}. Check its MCP settings or use manual setup.") from exc
 
+    def models(self, client):
+        """The models this agent's CLI offers, kept for ten minutes. Asked only when a page shows a model field."""
+        if client not in AGENTS:
+            raise ValueError("Unknown client or invalid request.")
+        asked, models = self.model_lists.get(client, (0, []))
+        exe = executable(client)
+        if exe and (not models or time.monotonic() - asked > 600):
+            models = client_models(client, exe)
+            self.model_lists[client] = (time.monotonic(), models)
+        return {"models": models if exe else []}
+
     def describe(self, client):
         name, command = CLIENTS[client]
         exe = executable(client)
@@ -248,8 +272,8 @@ class Connections:
             paired = self.extension()
             extension_live = self.extension_live()
             detail = ("Extension live: Blender contacted Hoard in the last two minutes. " if extension_live else
-                      "Extension paired. Paste the code in Blender’s Hoard preferences. " if paired else
-                      "Pair the Hoard extension for Blender to send drafts and cameras. ")
+                      "Paired, but Blender has not contacted Hoard in the last two minutes. " if paired else
+                      "Connect the Hoard extension for Blender to send drafts and cameras. ")
             detail += "Local whitebox recipe available." if exe else "Previews need blender on PATH."
         elif live:
             detail = "MCP traffic in the last two minutes."
@@ -356,7 +380,7 @@ class Connections:
                     raise ValueError(f"The {what} is already paired. Unpair first to issue a new code.")
                 record = {"token": secrets.token_urlsafe(32), "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
                 write_private(self._extension_path(tool), json.dumps(record).encode())
-                message = ("Pairing code created. Paste it in Blender: Preferences, Add-ons, Hoard." if tool == "blender" else
+                message = ("Pairing code created." if tool == "blender" else
                            "Pairing code created. Download the editor script now: it carries the code.")
             elif not record:
                 raise ValueError(f"Pair the {what} first.")
@@ -368,6 +392,39 @@ class Connections:
                 return {"client": self.describe(tool), "message": f"{what[0].upper() + what[1:]} unpaired. Its code no longer works."}
         return {"client": self.describe(tool), "message": message, "code": self.extension_code(record)}
 
+    def _connect_blender(self):
+        """Install the extension in the user's Blender with its code filled in, check that it reaches Hoard, open Blender."""
+        exe = executable("blender")
+        if not exe:
+            raise ValueError("Blender not found. Use Manual setup.")
+        if blender_open():
+            # An open Blender can save its older preferences on quit, which would drop the extension again.
+            raise ValueError("Save your work and quit Blender, then click Connect again. Hoard will reopen it.")
+        with self.lock:
+            created = not self.extension()
+            if created:
+                self._extension_action("pair")
+            code = self.extension_code(self.extension())
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                package = Path(folder) / "hoard.zip"
+                package.write_bytes(extension_zip())
+                subprocess.run([exe, "--background", "--disable-autoexec", "--python-exit-code", "1",
+                                "--python", str(BLENDER_CONNECT), "--", str(package)],
+                               cwd=folder, env={**os.environ, "HOARD_PAIRING": code}, check=True, timeout=120,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as exc:
+            if created:
+                self._extension_action("unpair")
+            raise ValueError("Blender could not set up the extension (it needs Blender 4.2 or later). Use Manual setup.") from exc
+        message = "Connected. In Blender, press N in the 3D view and choose the Hoard tab."
+        try:
+            subprocess.Popen([exe], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        except OSError:
+            message = "Connected. Open Blender, press N in the 3D view and choose the Hoard tab."
+        return {"client": self.describe("blender"), "message": message}
+
     def handle(self, client, action, body):
         if client not in CLIENTS or not isinstance(body, dict):
             raise ValueError("Unknown client or invalid request.")
@@ -377,6 +434,8 @@ class Connections:
             return self._bridge(client, body)
         if action == "test":
             return {"message":self._test(client), "client":self.describe(client)}
+        if client == "blender" and action == "connect":
+            return self._connect_blender()
         if client in ENGINES and action in ("pair", "code", "unpair"):
             return self._extension_action(action, client)
         extra = {}

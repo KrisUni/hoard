@@ -348,6 +348,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_bytes(*self.state.connections.companion.preview(path))
         if path == "/api/connections":
             return self.send_json(self.state.connections.summary())
+        if path.startswith("/api/connections/") and path.endswith("/models"):
+            return self.send_json(self.state.connections.models(path.split("/")[3]))
         if path == "/api/blender/extension.zip":
             self.send_response(200)
             data = extension_zip()

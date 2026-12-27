@@ -2,12 +2,15 @@
 import base64
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import zipfile
@@ -16,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "extension" / "blender"))
 from config import Config
+import connections
 import server
 import client as extension_client  # the extension's own HTTP client, pure Python
 
@@ -112,6 +116,48 @@ class BlenderLinkTest(HoardFixture):
         self.call("/api/blender/hello", expected=401, token=token)
         # The pairing never enters a workspace backup (connections/ is excluded like agent pairings).
         self.assertTrue((self.state.connections.directory).name == "connections")
+
+    def fake_blender(self, background):
+        """A stand-in executable: runs a shell line for the background setup, and notes when it is opened normally."""
+        exe, opened = Path(self.temp.name) / "blender", Path(self.temp.name) / "opened"
+        exe.write_text(f'#!/bin/sh\ncase "$*" in *--background*) {background};; *) touch "{opened}";; esac\n')
+        exe.chmod(0o755)
+        self.enterContext(patch("connections.executable", return_value=str(exe)))
+        return opened
+
+    @unittest.skipIf(os.name == "nt", "The stand-in Blender is a shell script.")
+    def test_connect_sets_up_blender_in_one_step(self):
+        received = Path(self.temp.name) / "code"
+        opened = self.fake_blender(f'printf %s "$HOARD_PAIRING" > "{received}"')
+        with patch("connections.blender_open", return_value=True):
+            self.assertIn("quit Blender", self.call("/api/connections/blender/connect", {}, expected=400)["error"])
+        self.assertFalse(received.exists())
+        self.assertIsNone(self.state.connections.extension())
+        with patch("connections.blender_open", return_value=False):
+            self.call("/api/connections/blender/connect", {})
+            code = received.read_text()
+            self.assertEqual(self.call("/api/connections/blender/code", {})["code"], code)
+            self.call("/api/connections/blender/connect", {})  # again: repairs the setup with the same code
+            self.assertEqual(received.read_text(), code)
+        deadline = time.monotonic() + 5
+        while not opened.exists() and time.monotonic() < deadline:
+            time.sleep(.02)
+        self.assertTrue(opened.exists())
+
+    @unittest.skipIf(os.name == "nt", "The stand-in Blender is a shell script.")
+    def test_failed_connect_leaves_no_pairing(self):
+        opened = self.fake_blender("exit 1")
+        with patch("connections.blender_open", return_value=False):
+            self.assertIn("Manual setup", self.call("/api/connections/blender/connect", {}, expected=400)["error"])
+        self.assertIsNone(self.state.connections.extension())
+        self.assertFalse(opened.exists())
+
+    def test_open_blender_ignores_background_renders(self):
+        app = "/Applications/Blender.app/Contents/MacOS/Blender"
+        for listing, expected in ((f"Blender {app}\n", True), (f"Blender {app} --background --python x.py\n", False),
+                                  ("zsh grep blender\n", False)):
+            with patch("connections.subprocess.run", return_value=Mock(stdout=listing)), patch("connections.os.name", "posix"):
+                self.assertIs(connections.blender_open(), expected)
 
     def test_extension_client_against_the_server(self):
         code, _ = self.pair()

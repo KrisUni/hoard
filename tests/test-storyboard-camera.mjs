@@ -143,9 +143,33 @@ wheel(-10,0); near(camera(),[36,-40,.8],'and straight back');
 drag(q('.sb-viewport'),-900,0); near(camera(),[26,-40,.8],'dragged to the left edge');
 wheel(-9000,0); near(camera(),[9026,-40,.8],'no wall on the right');
 await click('fit'); near([300*camera()[2]+camera()[0]],[1280-camera()[0]],'a fit is still centered');
-// Cards wider than half the 1280 px screen can be scrolled through, until their right side is at the middle.
-await start(); state.data.boards[0].frames.concept.cards.push(card('far',1700,0)); await mount(); await open('saved');
-wheel(9000,0); near([2000*camera()[2]+camera()[0]],[640],'wide cards');
+// 2000 px of cards fit the 1280 px screen up to 64%. Until there none leaves on the left. Above it the rightmost ends up in view.
+const wide=async(z,x=40)=>{await start(); state.data.boards[0].viewport={x,y:-40,z}; state.data.boards[0].frames.concept.cards.push(card('far',1700,0)); await mount(); await open('saved');};
+for (const z of [.3,.55,.62,.64]) {
+  await wide(z,0); wheel(9000,0); assert.ok(camera()[0]>=0&&camera()[0]<=26.001,`all cards fit at ${z}: ${camera()}`);
+  drag(q('.sb-viewport'),-900,0); assert.ok(camera()[0]>=0,`dragged at ${z}`);
+}
+for (const z of [.66,.8,2]) {
+  await wide(z); wheel(9000,0);
+  const right=2000*z+camera()[0];
+  assert.ok(right<=1280&&right>=1280-26.001,`the rightmost card is in view at ${z}: ${right}`);
+  wheel(-9000,0); assert.ok(camera()[0]>0,'and the leftmost can be reached');
+}
+// A pinch out and in at the wall moves in small steps, also through the zoom where the cards stop fitting.
+await wide(.8); wheel(9000,0);
+let previous=camera();
+for (const delta of [...Array(60).fill(4),...Array(60).fill(-4)]) {
+  dispatch(q('.sb-viewport'),'wheel',{deltaX:0,deltaY:delta,ctrlKey:true,clientX:200,clientY:300});
+  const now=camera();
+  assert.ok(Math.abs(now[0]-previous[0])<=2000*Math.abs(now[2]-previous[2])*1.5+1,`no jump: ${previous} to ${now}`);
+  previous=now;
+}
+// The fit of a phase at the right end of a wide board stays centered, and a cancelled drag returns to it.
+await start(); state.data.boards[2].frames.concept.cards=[card('f',1700,0)]; state.data.boards[2].frames.whitebox.cards=[card('l',0,0)]; await mount(); await open('fresh');
+const single=camera();
+near([1700*single[2]+single[0]],[1280-(2000*single[2]+single[0])],'a single phase is centered');
+await click('fit'); near(camera(),single,'also by Fit');
+drag(q('.sb-viewport'),90,0,'pointercancel'); near(camera(),single,'cancelled');
 // A view already past the wall does not jump, but goes no further.
 await start(); state.data.boards[0].viewport={x:-200,y:0,z:1}; await mount(); await open('saved');
 assert.deepEqual(camera(),[-200,0,1]);

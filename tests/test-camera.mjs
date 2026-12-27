@@ -1,6 +1,6 @@
 // Board camera input: trackpad axis lock and zoom speed.
 import assert from 'node:assert/strict';
-import { createWheelLock, wheelZoomFactor, ZOOM_STEP, GESTURE_GAP } from '../web/camera.js';
+import { createWheelLock, leftEdge, stopAtWall, wheelZoomFactor, ZOOM_STEP, GESTURE_GAP } from '../web/camera.js';
 
 const run = (lock, events, start = 0, every = 16) => events.map(([dx, dy], i) => lock(dx, dy, start + i * every));
 const sum = (moves) => moves.reduce((total, move) => ({ dx: total.dx + move.dx, dy: total.dy + move.dy }), { dx: 0, dy: 0 });
@@ -51,4 +51,15 @@ assert.ok(Math.abs(wheelZoomFactor(4) * wheelZoomFactor(-4) - 1) < 1e-9, 'pinch 
 assert.ok(wheelZoomFactor(-1) < wheelZoomFactor(-2), 'pinch follows the delta continuously');
 assert.ok(wheelZoomFactor(-100) >= 1.35 && wheelZoomFactor(-100) === wheelZoomFactor(-400), 'a mouse notch is one step');
 assert.equal(wheelZoomFactor(3, 1), 1 / wheelZoomFactor(-3, 1));
+// The left edge: a margin when there is room, both sides flush when the content just fits, then the right side in view.
+assert.deepEqual([400, 52, 20, 0, -10, -400].map((spare) => leftEdge(spare)), [26, 26, 10, 0, -15, -426]);
+// A wall holds a view that is inside it. One already past it stays, pans no further and zooms freely.
+{
+  const wall = (z) => 10 * z;
+  assert.equal(stopAtWall({ at: 5, z: 1 }, { at: 20, z: 1 }, wall), 10);
+  assert.equal(stopAtWall({ at: 5, z: 2 }, { at: 20, z: 1 }, wall), 20);
+  assert.equal(stopAtWall({ at: -50, z: 1 }, { at: -40, z: 1 }, wall), -40);
+  assert.equal(stopAtWall({ at: -30, z: 1 }, { at: -40, z: 1 }, wall), -30);
+  assert.equal(stopAtWall({ at: -50, z: 2 }, { at: -40, z: 1 }, wall), -50);
+}
 console.log('camera ok');

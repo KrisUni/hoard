@@ -156,6 +156,42 @@ assert.equal(cover('east').style.top,'0px');
 assert.equal(cover('west').style.top,'176px');
 dispose();
 
+// Invisible walls at the top and on the left: whatever the zoom, no scroll, drag or key moves the storyboards out there.
+const many = Array.from({length: 6}, (_, i) => ({...structuredClone(east), id: 'b' + i}));
+const near = (actual, expected) => actual.forEach((n, i) => assert.ok(Math.abs(n - expected[i]) < .01, `${actual} instead of ${expected}`));
+const shown = () => q('.hm-world').style.transform.match(/-?[\d.]+(?:e-?\d+)?/g).map(Number);
+const wheel = (props) => dispatch(q('.hm-viewport'), 'wheel', {deltaX: 0, deltaY: 0, clientX: 300, clientY: 200, ...props});
+dispose = mount(many);
+for (const pinch of [0, 300, -500, -400]) {
+  wheel({ctrlKey: true, deltaY: pinch});
+  wheel({deltaY: -9000});
+  wheel({deltaX: 9000});
+  gesture(q('.hm-viewport'), -900, 900);
+  const [x, y, z] = shown();
+  const spare = 1280 - 1080 * z;
+  assert.ok(y >= 0 && y <= Math.max(57, (650 - 996 * z) / 2) + .01, `top at ${z}: ${y}`);
+  if (spare >= 0) assert.ok(x >= 0, `left at ${z}: ${x}`);
+  else assert.ok(1080 * z + x >= 1280 - 26.01, `right side in view at ${z}: ${x}`);
+}
+// A pinch at the walls moves in small steps.
+let before = shown();
+for (const deltaY of [...Array(80).fill(12), ...Array(80).fill(-12)]) {
+  wheel({ctrlKey: true, deltaY});
+  const now = shown();
+  for (const axis of [0, 1]) assert.ok(Math.abs(now[axis] - before[axis]) <= 1080 * Math.abs(now[2] - before[2]) * 1.5 + 1, `no jump: ${before} to ${now}`);
+  before = now;
+}
+// A view kept in a larger window, or lost above the storyboards before there was a wall, opens inside the walls.
+dispose();
+dispose = mount(many, {...saved, camera: {x: -900, y: 500, z: .5}});
+near(shown(), [26, 76, .5]);
+// Down and right stay open.
+wheel({deltaY: 9000});
+assert.ok(shown()[1] < -8000);
+wheel({deltaX: -9000});
+assert.ok(shown()[0] > 8000);
+dispose();
+
 dispose = mount([]);
 assert.equal(q('.hm-empty h2').textContent, 'Create a storyboard');
 assert.equal(action('search').disabled, true);

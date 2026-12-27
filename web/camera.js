@@ -1,4 +1,4 @@
-// Board camera input: wheel axis lock and zoom rates (pure, so they can be unit tested).
+// Camera rules for the board and the storyboard map: wheel axis lock, zoom rates and edges (pure, so they can be unit tested).
 
 // A pause longer than this ends a wheel gesture; the next event starts a new one.
 export const GESTURE_GAP = 180;
@@ -52,4 +52,17 @@ export function wheelZoomFactor(deltaY, deltaMode = 0) {
   if (!deltaY) return 1;
   if (deltaMode > 0 || Math.abs(deltaY) >= 50) return deltaY < 0 ? NOTCH_STEP : 1 / NOTCH_STEP;
   return Math.exp(-sign(deltaY) * Math.min(Math.abs(deltaY), 50) * PINCH_RATE);
+}
+
+// How far left content may start on screen, given the room left beside it (negative when it is wider than the screen).
+// Content that fits stays whole. Wider content stops once its right side is in view. Continuous, so a zoom never jumps.
+export function leftEdge(spare, margin = 26) {
+  return spare >= 0 ? Math.min(margin, spare / 2) : Math.max(spare - margin, spare * 1.5);
+}
+
+// Holds a camera position at an invisible wall, its lowest allowed value at a zoom. A view that is already past the
+// wall, as after a fit or when an older one opens, stays there: it pans no further, and zooms freely at the pointer.
+export function stopAtWall(next, current, wall) {
+  if (current.at >= wall(current.z) - .5) return Math.max(next.at, wall(next.z));
+  return next.z === current.z ? Math.max(next.at, current.at) : next.at;
 }

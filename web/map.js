@@ -1,11 +1,13 @@
 import {appTitle} from './version.js';
 import {modesLabel} from './gates.js';
+import {leftEdge, stopAtWall} from './camera.js';
 const COVER = { width: 1080, height: 116 };
 const ROW = COVER.height + 60;
 const NOTE = { width: 238, height: 184 };
 const SWIPE = 170;  // how far a swiped storyboard stays open to show Delete
 const MIN_ZOOM = 0.12;
 const MAX_ZOOM = 2.5;
+const TOP_MARGIN = 57;  // where Fit to view puts the first storyboard on a tall map, clear of the count above it
 const ICONS = {
   map: '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15"/>',
   arrow: '<path d="M5 12h14m-6-6 6 6-6 6"/>',
@@ -173,16 +175,33 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     persistTimer = setTimeout(persist, 160);
   }
 
+  const everything = () => [...Object.values(positions).map(point => ({...point, ...COVER})), ...notes.map(note => ({...note, ...NOTE}))];
+  const edges = (bounds) => ({minX: Math.min(...bounds.map(item => item.x)), maxX: Math.max(...bounds.map(item => item.x + item.width)),
+    minY: Math.min(...bounds.map(item => item.y)), maxY: Math.max(...bounds.map(item => item.y + item.height))});
+
+  // Moves the map, with an invisible wall on the left, as on a board, and one at the top: no empty space above the first
+  // storyboard, except to center a map that is shorter than the screen. Right and bottom have no wall.
+  function moveCamera({x, y, z}, from = camera) {
+    const bounds = everything();
+    if (bounds.length) {
+      const {width, height} = size();
+      const {minX, maxX, minY, maxY} = edges(bounds);
+      x = stopAtWall({at: x, z}, {at: from.x, z: from.z}, zoom => leftEdge(width - (maxX - minX) * zoom) - minX * zoom - width / 2);
+      // The same wall upside down: y has a highest value.
+      y = -stopAtWall({at: -y, z}, {at: -from.y, z: from.z},
+        zoom => height / 2 + minY * zoom - Math.max(TOP_MARGIN, (height - (maxY - minY) * zoom) / 2));
+    }
+    camera = {x, y, z};
+    paintCamera();
+  }
+
   function fitBounds(bounds, ceiling = 1) {
     const {width, height} = size();
     if (!bounds.length) {
       camera = {x: 0, y: 0, z: 1};
       return;
     }
-    const minX = Math.min(...bounds.map(item => item.x));
-    const maxX = Math.max(...bounds.map(item => item.x + item.width));
-    const minY = Math.min(...bounds.map(item => item.y));
-    const maxY = Math.max(...bounds.map(item => item.y + item.height));
+    const {minX, maxX, minY, maxY} = edges(bounds);
     const heightMargin = Math.min(150, height * .28);
     const z = limitZoom(Math.min(ceiling, (width - Math.min(140, width * .16)) / (maxX - minX),
       (height - heightMargin) / (maxY - minY)));
@@ -190,9 +209,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
   }
 
   function fit() {
-    const bounds = Object.values(positions).map(point => ({...point, ...COVER}));
-    bounds.push(...notes.map(note => ({...note, ...NOTE})));
-    fitBounds(bounds);
+    fitBounds(everything());
   }
 
   function inView(point, dimensions) {
@@ -220,8 +237,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     const x = anchor.x - origin.x;
     const y = anchor.y - origin.y;
     automaticCamera = false;
-    camera = {x: x - (x - camera.x) * ratio, y: y - (y - camera.y) * ratio, z: scale};
-    paintCamera();
+    moveCamera({x: x - (x - camera.x) * ratio, y: y - (y - camera.y) * ratio, z: scale});
     schedulePersist();
   }
 
@@ -467,7 +483,6 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     const item = (space || event.button === 1) ? null : picked;
     pointer = {id: event.pointerId, item, startX: event.clientX, startY: event.clientY,
       base: {...(item ? item.point : camera)}, capture: viewport};
-    if (!picked) viewport.focus({preventScroll: true});
     if (event.button === 1) event.preventDefault();
   }
 
@@ -489,11 +504,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
       pointer.swipe.offset = Math.min(COVER.width, Math.max(0, pointer.swipe.from - dx / camera.z));
       slide(pointer.swipe.id, pointer.swipe.offset);
     } else if (pointer.item) place(pointer.item, pointer.base.x + dx / camera.z, pointer.base.y + dy / camera.z);
-    else {
-      camera.x = pointer.base.x + dx;
-      camera.y = pointer.base.y + dy;
-      paintCamera();
-    }
+    else moveCamera({...camera, x: pointer.base.x + dx, y: pointer.base.y + dy});
   }
 
   function end(event) {
@@ -525,9 +536,8 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     const factor = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? size().height : 1;
     if (!event.ctrlKey && !event.metaKey) {
       automaticCamera = false;
-      camera.x -= (event.deltaX || (event.shiftKey ? event.deltaY : 0)) * factor;
-      if (!event.shiftKey) camera.y -= (event.deltaY || 0) * factor;
-      paintCamera();
+      moveCamera({...camera, x: camera.x - (event.deltaX || (event.shiftKey ? event.deltaY : 0)) * factor,
+        y: camera.y - (event.shiftKey ? 0 : event.deltaY || 0) * factor});
       schedulePersist();
       return;
     }
@@ -589,11 +599,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
         reorder(item, order.indexOf(item.node.dataset.mapBoard) + Math.sign(y));
         item.node.focus({preventScroll:true});
       } else if (item) place(item, item.point.x + x, item.point.y + y);
-      else {
-        camera.x -= x;
-        camera.y -= y;
-        paintCamera();
-      }
+      else moveCamera({...camera, x: camera.x - x, y: camera.y - y});
       schedulePersist();
     }
   }
@@ -627,8 +633,9 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     if (automaticCamera) {
       if (order.length <= 4) fit();
       else fitBounds(order.slice(0,4).map(id => ({...positions[id], ...COVER})));
-    }
-    paintCamera();
+      paintCamera();
+    // The view is kept from the middle of the screen, so another window size can put it past a wall. Bring it back inside.
+    } else moveCamera(camera, {x: Infinity, y: -Infinity, z: camera.z});
   };
   const observer = globalThis.ResizeObserver ? new ResizeObserver(resize) : null;
   observer?.observe(viewport);
