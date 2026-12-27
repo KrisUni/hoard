@@ -121,6 +121,13 @@ def _lane_notes(frame, card, revision_id):
     return [c for c in frame["cards"] if c.get("kind") == "note" and applies(c)]
 
 
+def _fits(board, revision, chosen=None):
+    """Whether a draft was made from the cards that are picked, or in chosen (gate -> card id), in earlier gates."""
+    path = {**{stage: frame.get("pick") for stage, frame in board["frames"].items()}, **(chosen or {})}
+    return all(pin.get("boardId") != board["id"] or path.get(pin["stage"]) in (None, pin["cardId"])
+               for pin in revision.get("dependencies") or [])
+
+
 def approve(db, document, board, command, client, *, previews, capture):
     """Approve one exact draft for a person who asked their chat to. The record always says that a chat made it.
 
@@ -141,9 +148,7 @@ def approve(db, document, board, command, client, *, previews, capture):
     _, card, revision = source(document, board["id"], stage, card_id, revision_id)
     if frame.get("pick") not in (None, card_id):
         raise ValueError("Another draft is chosen for this gate. The designer can choose this one on the board.")
-    if not frame.get("pick") and any(
-            pin.get("boardId") == board["id"] and board["frames"].get(pin["stage"], {}).get("pick") not in (None, pin["cardId"])
-            for pin in revision.get("dependencies") or []):
+    if not frame.get("pick") and not _fits(board, revision):
         raise ValueError("This draft was made from other cards than the chosen ones. The designer can choose it on the board.")
     if (revision.get("assessment") or {}).get("passed") is False:
         raise ValueError(f'A check failed. {revision["assessment"].get("summary", "")} Only the designer can override it.')
@@ -215,6 +220,56 @@ def is_model(rev, index=None):
     return str(url).lower().endswith((".glb", ".gltf", ".obj", ".fbx", ".blend"))
 
 
+def _current(card):
+    return next((r for r in card.get("revisions", []) if r["id"] == card.get("revisionId")), {})
+
+
+def _behind(board, pins):
+    """These cards and every card they were made from, as gate -> card. The nearest wins, like ancestors in web/paths.js."""
+    found, queue = {}, list(pins)
+    for pin in queue:
+        if pin.get("boardId") != board["id"] or pin["stage"] in found or pin["stage"] not in board["frames"]:
+            continue
+        card = next((c for c in board["frames"][pin["stage"]]["cards"]
+                     if c.get("id") == pin["cardId"] and c.get("revisionId") == pin["revisionId"]), None)
+        if card:
+            found[pin["stage"]] = card
+            queue.extend(_current(card).get("dependencies") or [])
+    return found
+
+
+def unpicked(document, board, command):
+    """Gate -> card id for the earlier gates of a chat run where nobody picked a card.
+
+    A draft from a chat is never picked. Without this the next gate would build on an older one and not say so."""
+    if not board.get("gates"):
+        return {}
+    named = _behind(board, [dict(boardId=ref["board"], stage=ref["stage"], cardId=ref["card"], revisionId=ref["revision_id"])
+                            for ref in command.get("references", [])])
+    chosen = {stage: card["id"] for stage, card in named.items()}
+    boards = _Boards(document["data"])
+    index = next(i for i, g in enumerate(board["gates"]) if g["id"] == command["gate"])
+    for gate in reversed(board["gates"][:index]):
+        frame = board["frames"][gate["id"]]
+        if gate["id"] in chosen or frame.get("pick") or frame.get("passed") or frame.get("approvalId"):
+            continue
+        drafts = {}
+        for card in frame["cards"]:
+            rev = _current(card)
+            if (rev and card.get("kind") != "note" and not card.get("private") and not rev.get("earlier")
+                    and (card.get("branch") or "@main") == "@main"
+                    and (rev.get("assessment") or {}).get("passed") is not False
+                    and not boards.stale(rev) and _fits(board, rev, chosen)):
+                drafts[rev.get("jobId") or card["id"]] = card  # a corrected draft replaces the first one of its job
+        if len(drafts) > 1:
+            raise ValueError(f'{gate["label"]} has {len(drafts)} drafts and none is picked. '
+                             "Pass one in references or let the designer pick it.")
+        for card in drafts.values():
+            pin = dict(boardId=board["id"], stage=gate["id"], cardId=card["id"], revisionId=card["revisionId"])
+            chosen = {**{stage: made["id"] for stage, made in _behind(board, [pin]).items()}, **chosen}
+    return {stage: card for stage, card in chosen.items() if not board["frames"][stage].get("pick")}
+
+
 def thread(board, stage, models=None, skipped=()):
     """The accepted or picked card of every earlier gate, nearest first, then the linked source.
 
@@ -265,8 +320,9 @@ def upstream(board, stage, models=None, skipped=(), previews=None):
     mode = gate_mode(board, stage)
     meshes = [(key, pin) for key, pin, rev in choices if is_model(rev, previews)]
     motion = model = None
+    bake = first("sculpt") if kind == "uv" else None
     if mode == "asset":
-        mesh = next((pin for _, pin in meshes), None)
+        mesh = next((pin for _, pin in meshes if pin != bake), bake)  # UVs go on the geometry. The sculpt is baked onto it.
         primary = (direction if kind == "whitebox" else mesh) or primary
     elif mode:  # Classic boards have no mode.
         model = next((pin for key, pin in meshes if KIND_MODES.get(key) == "asset"), None)
@@ -274,14 +330,16 @@ def upstream(board, stage, models=None, skipped=(), previews=None):
             motion = next((pin for key, pin, _ in choices if KIND_MODES.get(key) == "animation_layered"), None)
     palette = first("palette") if kind in ("style_sheet", "materials", "texturing", "variants") else None
     selected = []
-    for pin in (primary, direction, first("style_sheet"), palette, motion, model, first(None)):
+    for pin in (primary, direction, first("style_sheet"), palette, bake, motion, model, first(None)):
         if pin and pin not in selected:
             selected.append(pin)
     return selected
 
 
-def brief(workspace, document, board, command, *, local=False, previews=None, skipped=(), spatial=""):
-    """Canonical saved gate brief. Local direct runs may also use the person's private boards."""
+def brief(workspace, document, board, command, *, local=False, previews=None, skipped=(), spatial="", chosen=None):
+    """Canonical saved gate brief. Local direct runs may also use the person's private boards.
+
+    `chosen` is gate -> card id for cards to use where nobody picked one. See unpicked."""
     previews = previews or {}
     stage = command["gate"]
     gate = next(g for g in gate_control.stages(board) if g["id"] == stage)
@@ -343,11 +401,13 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
 
     if command.get("card"):
         include(dict(boardId=board["id"], stage=stage, cardId=command["card"], revisionId=revision_id), True)
-    # A referenced model replaces the card picked in its gate as the source. The picked one stays as background.
+    # A referenced model replaces the card picked in its gate, and so do the models it was made from.
     references = [dict(boardId=ref["board"], stage=ref["stage"], cardId=ref["card"], revisionId=ref["revision_id"],
                        cardOnly=True) for ref in command.get("references", [])]
     models = {pin["stage"]: pin["cardId"] for pin in references if pin["boardId"] == board["id"] and
               is_model(source(document, *(pin[k] for k in ("boardId", "stage", "cardId", "revisionId")))[2])}
+    made_from = _behind(board, [pin for pin in references if models.get(pin["stage"]) == pin["cardId"]])
+    models = {**(chosen or {}), **{at: card["id"] for at, card in made_from.items() if is_model(_current(card))}, **models}
     behind = upstream(board, stage, models, skipped, previews)
     # Match missingInput in web/storyboard.js: without a chosen concept these would run on its file name alone.
     if gate["kind"] in ("palette", "style_sheet") and not any(kind == "concept" for kind, _, _ in thread(board, stage, skipped=skipped)):
@@ -363,7 +423,7 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
 
     context.extend(agent_context.describe(board, stage, route, pins, linked, skipped))
     # The rest of the thread is reference only, so an outdated one is left out instead of stopping the run.
-    for _, pin, _ in thread(board, stage, skipped=skipped):
+    for _, pin, _ in thread(board, stage, models, skipped):
         if pin not in behind:
             with suppress(ValueError):
                 include(pin, pinned=False)
@@ -402,8 +462,8 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
         original = workspace.draft(url.removeprefix("/drafts/")).read_bytes()
         subset = part_revision.compose(original, command["only_parts"])
         selected = workspace.upload("selection.glb", subset)
-        if selected["modelStats"].get("error"):
-            raise ValueError(part_revision.UNSUPPORTED)
+        if error := selected["modelStats"].get("error"):
+            raise ValueError(error)
         inputs.insert(1, dict(name="selection.glb", url=selected["url"]))
         prompt = ("Edit only selection.glb (input 2). The full first input is for alignment and reference. "
                   "Return just the selected nodes in their original coordinate system with the same exact names. "
@@ -430,8 +490,9 @@ def attach(workspace, job, result):
             raise ValueError("The destination is unavailable. Restore the board before resubmitting.")
         frame = board["frames"][job["stage"]]
         cards = frame["cards"]
-        for card in cards:
-            if any(r.get("jobId") == job["id"] for r in card.get("revisions", [])):
+        made = [card for card in cards if any(r.get("jobId") == job["id"] for r in card.get("revisions", []))]
+        for card in made:
+            if any(r.get("jobId") == job["id"] and r.get("sha256") == result["sha256"] for r in card["revisions"]):
                 return card
         title = Path(result["name"]).stem
         revision = dict(result, id=str(uuid4()), jobId=job["id"], title=title, kind="Agent draft",
@@ -447,8 +508,8 @@ def attach(workspace, job, result):
         y = max((c.get("y", 0) + c.get("h", 220) + 30 for c in siblings), default=0)
         card = dict(id=str(uuid4()), kind="draft", caption=title, revisionId=revision["id"],
                     revisions=[revision], x=x, y=y, w=320, h=220)
-        if job["route"].get("card"):
-            card["alternativeOf"] = job["route"]["card"]
+        if original := job["route"].get("card") or (made and made[0]["id"]):
+            card["alternativeOf"] = original
         if lane and any(b["id"] == lane for b in frame.get("branches", [])):
             card["branch"] = lane
         cards.append(card)

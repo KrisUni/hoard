@@ -2,6 +2,7 @@ import base64
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from model_writer import Model
 from draft_review import document
@@ -34,6 +35,31 @@ class WriterTests(unittest.TestCase):
             self.assertIn(PIXEL,data)
             self.assertEqual(set(doc["meshes"][0]["primitives"][0]["attributes"]),
                              {"POSITION","NORMAL","TEXCOORD_0","WEIGHTS_0","JOINTS_0"})
+
+    def test_a_model_over_the_check_limit_is_not_called_broken(self):
+        from model_checks import inspect
+        with tempfile.TemporaryDirectory() as root:
+            data = panel(Path(root)/"banner.glb")
+        with patch("model_checks.BUDGET", 5):
+            self.assertRegex(inspect(data)["error"], "too large for Hoard to check: over 5 .* not necessarily broken")
+        self.assertIn("Could not verify", inspect(data[:-1])["error"])
+
+    def test_a_plain_material_is_named_and_the_model_still_counts_as_textured(self):
+        from model_checks import inspect
+        corners, faces = [(0,0,0),(1,0,0),(1,1,0),(0,1,0)], [(0,1,2),(0,2,3)]
+        model = Model()
+        model.mesh("Eye", corners, faces)
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root)/"eye.glb"
+            model.save(path)
+            plain = inspect(path.read_bytes())
+            self.assertFalse(plain["textured"])
+            model.mesh("Skull", corners, faces, uv=[(0,0),(1,0),(1,1),(0,1)], image=PIXEL)
+            model.save(path)
+            report = inspect(path.read_bytes())
+        self.assertTrue(report["textured"])
+        self.assertEqual(report["untextured"], plain["untextured"])
+        self.assertEqual(len(report["untextured"]), 1)
 
     def test_only_new_materials_pass_as_the_same_model(self):
         from model_checks import materials_only

@@ -90,7 +90,7 @@ def _compose(original, names, patch=None):
             move(item,"bufferView","bufferViews")
         elif kind == "bufferViews":
             offset, length = item.get("byteOffset",0), item["byteLength"]
-            if item["buffer"] != 0 or offset < 0 or length <= 0 or offset+length > len(data) or len(binary)+length > LIMIT:
+            if item["buffer"] != 0 or offset < 0 or length <= 0 or offset+length > len(data):
                 raise ValueError(UNSUPPORTED)
             item.pop("byteOffset", None)
         result = out.setdefault(kind,[])
@@ -103,6 +103,8 @@ def _compose(original, names, patch=None):
                 return indices[key]
             shared[signature] = len(result)
         if kind == "bufferViews":
+            if len(binary)+length > LIMIT:
+                raise ValueError("Combined GLB exceeds the draft limit.")
             item["byteOffset"] = len(binary)
             binary.extend(data[offset:offset+length])
             binary.extend(bytes(-len(binary)%4))
