@@ -220,7 +220,7 @@ def _proposal_items(self, context):
 class HOARD_AP_preferences(bpy.types.AddonPreferences):
     bl_idname = __package__
     code: StringProperty(name="Pairing code", subtype="PASSWORD",
-                         description="From Hoard: Connections, Blender, Pair extension")
+                         description="From Hoard: Connections, Blender, Manual setup")
     name: StringProperty(name="Your name", maxlen=80,
                          description="Shown on the board when you apply a proposal and send the result")
 
@@ -539,8 +539,8 @@ class HOARD_PT_panel(bpy.types.Panel):
         state = context.window_manager.hoard
         if not _prefs(context).code:
             layout.label(text="Pair with Hoard first:", icon="INFO")
-            layout.label(text="Connections, Blender, Pair extension,")
-            layout.label(text="then paste the code in Preferences.")
+            layout.label(text="Connections, Blender, Connect.")
+            layout.label(text="Or paste a code in Preferences.")
             layout.operator("preferences.addon_show", text="Open preferences").module = __package__
             return
         row = layout.row()

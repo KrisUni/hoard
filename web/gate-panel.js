@@ -1,5 +1,6 @@
 import {modes,kindModes,gateMode,boardModes,library,instance,emptyFrame,template,copyTemplate,customize,range,promptFor,setPrompt,unused,
   useGate,addSet,missingFrom,startsWithConcept,assertIdle,assertNoFlow,moveGate,removeGate,restoreGate} from './gates.js';
+import {suggestModels} from './model-list.js';
 
 const AGENTS = {claude:'Claude Code', codex:'Codex', antigravity:'Antigravity'};
 const SETS = {asset:'Asset', character:'Character', prop:'Static prop', animation_layered:'Animation', vfx_layered:'VFX'};
@@ -97,7 +98,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
     groups.push(['Any work',library('asset').filter(d=>!kindModes[d.kind])]);
     const tools = groups.flatMap(([,list]) => list);
     const modelFields = (field,models) => Object.entries(AGENTS).map(([id,name]) => `<label>${name}
-          <input name="${field}_${id}" type="text" maxlength="120" spellcheck="false" placeholder="From Connections" value="${esc(models?.[id])}"></label>`).join('');
+          <input name="${field}_${id}" type="text" maxlength="120" spellcheck="false" placeholder="From Connections, or pick a model" value="${esc(models?.[id])}"></label>`).join('');
     const base = gate || instance(library(gateMode(b,after || b.gates.at(-1).id))[0].kind,'g_'+uid());
     modal({title:gate ? 'Edit gate' : 'Add gate',description:'Choose the closest toolset, then customize the prompt and checks.',
       body:`${gate ? '' : '<label>Toolset<select name="kind">'+groups.map(([label,list])=>`<optgroup label="${esc(label)}">${list.map(d=>option(d.kind,d.label,d.kind===base.kind)).join('')}</optgroup>`).join('')+'</select></label>'}
@@ -126,6 +127,8 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
           else insert(item,after);
         });
       }});
+    for (const field of ['model','reviewer'])
+      for (const id of Object.keys(AGENTS)) suggestModels(dialog.querySelector(`[name=${field}_${id}]`),id);
     const select = dialog.querySelector('[name=kind]');
     if (select) select.onchange = () => {
       const item = tools.find(t=>t.kind===select.value);

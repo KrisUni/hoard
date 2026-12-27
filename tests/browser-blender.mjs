@@ -58,7 +58,7 @@ try {
   // Pair in Connections: the code names the port and a token.
   await page.click('#connectionsBtn');
   const blenderCard = page.locator('.connections-card', { has: page.locator('h4', { hasText: 'Blender' }) });
-  await blenderCard.locator('[data-action="pair"]').click();
+  await blenderCard.locator('[data-action="manual"]').click();
   await page.click('[data-confirm-action] .sb-primary');
   await blenderCard.locator('.connections-config textarea').waitFor();
   const code = await blenderCard.locator('.connections-config textarea').inputValue();

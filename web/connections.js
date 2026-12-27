@@ -1,5 +1,6 @@
 import {confirmAction} from './confirm.js';
 import {openEvidence} from './evidence.js';
+import {suggestModels} from './model-list.js';
 let panel;
 
 async function request(path = '', body) {
@@ -132,13 +133,13 @@ export function openConnections() {
           <button type="button" data-action="config">Configure</button>
           <button type="button" data-action="test">Test</button>
           <button type="button" data-action="disconnect" class="connections-danger">Disconnect</button>
-          <button type="button" data-action="pair" class="connections-primary" hidden>Pair extension</button>
+          <button type="button" data-action="pair" class="connections-primary" hidden>Pair editor script</button>
           <button type="button" data-action="code" hidden>Show code</button>
           <button type="button" data-action="unpair" class="connections-danger" hidden>Unpair</button>
           <a class="connections-download" href="/api/blender/extension.zip" download hidden>Download extension</a>
         </div>
         <form class="connections-model">
-          <label>Default model<input type="text" placeholder="Client default" autocomplete="off" spellcheck="false"></label>
+          <label>Default model<input type="text" placeholder="Client default, or pick a model" autocomplete="off" spellcheck="false"></label>
           <button type="submit">Save model</button>
         </form>
         <div class="connections-config" hidden>
@@ -170,20 +171,22 @@ export function openConnections() {
     card.element.querySelector('.connections-detail').textContent = client.detail || '';
     const agent = client.kind === 'agent';
     const unpaired = agent && !client.connected;
-    card.buttons.get('connect').hidden = !unpaired;
-    card.buttons.get('manual').hidden = !unpaired || !client.automatic;
+    const blender = client.id === 'blender';
+    card.buttons.get('connect').hidden = blender ? !client.detected || client.extensionLive : !unpaired;
+    card.buttons.get('connect').textContent = blender ? 'Connect' : 'Connect MCP';
+    card.buttons.get('manual').hidden = !blender && (!unpaired || !client.automatic);
     card.buttons.get('config').hidden = !agent || !client.connected;
     card.buttons.get('share').hidden = !agent || !client.connected || client.shared;
     card.buttons.get('remove-legacy').hidden = !client.legacy || !client.automatic;
     card.buttons.get('disconnect').hidden = !agent || !client.connected;
     card.form.hidden = !agent || !client.connected;
+    if (!card.form.hidden) suggestModels(card.model, client.id);
     const pairs = client.kind === 'engine';
-    card.buttons.get('pair').hidden = !pairs || !!client.extension;
-    card.buttons.get('pair').textContent = client.id === 'unreal' ? 'Pair editor script' : 'Pair extension';
-    card.buttons.get('code').hidden = !pairs || !client.extension;
+    card.buttons.get('pair').hidden = !pairs || blender || !!client.extension;
+    card.buttons.get('code').hidden = !pairs || blender || !client.extension;
     card.buttons.get('unpair').hidden = !pairs || !client.extension;
     const download = card.element.querySelector('.connections-download');
-    download.hidden = !pairs;
+    download.hidden = blender ? card.config.hidden : !pairs;
     download.href = client.id === 'unreal' ? '/api/unreal/extension.zip' : '/api/blender/extension.zip';
     download.textContent = client.id === 'unreal' ? (client.extension ? 'Download editor script (with code)' : 'Download editor script') : 'Download extension';
     if (!previous || card.model.value === (previous.model || '')) card.model.value = client.model || '';
@@ -229,7 +232,7 @@ export function openConnections() {
     card.config.querySelector('span').textContent = code
       ? (card.client.id === 'unreal'
         ? 'Download the editor script again to carry this code, or save it as ~/.hoard/unreal-pairing.txt. Keep it private. Unpair to revoke it.'
-        : 'Paste this code in Blender: Edit, Preferences, Add-ons, Hoard. Keep it private. Unpair to revoke it.')
+        : 'Download the extension and install it in Blender: Edit, Preferences, Get Extensions, Install from Disk. Then paste this code under Add-ons, Hoard. Keep it private. Unpair to revoke it.')
       : `Copy this ${format} into your ${card.client.name} MCP settings. Keep the connection configuration private.`;
     card.config.querySelector('[data-action="copy"]').textContent = code ? 'Copy code' : 'Copy configuration';
     const textarea = card.config.querySelector('textarea');
@@ -260,11 +263,14 @@ export function openConnections() {
     }
 
     const client = card.client;
+    if (client.id === 'blender' && action === 'manual') action = client.extension ? 'code' : 'pair';
     const server = client.connected ? client.serverName : 'hoard';
     const automatic = action === 'connect' && client.automatic;
     const model = card.model.value.trim();
     const confirmation = {
-      connect: automatic
+      connect: client.id === 'blender'
+        ? 'Install the Hoard extension in Blender, pair it with this workspace and open Blender? It lets Blender on this computer send drafts and cameras here.'
+        : automatic
         ? `Use the ${client.name} CLI to add the “${server}” MCP server to your user configuration and allow it to open this project and work on all non-private boards?`
         : `Allow ${client.name} to open this project and work on all non-private boards? Copy the configuration into your client to finish pairing.`,
       manual: `Allow ${client.name} to open this project and work on all non-private boards? Copy the configuration into your client to finish pairing.`,
@@ -291,7 +297,7 @@ export function openConnections() {
     busy = true;
     ++version;
     for (const control of controls) control.disabled = true;
-    setFeedback(card, action === 'test' ? 'Testing…' : 'Working…');
+    setFeedback(card, action === 'test' ? 'Testing…' : client.id === 'blender' && action === 'connect' ? 'Setting up Blender…' : 'Working…');
     try {
       const result = await request(`/${encodeURIComponent(client.id)}/${endpoint}`, body);
       if (dialog.open) {

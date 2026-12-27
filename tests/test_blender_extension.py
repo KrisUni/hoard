@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -19,6 +20,25 @@ from test_blender_link import HoardFixture  # noqa: E402
 
 PYTHON = os.environ.get("HOARD_BPY_PYTHON")
 BLENDER = os.environ.get("HOARD_BLENDER")
+
+
+@unittest.skipUnless(BLENDER, "Set HOARD_BLENDER to run Connect in Blender.")
+class BlenderConnectTest(HoardFixture):
+    def test_connect_installs_and_pairs_the_extension(self):
+        # Opens a no-op instead of the Blender window; the setup itself runs in the real Blender with its own profile.
+        wrapper = Path(self.temp.name) / "blender"
+        wrapper.write_text(f'#!/bin/sh\ncase "$*" in *--background*) exec "{BLENDER}" "$@";; esac\n')
+        wrapper.chmod(0o755)
+        profile = {"BLENDER_USER_RESOURCES": str(Path(self.temp.name) / "profile")}
+        with patch.dict(os.environ, profile), patch("connections.executable", return_value=str(wrapper)), \
+                patch("connections.blender_open", return_value=False):
+            result = self.state.connections.handle("blender", "connect", {})
+            self.assertTrue(result["client"]["extensionLive"])
+            code = self.call("/api/connections/blender/code", {})["code"]
+            # A new Blender start still has the extension on, with the code.
+            check = 'import bpy; print("CODE", bpy.context.preferences.addons["bl_ext.user_default.hoard"].preferences.code)'
+            run = subprocess.run([BLENDER, "--background", "--python-expr", check], capture_output=True, text=True, timeout=120)
+        self.assertIn(f"CODE {code}\n", run.stdout)
 
 
 @unittest.skipUnless(PYTHON or BLENDER, "Set HOARD_BPY_PYTHON or HOARD_BLENDER to run the Blender extension in Blender.")

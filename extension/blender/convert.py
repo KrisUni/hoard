@@ -180,7 +180,7 @@ def parse_code(code):
     """A pairing code from Hoard's Connections: hoard:<port>:<token>."""
     match = re.fullmatch(r"\s*hoard:(\d{2,5}):([a-zA-Z0-9_-]{32,100})\s*", code or "")
     if not match or not 0 < int(match.group(1)) < 65536:
-        raise ValueError("Paste the pairing code from Hoard: Connections, Blender, Pair extension.")
+        raise ValueError("Paste the pairing code from Hoard: Connections, Blender, Manual setup.")
     return int(match.group(1)), match.group(2)
 
 
