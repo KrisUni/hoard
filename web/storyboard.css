@@ -351,6 +351,7 @@ div.sb-warning p { margin: 4px 0; }
 .sb-watch-log li.is-said { color: var(--sb-text); }
 .sb-watch-log time { flex: none; font-size: 11px; line-height: 19px; color: var(--sb-dim); font-variant-numeric: tabular-nums; }
 .sb-watch-log span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sb-watch-log li img { display: block; width: 100%; height: 180px; margin-top: 6px; object-fit: contain; object-position: left; }
 .sb-watch-log li.is-you span { padding: 5px 9px; border-radius: 8px; background: var(--sb-mint); color: var(--sb-mint-ink); }
 .sb-watch-log small { display: block; font-size: 11px; opacity: .75; }
 .sb-watch footer { display: grid; justify-items: end; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--sb-line); }

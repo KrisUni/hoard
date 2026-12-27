@@ -296,6 +296,15 @@ assert.ok(!JSON.stringify(state).includes('cafe'));
 // Hoard has no log of work in a chat, so Watch says where to follow it.
 act('watch-step','cafe'); await wait();
 assert.ok(!q('.sb-watch-log p').hidden);
+// Previews the chat sends are listed there, with the time since the last one.
+const ago=s=>new Date(Date.now()-s*1000).toISOString();
+const quiet=globalThis.fetch, sent=[{at:ago(300),text:'Blocking the roof',url:null,said:true},{at:ago(125),text:'Roof done',url:'/api/companion/preview/a.png',said:true}];
+globalThis.fetch=async(path,opt)=>path==='/api/jobs/cafe/log'?{ok:true,json:async()=>({lines:sent,listening:false})}:quiet(path,opt);
+await editor.syncBoards(); await wait();
+assert.ok(q('.sb-watch-log p').hidden);
+assert.deepEqual([...root.querySelectorAll('.sb-watch-log li span')].map(e=>e.textContent),['Blocking the roof','Roof done']);
+assert.equal(q('.sb-watch-log li img').getAttribute('src'),'/api/companion/preview/a.png');
+assert.match(q('.sb-watch [data-watch-state]').textContent,/last update 2:0\d ago/);
 act('cancel-step','cafe'); await wait();
 assert.equal(cancelled.at(-1),'cafe');
 assert.equal(root.querySelector('.sb-run-bar[data-run-stage=texturing]'),null);

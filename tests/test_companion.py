@@ -125,6 +125,11 @@ class CompanionTest(unittest.TestCase):
         self.codex.call("publish_preview", dict(job, path="tower.png"))
         url = self.browser()["preview"]["url"]
         source.unlink()
+        # Watch lists every preview of the job, also after the chat shows a card.
+        self.codex.call("show_in_hoard", self.target)
+        with urlopen(self.state.connections.endpoint + "/api/jobs/" + job["job_id"] + "/log", timeout=5) as response:
+            lines = json.load(response)["lines"]
+        self.assertEqual([(line["text"], line["url"]) for line in lines], [(progress["text"], None), ("", url)])
         with urlopen(self.state.connections.endpoint + url, timeout=5) as response:
             self.assertEqual(response.headers["Content-Type"], "image/png")
             self.assertEqual(response.read(), picture)

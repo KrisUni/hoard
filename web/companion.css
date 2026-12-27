@@ -1,4 +1,6 @@
-.companion-preview { display:grid; gap:2px; padding:9px 13px }
+.companion-preview { position:relative; display:grid; gap:2px; padding:9px 13px }
+.companion-preview strong { padding-right:36px }
+.companion-preview button { position:absolute; top:2px; right:4px }
 .companion-preview span { color:var(--dim); white-space:pre-wrap; overflow-wrap:anywhere }
 .cp-media:empty { display:none }
 .cp-media { margin-top:6px; padding:8px; text-align:center; background:#101515; color:#abb9b6; border-radius:7px }

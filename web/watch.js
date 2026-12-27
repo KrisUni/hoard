@@ -1,6 +1,18 @@
 // The live view of one agent run: everything it says and does, newest at the bottom.
-// The lines come from Hoard's memory and are never saved on the board.
-const row = (line, esc) => `<li${line.said ? ` class="is-said${line.you ? ' is-you' : ''}"` : ''}><time>${esc(new Date(line.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}))}</time><span>${esc(line.text)}${line.waiting ? '<small>The agent reads this after its current step.</small>' : ''}</span></li>`;
+// For a paired chat that is each preview it sent. The lines come from Hoard's memory and are never saved on the board.
+const picture = (url, esc) => `<img alt="Preview" ${/\.glb$/i.test(url) ? 'data-model' : 'src'}="${esc(url)}">`;
+const row = (line, esc) => `<li${line.said ? ` class="is-said${line.you ? ' is-you' : ''}"` : ''}><time>${esc(new Date(line.at).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}))}</time><span>${esc(line.text)}${line.waiting ? '<small>The agent reads this after its current step.</small>' : ''}${line.url ? picture(line.url, esc) : ''}</span></li>`;
+
+// One at a time, since each model needs its own 3D context while it is drawn.
+async function drawModels(images) {
+  for (const image of images) {
+    try {
+      const { modelSnapshot } = await import('./live3d.js');
+      image.src = URL.createObjectURL(await modelSnapshot(image.dataset.model));
+      image.onload = image.onerror = () => URL.revokeObjectURL(image.src);
+    } catch { image.replaceWith('3D preview unavailable.'); }
+  }
+}
 
 export function openWatch(panel, title, {button, esc, send}) {
   panel.innerHTML = `<header><div><strong>${esc(title)}</strong><span data-watch-state role="status"></span></div>${button('close-watch', 'Close', 'close', {iconOnly: true, css: 'sb-quiet'})}</header>
@@ -36,6 +48,7 @@ export function paintWatch(panel, {state, working, listening, paired, picture, l
   while (same < list.children.length && same < rows.length && shown[same] === rows[same]) same++;
   while (list.children.length > same) list.lastElementChild.remove();
   list.insertAdjacentHTML('beforeend', rows.slice(same).join(''));
+  void drawModels([...list.children].slice(same).flatMap(item => [...item.querySelectorAll('img[data-model]')]));
   panel.watchRows = rows;
   if (following) log.scrollTop = log.scrollHeight;
 }

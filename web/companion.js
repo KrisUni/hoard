@@ -1,6 +1,8 @@
 // Links the open board to the paired agents, with no mode to switch on. A card an agent shows opens here if its board
 // is the open one. Otherwise it gets a notice, like a finished draft. The interim preview of a run appears above the notices.
 // In return Hoard learns which card is open, so an agent can tell which one "this" is.
+import { icon } from './board-elements.js';
+
 const keys = ['board', 'stage', 'card', 'revision'];
 
 export function mountCompanion(editor) {
@@ -9,7 +11,7 @@ export function mountCompanion(editor) {
   panel.className = 'sb-notice companion-preview';
   panel.setAttribute('aria-label', 'Work in progress');
   panel.hidden = true;
-  panel.innerHTML = '<strong>Work in progress</strong><span></span><div class="cp-media"></div>';
+  panel.innerHTML = `<strong>Work in progress</strong><button type="button" class="sb-btn sb-quiet sb-icon" title="Close" aria-label="Close">${icon('close')}</button><span></span><div class="cp-media"></div>`;
   const offer = document.createElement('section');
   offer.className = 'sb-notice companion-offer';
   offer.hidden = true;
@@ -18,7 +20,7 @@ export function mountCompanion(editor) {
   const [openOffer, dismissOffer] = offer.querySelectorAll('button');
   const media = panel.querySelector('.cp-media');
   const url = new URL(location.href);
-  let seq = 0, pending = null, drafts = [], used = Date.now(), mediaURL, polling = false;
+  let seq = 0, pending = null, drafts = [], used = Date.now(), mediaURL, polling = false, previewJob, closedJob = null;
   // A field keeps the focus after the person has moved to another window, so that alone is not typing.
   const busy = () => editor.companionBusy() || (document.hasFocus() && !!document.activeElement?.closest('#boardRoot textarea, #boardRoot input'));
 
@@ -31,7 +33,8 @@ export function mountCompanion(editor) {
   }
 
   function showPreview(preview) {
-    panel.hidden = !preview;
+    previewJob = preview?.job;
+    panel.hidden = !preview || previewJob === closedJob;
     panel.querySelector('span').textContent = preview?.text || '';
     if (mediaURL === preview?.url) return;
     const next = mediaURL = preview?.url;
@@ -64,6 +67,8 @@ export function mountCompanion(editor) {
     }
   }
 
+  // It stays closed for this job. Watch still lists everything the chat sends.
+  panel.querySelector('button').onclick = () => { closedJob = previewJob; panel.hidden = true; };
   dismissOffer.onclick = () => { offer.hidden = true; };
 
   const ask = () => fetch('/api/companion', {
