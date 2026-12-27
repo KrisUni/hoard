@@ -372,6 +372,20 @@ class LocalAgentRunnerTest(unittest.TestCase):
         self.assertEqual(failure.exception.model[-4:], b"mesh")
         self.assertEqual(failure.exception.scripts, [("build.py", b"stage = 1")])
 
+    def test_a_review_passes_only_without_findings(self):
+        def decide(**verdict):
+            return cli_runner._verdict([("review.json", json.dumps(verdict).encode())])
+        self.assertEqual(decide(passed=True, findings=[]), {"passed": True, "findings": []})
+        self.assertEqual(decide(passed=True, findings=[" "]), {"passed": True, "findings": []})
+        failed = {"passed": False, "findings": ["Left hand missing"]}
+        self.assertEqual(decide(**failed), failed)
+        self.assertEqual(decide(passed=True, findings=["Left hand missing"]), failed)
+        for verdict in (dict(passed=False, findings="Helmet too narrow"), dict(passed=True, findings=""),
+                        dict(passed=False, findings=[{"part": "hand"}]), dict(passed=False, findings=[]),
+                        dict(passed="yes", findings=[]), dict(passed=True)):
+            with self.subTest(verdict), self.assertRaisesRegex(ValueError, "no readable decision"):
+                decide(**verdict)
+
     def test_a_report_reaches_the_next_agent_without_scripts(self):
         progress = Progress()
         for event in ({"result": "The web lines are a guess."}, {"result": "Made it darker, as you asked."},
