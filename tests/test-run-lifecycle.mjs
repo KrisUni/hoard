@@ -30,6 +30,7 @@ Object.assign(knight.frames.geometry,{cards:[horns,card('cloak','/cloak.glb')],p
   approvals:[{id:'ok',cardId:'horns',revisionId:'horns-1',checks:{},dependencies:[],snapshot:{caption:'horns',revision:horns.revisions[0],notes:[]}}]});
 const other=gates.install({id:'other',recipe:'asset',title:'Other',brief:''},gates.template('prop'));
 other.frames.concept.cards=[card('sketch','/sketch.png')];
+gates.useGate(other,gates.instance('sculpt'),()=>'sculpt');
 let state={revision:1,data:{activeBoard:'knight',boards:[knight,other]}};
 let holdSave, holdLaunch, holdThumb, loseAnswer=false, offline=false, listDown=false, polls=0;
 const jobs=[], launched=[], cancelled=[];
@@ -292,9 +293,20 @@ runs=[{...runs[0],status:'working'}];
 await editor.syncBoards();
 assert.match(q('.sb-run-bar [data-sb-live=cafe]').textContent,/Working/);
 assert.ok(!JSON.stringify(state).includes('cafe'));
+// Hoard has no log of work in a chat, so Watch says where to follow it.
+act('watch-step','cafe'); await wait();
+assert.ok(!q('.sb-watch-log p').hidden);
 act('cancel-step','cafe'); await wait();
 assert.equal(cancelled.at(-1),'cafe');
 assert.equal(root.querySelector('.sb-run-bar[data-run-stage=texturing]'),null);
 assert.ok(root.querySelector(make));
+// A chat can sculpt without Blender. The gate waits for Blender only until such a job runs.
+await open('other');
+const sculpt=()=>q('[data-sb-section=sculpt]').textContent;
+assert.match(sculpt(),/Waiting for Blender/);
+runs=[{...runs[0],job:'babe',board:'other',stage:'sculpt'}];
+await editor.syncBoards(); await wait();
+assert.match(sculpt(),/Making high-poly sculpt/i);
+assert.doesNotMatch(sculpt(),/Waiting for Blender/);
 console.log('PASS cancel before, during and after launch, lost answers, late thumbnails, other boards, undo, retry, earlier inputs, notices and connecting an agent');
 process.exit(0);
