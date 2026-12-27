@@ -5,6 +5,8 @@ const {window,document}=parseHTML('<html><body><main id="root"></main></body></h
 globalThis.window=window; globalThis.document=document;globalThis.ResizeObserver=class{observe(){} disconnect(){}};window.matchMedia=()=>({matches:true});
 globalThis.CSS={escape:s=>s}; globalThis.requestAnimationFrame=f=>setTimeout(f,1);
 const proto=window.HTMLElement.prototype;
+const picked=Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype,'value');
+Object.defineProperty(window.HTMLSelectElement.prototype,'value',{...picked,set(v){for(const o of this.querySelectorAll('option')) o.selected=o.value===v}});
 Object.defineProperties(proto,{clientWidth:{get(){return 1280}},clientHeight:{get(){return 650}}});
 proto.getClientRects=()=>[{}];proto.setPointerCapture=()=>{};proto.getBoundingClientRect=()=>({left:0,top:0,width:1280,height:650});
 proto.showModal=proto.show=function(){this.open=true};proto.close=function(){this.open=false};

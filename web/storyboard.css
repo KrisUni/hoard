@@ -167,6 +167,7 @@
 .sb-dialog label.sb-check { display: flex; align-items: flex-start; gap: 9px; padding: 8px 9px; border: 1px solid var(--sb-line); border-radius: 7px; }
 .sb-dialog .sb-check input { flex: 0 0 auto; margin: 3px 0 0; accent-color: var(--sb-mint); }
 .sb-dialog input[type=text], .sb-dialog input[type=number], .sb-dialog input[type=file], .sb-dialog input[type=url], .sb-dialog textarea, .sb-dialog select { display: block; width: 100%; padding: 9px 10px; border: 1px solid var(--sb-line); border-radius: 7px; background: var(--sb-panel); color: var(--sb-text); font-size: 14px; }
+.sb-dialog input[hidden], .sb-dialog select[hidden] { display: none; }
 .sb-dialog input:focus, .sb-dialog textarea:focus, .sb-dialog select:focus { border-color: var(--sb-mint); }
 .sb-dialog textarea { min-height: 104px; resize: vertical; }
 .sb-dialog .sb-run-note textarea { min-height: 66px; }

@@ -1,7 +1,7 @@
 import {confirmAction} from './confirm.js';
 import {tokenLabel, tokenDetails} from './usage.js';
 import {openConnections} from './connections.js';
-import {suggestModels} from './model-list.js';
+import {pickModel} from './model-picker.js';
 import {spatialFileNames, spatialFiles, spatialInstructions} from './spatial.js';
 import {validSpatialData} from './spatial3d.js';
 
@@ -246,7 +246,7 @@ export function openAgent({stage, board, revision = '', request = '', context = 
           </label>
         </div>
         <label class="agent-model" hidden>Model
-          <input name="model" type="text" maxlength="120" spellcheck="false" placeholder="Client default, or pick a model"
+          <input name="model" type="text" maxlength="120" spellcheck="false" placeholder="Client default"
             aria-describedby="agent-model-note" disabled>
           <small id="agent-model-note">For queued jobs, choose the model in your MCP client.</small>
         </label>
@@ -319,7 +319,7 @@ export function openAgent({stage, board, revision = '', request = '', context = 
     model.disabled = !client;
     if (client) {
       model.value = models.get(client.id) ?? client.model ?? '';
-      suggestModels(model, client.id);
+      pickModel(model, client.id);
     }
     // By selector: form.elements.length is the control count, not the input named length.
     for (const name of ['width', 'length']) form.querySelector(`[name="${name}"]`).disabled = !isBlender;
