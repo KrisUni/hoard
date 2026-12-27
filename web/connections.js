@@ -1,6 +1,6 @@
 import {confirmAction} from './confirm.js';
 import {openEvidence} from './evidence.js';
-import {suggestModels} from './model-list.js';
+import {pickModel} from './model-picker.js';
 let panel;
 
 async function request(path = '', body) {
@@ -139,7 +139,7 @@ export function openConnections() {
           <a class="connections-download" href="/api/blender/extension.zip" download hidden>Download extension</a>
         </div>
         <form class="connections-model">
-          <label>Default model<input type="text" placeholder="Client default, or pick a model" autocomplete="off" spellcheck="false"></label>
+          <label>Default model<input type="text" placeholder="Client default" autocomplete="off" spellcheck="false"></label>
           <button type="submit">Save model</button>
         </form>
         <div class="connections-config" hidden>
@@ -180,7 +180,6 @@ export function openConnections() {
     card.buttons.get('remove-legacy').hidden = !client.legacy || !client.automatic;
     card.buttons.get('disconnect').hidden = !agent || !client.connected;
     card.form.hidden = !agent || !client.connected;
-    if (!card.form.hidden) suggestModels(card.model, client.id);
     const pairs = client.kind === 'engine';
     card.buttons.get('pair').hidden = !pairs || blender || !!client.extension;
     card.buttons.get('code').hidden = !pairs || blender || !client.extension;
@@ -190,6 +189,7 @@ export function openConnections() {
     download.href = client.id === 'unreal' ? '/api/unreal/extension.zip' : '/api/blender/extension.zip';
     download.textContent = client.id === 'unreal' ? (client.extension ? 'Download editor script (with code)' : 'Download editor script') : 'Download extension';
     if (!previous || card.model.value === (previous.model || '')) card.model.value = client.model || '';
+    if (!card.form.hidden) pickModel(card.model, client.id);
     if (!client.connected && !client.extension) clearConfig(card);
     return card;
   }
@@ -292,7 +292,7 @@ export function openConnections() {
 
     const endpoint = action === 'manual' ? 'connect' : action;
     const body = endpoint === 'connect' ? {automatic,shared:true} : endpoint === 'save' ? {model} : {};
-    const controls = [...dialog.querySelectorAll('button:not(.connections-close), input')];
+    const controls = [...dialog.querySelectorAll('button:not(.connections-close), input, select')];
     const focused = document.activeElement;
     busy = true;
     ++version;
