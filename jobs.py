@@ -28,7 +28,7 @@ import model_checks
 import production
 import server_runs
 from connections import AGENTS, build_methods, executable, model_name
-from progress import Progress
+from progress import MAX_REPORT, Progress
 from workspace import DRAFT_EXTENSIONS, DRAFT_FILENAME
 
 MIB = 1024 * 1024
@@ -239,6 +239,7 @@ class Jobs:
             directory = self.root.parent / "agent-output" / job["id"]
             directory.mkdir(parents=True, exist_ok=True)
             brief["outputDirectory"] = str(directory)
+            brief["inputs"] = [{**item, **self._notes(item)} for item in job["inputs"]]
             brief["review"] = dict(limit=job.get("maxReviews",2), used=job.get("reviewCount",0),
                 tokenBudget=job.get("reviewTokenBudget",0), blender=bool(self.blender),
                 instructions="Use get_picture for references. Review GLB with review_draft, inspect views, compare with the brief, correct within budget, then submit_draft. Never approve.")
@@ -922,7 +923,11 @@ class Jobs:
         if op == "submit":
             return self._submit(db, job, body)
         if op == "finish":
+            report = _text(body.get("report", ""), "Report", MAX_REPORT, True)
             self._finish(db, job)
+            if report:
+                for result in job["results"]:
+                    self._keep_run(job["id"], self.workspace.draft(result["url"].removeprefix("/drafts/")).read_bytes(), (), report)
             return self._brief(job)
         raise ValueError("Unknown job bridge operation.")
 
@@ -1112,6 +1117,7 @@ class Jobs:
                     result.update(startedByHoard=True, status=latest["status"], message=latest["message"])
                 elif latest["status"] == "queued":
                     result["next_job_id"] = latest["id"]
+                    result.update(production.handover(db, board, latest["id"], body.get("worker")))
                 return result
             if op == "stop_run" and permitted(job) and job.get("runId") and (
                     job.get("launch") or job.get("_worker") == body.get("worker")):
@@ -1127,7 +1133,7 @@ class Jobs:
             return self._operate(db, job, body)
 
     def _keep_run(self, job_id, content, scripts, report=""):
-        """Keep the scripts and the closing report of a direct run with the draft it made."""
+        """Keep the scripts of a direct run and the closing report of any agent with the draft it made."""
         if scripts or report:
             digest = _digest(content)
             # A run can return the draft unchanged with only a report. The scripts that built it stay, with their own job.
@@ -1150,6 +1156,11 @@ class Jobs:
             return json.loads((self.root / "scripts" / f"{digest}.json").read_text(encoding="utf-8"))
         except FileNotFoundError:
             return None
+
+    def _notes(self, item):
+        """The closing report of the agent that made this input, for a chat's brief."""
+        kept = self._scripts(item["sha256"]) if item.get("sha256") else None
+        return {"report": kept["report"]} if kept and kept.get("report") else {}
 
     def _saved_run(self, digest):
         """What was kept of the direct Python run that made this draft, and its job."""
