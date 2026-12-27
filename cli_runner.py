@@ -86,8 +86,8 @@ REVIEW_GUIDE = (
     "references and with the picture of each input model. A picture of a model shows its front, three-quarter, side and back, without "
     "perspective or motion. Red faces are inside out. JPEG textures are not shown, so do not report them as missing. "
     "Look at proportions and silhouette first, because a mistake there costs the most later. Then look for missing, floating or "
-    "intersecting parts, and for changes that nobody asked for. Report only problems that have to be fixed at this step, not "
-    "matters of taste or work for a later step. Write your decision to output/review.json as "
+    "intersecting parts, and for changes that do not bring it closer to the references. Also report what an earlier "
+    "step got wrong, but not matters of taste or work for a later step. Write your decision to output/review.json as "
     '{"passed": false, "findings": ["The left shoulder is half as wide as in the reference. Widen it to match."]}. '
     "Give at most five findings, each one or two sentences that name the part, the problem and what it should be. "
     'If nothing has to be fixed, write {"passed": true, "findings": []}.'
