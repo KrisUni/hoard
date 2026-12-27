@@ -482,7 +482,12 @@ class Jobs:
             model = route["model"] if "model" in route else self.connections.describe(agent)["model"]
             # A gate can name its own model per agent. The Ask agent form and a repeated job keep the one they were given.
             if launch and not parent and ("gateIntent" in body or transaction is not None):
+                if (review := gate.get("agentReview")) is not None:
+                    payload["agentReview"] = {"model": model_name((review.get("models") or {}).get(agent) or model),
+                                              "checks": gate.get("checks", [])}
                 model = (gate.get("models") or {}).get(agent) or model
+            elif parent and parent.get("agentReview"):
+                payload["agentReview"] = {key: parent["agentReview"][key] for key in ("model", "checks")}
             payload.update(agent=agent, launch=launch, model=model_name(model), _pair=fingerprint)
         if agent and route.get("customRun") is True and not rerun and "gateIntent" not in body and not body.get("commandHandle"):
             payload["customRun"] = True
@@ -874,6 +879,10 @@ class Jobs:
                   "created": _stamp()}
         if review and review["sha256"] == digest:
             result["review"] = job.pop("_review")
+        # A failed review stops a run of several gates until a person decides, like a failed measurement.
+        if (job.get("agentReview") or {}).get("passed") is False:
+            result["assessment"] = {"passed": False,
+                                    "summary": "Independent review · " + " · ".join(job["agentReview"]["findings"])}
         self._record(db, job, result)
         return result
 
@@ -1263,10 +1272,14 @@ class Jobs:
                 results, scripts = run_client(executable(agent), job, inputs, cancelled, progress, blender)
             if not results:
                 raise ValueError("No draft returned. Check client permissions and sign-in.")
+            if job.get("agentReview"):
+                results, scripts, reviewed = self._review_direct(job, inputs, results, scripts, cancelled, progress, blender)
             with self._connect(write=True) as db:
                 current = self._get(db, job_id)
                 if current["status"] != "working" or self._stop.is_set():
                     return
+                if job.get("agentReview"):
+                    current["agentReview"] = reviewed
                 if current.get("continuous") and agent == "codex" and progress.session_id:
                     current["_session"] = progress.session_id
                 for name, raw in results:
@@ -1298,6 +1311,51 @@ class Jobs:
             if progress := self._progress.get(job_id):
                 self._logs[job_id] = progress.log()
                 del self._progress[job_id]
+
+    def _review_direct(self, job, inputs, results, scripts, cancelled, progress, blender):
+        """A fresh agent checks the draft. The maker corrects it once and a fresh agent looks again. Any problem on the way
+        counts as a failed review, so the paid draft is kept and a person decides."""
+        from cli_runner import review_client
+
+        def review():
+            progress.say("An independent reviewer is checking the draft")
+            drafts = [(name, self._combine(job, name, raw)) for name, raw in results]
+            return review_client(executable(job["agent"]), job, inputs, drafts, cancelled, progress)
+
+        verdict, corrected = {"passed": False, "findings": []}, False
+        try:
+            verdict = review()
+            if not verdict["passed"]:
+                progress.say("Correcting the draft: " + " ".join(verdict["findings"]), full="\n".join(verdict["findings"]))
+                results, scripts = self._correct(job, inputs, results, scripts, verdict["findings"], cancelled, progress,
+                                                 blender)
+                corrected, verdict = True, {"passed": False, "findings": []}
+                verdict = review()
+        except ValueError as error:
+            if cancelled():
+                raise
+            verdict["findings"].append(f"The {'second ' if corrected else ''}review or its correction did not finish. {error}")
+        progress.say("Independent review passed" if verdict["passed"] else "Independent review found problems")
+        return results, scripts, {**job["agentReview"], **verdict, "corrected": corrected}
+
+    @staticmethod
+    def _correct(job, inputs, results, scripts, findings, cancelled, progress, blender):
+        """The maker continues in its own session if the job has one. Otherwise a new run gets its scripts and report."""
+        from cli_runner import run_client
+        kept = {"edited": False, "files": {name: text.decode("utf-8", "replace") for name, text in scripts},
+                "report": progress.report}
+        fix = {**job, "_correcting": True,
+               "request": "Fix what an independent review found:\n- " + "\n- ".join(findings) +
+                          "\n\nThe original request, which still applies:\n" + job["request"],
+               "inputs": [*job["inputs"], *({"name": name, "scripts": kept} for name, _ in results)]}
+        if job.get("_folder") and (session := progress.session_id or job.get("_session")):
+            fix.update(_session=session, _resumeSession=True, _priorContext=job["context"])
+        child = progress.child()
+        if checkpoint := getattr(progress, "checkpoint", None):
+            child.checkpoint = checkpoint
+        corrected = run_client(executable(job["agent"]), fix, [*inputs, *results], cancelled, child, blender)
+        progress.report = child.report or progress.report
+        return corrected
 
     def _finish(self, db, job):
         if job["status"] in TERMINAL:

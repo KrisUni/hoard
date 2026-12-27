@@ -45,7 +45,7 @@ def history(db, job):
 def summary(jobs):
     """Missing provider telemetry is unknown. A failed attempt still counts."""
     rows = [{key: job[key] for key in ("id", "stage", "created", "updated", "status", "agent", "model",
-             "tokens", "providerUSD", "elapsedSeconds", "checkpoint", "attemptFrom", "resumedFrom", "continuation", "remaining")
+             "tokens", "providerUSD", "elapsedSeconds", "checkpoint", "attemptFrom", "resumedFrom", "continuation", "remaining", "agentReview")
              if key in job} for job in jobs]
     totals = {key: sum((j.get("tokens") or {}).get(key, 0) for j in rows) for key in TOKEN_FIELDS}
     amounts = [j["providerUSD"] for j in rows if "providerUSD" in j]
@@ -58,8 +58,8 @@ def summary(jobs):
 def finish(job, progress, now):
     if job.get("runId"):
         job["elapsedSeconds"] = max(0, int((datetime.fromisoformat(now) - datetime.fromisoformat(job["created"])).total_seconds()))
-        if progress and progress.cost is not None:
-            job["providerUSD"] = progress.cost
+        if progress and (spent := progress.spent()) is not None:
+            job["providerUSD"] = spent
 
 
 def link_attempt(job, previous):

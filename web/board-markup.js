@@ -273,6 +273,8 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       tools.push(button('measure-gate',result?.summary || metric.title+' · Unverified','',
         {value:item.id,css:result?.passed===false?'sb-warning':'sb-quiet'}));
     }
+    else if (activeRevision(single || chosen)?.assessment?.passed === false)
+      tools.push(`<span class="sb-stat sb-warning" title="${esc(activeRevision(single || chosen).assessment.summary)}">Independent review failed</span>`);
     const blocked = stage !== 'review' && count && !newPick && earlierBlocker(stage);
     if (blocked) progress = button('stage',`Review ${detailsFor(blocked).label}`,'history',{value:blocked,css:'sb-warning'});
     if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) {

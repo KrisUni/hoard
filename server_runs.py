@@ -146,7 +146,7 @@ def approve(db, document, board, command, client, *, previews, capture):
             for pin in revision.get("dependencies") or []):
         raise ValueError("This draft was made from other cards than the chosen ones. The designer can choose it on the board.")
     if (revision.get("assessment") or {}).get("passed") is False:
-        raise ValueError(f'A measured check failed. {revision["assessment"].get("summary", "")} Only the designer can override it.')
+        raise ValueError(f'A check failed. {revision["assessment"].get("summary", "")} Only the designer can override it.')
     required, confirmed = gate.get("checks", []), command.get("checks", [])
     if not isinstance(confirmed, list) or any(check not in confirmed for check in required):
         raise ValueError("Confirm every check of this gate in checks: " + json.dumps(required, ensure_ascii=False))

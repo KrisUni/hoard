@@ -114,7 +114,7 @@ class GateControlTest(unittest.TestCase):
     def test_edit_a_gate_without_the_page(self):
         ask = dict(board="test", revision=self.request["revision"], request_id="edit", action="edit", gate="geometry",
                    name="Final mesh", instructions="Keep it under 5000 triangles.", checks=["Triangles counted"], review=True)
-        for edit in (dict(name=" "), dict(instructions="x" * 1501), dict(checks="one"), dict(checks=["a\nb"]), dict(review="yes"),
+        for edit in (dict(name=" "), dict(instructions="x" * 1501), dict(checks="one"), dict(checks=["a\nb"]), dict(review="yes"), dict(agent_review="yes"),
                      dict(gate="missing"), dict(revision=-1), dict(launch=True)):
             with self.assertRaises(ValueError):
                 self.codex.call("gate_command", {**ask, **edit})
@@ -136,6 +136,24 @@ class GateControlTest(unittest.TestCase):
         ask["revision"] = ws.save("boards", document["revision"], document["data"], reconcile=True)["revision"]
         with self.assertRaisesRegex(ValueError, "Only the designer"):
             self.codex.call("gate_command", dict(ask, request_id="locked"))
+
+    def test_a_chat_can_turn_the_second_agent_on_and_off(self):
+        ws = self.state.workspace
+        calls = []
+        def switch(on):
+            calls.append(on)
+            self.codex.call("gate_command", dict(board="test", revision=ws.load("boards")["revision"], request_id=str(len(calls)),
+                                                 action="edit", gate="geometry", agent_review=on))
+            shown = next(g for g in self.codex.call("gates", {})["boards"][0]["gates"] if g["id"] == "geometry")
+            self.assertEqual(shown["agentReview"], on)
+            return ws.load("boards")["data"]["boards"][0]["gates"][3]
+        self.assertEqual(switch(True), {**self.board["gates"][3], "agentReview": {"models": {}}})
+        # The reviewer model is the designer's, so turning it on again keeps it.
+        document = ws.load("boards")
+        document["data"]["boards"][0]["gates"][3]["agentReview"]["models"]["claude"] = "big"
+        ws.save("boards", document["revision"], document["data"], reconcile=True)
+        self.assertEqual(switch(True)["agentReview"], {"models": {"claude": "big"}})
+        self.assertEqual(switch(False), self.board["gates"][3])
 
     def test_reorder_and_transitive_pins(self):
         boards = _Boards({"boards":[self.board]})
