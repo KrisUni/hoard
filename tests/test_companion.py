@@ -52,6 +52,16 @@ class CompanionTest(unittest.TestCase):
         self.state.connections.handle("codex", "disconnect", {})
         self.assertIsNone(self.browser()["target"])
 
+    def test_the_page_learns_which_gate_a_chat_works_on(self):
+        revision = self.state.workspace.load("boards")["revision"]
+        job = self.codex.call("gate_command", dict(board="test", revision=revision, request_id="run", action="run",
+                                                   gate="whitebox"))["job_id"]
+        with urlopen(self.state.connections.endpoint + "/api/board-events", timeout=5) as response:
+            run, = json.load(response)["runs"]
+        self.assertTrue(run.pop("started"))
+        self.assertEqual(run, dict(job=job, board="test", agent="codex", status="queued", stage="whitebox",
+                                   card=None, launch=False))
+
     def test_agents_learn_which_card_is_open(self):
         self.assertIsNone(self.codex.call("gates", {})["viewing"])
         self.browser(viewing=self.target)
