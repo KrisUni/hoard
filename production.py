@@ -4,11 +4,32 @@ import json
 import re
 
 TOKEN_FIELDS = ("input", "output", "cacheRead", "cacheWrite")
+NEW_PHASE = ("This gate starts a new phase of work. Your earlier work on this board would be read again at every step. "
+             "If you can start a subagent, let a new one claim and finish this job. Give it the job ID and what the user asked for. "
+             "The brief has the files and the notes of the previous agent. Let it also do the next gates, until you see this again. "
+             "If you cannot start one, do the job yourself.")
 
 
 def flow_for(document, job):
     board = next((b for b in document["data"].get("boards", []) if b["id"] == job["board"]), {})
     return board, board.get("flow") or {}
+
+
+def phase(board, stage):
+    """Follows the type of the gate, so renamed, added and removed gates need no setup."""
+    from server_runs import DEFAULTS
+    return next((DEFAULTS["kindPhases"].get(g["kind"]) for g in board.get("gates") or [] if g["id"] == stage), None)
+
+
+def handover(db, board, job_id, worker):
+    """Hoard cannot clear the context of a chat, so it tells the chat when its next job is a new phase of work."""
+    row = db.execute("""SELECT job.stage, (SELECT json_extract(data, '$.stage') FROM jobs
+                                           WHERE board=job.board AND rowid<job.rowid AND json_extract(data, '$._worker')=?
+                                           ORDER BY rowid DESC LIMIT 1)
+                        FROM (SELECT rowid, board, json_extract(data, '$.stage') AS stage FROM jobs
+                              WHERE id=? AND status='queued' AND json_extract(data, '$.launch') IS NOT 1) job""",
+                     (worker, job_id)).fetchone()
+    return {"next": NEW_PHASE} if row and row[1] and phase(board, row[0]) != phase(board, row[1]) else {}
 
 
 def identify(job, document, parent=None):
@@ -19,7 +40,6 @@ def identify(job, document, parent=None):
     active = frame.get("run") or {}
     # Only join a range via its saved, current job. Standalone takes never share context.
     if flow and active.get("job") == job["id"] and active.get("flowId") == flow.get("id"):
-        from server_runs import DEFAULTS
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", str(flow.get("id", ""))):
             raise ValueError("Invalid production run.")
         limit = flow.get("sessionLimit", 0)
@@ -27,9 +47,7 @@ def identify(job, document, parent=None):
             raise ValueError("Invalid session token threshold.")
         job.update(runId=flow["id"], remaining=flow["path"], continuous=flow.get("continuous") is True,
                    sessionLimit=limit)
-        # Follows the type of the gate, so renamed, added and removed gates need no setup.
-        job["_phase"] = next((DEFAULTS["kindPhases"].get(g["kind"]) for g in board.get("gates") or []
-                              if g["id"] == job["stage"]), None)
+        job["_phase"] = phase(board, job["stage"])
     elif parent and parent.get("runId"):
         job.update(runId=parent["runId"], remaining=parent.get("remaining", [job["stage"]]))
     else:

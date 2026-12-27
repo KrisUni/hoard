@@ -323,6 +323,40 @@ Path('output/model.glb').write_bytes({model()!r})
         kept = self.jobs._scripts(b["inputs"][0]["sha256"])
         self.assertEqual(kept["report"], "Keep the wide helmet.")
 
+    def test_a_chat_hears_of_a_new_phase_and_hands_its_notes_on(self):
+        def ask(gate, bridge=self.codex, **kw):
+            return bridge.call("gate_command", dict(board="test", revision=self.ws.load("boards")["revision"],
+                                                    request_id=uuid4().hex, action="run", gate=gate, **kw))
+
+        def work(started, bridge=self.codex, **kw):
+            job = dict(job_id=started["job_id"])
+            brief = bridge.call("claim", job)
+            path = Path(brief["outputDirectory"]) / "model.glb"
+            path.write_bytes(model())
+            bridge.call("file", dict(job, path=str(path)))
+            bridge.call("finish", dict(job, **kw))
+            return brief
+
+        first = ask("whitebox")
+        self.assertNotIn("next", first)  # nothing to leave behind yet
+        with self.assertRaisesRegex(ValueError, "at most 4000"):
+            work(first, report="x" * 4001)
+        self.codex.call("finish", dict(job_id=first["job_id"], report="Keep the wide helmet."))
+        card = next(c for c in self.ws.load("boards")["data"]["boards"][0]["frames"]["whitebox"]["cards"] if c["kind"] == "draft")
+        source = dict(board="test", stage="whitebox", card=card["id"], revision_id=card["revisionId"])
+
+        same = ask("geometry", references=[source])
+        self.assertNotIn("next", same)  # still shape
+        self.assertIn("Keep the wide helmet.", [item.get("report") for item in work(same)["inputs"]])
+
+        new = ask("gameplay")
+        self.assertEqual(new["next"], production.NEW_PHASE)
+        self.assertEqual(self.codex.call("get_run", dict(job_id=new["job_id"]))["next"], production.NEW_PHASE)
+        work(new)
+        self.assertNotIn("next", ask("g_copy"))  # the type of the gate decides, not its ID
+        self.jobs.handle("POST", "/api/jobs/" + self.codex.call("list", {})["jobs"][0]["id"] + "/cancel", {})
+        self.assertNotIn("next", ask("geometry", self.claude))  # another chat has no earlier work here
+
     @unittest.skipUnless(os.name == "posix", "uses an executable script")
     def test_a_chat_launch_uses_the_model_of_the_gate(self):
         self.set_gates(whitebox={"models": {"claude": "small"}}, geometry={"models": {"codex": "other"}})

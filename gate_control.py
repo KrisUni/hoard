@@ -9,6 +9,7 @@ import sqlite3
 import time
 
 import agent_context
+import production
 from workspace import Conflict, board_contents
 
 # Hidden tabs may poll only once per minute. A run is still bound to its inputs.
@@ -294,6 +295,7 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, app
         result = {"status": status}
         if routing.get("latest"):
             result["job_id"] = routing["latest"]
+            result.update(production.handover(db, board, routing["latest"], worker))
         elif flow := _held(document, old):
             run = board["frames"][flow["path"][0]].get("run") or {}
             if reason := run.get("error") or flow.get("reason"):
@@ -377,7 +379,7 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, app
     handle = record(db, identity, board["id"], revision, encoded, "delivered" if direct else "queued", routing, ttl)
     if direct:
         job = dispatch(db, document, board, payload, client, handle)
-        return {"status": "started", "job_id": job["id"]}
+        return {"status": "started", "job_id": job["id"], **production.handover(db, board, job["id"], worker)}
     return {"status": "queued", "next": f"Keep this board open. Check command_status within {ttl} seconds."}
 
 
