@@ -96,6 +96,8 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
     const groups = Object.entries(modes).map(([mode,label]) => [label,library(mode).filter(d=>kindModes[d.kind])]);
     groups.push(['Any work',library('asset').filter(d=>!kindModes[d.kind])]);
     const tools = groups.flatMap(([,list]) => list);
+    const modelFields = (field,models) => Object.entries(AGENTS).map(([id,name]) => `<label>${name}
+          <input name="${field}_${id}" type="text" maxlength="120" spellcheck="false" placeholder="From Connections" value="${esc(models?.[id])}"></label>`).join('');
     const base = gate || instance(library(gateMode(b,after || b.gates.at(-1).id))[0].kind,'g_'+uid());
     modal({title:gate ? 'Edit gate' : 'Add gate',description:'Choose the closest toolset, then customize the prompt and checks.',
       body:`${gate ? '' : '<label>Toolset<select name="kind">'+groups.map(([label,list])=>`<optgroup label="${esc(label)}">${list.map(d=>option(d.kind,d.label,d.kind===base.kind)).join('')}</optgroup>`).join('')+'</select></label>'}
@@ -103,17 +105,20 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
         <label>Prompt<textarea name="prompt" rows="8" maxlength="1500">${esc(promptFor(base))}</textarea>
           <span class="sb-fieldhint">Clear the box to go back to the default.</span></label>
         <label>Review checks · one per line<textarea name="checks" maxlength="1000">${esc(base.checks.join('\n'))}</textarea></label>
-        <details><summary>Model</summary>${Object.entries(AGENTS).map(([id,name]) => `<label>${name}
-          <input name="model_${id}" type="text" maxlength="120" spellcheck="false" placeholder="From Connections" value="${esc(base.models?.[id])}"></label>`).join('')}
+        <details><summary>Model</summary>${modelFields('model',base.models)}
           <small>For runs that Hoard starts. A paired chat uses its own model. Changing the model between gates starts a new agent session.</small></details>
+        ${check('agentReview','Let a second agent review each draft',!!base.agentReview)}
+        <details><summary>Reviewer model</summary>${modelFields('reviewer',base.agentReview?.models)}
+          <small>For runs that Hoard starts. The reviewer does not see the maker’s notes. If it finds problems, the maker corrects the draft once and it is reviewed again. That can add up to three paid agent runs to a job. If problems remain, the run pauses for you.</small></details>
         ${check('review','Pause here for my review',base.review)}
         ${check('locked','Lock later agent jobs until I approve this gate',base.locked)}`,footer:btn('gates','Back')+submit(gate?'Save gate':'Add gate'),
       onSubmit(v) {
+        const models = field => Object.fromEntries(Object.keys(AGENTS).map(id => [id,v.get(field+'_'+id).trim()]).filter(([,name]) => name));
         const item = {...base,kind:gate?.kind || v.get('kind'),label:v.get('label').trim(),
           checks:v.get('checks').split('\n').map(s=>s.trim()).filter(Boolean),review:v.has('review'),locked:v.has('locked'),
-          models:Object.fromEntries(Object.keys(AGENTS).map(id => [id,v.get('model_'+id).trim()]).filter(([,name]) => name))};
+          models:models('model'),agentReview:v.has('agentReview') ? {models:models('reviewer')} : undefined};
         if (!item.label) throw Error('Name the gate.');
-        if (Object.values(item.models).some(name => !/^[a-z0-9][\w.:/+@ -]*$/i.test(name)))
+        if ([...Object.values(item.models),...Object.values(item.agentReview?.models || {})].some(name => !/^[a-z0-9][\w.:/+@ -]*$/i.test(name)))
           throw Error('Enter a model identifier without flags, or leave it empty.');
         setPrompt(item,v.get('prompt'));
         mutate(() => {

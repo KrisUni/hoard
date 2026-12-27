@@ -37,7 +37,9 @@ def _sum_counts(rows):
 
 
 class Progress:
-    def __init__(self):
+    def __init__(self, parent=None):
+        self._parent = parent
+        self._children = []
         self._lock = threading.Lock()
         self._lines = deque(maxlen=MAX_LINES)  # short, sent with every job list
         self._log = deque(maxlen=MAX_LOG)  # in full, for the person watching this run
@@ -61,6 +63,14 @@ class Progress:
         self._unread = {}
         self._answered = False
         self.final_result = None  # monotonic time and success of the last completed Claude turn
+
+    def child(self):
+        """Another run for the same job, such as a review. Its log, draft and usage show here. Its session, report and
+        messages stay apart."""
+        child = Progress(self)
+        child.say, child.show = self.say, self.show
+        self._children.append(child)
+        return child
 
     def start(self, prompt):
         """The request itself. From here on the person watching can add messages."""
@@ -141,9 +151,18 @@ class Progress:
     def public(self):
         with self._lock:
             return {"lines": list(self._lines), "idle": round(time.monotonic() - self._seen), "model": self._version,
-                    **({"finalizing": True} if self.final_result else {})}
+                    **({"finalizing": True} if self.final_result and not self._children else {})}
+
+    def spent(self):
+        """USD of every run of this job. One run without a reported cost makes the total unknown."""
+        costs = [self.cost, *(child.spent() for child in self._children)]
+        return None if None in costs else sum(costs)
 
     def tokens(self):
+        rows = [row for row in (self._own_tokens(), *(child.tokens() for child in self._children)) if row]
+        return {**_sum_counts(rows), "final": all(row["final"] for row in rows)} if rows else None
+
+    def _own_tokens(self):
         with self._lock:
             if self._result is not None:
                 return {**self._result, "final": True}
@@ -203,6 +222,8 @@ class Progress:
     def feed(self, data):
         """Consume JSON lines from the local CLI, including split writes."""
         self._seen = time.monotonic()
+        if self._parent:
+            self._parent._seen = self._seen
         *lines, self._pending = (self._pending + data).split(b"\n")
         if len(self._pending) > MAX_PENDING:
             self._pending = b""

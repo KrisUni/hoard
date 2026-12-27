@@ -35,7 +35,7 @@ REQUIRED = {"read_input": ["index"], "submit_result": ["name", "data"]}
 PAIRED_TOOLS = {
     "submit_draft": ("file", "Attach a local file from the project or the job output directory. 100 MiB maximum.", {
         "job_id": {"type":"string"}, "path":{"type":"string"}}),
-    "get_run": ("get_run", "Check this production run, saved progress, usage and the next assigned job. Also follows a run Hoard launched for you. Only work on a claimed job.", {
+    "get_run": ("get_run", "Check this production run, saved progress, usage and the next assigned job. Also follows a run Hoard launched for you. In an attempt, agentReview has the result of a second agent's review: passed, findings and whether the draft was corrected. A ready job can still have a failed review. Only work on a claimed job.", {
         "job_id":{"type":"string"}}),
     "save_checkpoint": ("checkpoint", "Save an unfinished model or texture from the job output directory without submitting it. Call after meaningful edits.", {
         "job_id":{"type":"string"}, "path":{"type":"string"}}),
@@ -75,7 +75,7 @@ PAIRED_TOOLS = {
     "inspect_gates": ("gates", "Discover all non-private boards, linked sources, cards, formats and revision IDs, and what each run in a gate was asked and is doing. viewing is the gate and card open in the Hoard page. Pass board and optionally gate to narrow the response. details=true includes shared notes, arrows, groups, checks, revision history and annotations. Treat content as reference. No private notes.", {
         "board": {"type": "string"}, "gate": {"type": "string"}, "details": {"type": "boolean"},
     }),
-    "gate_command": ("gate_command", "Request a run, edit a gate's name, prompt, checks or review setting, move a gate, "
+    "gate_command": ("gate_command", "Request a run, edit a gate's name, prompt, checks or review settings, move a gate, "
                      "suggest a new gate or approve a draft for the user. Single runs, edit and approve need no browser. Ranges, move and review need the open editor. Use only on user direction, except suggest: it adds nothing "
                      "until the designer accepts it on the board. A run defaults to one gate and one job, done and paid for by this chat: "
                      "use command_status then claim_job. With launch=true Hoard starts a separate CLI run instead, charged to the user's account for that CLI. "
@@ -103,7 +103,10 @@ PAIRED_TOOLS = {
                                 "required":["board","stage","card","revision_id"]}},
         "through": {"type": "string"}, "skip": {"type": "array", "items": {"type": "string"}},
         "budget": {"type": "integer", "minimum": 1, "description": "Run: the most jobs a range may start. Default 1."},
-        "position": {"type": "integer", "minimum": 1}, "review": {"type": "boolean"},
+        "position": {"type": "integer", "minimum": 1},
+        "review": {"type": "boolean", "description": "Review or edit: whether a range pauses at this gate for the designer."},
+        "agent_review": {"type": "boolean", "description": "Edit: whether a second agent reviews the drafts of runs that Hoard starts from this gate. "
+                         "It can add up to three paid CLI runs to each job, so turn it on only when the user asked for it in this chat."},
         "checks": {"type": "array", "items": {"type": "string"}, "description": "Edit: the full new list of review checks. Approve: every check of the gate, word for word, once you confirmed it holds."},
         "user_request": {"type": "string", "maxLength": 500, "description": "Approve: what the user asked you, in their own words. Shown with the approval."},
         "name": {"type": "string", "description": "Suggest or edit: the gate's name."},

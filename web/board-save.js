@@ -24,7 +24,11 @@ export function acceptsChatWork(document, { boards, drafts, edits, approvals }) 
 export function addChatWork(document, { boards, drafts, edits, approvals }) {
   document.boards.push(...structuredClone(boards));
   for (const draft of drafts) cardsAt(document, draft)?.push(structuredClone(draft.card));
-  for (const edit of edits) Object.assign(gateAt(document, edit), structuredClone(edit.after));
+  for (const edit of edits) {
+    const gate = gateAt(document, edit);
+    Object.assign(gate, structuredClone(edit.after));
+    if (!edit.after.agentReview) delete gate.agentReview;  // the only field that a chat can remove
+  }
   for (const { approval, ...place } of approvals) {
     const frame = frameAt(document, place);
     (frame.approvals ||= []).push(structuredClone(approval));
@@ -54,8 +58,8 @@ export function chatWork(before, after) {
       const old = gatesBefore?.[index];
       if (old?.id !== gate.id || same(old, gate)) return;
       // Only what _edited in gate_control.py can change.
-      const { label, instructions, checks, review } = gate;
-      if (!same({ ...old, label, instructions, checks, review }, gate)) return;
+      const { label, instructions, checks, review, agentReview } = gate;
+      if (!same({ ...old, label, instructions, checks, review, agentReview }, gate)) return;
       edits.push({ board, before: old, after: gate });
       gates[index] = old;
     });

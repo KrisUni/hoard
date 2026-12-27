@@ -1294,7 +1294,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   function draftRevision(input, defaults = {}) {
     return { id: uid(), title: input.title || stripExtension(input.name) || defaults.title || 'Untitled draft',
       kind: input.kind || defaults.kind || 'Manual draft', created: stamp(),
-      ...(input.modelStats && {modelStats:input.modelStats}), ...(input.review && {review:input.review}),
+      ...(input.modelStats && {modelStats:input.modelStats}), ...(input.review && {review:input.review}), ...(input.assessment && {assessment:input.assessment}),
       ...(input.lighting && { lighting: duplicate(input.lighting) }),
       ...(input.url && { url: input.url }), ...(input.preview && { preview: input.preview }),
       ...(input.previews && { previews: input.previews }), ...(input.sha256 && { sha256: input.sha256 }),

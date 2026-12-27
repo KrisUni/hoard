@@ -103,6 +103,7 @@ def _summary(board, db, worker, progress, *, details=False, gate=None):
                                   for a in f.get("approvals", [])]
         return {**extra, "id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],
                 "review": g.get("review") or bool(board.get("finalReview") and g == gates[-1]),
+                "agentReview": bool(g.get("agentReview")),
                 "picked": f.get("pick"), "approval": f.get("approvalId"),
                 "drafts": len(cards), "cards": cards, "revision_id": revision,
                 "busy": g["id"] in active or bool(run and not run.get("error")),
@@ -259,9 +260,18 @@ def _edited(gate, payload):
         if type(payload["review"]) is not bool:
             raise ValueError("Specify review as true or false.")
         changes["review"] = payload["review"]
-    if not changes:
-        raise ValueError("Change at least one of name, instructions, checks or review.")
-    return {**gate, **changes}
+    edited = {**gate, **changes}
+    if "agent_review" in payload:
+        if type(payload["agent_review"]) is not bool:
+            raise ValueError("Specify agent_review as true or false.")
+        # As in the panel: off forgets the reviewer models, which only the designer sets.
+        if payload["agent_review"]:
+            edited.setdefault("agentReview", {"models": {}})
+        else:
+            edited.pop("agentReview", None)
+    elif not changes:
+        raise ValueError("Change at least one of name, instructions, checks, review or agent_review.")
+    return edited
 
 
 def paired(db, document, client, token, body, dispatch, progress, workspace, approve):
@@ -271,7 +281,7 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, app
             _summary(b, db, body.get("worker"), progress, details=body.get("details") is True, gate=body.get("gate"))
             for b in boards if "board" not in body or b["id"] == body["board"]]}
     worker, request = identify(body)
-    payload = {k: body[k] for k in ("action", "gate", "through", "skip", "position", "review", "budget",
+    payload = {k: body[k] for k in ("action", "gate", "through", "skip", "position", "review", "agent_review", "budget",
                                     "name", "reason", "instructions", "tool", "card", "revision_id", "note", "dispatch", "references", "resume_from", "only_parts",
                                     "checks", "user_request", *LAUNCH)
                if k in body}

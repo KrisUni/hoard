@@ -166,7 +166,7 @@ class BrowserFreeTests(unittest.TestCase):
         for reason, change, undo in (
                 ("Another draft is chosen", lambda b: geometry(b).update(pick="walk"), lambda b: geometry(b).pop("pick")),
                 ("current job", lambda b: geometry(b).update(run=dict(job="j")), lambda b: geometry(b).pop("run")),
-                ("measured check failed", lambda b: geometry(b)["cards"][0]["revisions"][0].update(assessment=dict(passed=False)),
+                ("A check failed", lambda b: geometry(b)["cards"][0]["revisions"][0].update(assessment=dict(passed=False)),
                  lambda b: geometry(b)["cards"][0]["revisions"][0].pop("assessment")),
                 ("offline", lambda b: geometry(b)["cards"][0]["revisions"][0].update(asset=dict(uid="u")),
                  lambda b: geometry(b)["cards"][0]["revisions"][0].pop("asset")),

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
-import {acceptsChatWork,chatWork,createBoardSave} from '../web/board-save.js';
+import {acceptsChatWork,addChatWork,chatWork,createBoardSave} from '../web/board-save.js';
 import * as gates from '../web/gates.js';
 const {window,document}=parseHTML('<html><body><main></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
@@ -263,6 +263,11 @@ assert.equal(saved('knight').gates.at(-1).instructions,'Keep the wear.');
   assert.ok(acceptsChatWork(before,work));
   assert.ok(!acceptsChatWork(change({label:'C'}),work),'the person changed this gate too');
   assert.equal(chatWork(before,change({locked:false})),null,'a chat never unlocks a gate');
+  const reviewed=change({agentReview:{models:{claude:'big'}}}), page=structuredClone(reviewed);
+  addChatWork(page,chatWork(reviewed,before));
+  assert.deepEqual(page,before,'a review that a chat turned off stays off');
+  addChatWork(page,chatWork(before,reviewed));
+  assert.deepEqual(page,reviewed);
 }
 
 // A chat's approval joins the unsaved edits, keeps its mark, and stays after undo. The switch stays off after undo.

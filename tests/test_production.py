@@ -389,6 +389,100 @@ print(json.dumps(dict(type='result', total_cost_usd=.12)),flush=True)
         stats = self.jobs.handle("GET", "/api/jobs/"+b["id"]+"/run")
         self.assertEqual(stats["reportedUSD"], .24)
 
+    def reviewed_range(self, *decisions):
+        """One gate whose reviewer gives these decisions in turn. Returns the job and what each run was given."""
+        log = self.root / "runs"
+        self.set_gates(whitebox={"checks": ["Helmet reads first"], "models": {"claude": "small"},
+                                 "agentReview": {"models": {"claude": "big"}}})
+        self.fake(f"""
+line = sys.stdin.readline()
+print(line.strip(), flush=True)
+prompt = json.loads(line)["message"]["content"][0]["text"]
+guide, brief = prompt.split("Hoard brief:\\n", 1)
+brief = json.loads(brief)
+log = Path({str(log)!r})
+runs = [json.loads(row) for row in log.read_text().splitlines()] if log.exists() else []
+reviewing = "independent reviewer. Another" in guide
+seen = dict(review=reviewing, args=sys.argv, brief=brief, prompt=prompt)
+if reviewing:
+    draft = brief["drafts"][0]
+    assert Path(draft["picture"]).read_bytes().startswith(b"\\x89PNG")
+    Path("output/review.json").write_text({list(decisions)!r}[sum(run["review"] for run in runs)])
+else:
+    size = 1 + sum(not run["review"] for run in runs)
+    Path("build.py").write_text(f"size = {{size}}")
+    Path("output/model.glb").write_bytes([{model(1)!r}, {model(2)!r}][size - 1])
+with log.open("a") as file:
+    file.write(json.dumps(seen) + "\\n")
+print(json.dumps(dict(type="result", result="MAKER NOTE", total_cost_usd=.1, usage=dict(output_tokens=10))), flush=True)
+""")
+        job = self.range_step("claude")
+        return job, [json.loads(row) for row in log.read_text().splitlines()]
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_findings_of_an_independent_review_go_back_to_the_maker_once(self):
+        failed = json.dumps({"passed": False, "findings": ["The helmet is too narrow."]})
+        job, runs = self.reviewed_range(failed, json.dumps({"passed": True, "findings": []}))
+        make, review, correct, again = runs
+        self.assertEqual([run["review"] for run in runs], [False, True, False, True])
+        self.assertEqual([next(arg for arg in run["args"] if arg.startswith("--model=")) for run in runs],
+                         ["--model=small", "--model=big", "--model=small", "--model=big"])
+        # The reviewer starts without the maker's session, notes and scripts, and cannot run commands.
+        for run in (review, again):
+            self.assertIn("--no-session-persistence", run["args"])
+            self.assertFalse([arg for arg in run["args"] if "allowedTools" in arg])
+            self.assertNotIn("MAKER NOTE", run["prompt"])
+            self.assertNotIn("scripts", run["brief"]["drafts"][0])
+        self.assertEqual(review["brief"]["checks"], ["Helmet reads first"])
+        self.assertEqual(review["brief"]["drafts"][0]["measured"]["names"], ["Helmet", "Cloak"])
+        # The maker goes on in its own session, from its own draft.
+        session = make["args"][make["args"].index("--session-id") + 1]
+        self.assertEqual(correct["args"][correct["args"].index("--resume") + 1], session)
+        self.assertIn("- The helmet is too narrow.", correct["brief"]["request"])
+        self.assertEqual(correct["brief"]["inputs"][-1]["name"], "model.glb")
+        self.assertTrue(correct["brief"]["inputs"][-1]["scripts"])
+        self.assertEqual(job["agentReview"], {"model": "big", "checks": ["Helmet reads first"], "passed": True,
+                                              "findings": [], "corrected": True})
+        self.assertNotIn("assessment", job["results"][0])
+        self.assertEqual(self.ws.draft(job["results"][0]["url"].removeprefix("/drafts/")).read_bytes(), model(2))
+        self.assertEqual(self.jobs._scripts(job["results"][0]["sha256"])["files"], {"build.py": "size = 2"})
+        self.assertEqual((job["providerUSD"], job["tokens"]["output"]), (.4, 40))
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_a_review_that_still_fails_keeps_the_draft_for_a_person(self):
+        failed = json.dumps({"passed": False, "findings": ["The helmet is too narrow."]})
+        job, runs = self.reviewed_range(failed, failed)
+        self.assertEqual(len(runs), 4)
+        self.assertEqual(job["results"][0]["assessment"],
+                         {"passed": False, "summary": "Independent review · The helmet is too narrow."})
+        # A ready job can have a failed review, so the run says so.
+        run = self.jobs.handle("GET", "/api/jobs/"+job["id"]+"/run")["attempts"][0]
+        self.assertEqual((run["status"], run["agentReview"]["passed"], run["agentReview"]["findings"]),
+                         ("ready", False, ["The helmet is too narrow."]))
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_an_unreadable_review_never_counts_as_passed(self):
+        job, runs = self.reviewed_range("Looks great!")
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(self.ws.draft(job["results"][0]["url"].removeprefix("/drafts/")).read_bytes(), model(1))
+        self.assertFalse(job["results"][0]["assessment"]["passed"])
+        self.assertIn("no readable decision", job["results"][0]["assessment"]["summary"])
+
+    @unittest.skipUnless(os.name == "posix", "uses an executable script")
+    def test_stopping_during_a_review_ends_the_job_and_keeps_the_checkpoint(self):
+        self.set_gates(whitebox={"agentReview": {"models": {}}})
+        self.fake(f"""
+if "independent reviewer. Another" in sys.stdin.read():
+    time.sleep(30)
+Path('output/model.glb').write_bytes({model()!r})
+""")
+        job = self.post()
+        self.wait(job, lambda j: any("independent reviewer" in line["text"] for line in (j.get("progress") or {}).get("lines", [])))
+        self.jobs.handle("POST", "/api/jobs/"+job["id"]+"/cancel", {})
+        saved = self.wait(job, lambda j: j["status"] == "stopped")
+        self.assertEqual(saved["results"], [])
+        self.assertTrue(saved["checkpoint"]["draft"]["url"].endswith(".glb"))
+
     def test_incompatible_session_or_token_limit_restores_files(self):
         import sqlite3
         db = sqlite3.connect(":memory:")

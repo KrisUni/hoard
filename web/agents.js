@@ -441,6 +441,7 @@ export function openAgent({stage, board, revision = '', request = '', context = 
               `<dt>${escape(pin.stage)} revision</dt><dd class="agent-mono">${escape(pin.revisionId)}</dd>`).join('')}
             <dt>Maximum alternatives</dt><dd>${job.maxVariants}</dd>
             ${job.settings.width ? `<dt>Dimensions</dt><dd>${job.settings.width} m wide × ${job.settings.length} m long</dd>` : ''}
+            ${job.agentReview && 'passed' in job.agentReview ? `<dt>Independent review</dt><dd>${job.agentReview.passed ? 'Passed' : 'Failed'}${job.agentReview.corrected ? ' after one correction' : ''}${job.agentReview.model ? ` · ${escape(job.agentReview.model)}` : ''}</dd>` : ''}
             <dt>Hoard cost</dt><dd>$${job.cost.amount} ${escape(job.cost.currency)}</dd>
           </dl>
           ${job.context ? `<p class="agent-context">${escape(job.context)}</p>` : ''}
