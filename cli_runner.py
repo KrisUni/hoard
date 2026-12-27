@@ -592,14 +592,19 @@ def _take_picture(directory, model, env, cancelled, cleanup):
 
 
 def _verdict(found):
+    unreadable = ValueError("The reviewer gave no readable decision.")
     try:
         verdict = json.loads(found[0][1])
-        passed, findings = verdict["passed"], [str(item).strip()[:MAX_FINDING] for item in verdict["findings"]][:MAX_FINDINGS]
+        passed, findings = verdict["passed"], verdict["findings"]
     except (IndexError, KeyError, TypeError, ValueError, RecursionError):
-        raise ValueError("The reviewer gave no readable decision.") from None
-    if type(passed) is not bool or (not passed and not any(findings)):
-        raise ValueError("The reviewer gave no readable decision.")
-    return {"passed": passed, "findings": [] if passed else [item for item in findings if item]}
+        raise unreadable from None
+    if type(passed) is not bool or not isinstance(findings, list) or not all(isinstance(item, str) for item in findings):
+        raise unreadable
+    findings = [item.strip()[:MAX_FINDING] for item in findings if item.strip()][:MAX_FINDINGS]
+    if not passed and not findings:
+        raise unreadable
+    # A finding is something that has to be fixed, so a reviewer that names one did not pass the draft.
+    return {"passed": passed and not findings, "findings": findings}
 
 
 def review_client(executable, job, inputs, drafts, cancelled, progress):
