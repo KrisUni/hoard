@@ -26,14 +26,15 @@ TOOLS = {
         "name": {"type": "string", "description": "A filename with extension and no directory."},
         "data": {"type": "string", "description": "The artifact's base64-encoded contents."},
     }),
-    "finish_job": ("finish", "Mark a job with one or more draft results ready to review.", {
+    "finish_job": ("finish", "Mark a job with one or more draft results ready to review. It takes no more drafts after this.", {
         "report": {"type": "string", "maxLength": 4000, "description": "Notes for the agent of the next step, which may not know this chat: "
                    "design decisions to keep, guesses, what is unfinished or wrong, and the paths of the scripts that built the draft."},
     }),
 }
 REQUIRED = {"read_input": ["index"], "submit_result": ["name", "data"]}
 PAIRED_TOOLS = {
-    "submit_draft": ("file", "Attach a local file from the project or the job output directory. 100 MiB maximum.", {
+    "submit_draft": ("file", "Attach a local file from the project or the job output directory. 100 MiB maximum. "
+                     "To correct it, submit the new file before finish_job. It becomes a new card.", {
         "job_id": {"type":"string"}, "path":{"type":"string"}}),
     "get_run": ("get_run", "Check this production run, saved progress, usage and the next assigned job. Also follows a run Hoard launched for you. In an attempt, agentReview has the result of a second agent's review: passed, findings and whether the draft was corrected. A ready job can still have a failed review. Only work on a claimed job.", {
         "job_id":{"type":"string"}}),
@@ -97,7 +98,7 @@ PAIRED_TOOLS = {
         "resume_from": {"type":"string", "description":"Single gate only. Continue this bridge's stopped checkpoint by job ID."},
         "dispatch": {"type":"string", "enum":["server","editor"], "description":"Single runs use the server by default."},
         "references": {"type":"array", "maxItems":8, "description":"Extra saved inputs such as a walk clip for an animation. "
-                       "A model replaces the card picked in its gate as the source.",
+                       "A model replaces the card picked in its gate as the source, and so do the models it was made from.",
                        "items":{"type":"object", "additionalProperties":False,
                                 "properties":{k:{"type":"string"} for k in ("board","stage","card","revision_id")},
                                 "required":["board","stage","card","revision_id"]}},

@@ -127,6 +127,23 @@ Path('output/final.glb').write_bytes(next(f.read_bytes() for f in files if f.rea
         self.assertTrue(restored["inputs"][-1]["checkpoint"])
         self.assertFalse(self.ws.load("boards")["data"]["boards"][0]["frames"]["whitebox"].get("approvalId"))
 
+    def test_a_chat_corrects_its_draft_until_it_finishes_the_job(self):
+        job = dict(job_id=self.codex.call("gate_command", {**self.request, "through":"whitebox", "skip":[], "budget":1})["job_id"])
+        path = Path(self.codex.call("claim", job)["outputDirectory"]) / "work.glb"
+        def submit(size):
+            path.write_bytes(model(size))
+            return self.codex.call("file", dict(job, path=str(path)))
+        cards = lambda: [c for c in self.ws.load("boards")["data"]["boards"][0]["frames"]["whitebox"]["cards"] if c["kind"] == "draft"]
+        first, fixed = submit(1), submit(2)
+        self.assertEqual(submit(2), fixed, "sending the same file again adds nothing")
+        self.assertEqual([c["revisions"][0]["sha256"] for c in cards()], [first["sha256"], fixed["sha256"]])
+        self.assertEqual(cards()[1]["alternativeOf"], cards()[0]["id"])
+        done = self.codex.call("finish", job)
+        self.assertEqual((done["status"], done["presentation"]["card"]), ("ready", cards()[1]["id"]))
+        with self.assertRaisesRegex(ValueError, "Claim the active job"):
+            submit(3)
+        self.assertEqual(len(cards()), 2)
+
     @unittest.skipUnless(os.name == "posix", "uses an executable script")
     def test_a_chat_launches_one_explicit_run_and_follows_it(self):
         from agent_bridge import PairedBridge
@@ -551,6 +568,16 @@ Path('output/wider.parts.json').write_text(json.dumps(doc))
             self.assertEqual(model_checks.inspect(part)["names"],["Neck"])
             final = part_revision.compose(original,["Neck"],part)
             self.assertEqual(model_checks.inspect(original),model_checks.inspect(final))
+
+    def test_a_shared_texture_counts_once_towards_the_size_limit(self):
+        import demo_almos
+        import part_revision
+        original = (demo_almos.FOLDER/"textured.glb").read_bytes()
+        part = part_revision.compose(original, ["Neck"])
+        with patch("part_revision.LIMIT", len(original) + 1024):
+            part_revision.compose(original, ["Neck"], part)
+        with patch("part_revision.LIMIT", len(original) // 2), self.assertRaisesRegex(ValueError, "exceeds the draft limit"):
+            part_revision.compose(original, ["Neck"], part)
 
     def test_custom_stop_resume_is_explicit_and_idempotent(self):
         calls = []

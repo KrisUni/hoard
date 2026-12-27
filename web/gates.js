@@ -335,7 +335,9 @@ export function sources(board, id, isMesh, skipped = []) {
   const direction = candidates.find(c => c.kind === 'concept');
   const style = candidates.find(c => c.kind === 'style_sheet');
   const palette = COLORED.has(kind) && candidates.find(c => c.kind === 'palette');
-  const mesh = candidates.find(c => isMesh(c.revision));
+  // UVs go on the geometry. The sculpt is baked onto it.
+  const bake = kind === 'uv' && candidates.find(c => c.kind === 'sculpt');
+  const mesh = candidates.find(c => c !== bake && isMesh(c.revision)) || bake;
   const latest = candidates.find(c => c.kind !== 'palette');  // colors are never the thing to build from
   const mode = gateMode(board,id);
   const primary = mode !== 'asset' ? latest :
@@ -343,7 +345,7 @@ export function sources(board, id, isMesh, skipped = []) {
   // Motion and effects stay tied to what they are made for, as a linked board is to its source.
   const model = mode !== 'asset' && candidates.find(c => kindModes[c.kind] === 'asset' && isMesh(c.revision));
   const motion = mode === 'vfx_layered' && candidates.find(c => kindModes[c.kind] === 'animation_layered');
-  return [...new Set([primary,direction,style,palette,motion,model,board.parent && candidates.at(-1)].filter(Boolean))];
+  return [...new Set([primary,direction,style,palette,bake,motion,model,board.parent && candidates.at(-1)].filter(Boolean))];
 }
 
 

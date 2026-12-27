@@ -7,9 +7,18 @@ from draft_review import document
 from model_view import _rows
 
 
+BUDGET = 10_000_000  # points, normals, UVs, weights and indices that one check reads
+
+
+class TooLarge(ValueError):
+    pass
+
+
 def inspect(data):
     try:
         return _inspect(data)
+    except TooLarge:
+        return {"error":f"This GLB is too large for Hoard to check: over {BUDGET:,} vertex values and indices. It is not necessarily broken."}
     except (ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError, RecursionError, struct.error):
         return {"error":"Could not verify this GLB. Check the mesh or export uncompressed triangles."}
 
@@ -56,7 +65,7 @@ def _inspect(data):
     binary = memoryview(data)[offset+8:]
     if kind != b"BIN\0" or length != len(binary):
         raise ValueError()
-    budget = 10000000
+    budget = BUDGET
 
     def view(index):
         record = doc["bufferViews"][index]
@@ -69,8 +78,10 @@ def _inspect(data):
         nonlocal budget
         a = doc["accessors"][index]
         budget -= a["count"]
-        if budget<0 or index<0 or "sparse" in a or a["type"]!=expected or a["count"]<=0:
+        if index<0 or "sparse" in a or a["type"]!=expected or a["count"]<=0:
             raise ValueError()
+        if budget<0:
+            raise TooLarge()
         buf,stride = view(a["bufferView"])
         code = {5121:"B",5123:"H",5125:"I",5126:"f"}[a["componentType"]]
         fmt = struct.Struct("<"+str({"SCALAR":1,"VEC3":3,"VEC2":2,"VEC4":4}[expected])+code)
@@ -108,7 +119,8 @@ def _inspect(data):
     geometry = hashlib.sha256()
     bones = set()
     triangles = boundaries = winding = overlaps = 0
-    uv = materials = textured = weighted = True
+    uv = materials = weighted = True
+    textured, plain = False, set()
     outside = False
     for node in objects:
         mesh = doc["meshes"][node["mesh"]]
@@ -146,7 +158,9 @@ def _inspect(data):
             materials &= material is not None
             pbr = (material or {}).get("pbrMetallicRoughness",{})
             maps = [ref for d in (pbr,material or {}) for key,ref in d.items() if key.endswith("Texture")]
-            textured &= bool(maps)
+            textured |= bool(maps)
+            if material and not maps:
+                plain.add(material.get("name","")[:120])
             for ref in maps:
                 source = doc["textures"][ref["index"]]["source"]
                 if source not in sizes:
@@ -177,6 +191,7 @@ def _inspect(data):
                 named=all(names) and len(set(names))==len(names),names=[n[:120] for n in names[:500]],
                 openEdges=boundaries,winding=winding,uv=uv,uvOutside=outside,stackedFaces=overlaps,
                 materials=materials,materialCount=len(doc.get("materials",[])),textured=textured,
+                untextured=sorted(plain)[:100],
                 images=[list(size) for size in list(sizes.values())[:100]],textureBytes=sum(w*h*4 for w,h in sizes.values()),
                 weighted=weighted,bones=sorted(bones)[:500],
                 clips=[clip.get("name","")[:120] for clip in doc.get("animations",[])[:100]])

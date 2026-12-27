@@ -384,7 +384,8 @@ class Jobs:
 
     def _dispatch(self, launches, db, document, board, command, client, handle):
         """Make the job for a single gate. One that Hoard launches starts only after this transaction."""
-        payload = server_runs.brief(self.workspace, document, board, command, previews=self.preview_index())
+        payload = server_runs.brief(self.workspace, document, board, command, previews=self.preview_index(),
+                                    chosen=server_runs.unpicked(document, board, command))
         if command.get("resume_from"):
             payload["resumeFrom"] = command["resume_from"]
         payload.update(agent=client, commandHandle=handle, requestId=secrets.token_hex(16), model="")
@@ -860,9 +861,14 @@ class Jobs:
             raise ValueError("Return a GLB with the selected parts.")
         original = self.workspace.draft(job["inputs"][0]["draft"]).read_bytes()
         combined = part_revision.compose(original, job["onlyParts"], content)
-        if inspect(combined).get("error"):
-            raise ValueError("Could not verify the combined GLB.")
+        if error := inspect(combined).get("error"):
+            raise ValueError(f"The combined model was not accepted. {error}")
         return combined
+
+    @staticmethod
+    def _correctable(job):
+        """A chat can hand in a corrected draft until it calls finish_job. It becomes a new card next to the first one."""
+        return job["status"] == "ready" and bool(job.get("_serverRun")) and not job.get("_finished")
 
     def _attach(self, db, job, name, content):
         content = self._combine(job, name, content)
@@ -870,7 +876,8 @@ class Jobs:
         prior = next((result for result in job["results"] if result["sha256"] == digest and result["name"] == name), None)
         if prior:
             return prior
-        if job["status"] in {"ready", "failed", "stopped", "stopping"} or len(job["results"]) >= job["maxVariants"]:
+        if not self._correctable(job) and (
+                job["status"] in {"ready", "failed", "stopped", "stopping"} or len(job["results"]) >= job["maxVariants"]):
             raise ValueError("This job has reached its result limit. Start a new brief to add another alternative.")
         review = job.get("_review")
         if review and name.lower().endswith(".glb"):
@@ -888,7 +895,7 @@ class Jobs:
         return result
 
     def _record(self, db, job, result):
-        if job.get("_serverRun") and job["status"] == "working":
+        if job.get("_serverRun") and (job["status"] == "working" or self._correctable(job)):
             card = server_runs.attach(self.workspace, job, result)
             job["presentation"] = dict(board=job["board"], stage=job["stage"], card=card["id"],
                                        revision=card["revisionId"], job=job["id"])
@@ -947,7 +954,7 @@ class Jobs:
 
         def claimed(db):
             job = self._get(db, job_id)
-            if (not permitted(job) or job["status"] != "working" or not job.get("_worker")
+            if (not permitted(job) or not (job["status"] == "working" or self._correctable(job)) or not job.get("_worker")
                     or job["_worker"] != body.get("worker")):
                 raise ValueError("Claim the active job with this client session first.")
             return job
@@ -1137,7 +1144,7 @@ class Jobs:
                     self._state(db, job, "stopped", "Stopped by the paired agent.")
                 return dict(status=job["status"], checkpoint=job.get("checkpoint"))
             if not permitted(job) or (job["status"] in TERMINAL and not (
-                    job["status"] == "ready" and op == "finish")):
+                    job["status"] == "ready" and op == "finish" or op == "submit" and self._correctable(job))):
                 raise ValueError("This job is unavailable to this connection.")
             return self._operate(db, job, body)
 
@@ -1369,11 +1376,15 @@ class Jobs:
         return corrected
 
     def _finish(self, db, job):
-        if job["status"] in TERMINAL:
+        if job["status"] in TERMINAL - {"ready"}:
             return
         if not job["results"]:
             raise ValueError("Add at least one draft result before completing the job.")
-        self._state(db, job, "ready")
+        job["_finished"] = True  # see _correctable
+        if job["status"] == "ready":
+            self._save(db, job)
+        else:
+            self._state(db, job, "ready")
 
     def handle(self, method, path, body=None):
         parsed = urlsplit(path)

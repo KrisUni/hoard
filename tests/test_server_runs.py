@@ -385,7 +385,66 @@ class BrowserFreeTests(unittest.TestCase):
             reference = dict(board="test", stage=stage, card=key, revision_id=key)
             brief = server_runs.brief(self.ws, doc, board, dict(gate=gate, references=[reference]))
             self.assertEqual([pin["cardId"] for pin in brief["dependencies"]], expected)
-            self.assertIn("old", brief["context"], "the picked card still travels with the job")
+            # A model stands in for the picked one. A clip is only added to it.
+            self.assertEqual("materials / old" in brief["context"], key != "new")
+
+    def chain(self, *cards):
+        """A board of models, each given as (gate, card id, card it was made from). Nothing is picked."""
+        doc = self.ws.load("boards")
+        board = doc["data"]["boards"][0]
+        kinds = ("whitebox", "geometry", "sculpt", "uv", "materials", "texturing")
+        board["gates"] = [dict(id=kind, kind=kind, label=kind) for kind in kinds]
+        board["frames"] = {kind: dict(cards=[]) for kind in kinds}
+        at = {key: stage for stage, key, _ in cards}
+        for stage, key, made_from in cards:
+            revision = dict(self.ws.upload(key + ".glb", key.encode()), id=key, title=key)
+            if made_from:
+                revision["dependencies"] = [dict(boardId="test", stage=at[made_from], cardId=made_from,
+                                                 revisionId=made_from, cardOnly=True)]
+            board["frames"][stage]["cards"].append(dict(id=key, caption=key, revisionId=key, revisions=[revision]))
+        return doc, board
+
+    def test_uvs_go_on_the_geometry_and_the_sculpt_is_pinned_for_the_bake(self):
+        # The same choices as sources in web/gates.js. See tests/test-fields.mjs.
+        _, board = self.chain(("geometry", "low", None), ("sculpt", "high", "low"))
+        for stage, key in (("sculpt", "high"), ("geometry", "low")):
+            board["frames"][stage]["pick"] = key
+            expected = ["sculpt"] if stage == "sculpt" else ["geometry", "sculpt"]
+            self.assertEqual([pin["stage"] for pin in server_runs.upstream(board, "uv")], expected)
+        self.assertEqual(server_runs.upstream(board, "texturing")[0]["stage"], "sculpt")
+
+    def test_a_chat_run_uses_the_only_draft_of_a_gate_without_a_pick(self):
+        doc, board = self.chain(("geometry", "low", None), ("sculpt", "high", "low"), ("uv", "flat", "low"),
+                                ("materials", "plain", "flat"))
+        board["frames"]["sculpt"]["pick"] = "high"
+        def run():
+            command = dict(gate="texturing")
+            return server_runs.brief(self.ws, doc, board, command, chosen=server_runs.unpicked(doc, board, command))
+        self.assertEqual([item["name"] for item in run()["inputs"]], ["plain", "flat", "high", "low"])
+        cards = board["frames"]["materials"]["cards"]
+        other = dict(cards[0], id="other", caption="other")
+        cards.append(other)
+        with self.assertRaisesRegex(ValueError, "materials has 2 drafts and none is picked"):
+            run()
+        # Two drafts of one job are a draft and its correction.
+        for card in cards:
+            card["revisions"] = [dict(card["revisions"][0], jobId="one")]
+        self.assertEqual(run()["dependencies"][0]["cardId"], "other")
+        # A draft made from another card than the picked one does not belong to this path.
+        cards.pop()
+        uv = board["frames"]["uv"]
+        uv["cards"].append(dict(uv["cards"][0], id="new", caption="new"))
+        uv["pick"] = "new"
+        self.assertEqual(run()["dependencies"][0]["cardId"], "new")
+
+    def test_a_referenced_model_brings_the_models_it_was_made_from(self):
+        doc, board = self.chain(("whitebox", "old box", None), ("geometry", "old low", "old box"),
+                                ("whitebox", "new box", None), ("geometry", "new low", "new box"), ("sculpt", "new high", "new low"))
+        for stage, key in (("whitebox", "old box"), ("geometry", "old low")):
+            board["frames"][stage]["pick"] = key
+        reference = dict(board="test", stage="sculpt", card="new high", revision_id="new high")
+        brief = server_runs.brief(self.ws, doc, board, dict(gate="uv", references=[reference]))
+        self.assertEqual([item["name"] for item in brief["inputs"]], ["new low", "new high", "new box"])
 
     def test_an_approved_model_runs_after_the_card_it_was_made_from_is_removed(self):
         doc = self.ws.load("boards")

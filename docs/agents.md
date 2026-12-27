@@ -35,7 +35,7 @@ Your saved markup, cues and 3D notes go with the request. Previews appear in the
 - To add a gate to the same board instead, call `gate_command` with `action="suggest"`, the `gate` it goes after, `name`, `reason`, `instructions` and `tool`, the type of gate, such as `animation`. Without `tool` it has the type of the gate it follows. The designer accepts or dismisses it on the board.
 - For one draft, call `gate_command` with `action="run"`, `board`, current `revision`, `gate`, a unique `request_id` and the requested change in `note`. For an alternate, include `card` and `revision_id`. Extra `references` such as a walk clip each take `board`, `stage`, `card` and `revision_id`. Reuse the same request ID for retries. Claim the returned `job_id` with `claim_job`, then use `read_input` for the pinned files.
 - Ranges, `move`, `review` and `suggest` still need the board open in the editor. Check `command_status` for the job ID or pause reason. Queued runs survive panning and expire after five minutes. Inspect again if the request becomes stale, stopped or expired.
-- Use `publish_preview` on a claimed job for progress text, PNG, JPEG or self-contained GLB. The latest preview is temporary. Use `submit_draft` and `finish_job` to keep the result. Submitting never approves a draft.
+- Use `publish_preview` on a claimed job for progress text, PNG, JPEG or self-contained GLB. The latest preview is temporary. Use `submit_draft` and `finish_job` to keep the result. To correct a draft, submit the new file before `finish_job`. It becomes a new card next to the first one. Submitting never approves a draft.
 
 ## Who does the work and who pays
 
@@ -44,7 +44,7 @@ By default the chat that sends a `run` does the work, so its cost is part of tha
 - The `agent` must be paired in Connections and its CLI installed. `blender` needs Claude Code and Blender.
 - Hoard refuses a launch while any CLI run it started is active, on any board. The same request ID never starts a second run.
 - Do not claim a launched job. Follow it with `get_run`, which has its status, tokens, reported cost and, as `agentReview` in each attempt, the result of a second agent’s review, and stop it with `stop_run`. Only the bridge session that asked can do that. The designer can always cancel it on the page.
-- **A single gate** runs with the page closed. Its draft is not picked. For the next gate, pass that draft in `references` or let the designer pick it.
+- **A single gate** runs with the page closed. Its draft is not picked. The next gate that a chat asks for uses it if it is the only draft there that fits the picked cards. With several drafts Hoard refuses the run, so pass one in `references` or let the designer pick it. A referenced model also brings the models it was made from.
 - **A range** with `through` and `budget`, the most jobs it may start (default 1), needs its board open in the page. The page starts each gate and reuses the agent session between them. If the page is closed the request waits up to five minutes and expires. If it is closed, or another board is opened, during a range, the current job finishes but the next gate waits for the designer to return and choose **Continue**. A range pauses at review gates, at locked gates and at gates that need a file from a person.
 
 ## Approving from a chat
