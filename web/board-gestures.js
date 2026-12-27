@@ -69,7 +69,7 @@ export function createBoardGestures({ root, camera, boardView, getBoard, getArea
       const held = camera.view;
       moveGate(stage, to);
       // render() follows the active gate. After a drag the board stays put, so the gate is where it was dropped.
-      camera.moveTo(held);
+      camera.show(held);
       camera.remember();
     }};
   }
@@ -165,7 +165,7 @@ export function createBoardGestures({ root, camera, boardView, getBoard, getArea
       return;
     }
     if (cancel) {
-      if (done.pan) camera.moveTo(done.view);
+      if (done.pan) camera.show(done.view);
       render();
       return;
     }

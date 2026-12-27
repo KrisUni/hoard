@@ -1,7 +1,7 @@
 // Where the canvas looks: the view, its animations, and keeping it in this browser after a move.
 // One instance per mounted editor. The editor, board-gestures.js and board-view.js read `view` and change it only
-// through these functions. camera.js has the pure wheel and zoom rates.
-import { createWheelLock, wheelZoomFactor } from './camera.js';
+// through these functions. camera.js has the pure wheel, zoom and edge rules.
+import { createWheelLock, leftEdge, stopAtWall, wheelZoomFactor } from './camera.js';
 
 const DEFAULT_VIEW = { x: 0, y: 0, z: 1 };
 const viewKey = (id) => `hoard-board-view:${id}`;
@@ -103,21 +103,25 @@ export function createBoardCamera({ getBoard, getLayout, getArea, keepStage, onS
     area.querySelector('.sb-zoom').textContent = `${Math.round(z * 100)}%`;
   }
 
-  // An invisible wall on the left edge of the screen, so the cards cannot slide out of sight there. They stop at the
-  // edge, or, when they are wider than half the screen, once their right side is at its middle. A centered fit always
-  // passes. A view already past the wall stays, but goes no further. The right edge has no wall.
+  // An invisible wall on the left edge of the screen, so the cards cannot slide out of sight there. While they all fit
+  // on the screen they stop at the edge. Wider cards stop once the rightmost is in view. The right edge has no wall.
   function stopAtLeftEdge(x, z) {
     const width = getArea()?.clientWidth;
     const cards = [...getLayout()].flatMap(([stage, layout]) => layout.folded ? [] : getBoard().frames[stage].cards);
     if (!width || !view || !cards.length) return x;
     const left = Math.min(...cards.map(card => card.x)), right = Math.max(...cards.map(card => card.x + card.w));
-    const wall = Math.min(width / 2, (right - left) * z + 26, view.x + right * view.z);
-    return Math.max(x, wall - right * z);
+    return stopAtWall({at: x, z}, {at: view.x, z: view.z}, zoom => leftEdge(width - (right - left) * zoom) - left * zoom);
   }
 
   // Shows a view without saving it. A finished drag calls remember().
   function moveTo(next) {
     view = {...next, x: stopAtLeftEdge(next.x, next.z)};
+    apply();
+  }
+
+  // Shows exactly this view, also past the wall: a fitted phase, or the view before a cancelled drag.
+  function show(next) {
+    view = next;
     apply();
   }
 
@@ -154,7 +158,7 @@ export function createBoardCamera({ getBoard, getLayout, getArea, keepStage, onS
     const fitted = fittedView(getBoard().stage, getArea());
     if (!fitted) return;
     stop();
-    moveTo(fitted);
+    show(fitted);
     if (keep) remember();
   }
 
@@ -299,6 +303,6 @@ export function createBoardCamera({ getBoard, getLayout, getArea, keepStage, onS
       y: Math.round((clientY - rect.top - active.y) / active.z - (getLayout().get(stage)?.y || 0)) };
   }
 
-  return { focus, forget, refit, save, remember, restore, shift, apply, moveTo, fit, fitAll, stop, reveal, zoomAt, wheel, panBy, showCard,
+  return { focus, forget, refit, save, remember, restore, shift, apply, moveTo, show, fit, fitAll, stop, reveal, zoomAt, wheel, panBy, showCard,
     worldY, worldPoint, get boardId() { return boardId; }, get view() { return view; } };
 }
