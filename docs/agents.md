@@ -20,7 +20,7 @@ If its board is open in Hoard, the page moves to that card by itself, once you a
 
 > Make an alternate of this one with a longer cloak. Show me a preview before submitting.
 
-Your saved markup, cues and 3D notes go with the request. Previews appear in the corner of the board, and a finished draft gets a notice there. The same bridge process must stay connected. If it restarts, cancel stranded runs and request fresh ones. Another chat cannot claim a targeted job through a separate bridge. Browser-initiated jobs queued for a client remain available to that client's bridges.
+Your saved markup, cues and 3D notes go with the request. Previews appear in the corner of the board, **Watch** lists all of them for the running job, and a finished draft gets a notice there. The same bridge process must stay connected. If it restarts, cancel stranded runs and request fresh ones. Another chat cannot claim a targeted job through a separate bridge. Browser-initiated jobs queued for a client remain available to that client's bridges.
 
 ## For MCP clients
 
@@ -35,7 +35,7 @@ Your saved markup, cues and 3D notes go with the request. Previews appear in the
 - To add a gate to the same board instead, call `gate_command` with `action="suggest"`, the `gate` it goes after, `name`, `reason`, `instructions` and `tool`, the type of gate, such as `animation`. Without `tool` it has the type of the gate it follows. The designer accepts or dismisses it on the board.
 - For one draft, call `gate_command` with `action="run"`, `board`, current `revision`, `gate`, a unique `request_id` and the requested change in `note`. For an alternate, include `card` and `revision_id`. Extra `references` such as a walk clip each take `board`, `stage`, `card` and `revision_id`. Reuse the same request ID for retries. Claim the returned `job_id` with `claim_job`, then use `read_input` for the pinned files.
 - Ranges, `move`, `review` and `suggest` still need the board open in the editor. Check `command_status` for the job ID or pause reason. Queued runs survive panning and expire after five minutes. Inspect again if the request becomes stale, stopped or expired.
-- Use `publish_preview` on a claimed job for progress text, PNG, JPEG or self-contained GLB. The latest preview is temporary. Use `submit_draft` and `finish_job` to keep the result. To correct a draft, submit the new file before `finish_job`. It becomes a new card next to the first one. Submitting never approves a draft.
+- Use `publish_preview` on a claimed job for progress text, PNG, JPEG or self-contained GLB. Previews are temporary and end with the job. Use `submit_draft` and `finish_job` to keep the result. To correct a draft, submit the new file before `finish_job`. It becomes a new card next to the first one. Submitting never approves a draft.
 
 ## Who does the work and who pays
 

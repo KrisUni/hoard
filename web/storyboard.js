@@ -786,6 +786,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       refreshHeaders();
     }
     paintRuns();
+    // The run monitor polls only for runs saved on a board, so a chat's Watch is refreshed here.
+    if (watched?.paired) void refreshWatch();
   }
   const clock = (run) => {
     const seconds = Math.max(0, Math.round((Date.now() - Date.parse(run.started)) / 1000));
@@ -827,8 +829,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     current.listening = !!result?.listening;
     const { run } = findShown(current.job), tokens = usageJobs.get(current.job)?.tokens;
     const working = !!run && !run.error;
+    const sent = working && current.paired && current.lines.at(-1);
     paintWatch(watchPanel, { working, listening: current.listening, paired: current.paired, lines: current.lines, picture: live.get(current.job)?.shot?.url,
-      state: [working ? `${clock(run)} · ${runState(run)}` : run ? run.error : current.cancelled ? 'Cancelled' : 'Finished', tokens && tokenLabel(tokens)].filter(Boolean).join(' · ') }, { esc });
+      state: [working ? `${clock(run)} · ${runState(run)}` : run ? run.error : current.cancelled ? 'Cancelled' : 'Finished', sent && `last update ${clock({ started: sent.at })} ago`, tokens && tokenLabel(tokens)].filter(Boolean).join(' · ') }, { esc });
   }
   async function watchStep(job) {
     const { stage, run } = findShown(job);

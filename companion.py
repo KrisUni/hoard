@@ -1,5 +1,6 @@
 """What paired agents show in the open board, and what is open there. Nothing here is saved."""
 from collections import deque
+from datetime import datetime, timezone
 from pathlib import Path
 import secrets
 import threading
@@ -8,6 +9,8 @@ from urllib.parse import urlencode
 
 import draft_review
 from gate_control import shared_boards
+
+MAX_MEDIA = 256 * 1024**2  # all previews together, since they stay in memory
 
 
 def _resolve(board, body):
@@ -44,17 +47,18 @@ class Companion:
         self.jobs = connections.jobs
         self.lock = threading.RLock()
         self.seq = time.time_ns() // 1000000
-        self.target = self.progress = self.media = self.owner = self.open = None
+        self.target = self.progress = self.owner = self.open = None
         self.shown = self.used = 0
         self.drafts = deque(maxlen=50)
+        self.previews = []  # every preview of the jobs that chats work on now, for Watch
 
     def _boards(self):
         return {b["id"]: b for b in shared_boards(self.jobs.workspace.load("boards"))}
 
-    def _publish(self, owner, *, target=None, progress=None, media=None):
+    def _publish(self, owner, *, target=None, progress=None):
         with self.lock:
             self.seq += 1
-            self.owner, self.target, self.progress, self.media = owner, target, progress, media
+            self.owner, self.target, self.progress = owner, target, progress
             self.shown = self.seq
             return self.seq
 
@@ -68,11 +72,29 @@ class Companion:
         client, pairing, worker = owner
         with self.jobs._connect() as db:
             job = self.jobs._get(db, job_id)
-        if (job["status"] != "working" or job.get("_worker") != worker
+        if (self.connections.route(client, False) != pairing
+                or job["status"] != "working" or job.get("_worker") != worker
                 or not self.jobs._permitted(job, client, pairing, {"worker": worker})
                 or job["board"] not in self._boards()):
             raise ValueError("Claim an active job on a shared board first.")
         return job
+
+    def _expire(self):
+        """Previews last as long as their job is worked on. The oldest go first when they take too much memory."""
+        for job_id, owner in {p["job"]: p["owner"] for p in self.previews}.items():
+            try:
+                self._working(owner, job_id)
+            except ValueError:
+                self.previews = [p for p in self.previews if p["job"] != job_id]
+        while sum(len(p["media"][0]) for p in self.previews if p["media"]) > MAX_MEDIA:
+            self.previews.pop(0)
+
+    def log(self, job_id):
+        """What the chat has sent for its job, as lines for Watch."""
+        with self.lock:
+            self._expire()
+            return [{"at": p["at"], "text": p["text"], "url": p["url"], "said": True}
+                    for p in self.previews if p["job"] == job_id]
 
     def poll(self, body):
         """The open board reports what it shows and asks for news."""
@@ -89,15 +111,14 @@ class Companion:
 
     def state(self, after):
         with self.lock:
+            self._expire()
             if self.owner:
                 client, pairing, _ = self.owner
                 try:
-                    if self.connections.route(client, False) != pairing:
-                        raise ValueError("Pairing changed.")
                     if self.progress:
                         self._working(self.owner, self.progress["job"])
-                    elif self.target["board"] not in self._boards():
-                        raise ValueError("Board unshared.")
+                    elif self.connections.route(client, False) != pairing or self.target["board"] not in self._boards():
+                        raise ValueError("Pairing changed or board unshared.")
                 except ValueError:
                     self._publish(None)
             if self.seq == after:
@@ -107,10 +128,11 @@ class Companion:
 
     def preview(self, path):
         with self.lock:
-            self.state(0)
-            if not self.media or self.progress["url"] != path:
+            self._expire()
+            media = next((p["media"] for p in self.previews if p["url"] == path), None)
+            if not media:
                 raise ValueError("Preview expired.")
-            return self.media
+            return media
 
     def paired(self, client, pairing, body):
         worker = body.get("worker")
@@ -130,7 +152,11 @@ class Companion:
                 media = (data, mime)
                 self._working(owner, job["id"])
             progress = dict(job=job["id"], board=job["board"], stage=job["stage"], text=text, url=url)
-            return {"seq": self._publish(owner, progress=progress, media=media)}
+            with self.lock:
+                self.previews.append(dict(job=job["id"], owner=owner, text=text, url=url, media=media,
+                                          at=datetime.now(timezone.utc).isoformat(timespec="seconds")))
+                self._expire()
+                return {"seq": self._publish(owner, progress=progress)}
         board = self._boards().get(body["board"])
         if not board:
             raise ValueError("Choose a shared board.")

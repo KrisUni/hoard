@@ -223,7 +223,7 @@ class Jobs:
 
     def run_log(self, job_id):
         progress = self._progress.get(job_id)
-        return {"lines": progress.log() if progress else self._logs.get(job_id, []),
+        return {"lines": progress.log() if progress else self._logs.get(job_id) or self.connections.companion.log(job_id),
                 "listening": bool(progress and progress.listening)}
 
     def _brief(self, job):
