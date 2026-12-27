@@ -120,7 +120,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     const draftChanged = accepted && (source.pick !== accepted.cardId ||
       source.cards.find(card => card.id === source.pick)?.revisionId !== accepted.revisionId);
     const approvedStatus = accepted?.id === 'example-'+stage ? 'Demo approval' : approvedLabel(accepted);
-    const status = source.passed ? (stale(source.passed) || !gates.output(getBoard(),stage) ? 'Needs review' : 'Used without approval') : accepted ? (stale(accepted) ? 'Needs review' : draftChanged ? 'Approval pinned · Draft changed' : approvedStatus) : source.cards.some(c=>c.kind!=='note') ? '' : cannotStart(stage);
+    const status = source.passed ? (stale(source.passed) || !gates.output(getBoard(),stage) ? 'Needs review' : 'Used without approval') : accepted ? (stale(accepted) ? 'Needs review' : draftChanged ? 'Approval pinned · Draft changed' : approvedStatus) : source.cards.some(c=>c.kind!=='note') || shownRuns(stage).some(run=>!run.error) ? '' : cannotStart(stage);
     const layout = getLayout().get(stage);
     const folded = layout.folded;
     const ref = inheritedReference(stage);

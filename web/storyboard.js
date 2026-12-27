@@ -827,13 +827,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     current.listening = !!result?.listening;
     const { run } = findShown(current.job), tokens = usageJobs.get(current.job)?.tokens;
     const working = !!run && !run.error;
-    paintWatch(watchPanel, { working, listening: current.listening, lines: current.lines, picture: live.get(current.job)?.shot?.url,
+    paintWatch(watchPanel, { working, listening: current.listening, paired: current.paired, lines: current.lines, picture: live.get(current.job)?.shot?.url,
       state: [working ? `${clock(run)} · ${runState(run)}` : run ? run.error : current.cancelled ? 'Cancelled' : 'Finished', tokens && tokenLabel(tokens)].filter(Boolean).join(' · ') }, { esc });
   }
   async function watchStep(job) {
     const { stage, run } = findShown(job);
     if (!run) return;
-    watched = { job: run.job, lines: [] };
+    watched = { job: run.job, lines: [], paired: run.paired };
     openWatch(watchPanel, [detailsFor(stage).label, run.agentName].filter(Boolean).join(' · '), { button, esc, send: tellAgent });
     await refreshWatch();
   }
