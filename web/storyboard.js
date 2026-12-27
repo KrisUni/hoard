@@ -766,6 +766,27 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   // What each run is doing now, by job. It comes from the server and is never saved on the board.
   const live = new Map();
   let answering = true;
+  // Jobs that a chat started. The server delivers their drafts, so they are only shown here and never saved on the board.
+  let chatRuns = [];
+  const shownRuns = stage => [...runsOf(board().frames[stage]),
+    ...chatRuns.filter(run => run.board === board().id && run.stage === stage && !boardRuns.find(run.job))];
+  function findShown(job) {
+    const { stage, phase } = boardRuns.find(job) || {};
+    const run = findRun(phase, job) || chatRuns.find(run => run.job === job);
+    return { stage: stage || run?.stage, run };
+  }
+  function showChatRuns(runs) {
+    const key = list => list.map(run => run.job).join();
+    const changed = key(runs) !== key(chatRuns);
+    for (const { job } of chatRuns) if (!runs.some(run => run.job === job) && !boardRuns.find(job)) clearLiveRun(job);
+    chatRuns = runs.map(run => ({ ...run, agentName: run.agent, paired: !run.launch, chat: true }));
+    for (const { job, status } of runs) if (!boardRuns.find(job)) live.set(job, Object.assign(live.get(job) || {}, { status }));
+    if (changed) {
+      refreshDeferred = true;
+      refreshHeaders();
+    }
+    paintRuns();
+  }
   const clock = (run) => {
     const seconds = Math.max(0, Math.round((Date.now() - Date.parse(run.started)) / 1000));
     return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -791,7 +812,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     return `${clock(run)} · ${esc(state)}${tokens ? ' · ' + esc(tokenLabel(tokens)) : ''}${detail ? ' · ' + esc(detail) : ''}`;
   }
   function paintRuns() {
-    for (const run of boardRuns.phases().flatMap(({ phase }) => runsOf(phase))) {
+    for (const run of [...boardRuns.phases().flatMap(({ phase }) => runsOf(phase)), ...chatRuns]) {
       for (const element of !run.error ? root.querySelectorAll(`[data-sb-live="${run.job}"]`) : []) element.innerHTML = liveMarkup(run);
     }
   }
@@ -804,14 +825,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (watched !== current) return;
     if (result?.lines?.length) current.lines = result.lines;
     current.listening = !!result?.listening;
-    const run = findRun(boardRuns.find(current.job)?.phase, current.job), tokens = usageJobs.get(current.job)?.tokens;
+    const { run } = findShown(current.job), tokens = usageJobs.get(current.job)?.tokens;
     const working = !!run && !run.error;
     paintWatch(watchPanel, { working, listening: current.listening, lines: current.lines, picture: live.get(current.job)?.shot?.url,
       state: [working ? `${clock(run)} · ${runState(run)}` : run ? run.error : current.cancelled ? 'Cancelled' : 'Finished', tokens && tokenLabel(tokens)].filter(Boolean).join(' · ') }, { esc });
   }
   async function watchStep(job) {
-    const { stage, phase } = boardRuns.find(job) || {};
-    const run = findRun(phase, job);
+    const { stage, run } = findShown(job);
     if (!run) return;
     watched = { job: run.job, lines: [] };
     openWatch(watchPanel, [detailsFor(stage).label, run.agentName].filter(Boolean).join(' · '), { button, esc, send: tellAgent });
@@ -1135,7 +1155,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   const boardMarkup = createBoardMarkup({ getData: () => data, getBoard: board, getLayout: () => boardView.layout,
     getState: viewState, getSelection: stageSelection, history: boardHistory, getConnectLabel: () => connectLabel,
     getJob: id => usageJobs.get(id), usageLabel, liveMarkup, blenderSends, captures, plans, buildChoice, lanes, detailsFor, labelsFor, isMesh,
-    stale, locked, liveRevision, decisionFor, parentRevision, inheritedReference, earlierBlocker, frameRunning, runsStep, canStart, cannotStart, stepEmpty, rerunCard });
+    stale, locked, liveRevision, decisionFor, parentRevision, inheritedReference, earlierBlocker, frameRunning, shownRuns, runsStep, canStart, cannotStart, stepEmpty, rerunCard });
   const boardView = createBoardView({ host, camera: boardCamera, markup: boardMarkup, getBoard: board, getArea: viewport, getSection: section,
     getState: viewState, lanes, onDrawn() {
       updateSave();
@@ -2253,7 +2273,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
 
   async function cancelStep(id) {
     const { target, stage } = boardRuns.find(id) || {};
-    if (!target) return;
+    if (!target) {
+      if (!chatRuns.some(run => run.job === id)) return;
+      if (!(await boardRuns.cancelJob(id)).ok) return announce('The job could not be stopped. Try again.');
+      if (watched?.job === id) watched.cancelled = true;
+      showChatRuns(chatRuns.filter(run => run.job !== id));
+      return refreshWatch();
+    }
     if (target.flow) { target.flow.stopping = true; target.flow.reason = 'Stopping'; }
     await boardRuns.cancel(id);
     if (target.flow?.stopping && findRun(boardRuns.find(id)?.phase,id)?.cancelFailed) {
@@ -3625,6 +3651,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const changed = await fetch('/api/board-events', {cache:'no-store'});
     if (!changed.ok) return;
     const {revision, runs} = await changed.json();
+    if (data) showChatRuns(runs);
     const cancel = document.getElementById('agentRun');
     if (cancel && data) {
       const current = runs.find(r => r.board === board().id) || (runs.length === 1 && runs[0]);

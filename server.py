@@ -387,8 +387,10 @@ class Handler(SimpleHTTPRequestHandler):
             with self.state.workspace._connect() as db:
                 row = db.execute("SELECT revision FROM documents WHERE key='boards'").fetchone()
             with self.state.jobs._connect() as db:
-                runs = [dict(job=key, board=board, agent=agent, status=status) for key, board, agent, status
-                        in db.execute("""SELECT id,board,json_extract(data,'$.agent'),status FROM jobs
+                runs = [dict(zip(("job", "board", "agent", "status", "stage", "started", "card", "launch"), row)) for row
+                        in db.execute("""SELECT id,board,json_extract(data,'$.agent'),status,json_extract(data,'$.stage'),
+                                        json_extract(data,'$.created'),json_extract(data,'$.route.card'),
+                                        json_extract(data,'$.launch') FROM jobs
                                         WHERE status IN ('queued','working') AND json_extract(data,'$._serverRun')=1""")]
             return self.send_json(dict(revision=row[0] if row else 0, runs=runs))
         if path.startswith("/api/workspace/"):

@@ -8,7 +8,6 @@ import * as gates from './gates.js';
 import { historyMarkup } from './history.js';
 import { fitsPath, offPath, stringsMarkup } from './paths.js';
 import { activeApproval, activeRevision, approvedLabel } from './revisions.js';
-import { runsOf } from './runs.js';
 import { arrowHandle, phaseLinksMarkup, shapesMarkup } from './shapes.js';
 
 // Lower case inside a sentence, but UVs and QA stay as written.
@@ -34,7 +33,7 @@ export function originatingJob(card, revision) {
 // The rest answers questions about the board: details, inputs, approvals and what can start.
 export function createBoardMarkup({ getData, getBoard, getLayout, getState, getSelection, history, getJob, usageLabel, liveMarkup,
   blenderSends, captures, plans, buildChoice, lanes, detailsFor, labelsFor, isMesh, stale, locked, liveRevision, decisionFor,
-  parentRevision, inheritedReference, earlierBlocker, frameRunning, runsStep, canStart, cannotStart, stepEmpty, rerunCard, getConnectLabel }) {
+  parentRevision, inheritedReference, earlierBlocker, frameRunning, shownRuns, runsStep, canStart, cannotStart, stepEmpty, rerunCard, getConnectLabel }) {
   // The Make button of a step. With no agent to run it, it leads to Connections.
   const startButton = (stage, label, options) => getConnectLabel()
     ? button('connect-agent', getConnectLabel(), 'sparkle', { css: 'sb-primary' })
@@ -90,7 +89,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
 
   // The stage can be off screen or folded while its job is running.
   function runBar(stage) {
-    return runsOf(getBoard().frames[stage]).map(run => runMarkup(stage, run)).join('');
+    return shownRuns(stage).map(run => runMarkup(stage, run)).join('');
   }
 
   function runMarkup(stage, run) {
@@ -184,15 +183,15 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
   }
 
   function stepMarkup(stage) {
-    const { run } = getBoard().frames[stage];
+    const runs = shownRuns(stage), run = runs.find(run => !run.error) || runs[0];
     const label = inline(detailsFor(stage).label);
     const verb = detailsFor(stage).verb || 'Make';
     const wait = cannotStart(stage);
     if (run && !run.error) {
-      const active = runsOf(getBoard().frames[stage]).filter(run => !run.error).length, several = active > 1;
+      const active = runs.filter(run => !run.error).length, several = active > 1;
       const by = several ? ` · ${active} runs` : run.agentName ? ` · ${run.agentName}` : '';
       return `<div class="sb-dropzone is-step has-run"><div class="sb-empty is-row"><h2 role="status">${verb === 'Check' ? 'Checking' : 'Making'} ${esc(label)}${esc(by)}</h2><div class="sb-inline">${several ? '' : button('watch-step', 'Watch', 'list', { value: run.job, css: 'sb-primary' }) + button('cancel-step', 'Stop', 'close', { value: run.job })}${
-        wait || getBoard().flow ? '' : button('open-step', 'Make another', 'sparkle', { value: stage })}</div></div></div>`;
+        wait || getBoard().flow || run.chat ? '' : button('open-step', 'Make another', 'sparkle', { value: stage })}</div></div></div>`;
     }
     const copy = run ? run.error : wait ? `${wait}. You can add your own file or ask an agent that has its own tools.` : getConnectLabel() ? 'An agent makes this step. Connect one first.' : 'Uses the selected inputs, shared notes and arrows.';
     return `<div class="sb-dropzone is-step${run ? ' has-run' : ''}"><div class="sb-empty"><div class="sb-empty-icon">${icon('sparkle', 23)}</div><h2>${run ? `The ${esc(label)} job stopped` : `${verb} the ${esc(label)}`}</h2><p>${esc(copy)}</p>${getBoard().gates ? '' : buildChoice(stage)}<div class="sb-inline">${
@@ -279,17 +278,19 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       progress = button('review-parent','Review parent reference','history',{css:'sb-warning'});
     }
     let openStep = '';
-    if (canStart(stage) && !cannotStart(stage) && !count && source.cards.length) {
+    // The server refuses another job here while a chat works on this gate.
+    const chat = shownRuns(stage).some(run => run.chat);
+    if (!chat && canStart(stage) && !cannotStart(stage) && !count && source.cards.length) {
       // Notes remain on the canvas after removing the last draft.
       progress = startButton(stage, `${detailsFor(stage).verb || 'Make'} ${inline(detailsFor(stage).label)}`);
     }
-    if (target.gates && count && !source.pick && !selected.length && canStart(stage) && !cannotStart(stage) &&
+    if (!chat && target.gates && count && !source.pick && !selected.length && canStart(stage) && !cannotStart(stage) &&
         !source.cards.some(card => card.kind !== 'note' && fitsPath(target, stage, card))) {
       progress = openStep = startButton(stage, `${detailsFor(stage).verb || 'Make'} ${inline(detailsFor(stage).label)}`, { title: 'This path has none yet' });
     }
     if (canStart(stage) && count) {
-      const { run } = source, active = runsOf(source).filter(run => !run.error);
-      const change = revision && !newPick && selected.length < 2 && !cannotStart(stage) && !(target.flow && active.length)
+      const active = shownRuns(stage).filter(run => !run.error), run = active[0] || source.run;
+      const change = !chat && revision && !newPick && selected.length < 2 && !cannotStart(stage) && !(target.flow && active.length)
         ? !target.gates ? button('revise-step', 'Revise', 'pen', { value: stage, title: 'Change this draft and keep your edits' })
           : getConnectLabel() ? button('connect-agent', getConnectLabel(), 'branch')
           : button('revise-step', 'Alternate', 'branch', { value: stage, title: 'Make another version next to this one' }) : '';
@@ -333,7 +334,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     if (card.kind === 'note') {
       return `${open}<span class="sb-note-kicker">${esc(card.caption || 'Note')}</span><textarea class="sb-note-body" aria-label="Note text" placeholder="Write a note…" maxlength="1200" tabindex="-1">${esc(card.text || '')}</textarea>${card.pin ? `<span class="sb-pin">${icon('pin', 12)}${esc(source.cards.find(item => item.id === card.pin.cardId)?.caption || 'Pinned revision')}${card.pin.from ? ` · from v${Number(card.pin.from.version) || '?'} of the source` : ''}</span>` : ''}${resize}${arrowHandle}</article>`;
     }
-    const run = runsOf(source).find(run => run.card === card.id);
+    const run = shownRuns(stage).find(run => run.card === card.id);
     const activity = !run ? '' : run.error
       ? `<div class="sb-revising is-error" role="alert" title="${esc(run.error)}"><strong>${getBoard().gates ? 'Alternate' : 'Revision'} failed</strong><span>${esc(run.error)}</span></div>`
       : `<div class="sb-revising" role="status" aria-label="${getBoard().gates ? 'Making an alternate' : 'Revising'}"><i class="sb-spinner" aria-hidden="true"></i></div>`;

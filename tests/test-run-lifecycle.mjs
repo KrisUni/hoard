@@ -278,5 +278,23 @@ globalThis.fetch=async(path,opt)=>path==='/api/board-events'?{ok:true,json:async
 await editor.syncBoards(); await wait(100);
 assert.equal(root.querySelectorAll('[data-sb-card=chat]').length,1);
 assert.equal(from('f00d').length,1);
+
+// A job that a chat started is on the board while it runs, with no second start, and is never saved there.
+let runs=[{job:'cafe',board:'knight',agent:'claude',status:'queued',stage:'texturing',started:new Date().toISOString(),card:null,launch:0}];
+globalThis.fetch=async(path,opt)=>path==='/api/board-events'?{ok:true,json:async()=>({revision:state.revision,runs})}:read(path,opt);
+jobs.push({id:'cafe',status:'queued',agent:'claude',board:'knight',stage:'texturing',results:[]});
+const texturing=()=>q('[data-sb-section=texturing]').textContent, make='[data-sb-section=texturing] [data-sb-action=open-step]';
+await editor.syncBoards(); await wait();
+assert.match(q('.sb-run-bar[data-run-stage=texturing]').textContent,/claude.*Waiting for the paired client/s);
+assert.match(texturing(),/Making texturing/);
+assert.equal(root.querySelector(make),null);
+runs=[{...runs[0],status:'working'}];
+await editor.syncBoards();
+assert.match(q('.sb-run-bar [data-sb-live=cafe]').textContent,/Working/);
+assert.ok(!JSON.stringify(state).includes('cafe'));
+act('cancel-step','cafe'); await wait();
+assert.equal(cancelled.at(-1),'cafe');
+assert.equal(root.querySelector('.sb-run-bar[data-run-stage=texturing]'),null);
+assert.ok(root.querySelector(make));
 console.log('PASS cancel before, during and after launch, lost answers, late thumbnails, other boards, undo, retry, earlier inputs, notices and connecting an agent');
 process.exit(0);
