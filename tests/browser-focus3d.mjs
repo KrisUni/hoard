@@ -182,17 +182,58 @@ try {
   const api = (body, arg) => page.evaluate(`(${body})(document.querySelector('.hoard-focus3d').focus3d, ${JSON.stringify(arg ?? null)})`);
   await page.keyboard.press('g');
   assert.ok(await api((f) => f.selectObject('Pillar')));
-  assert.equal(await page.isVisible('.f3-transform'), true);
-  await page.fill('[data-f3-tf="location"][data-axis="0"]', '2');
-  await page.keyboard.press('Enter');
-  await page.fill('[data-f3-tf="rotation"][data-axis="2"]', '30');
-  await page.keyboard.press('Enter');
+  const near = (a, b) => assert.ok(a.every((value, i) => Math.abs(value - b[i]) < .01), `${a} is not ${b}`);
+  const type = async (kind, axis, value) => { await page.fill(`[data-f3-tf="${kind}"][data-axis="${axis}"]`, value); await page.keyboard.press('Enter'); };
+  assert.equal(await page.isVisible('[data-f3-tf="location"][data-axis="0"]'), true);
+  assert.equal(await page.isVisible('[data-f3-tf="rotation"][data-axis="0"]'), false, 'only the numbers of the active tool show');
+  near(await api((f) => f.handle), [0, 0, 0]);  // the pillar holds its own origin
+  assert.equal(await page.isVisible('[data-f3-action="resetObject"]'), false);
+  await type('location', 0, '2');
+  await page.click('[data-f3-tool="rotate"]');
+  await type('rotation', 2, '30');
   let review = await api((f) => f.review);
   assert.equal(review.transforms.length, 1);
   assert.equal(review.transforms[0].object, 'Pillar');
   assert.deepEqual(review.transforms[0].proposed.location, [2, 0, 0]);
   assert.ok(Math.abs(review.transforms[0].proposed.euler[2] - 30) < .01, `euler ${review.transforms[0].proposed.euler}`);
-  assert.match(await page.textContent('.f3-changes'), /moved \+2 m along X; rotated \+30° about Z/);
+  assert.match(await page.getAttribute('.f3-tile.is-changed', 'data-f3-tip'), /Pillar · moved \+2 m along X; rotated \+30° about Z/);
+  // The deck's origin lies outside it, so the handle sits at its centre. A turn keeps that centre and moves the origin.
+  await page.evaluate(() => document.querySelector('.f3-stage').focus());
+  await api((f) => f.selectObject('Deck'));
+  near(await api((f) => f.handle), [0, 0, .5]);
+  await type('rotation', 0, '90');
+  near(await api((f) => f.handle), [0, 0, .5]);
+  near((await api((f) => f.review)).transforms.find(({ object }) => object === 'Deck').proposed.location, [0, .5, .5]);
+  assert.equal(await page.textContent('.f3-change'), 'rotated +90° about X', 'turning a part in place is not a move');
+  // Only the changed parts, then put one back.
+  assert.equal(await page.isVisible('[data-f3-action="resetAll"]'), false);
+  await page.click('[data-f3-action="changed"]');
+  assert.equal(await page.locator('.f3-part-groups .f3-tile').count(), 2);
+  assert.equal(await page.isVisible('[data-f3-action="resetAll"]'), true);
+  await page.click('[data-f3-action="resetObject"]');
+  assert.equal(await page.locator('.f3-part-groups .f3-tile').count(), 1);
+  await page.click('[data-f3-action="changed"]');
+  // Drag the up arrow with snap on: the change shows at the handle, the bar steps aside, and it is one undo step.
+  await page.click('[data-f3-tool="move"]');
+  await page.click('[data-f3-action="snap"]');
+  assert.equal(await page.getAttribute('[data-f3-action="snap"]', 'aria-pressed'), 'true');
+  const [hx, hy] = await api((f) => f.project(f.handle));
+  await page.mouse.move(hx, hy - 60);
+  await page.mouse.down();
+  await page.mouse.move(hx, hy - 100, { steps: 5 });
+  assert.match(await page.textContent('.f3-tip'), /^moved \+[\d.]+ c?m along Z$/);
+  assert.equal(await page.isVisible('.f3-part-bar'), false);
+  await page.mouse.up();
+  await page.waitForSelector('.f3-part-bar');
+  const lifted = (await api((f) => f.review)).transforms.find(({ object }) => object === 'Deck').proposed.location[2];
+  assert.ok(lifted > .05 && Math.abs(lifted * 10 - Math.round(lifted * 10)) < 1e-6, `snapped to 0.1 m: ${lifted}`);
+  await page.keyboard.press('Control+z');
+  assert.equal((await api((f) => f.review)).transforms.length, 1);
+  await page.click('[data-f3-action="snap"]');
+  // The other tools keep their sidebar, and the view keeps its size.
+  assert.equal(await viewWidth(), selectWidth);
+  await page.keyboard.press('t');
+  assert.deepEqual([await page.isVisible('.f3-tool-options'), await page.isVisible('.f3-parts'), await page.isVisible('.f3-part-bar')], [false, false, false]);
   await page.evaluate(() => document.querySelector('.f3-stage').focus());
   await page.keyboard.press('p');
   const [nx, ny] = await api((f, p) => f.project(p), [-1.5, -1, .5]);
