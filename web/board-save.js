@@ -1,5 +1,6 @@
 // The only writer of the saved boards: the queue, the revision, the last copy the server confirmed and the recovery copy.
 // The live document stays in the editor, which passes getData to read it.
+import {same, text, patchBetween, fits, apply} from './board-patch.js';
 export const ENDPOINT = '/api/workspace/boards';
 const recoveryKey = 'hoard-pending-board-save';
 
@@ -7,7 +8,8 @@ const cardsAt = (document, { board, stage }) => document.boards.find((entry) => 
 const gateAt = (document, { board, before }) => document.boards.find((entry) => entry.id === board)?.gates?.find((gate) => gate.id === before.id);
 const frameAt = (document, { board, stage }) => document.boards.find((entry) => entry.id === board)?.frames[stage];
 const decision = ({pick = null, pickInfo = null} = {}) => ({pick,pickInfo});
-export function acceptsChatWork(document, { boards, drafts, edits, picks }) {
+export function acceptsChatWork(document, { boards, drafts, edits, picks, patch = [] }) {
+  if (!fits(document, patch)) return false;
   const has = (id) => document.boards.some(b => b.id === id);
   // A gate that was also changed here is the person's to decide.
   return drafts.every(draft => cardsAt(document, draft)) && edits.every(edit => same(gateAt(document, edit), edit.before)) &&
@@ -19,7 +21,8 @@ export function acceptsChatWork(document, { boards, drafts, edits, picks }) {
     boards.every(b => !has(b.id) && (!b.parent || has(b.parent.boardId) || boards.some(parent => parent.id === b.parent.boardId)));
 }
 
-export function addChatWork(document, { boards, drafts, edits, picks }) {
+export function addChatWork(document, { boards, drafts, edits, picks, patch = [] }) {
+  apply(document, patch);
   document.boards.push(...structuredClone(boards));
   for (const draft of drafts) cardsAt(document, draft)?.push(structuredClone(draft.card));
   for (const edit of edits) {
@@ -30,17 +33,14 @@ export function addChatWork(document, { boards, drafts, edits, picks }) {
   for (const {after,...place} of picks) Object.assign(frameAt(document,place),structuredClone(after));
 }
 
-// The server returns object keys in another order.
-const sortKeys = (key, value) => value && typeof value === 'object' && !Array.isArray(value)
-  ? Object.fromEntries(Object.keys(value).sort().map((name) => [name, value[name]])) : value;
 // The open phase and the older saved camera only say how someone looks at a board. The same rule as board_contents in workspace.py.
 const withoutView = ({ stage, viewport, ...board }) => board;
-export const boardContent = (board) => JSON.stringify(withoutView(board), sortKeys);
-const same = (one, other) => JSON.stringify(one, sortKeys) === JSON.stringify(other, sortKeys);
+export const boardContent = (board) => text(withoutView(board));
 
 // What the server saved for paired chats between two copies: new boards, and drafts, gate edits and picks on the boards that were there.
-// Null when anything else changed too. A board made in another tab also changes activeBoard, so that stays a conflict.
-export function chatWork(before, after) {
+// When anything else changed too, only a patch from Hoard's own saves is taken. An edit in another tab looks the same, so that
+// is null and stays a conflict.
+export function chatWork(before, after, fromServer = false) {
   const rest = structuredClone(after);
   const boards = rest.boards.filter(({ id }) => !before.boards?.some((entry) => entry.id === id));
   rest.boards = rest.boards.filter((entry) => !boards.includes(entry));
@@ -71,7 +71,8 @@ export function chatWork(before, after) {
       }
     }
   }
-  return same(before, rest) ? { boards, drafts, edits, picks } : null;
+  if (same(before, rest)) return { boards, drafts, edits, picks };
+  return fromServer ? { boards: [], drafts: [], edits: [], picks: [], patch: patchBetween(before, after) } : null;
 }
 
 // onChatWork(work) puts it on the live document with addChatWork. The save then continues.
@@ -140,6 +141,9 @@ export function createBoardSave({ getData, onStatus, onSaved, onChatWork }) {
     return same(canonical(local), canonical(remote));
   }
 
+  // serverSince: only Hoard itself saved after that revision, so this page misses no edit of another tab.
+  const remoteWork = ({ data, serverSince }) => chatWork(committed, data, serverSince <= revision);
+
   async function post(snapshot) {
     const response = await fetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision, data: snapshot }) });
     if (response.status === 409) {
@@ -150,7 +154,7 @@ export function createBoardSave({ getData, onStatus, onSaved, onChatWork }) {
         error = null;
         return;
       }
-      const work = current && chatWork(committed, current.data);
+      const work = current && remoteWork(current);
       // A draft for a board or gate that was removed here has no place to go, so that stays a conflict.
       if (work && acceptsChatWork(snapshot, work) && acceptsChatWork(getData(), work)) {
         addChatWork(snapshot, work);
@@ -232,6 +236,6 @@ export function createBoardSave({ getData, onStatus, onSaved, onChatWork }) {
   }
 
   return { enqueueSave, persisted, retry, submit, accept, recovered, discard, pending, settled,
-    additions: next => chatWork(committed, next),
+    additions: remoteWork,
     get revision() { return revision; }, get error() { return error; } };
 }

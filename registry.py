@@ -725,6 +725,7 @@ class Registry:
             boards = self._boards(db)
             titles = self._board_titles(db, boards)
             numbers = self._numbers(db, asset_id)
+            by_chat = {r["id"] for *_, card in boards.placements() for r in card["revisions"] if r.get("agent")}
             result = self._summary(db, row, titles, boards)
             result["placements"] = [{
                 "board": r["board_id"], "boardTitle": titles.get(r["board_id"]), "stage": r["stage"],
@@ -737,7 +738,7 @@ class Registry:
                 "id": r["revision_id"], "number": r["number"], "title": r["title"], "kind": r["kind"],
                 "parent": numbers.get(r["parent_id"]), "board": r["board_id"], "boardTitle": titles.get(r["board_id"]),
                 "sha256": r["digest"], "url": r["url"], "sourceUid": r["source_uid"], "jobId": r["job_id"],
-                "author": "agent" if r["job_id"] else "person", "created": r["created"], "image": r["preview"],
+                "author": "agent" if r["job_id"] or r["revision_id"] in by_chat else "person", "created": r["created"], "image": r["preview"],
             } for r in db.execute("SELECT * FROM hoard_revisions WHERE asset_id = ? ORDER BY number", (asset_id,))]
             result["representationList"] = [{
                 "id": r["id"], "role": r["role"], "ref": json.loads(r["ref"]), "label": r["label"],

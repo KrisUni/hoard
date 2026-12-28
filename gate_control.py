@@ -94,7 +94,7 @@ def _summary(board, db, worker, progress, *, details=False, gate=None):
         extra = {}
         if details:
             extra = agent_context.details(f)
-            extra.update(agent_context.fields(g, "instructions", "checks"))
+            extra.update(agent_context.fields(g, "instructions", "checks", "models"))
             # What an agent gets for this gate. instructions is empty while it follows the default.
             extra["prompt"] = g.get("instructions") or DEFAULTS["prompts"].get(g["kind"], "")
         return {**extra, "id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],
@@ -116,6 +116,8 @@ def _summary(board, db, worker, progress, *, details=False, gate=None):
             "board": board["id"], "title": board["title"], "mode": board.get("mode") or board.get("recipe", "classic"),
             "classic": not bool(board.get("gates")), "gates": [describe(g) for g in gates if gate is None or gate == g["id"]],
             "suggested": [s["label"] for s in board.get("suggestedGates", [])],
+            "removed": [dict(id=r["gate"]["id"], name=r["gate"]["label"]) for r in board.get("removedGates", [])],
+            "finalReview": bool(board.get("finalReview")),
             "remaining": flow.get("path", []), "status": flow.get("reason") or board.get("runMessage")}
 
 
@@ -256,6 +258,12 @@ def _edited(gate, payload):
         if type(payload["review"]) is not bool:
             raise ValueError("Specify review as true or false.")
         changes["review"] = payload["review"]
+    if "models" in payload:  # only edit_board passes it
+        from connections import AGENTS, model_name
+        if not isinstance(payload["models"], dict) or payload["models"].keys() - AGENTS.keys():
+            raise ValueError(f"Give models as an object with a model name for {', '.join(AGENTS)}.")
+        models = {**gate.get("models", {}), **{agent: model_name(name) for agent, name in payload["models"].items()}}
+        changes["models"] = {agent: name for agent, name in models.items() if name}
     edited = {**gate, **changes}
     if "agent_review" in payload:
         if type(payload["agent_review"]) is not bool:
@@ -270,7 +278,19 @@ def _edited(gate, payload):
     return edited
 
 
-def paired(db, document, client, token, body, dispatch, progress, workspace, pick):
+def check_suggestion(board, payload):
+    for field, limit in SUGGESTION.items():
+        if not isinstance(payload.get(field), str) or not 0 < len(payload[field].strip()) <= limit:
+            raise ValueError(f"A suggested gate needs {field} of up to {limit} characters.")
+    from server_runs import DEFAULTS
+    tools = DEFAULTS["prompts"]  # every gate type has a default prompt
+    if "tool" in payload and (not isinstance(payload["tool"], str) or payload["tool"] not in tools):
+        raise ValueError(f"Unknown tool. Choose one of: {', '.join(tools)}.")
+    if len(board.get("suggestedGates", [])) >= 3:
+        raise ValueError("Three suggestions already wait for the designer. Let them decide first.")
+
+
+def paired(db, document, client, token, body, dispatch, progress, workspace, pick, edit):
     boards = shared_boards(document)
     if body["op"] == "gates":
         return {"revision": document["revision"], "boards": [
@@ -281,6 +301,8 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, pic
                                     "name", "reason", "instructions", "tool", "card", "revision_id", "note", "dispatch", "references", "resume_from", "only_parts",
                                     "checks", "user_request", "choose", "range_id", *LAUNCH)
                if k in body}
+    if body["op"] == "edit_board":
+        payload = dict(action="edit_board", changes=body.get("changes"))
     encoded = json.dumps(payload, sort_keys=True)
     identity = client, token, request
     old = find_command(db, *identity)
@@ -313,6 +335,8 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, pic
             if reason := run.get("error") or flow.get("reason"):
                 result["reason"] = reason
         return result
+    if body["op"] == "edit_board":
+        return edit(db, document, board, identity, worker, body.get("revision"), payload["changes"], encoded, dispatch, workspace)
     if "references" in payload:
         refs = payload["references"]
         if not isinstance(refs, list) or len(refs) > 8 or any(
@@ -364,15 +388,7 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, pic
             raise ValueError("Position must be a one-based gate index.")
         check_move(board["gates"], ids.index(gate), payload["position"]-1)
     elif action == "suggest":
-        for field, limit in SUGGESTION.items():
-            if not isinstance(payload.get(field), str) or not 0 < len(payload[field].strip()) <= limit:
-                raise ValueError(f"A suggested gate needs {field} of up to {limit} characters.")
-        from server_runs import DEFAULTS
-        tools = DEFAULTS["prompts"]  # every gate type has a default prompt
-        if "tool" in payload and (not isinstance(payload["tool"], str) or payload["tool"] not in tools):
-            raise ValueError(f"Unknown tool. Choose one of: {', '.join(tools)}.")
-        if len(board.get("suggestedGates", [])) >= 3:
-            raise ValueError("Three suggestions already wait for the designer. Let them decide first.")
+        check_suggestion(board, payload)
     elif action in ("edit", "pick"):
         if action == "edit":
             board["gates"][ids.index(gate)] = _edited(board["gates"][ids.index(gate)], payload)
@@ -441,7 +457,9 @@ def bind_run(db, document, handle, job, job_id, replaces=None):
     row = db.execute("""SELECT payload,routing,client,token FROM gate_commands WHERE handle=?
                         AND board=? AND status IN ('delivered','started')""", (handle, job["board"])).fetchone()
     command, routing = map(json.loads, row[:2]) if row else ({}, {})
-    if command.get("launch"):  # Hoard launches exactly what was asked for.
+    if job.get("rerun"):  # A saved script. No agent works on it, so nobody claims it.
+        allowed = command.get("action") == "edit_board"
+    elif command.get("launch"):  # Hoard launches exactly what was asked for.
         allowed = [job.get(k) for k in ("launch", "agent", "buildWith")] == [command[k] for k in LAUNCH]
     else:  # Any other job goes to the client that asked, and never becomes a paid run.
         allowed = row and not job.get("launch") and (job.get("agent"), job.get("_pair")) == row[2:]

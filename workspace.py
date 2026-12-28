@@ -113,14 +113,16 @@ class Workspace:
         return (db.execute("SELECT 1 FROM sqlite_master WHERE name='hoard_asset_locks'").fetchone()
                 and db.execute("SELECT 1 FROM hoard_asset_locks LIMIT 1").fetchone())
 
-    def save(self, key, revision, data, *, reconcile=False):
-        """Commit the complete gesture only if it is based on the latest revision."""
+    def save(self, key, revision, data, *, reconcile=False, page=False):
+        """Commit the complete gesture only if it is based on the latest revision. See server_since for page."""
         if key not in DOCUMENTS or type(revision) is not int or not isinstance(data, dict):
             raise ValueError("A known document, integer revision and object data are required.")
         encoded = _json(data)
         with self._connect(write=True) as db:
             current = _document(db.execute("SELECT * FROM documents WHERE key = ?", (key,)).fetchone())
             if revision != current["revision"]:
+                if key == "boards":
+                    current["serverSince"] = self._server_since(db, current["revision"])
                 raise Conflict(current)
             if key == "boards":
                 # Standalone import tools may have no registry. Never skip an existing lock.
@@ -134,7 +136,25 @@ class Workspace:
             saved = json.loads(encoded)
             if key == "boards":
                 self._track_changes(db, revision, current["data"], saved)
+                if not page:
+                    db.execute("""
+                        INSERT INTO documents VALUES ('server_saves', ?, ?)
+                        ON CONFLICT(key) DO UPDATE SET revision = excluded.revision, data = excluded.data
+                    """, (revision + 1, _json({"since": self._server_since(db, revision)})))
         return {"revision": revision + 1, "data": saved}
+
+    @staticmethod
+    def _server_since(db, revision):
+        row = db.execute("SELECT data FROM documents WHERE key='server_saves' AND revision=?", (revision,)).fetchone()
+        return json.loads(row["data"])["since"] if row else revision
+
+    def server_since(self):
+        """After this revision only Hoard itself saved the boards, for chats and jobs. No page did.
+
+        An open page that has this revision or a later one can therefore merge what changed. Another tab stays a conflict."""
+        with self._connect() as db:
+            row = db.execute("SELECT revision FROM documents WHERE key='boards'").fetchone()
+            return self._server_since(db, row["revision"]) if row else 0
 
     @staticmethod
     def _track_changes(db, revision, before, after):

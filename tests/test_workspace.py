@@ -99,7 +99,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn(winner, (first, second))
         stale = second if isinstance(second, Conflict) else first
         self.assertIsInstance(stale, Conflict)
-        self.assertEqual(stale.current, winner)
+        self.assertEqual(stale.current, {**winner, "serverSince": 0})
         with self.assertRaises(ValueError):
             self.workspace.save("boards", 1, {"x": float("nan")})
         self.assertEqual(self.workspace.load("boards"), winner)

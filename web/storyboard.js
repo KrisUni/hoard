@@ -17,6 +17,7 @@ import { STAGES, RECIPES, stageKeys } from './board-stages.js';
 import { icon, esc, button, preview, setPreviews, mediaURL, tileURL, modelURL, drawable, moves, position, MODEL_FILE } from './board-elements.js';
 import { createBoardMarkup, inline } from './board-markup.js';
 import { acceptsChatWork, addChatWork, boardContent, createBoardSave, ENDPOINT } from './board-save.js';
+import { boardOf, picksIn } from './board-patch.js';
 import { createBoardHistory } from './board-history.js';
 import { ZOOM_STEP } from './camera.js';
 import { createBoardCamera } from './board-camera.js';
@@ -169,17 +170,30 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     clearTimeout(previewTimer);
     previewTimer = setTimeout(refreshPreviews, 1500);  // new 3D drafts are discovered after a save
   }, onChatWork(work) {
-    addChatWork(data, work);
-    boardHistory.amend(snapshot => addChatWork(snapshot, work), snapshot => acceptsChatWork(snapshot, work));
+    joinChatWork(work);
     // Drawing the board again takes the caret out of a note, so leave it alone when only other boards changed.
     // The selected card also lists the boards made from it.
-    if (mapActive || [...work.drafts, ...work.edits, ...work.picks].some(item => item.board === board().id) || work.boards.some(item => item.parent?.boardId === board().id)) {
+    if (mapActive || changedBoards(work).has(board().id) || work.boards.some(item => item.parent?.boardId === board().id)) {
       refreshDeferred = true;
       refreshHeaders();
     }
     noticeChatWork(work);
   } });
-  function noticeChatWork({ edits, picks }) {
+  function joinChatWork(work) {
+    addChatWork(data, work);
+    boardHistory.amend(snapshot => addChatWork(snapshot, work), snapshot => acceptsChatWork(snapshot, work));
+    if (!work.patch) return;
+    // A selected card or a gate may be gone.
+    selection = new Set([...selection].filter(named));
+    resetTools();
+  }
+  const changedBoards = ({ drafts, edits, picks, patch = [] }) => new Set([...[...drafts, ...edits, ...picks].map(item => item.board), ...patch.map(boardOf)]);
+  function noticeChatWork({ edits, picks: chosen, patch = [] }) {
+    const picks = [...chosen, ...picksIn(patch).map(({ path, set }) => ({ board: path[0][1], stage: path.at(-1), after: set }))];
+    if (patch.length) {
+      const titles = data.boards.filter(item => patch.some(entry => boardOf(entry) === item.id)).map(item => item.title);
+      announce('Changed by a chat or a run: '+titles.join(', '));
+    }
     if (edits.length) announce('A paired chat changed '+edits.map(e=>e.after.label+' in '+data.boards.find(b=>b.id===e.board).title).join(', '));
     if (picks.length) announce(picks.map(p=>pickLabel(p.after.pickInfo)).join(', '));
     if (picks.some(p=>p.board===board().id && p.stage===board().flow?.path[0])) advance(board());
@@ -3576,10 +3590,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (!response.ok) return;
     const latest = await response.json();
     if (latest.revision <= saves.revision || companionBusy() || !latest.data?.boards?.length) return;
-    const work = saves.additions(latest.data);
+    const work = saves.additions(latest);
     if (work && acceptsChatWork(data, work)) {
-      addChatWork(data, work);
-      boardHistory.amend(snapshot => addChatWork(snapshot, work), snapshot => acceptsChatWork(snapshot, work));
+      joinChatWork(work);
       saves.accept(latest.revision, data);
       render();
       noticeChatWork(work);
