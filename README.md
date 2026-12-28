@@ -23,7 +23,13 @@ Python 3.11+. No dependencies. Runs on your machine.
 2. Click **New storyboard** and name it. Then open **Gates** and add the steps you need: an asset, a character, a prop, animation, VFX or several of them on one board.
 3. Drop in your own concept, or ask your agent for one. Keep going from there.
 
-Want to look around first? Add `--demo` to open Almos, the character in these pictures.
+Want to look around first? Add `--demo` to open Almos, the character in most of these pictures.
+
+### Start from a concept, end with a textured model.
+
+![An elven lich made in Hoard: whitebox, geometry and texturing](docs/readme/lich.png)
+
+<sub>Made with Claude Code and Blender in six gates: whitebox, geometry, sculpt, UVs, materials and texturing. The lich is not in the demo.</sub>
 
 ### Every version stays on the board. Click one to see how you got there.
 
@@ -45,7 +51,7 @@ Want to look around first? Add `--demo` to open Almos, the character in these pi
 |:---:|:---:|
 | ![Asking for older cloth and darker boots in the Alternate window](docs/readme/alternate.png) | ![Live log and preview of a texturing run](docs/readme/watch.png) |
 
-<sub>The demo has lighter copies of the models in these pictures.</sub>
+<sub>The demo has lighter copies of the Almos models in these pictures.</sub>
 
 <details><summary>Already have a workspace?</summary>
 
