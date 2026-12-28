@@ -19,6 +19,7 @@ filename, caption or digest never merges two assets.
 """
 
 import json
+from classic_boards import add_gates
 from picks import record as pick_record, migrate
 from pathlib import Path, PurePosixPath
 import threading
@@ -138,6 +139,8 @@ MIGRATIONS = [
     ALTER TABLE hoard_assets RENAME COLUMN approved_revision TO picked_revision;
     ALTER TABLE hoard_placements RENAME COLUMN approved_revision TO picked_revision;
     """,
+    # 7: only the board document changes, see add_gates
+    "",
 ]
 
 TYPES = ("Environment", "Prop", "Character", "Material", "Texture", "Animation", "VFX",
@@ -436,7 +439,10 @@ class Registry:
         with workspace._connect() as db:
             prior = db.execute("PRAGMA user_version").fetchone()[0]
         before = workspace.load("boards")
-        if prior < 6 and before["data"].get("boards"):
+        converted = before["data"]
+        classic = add_gates(converted) if prior < 7 else []
+        changed = classic or (prior < 6 and converted.get("boards"))
+        if changed:
             import workspace_backup
             store = workspace.root.with_name(workspace.root.name + "-before-picks")
             workspace_backup.snapshot_workspace(workspace.root, store)
@@ -448,12 +454,12 @@ class Registry:
                 for statement in step.split(";"):
                     if statement.strip():
                         db.execute(statement)
-            if version < 6 and before["data"].get("boards"):
-                converted = before["data"]
-                migrate(converted)
-                changed = db.execute("UPDATE documents SET data=?,revision=revision+1 WHERE key='boards' AND revision=?",
-                                     (json.dumps(converted), before["revision"]))
-                if changed.rowcount != 1:
+            if changed:
+                # Links come from old approvals only on boards with gates. The other boards had theirs recovered in step 6.
+                migrate(converted if version < 6 else {"boards": classic})
+                saved = db.execute("UPDATE documents SET data=?,revision=revision+1 WHERE key='boards' AND revision=?",
+                                   (json.dumps(converted), before["revision"]))
+                if saved.rowcount != 1:
                     raise RuntimeError("The workspace changed during backup. Restart Hoard.")
                 self._sync(db, _Boards(converted))
             if version < len(MIGRATIONS):

@@ -44,7 +44,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     return `<header class="sb-command" aria-label="Storyboard tools"><div class="sb-actions">
       ${button('library', 'Library', 'library', compact)}${button('note', 'Note', 'plus', compact)}${button('undo', 'Undo', 'undo', { ...compact, disabled: !history.canUndo })}${button('redo', 'Redo', 'redo', { css: 'sb-quiet', iconOnly: true, disabled: !history.canRedo })}
       ${button('overview', 'History', 'history', { ...compact, pressed: overview })}
-      ${gates.modeFor(getBoard().recipe) ? button('gates','Gates','list',compact) : ''}
+      ${button('gates','Gates','list',compact)}
       ${getBoard().gates && !getBoard().flow ? button('gate-run','Run…','sparkle',compact) : ''}<button type="button" class="sb-btn sb-quiet sb-help" data-sb-action="help" title="Canvas shortcuts" aria-label="Canvas shortcuts">?</button>
       </div><div class="sb-actions">${button('tokens', usageLabel(), '', { css:'sb-quiet', title:'View token usage for this board' })}<span class="sb-status" role="status"></span></div></header>${flowBar()}${(getBoard().stops || []).map(stoppedBar).join('')}${(getBoard().suggestedGates || []).map(suggestionBar).join('')}${stageKeys(getBoard()).map(runBar).join('')}`;
   }
