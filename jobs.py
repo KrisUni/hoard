@@ -245,6 +245,7 @@ class Jobs:
                 instructions="Use get_picture for references. Review GLB with review_draft, inspect views, compare with the brief, correct within budget, then submit_draft. Never approve.")
         if job.get("presentation"):
             brief["presentation"] = job["presentation"]
+        brief["versions"] = job.get("versions", [])
         brief["destination"] = "Hoard job drafts"
         return brief
 
@@ -385,7 +386,7 @@ class Jobs:
     def _dispatch(self, launches, db, document, board, command, client, handle):
         """Make the job for a single gate. One that Hoard launches starts only after this transaction."""
         payload = server_runs.brief(self.workspace, document, board, command, previews=self.preview_index(),
-                                    chosen=server_runs.unpicked(document, board, command))
+                                    capture=self.capture_asset)
         if command.get("resume_from"):
             payload["resumeFrom"] = command["resume_from"]
         payload.update(agent=client, commandHandle=handle, requestId=secrets.token_hex(16), model="")
@@ -398,7 +399,7 @@ class Jobs:
             launches.append(self._get(db, job["id"]))
         return job
 
-    def _board_request(self, body, document):
+    def _board_request(self, body, document, preview=False):
         """Rebuild from the saved revision. The browser only contributes rendered overlays."""
         board_id, stage = body.get("board"), body.get("stage")
         local = body.get("launch") is True
@@ -409,13 +410,17 @@ class Jobs:
         intent = body["gateIntent"]
         if not isinstance(intent, dict):
             raise ValueError("Invalid gate request.")
-        command = dict(gate=stage, action="run", **{k: intent[k] for k in ("card", "revision_id", "note", "only_parts") if k in intent})
+        command = dict(gate=stage, action="run", **{k: intent[k] for k in ("card", "revision_id", "note", "only_parts", "references") if k in intent})
         gate_control._check_alternate(board, command)
         skipped = (board.get("flow") or {}).get("skip", [])
         brief = server_runs.brief(self.workspace, document, board, command, local=local,
-                                  previews=self.preview_index(), skipped=skipped,
+                                  previews=self.preview_index(), skipped=skipped, preview=preview, capture=self.capture_asset,
                                   spatial=_text(body.get("context") or "", "Spatial directions", 27000, optional=True))
-        if body.get("dependencies") != brief["dependencies"]:
+        if preview:
+            return brief
+        if intent.get("versions") is not None and intent["versions"] != brief["versions"]:
+            raise ValueError("The chosen inputs changed. Review them before starting this gate.")
+        if "versions" not in intent and body.get("dependencies") != brief["dependencies"]:
             raise ValueError("The chosen inputs changed. Review them before starting this gate.")
         # PNG masks and normalized spatial review files are produced in the browser.
         if not isinstance(body.get("inputs", []), list):
@@ -449,6 +454,8 @@ class Jobs:
         if board_revision is not None and self.workspace.changed_since(
                 {payload["board"], *(pin["boardId"] for pin in payload["dependencies"])}, board_revision):
             raise ValueError("Board changed. Inspect the gates again.")
+        if parent or transaction is not None or "gateIntent" in body:
+            payload["versions"] = (parent or body).get("versions", [])
         if parent and parent.get("onlyParts"):
             payload["onlyParts"] = parent["onlyParts"]
         elif body.get("onlyParts") and (transaction is not None or "gateIntent" in body):
@@ -1407,6 +1414,8 @@ class Jobs:
                 }
         if method == "POST" and not isinstance(body, dict):
             raise ValueError("Provide a job request object.")
+        if method == "POST" and parts[2:] == ["preview"]:
+            return self._board_request(body, self.workspace.load("boards"), preview=True)
         if method == "POST" and parts[2:] == ["gate-command"]:
             with self._connect(write=True) as db:
                 return gate_control.receive(db, self.workspace.load("boards"), body)

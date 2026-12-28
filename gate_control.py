@@ -206,8 +206,8 @@ def _check_alternate(board, payload):
         if not payload.get("card") or not payload.get("revision_id"):
             raise ValueError("Provide both a card and its revision ID.")
         card = next((c for c in board["frames"][gate]["cards"] if c.get("id") == payload.get("card")), None)
-        if not card or card.get("kind") == "note" or card.get("revisionId") != payload["revision_id"]:
-            raise ValueError("Choose a card and its current revision. Inspect the gates again.")
+        if not card or card.get("kind") == "note" or not any(r["id"] == payload["revision_id"] for r in card.get("revisions", [])):
+            raise ValueError("Choose an existing revision. Inspect the gates again.")
 
 
 def launched(db):
@@ -305,6 +305,10 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, app
         result = {"status": status}
         if routing.get("latest"):
             result["job_id"] = routing["latest"]
+            if not query:
+                job = db.execute("SELECT data FROM jobs WHERE id=?", (routing["latest"],)).fetchone()
+                if job:
+                    result["versions"] = json.loads(job[0]).get("versions", [])
             result.update(production.handover(db, board, routing["latest"], worker))
         elif flow := _held(document, old):
             run = board["frames"][flow["path"][0]].get("run") or {}
@@ -389,7 +393,7 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, app
     handle = record(db, identity, board["id"], revision, encoded, "delivered" if direct else "queued", routing, ttl)
     if direct:
         job = dispatch(db, document, board, payload, client, handle)
-        return {"status": "started", "job_id": job["id"], **production.handover(db, board, job["id"], worker)}
+        return {"status": "started", "job_id": job["id"], "versions":job.get("versions", []), **production.handover(db, board, job["id"], worker)}
     return {"status": "queued", "next": f"Keep this board open. Check command_status within {ttl} seconds."}
 
 
@@ -461,11 +465,11 @@ def check_target(document, job):
     if not any(g["id"] == stage for g in stages(visible[board])):
         raise ValueError("The requested gate no longer exists.")
     card = job.get("route", {}).get("card")
-    if card and (_current_revision(boards.card(board, stage, card)) != job["revision"]
-                 or job["route"].get("revision", job["revision"]) != job["revision"]):
-        raise ValueError("The input changed. Request a new run.")
-    if boards.stale(job):
-        raise ValueError("The input changed. Request a new run.")
+    from server_runs import source
+    if card:
+        source(document, board, stage, card, job["revision"])
+    for pin in job.get("versions") or job.get("dependencies", []):
+        source(document, pin["boardId"], pin["stage"], pin["cardId"], pin["revisionId"])
 
 
 def check_lock(document, board_id, stage, pins=()):
@@ -485,7 +489,9 @@ def check_lock(document, board_id, stage, pins=()):
             card_id = pinned.get(gate["id"]) or board["frames"][gate["id"]].get("pick")
             approval = boards.approval(board_id, gate["id"], card_id)
             card = boards.card(board_id, gate["id"], card_id)
-            if (not approval or approval.get("by") or
+            wrong_version = any(p.get("revisionId") != _current_revision(card) for p in pins or ()
+                                if p.get("boardId") == board_id and p["stage"] == gate["id"])
+            if (wrong_version or not approval or approval.get("by") or
                     approval.get("revisionId") != _current_revision(card) or boards.stale(approval)):
                 raise ValueError(f'Approve the current {gate["label"]} revision first. This gate is locked.')
     raise ValueError("This gate is no longer on the board.")

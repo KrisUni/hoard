@@ -17,9 +17,9 @@ export function decisionOn(frame, cardId) {
 // The cards in earlier gates that this one was made from. The first source that names any wins:
 // the draft's own pins, the path that was lit when a file was added, its approval, then arrows drawn by a person.
 // A path has one card per gate, so the last input from a gate wins: a run saves the references it was given last.
-function inputs(board, stage, card) {
+function inputs(board, stage, card, version = card.revisionId) {
   const order = board.gates.map(gate => gate.id);
-  const active = card.revisions?.find(revision => revision.id === card.revisionId);
+  const active = card.revisions?.find(revision => revision.id === version);
   const arrows = (board.links || []).filter(link => link.to.stage === stage && link.to.cardId === card.id).map(link => link.from);
   for (const pins of [active?.dependencies, card.madeFrom, decisionOn(board.frames[stage], card.id)?.dependencies, arrows]) {
     const known = (pins || []).filter(pin => (!pin.boardId || pin.boardId === board.id) &&
@@ -30,12 +30,12 @@ function inputs(board, stage, card) {
 }
 
 // Every card behind this one, as gate -> card id. The nearest input wins.
-function ancestors(board, stage, card) {
-  const found = new Map(), queue = inputs(board, stage, card);
+function ancestors(board, stage, card, version) {
+  const found = new Map(), queue = inputs(board, stage, card, version);
   for (const pin of queue) {
     if (found.has(pin.stage)) continue;
     found.set(pin.stage, pin.cardId);
-    queue.push(...inputs(board, pin.stage, find(board, pin)));
+    queue.push(...inputs(board, pin.stage, find(board, pin), pin.revisionId));
   }
   return found;
 }
@@ -80,16 +80,16 @@ export function strings(board, stages) {
     const card = stages.get(stage)?.cards.find(entry => entry.id === cardId);
     return card && cardBox({...card, y: card.y + stages.get(stage).y});
   };
-  const direct = (stage, card) => {
-    const pins = inputs(board, stage, card);
-    const behind = pins.map(pin => ancestors(board, pin.stage, find(board, pin)));
+  const direct = (stage, card, version) => {
+    const pins = inputs(board, stage, card, version);
+    const behind = pins.map(pin => ancestors(board, pin.stage, find(board, pin), pin.revisionId));
     return pins.filter(pin => !behind.some(found => found.get(pin.stage) === pin.cardId))
-      .flatMap(pin => box(pin) ? [pin] : direct(pin.stage, find(board, pin)));
+      .flatMap(pin => box(pin) ? [pin] : direct(pin.stage, find(board, pin), pin.revisionId));
   };
   const path = litPath(board);
   return [...stages].flatMap(([stage, {cards}]) => cards.filter(card => card.kind !== 'note').flatMap(card => {
     const ends = new Map(direct(stage, card).map(pin => [`${pin.stage}/${pin.cardId}`, pin]));
-    return [...ends.values()].map(pin => ({from: {stage: pin.stage, cardId: pin.cardId}, to: {stage, cardId: card.id},
+    return [...ends.values()].map(pin => ({from: {stage: pin.stage, cardId: pin.cardId, ...(pin.revisionId && {revisionId:pin.revisionId})}, to: {stage, cardId: card.id},
       a: box(pin), b: box({stage, cardId: card.id}),
       lit: path.get(stage) === card.id && path.get(pin.stage) === pin.cardId}));
   }));
