@@ -1,3 +1,4 @@
+import {setPick} from './picks.js';
 // Version paths: which card was made from which, across the gates of one board.
 // Agent drafts pin their inputs and approvals pin theirs, so a path is read from the board, not stored on it.
 // The lit path is the picked card of each gate. Each card keeps its own approval, so every path keeps its own too.
@@ -65,7 +66,8 @@ export function followPath(board, stage, cardId) {
         (picked && !ancestors(board, id, picked).size ? picked : null);
       path.set(id, next?.id ?? null);
     }
-    frame.pick = path.get(id);
+    if (board.gates.find(g => g.id === id).locked) continue;
+    if (frame.pick !== path.get(id)) setPick(frame, drafts(frame).find(c => c.id === path.get(id)), 'path');
     frame.approvalId = decisionOn(frame, frame.pick)?.id || null;
     if (frame.passed?.cardId !== frame.pick) delete frame.passed;
   }

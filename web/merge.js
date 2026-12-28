@@ -1,3 +1,4 @@
+import {setPick} from './picks.js';
 // Selective merging (Canvas 1.21): bring single cards of an alternative into the main direction.
 // Each incoming card swaps places with the same object in Main. The replaced card moves into the alternative's lane:
 // it is moved aside, never deleted. Cards keep their ids, revisions and approvals, so every approval and every pin on
@@ -155,7 +156,7 @@ export function applyReplace(frame, plan, pairs, { prefer = false, stamp = new D
       move(frame, incoming, Number(outgoing.x) || 0, Number(outgoing.y) || 0, into).forEach((n) => movedNotes.add(n));
       move(frame, outgoing, at.x, at.y, back).forEach((n) => movedNotes.add(n));
       swapped.set(incoming.id, outgoing.id).set(outgoing.id, incoming.id);
-      if (prefer && frame.pick === outgoing.id) { frame.pick = incoming.id; pickMoved = true; }
+      if (prefer && frame.pick === outgoing.id) { setPick(frame, incoming, 'person'); pickMoved = true; }
     } else {
       const spot = lanePlacement(frame, target) || { x: Number(incoming.x) || 0, y: Number(incoming.y) || 0 };
       move(frame, incoming, spot.x, spot.y, into).forEach((n) => movedNotes.add(n));

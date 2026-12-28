@@ -7,7 +7,7 @@ const cardsAt = (document, { board, stage }) => document.boards.find((entry) => 
 const gateAt = (document, { board, before }) => document.boards.find((entry) => entry.id === board)?.gates?.find((gate) => gate.id === before.id);
 const frameAt = (document, { board, stage }) => document.boards.find((entry) => entry.id === board)?.frames[stage];
 // What an approval by a chat changes on a gate, besides adding itself.
-const decision = ({ pick = null, approvalId = null, passed = null }) => ({ pick, approvalId, passed });
+const decision = ({ pick = null, approvalId = null, passed = null, pickInfo = null }) => ({ pick, approvalId, passed, pickInfo });
 export function acceptsChatWork(document, { boards, drafts, edits, approvals }) {
   const has = (id) => document.boards.some(b => b.id === id);
   // A gate that was also changed here is the person's to decide.
@@ -29,10 +29,11 @@ export function addChatWork(document, { boards, drafts, edits, approvals }) {
     Object.assign(gate, structuredClone(edit.after));
     if (!edit.after.agentReview) delete gate.agentReview;  // the only field that a chat can remove
   }
-  for (const { approval, ...place } of approvals) {
+  for (const { approval, pickInfo, ...place } of approvals) {
     const frame = frameAt(document, place);
     (frame.approvals ||= []).push(structuredClone(approval));
     Object.assign(frame, { pick: approval.cardId, approvalId: approval.id });
+    if (pickInfo) frame.pickInfo = structuredClone(pickInfo);
     delete frame.passed;
   }
 }
@@ -74,10 +75,10 @@ export function chatWork(before, after) {
       // Only what approve in server_runs.py can change.
       const old = frameAt(before, { board, stage }), approval = frame.approvals?.at(-1);
       if (approval?.by && old && !old.approvals?.some((entry) => entry.id === approval.id) &&
-          same(decision(frame), decision({ pick: approval.cardId, approvalId: approval.id }))) {
-        approvals.push({ board, stage, approval, before: decision(old) });
+          same(decision(frame), decision({ pick: approval.cardId, approvalId: approval.id, pickInfo:frame.pickInfo }))) {
+        approvals.push({ board, stage, approval, ...(frame.pickInfo && {pickInfo:frame.pickInfo}), before: decision(old) });
         frame.approvals.pop();
-        for (const key of ['pick', 'approvalId', 'passed']) if (key in old) frame[key] = old[key]; else delete frame[key];
+        for (const key of ['pick', 'approvalId', 'passed', 'pickInfo']) if (key in old) frame[key] = old[key]; else delete frame[key];
         if (!old.approvals && !frame.approvals.length) delete frame.approvals;
       }
     }

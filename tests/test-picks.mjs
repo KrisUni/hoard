@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {setPick,picked} from '../web/picks.js';
+import {followPath} from '../web/paths.js';
+const c = {id:'a',revisionId:'r1',revisions:[{id:'r1'},{id:'r2'}]};
+const f = {cards:[c]};
+setPick(f,c,'person');
+c.revisionId='r2';
+setPick(f,c,'range');
+assert.equal(picked(f).id,'r1');
+assert.equal(f.pickInfo.by,'person');
+const later={id:'b',revisionId:'v',revisions:[{id:'v'}]};
+followPath({gates:[{id:'one',locked:true},{id:'two'}],frames:{one:f,two:{cards:[later]}}},'two','b');
+assert.equal(picked(f).id,'r1');
+setPick(f,c,'person');
+assert.equal(picked(f).id,'r2');
+setPick(f,null);
+assert.equal(f.pickInfo,undefined);

@@ -1,3 +1,4 @@
+import {setPick} from './picks.js';
 import {install, instance} from './gates.js';
 
 const picture = name => ({url:'/storyboard-art/' + name + '.jpg'});
@@ -19,7 +20,7 @@ export function almosBoard(models = {}, id = 'demo-almos') {
     const dependencies = from.map(name => pins[name]);
     const revision = {...file, id:cardId+'-1', title:caption, kind:'Demo · '+gate.label, dependencies};
     frame.cards.push({id:cardId, kind:'draft', caption, x:400 - size.w/2, y:0, ...size, revisionId:revision.id, revisions:[revision]});
-    frame.pick = cardId;
+    setPick(frame, frame.cards[0], 'demo');
     pins[stage] = {boardId:board.id, stage, cardId, revisionId:revision.id};
     board.stage = stage;
     if (stage === 'animation') return;  // left for the visitor to review
