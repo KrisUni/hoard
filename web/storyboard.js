@@ -498,7 +498,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     render();
     return card;
   }
-  function advance(target) {
+  const checking = new WeakMap();
+  async function advance(target) {
     const flow = target.flow;
     if (!flow) return;
     if (target !== board() || mapActive || dialog.open || gestures.active) return pauseFlow(target,'Ready to continue');
@@ -524,35 +525,43 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       void makeStep(stage, {card: source || null, note});
       return;
     }
-    const drafts = candidates().filter(card => fitsPath(target, stage, card));
-    let card = pickedCard() || (drafts.length === 1 ? drafts[0] : null);
-    if (!card && drafts.length) return pauseFlow(target,'Choose one draft');
-    if (!card && action === 'review') {
-      const ref = inheritedReference(stage);
-      if (!ref || !isMesh(ref.revision)) return pauseFlow(target,'Import a model to review');
-      if (missingInput(stage)) return pauseFlow(target,missingInput(stage));
-      card = useModel();
-    }
-    if (!card) {
+    // Rendering and launching remain local. The server owns gate and version eligibility.
+    const check = {};
+    checking.set(target,check);
+    const current = () => checking.get(target) === check && board() === target && flow === target.flow &&
+      flow.path[0] === stage && f === target.frames[stage] && !frameRunning(f);
+    try {
+      enqueueSave(0);
+      await persisted();
+      if (!current()) return;
+      const response = await fetch('/api/jobs/range-step',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({board:target.id,flow:flow.id,gate:stage})});
+      const result = await response.json();
+      if (!current()) return;
+      if (!response.ok) throw Error(result.error);
+      if (result.action === 'pause') return pauseFlow(target,result.reason);
+      if (result.action === 'pass') return finishGate(target);
+      if (result.action === 'pick') {
+        const card = candidates().find(c=>c.id === result.card && c.revisionId === result.revision_id);
+        if (!card || f.pickInfo || !eligible(activeRevision(card)) || assetChanged(activeRevision(card)))
+          return pauseFlow(target,'Review this draft before continuing');
+        setPick(f,card,'range');
+        return finishGate(target);
+      }
+      if (result.action !== 'start') throw Error('Could not resolve the range.');
+      if (action === 'review') {
+        const ref = inheritedReference(stage);
+        if (!ref || !isMesh(ref.revision)) return pauseFlow(target,'Import a model to review');
+        useModel();
+        return advance(target);
+      }
       const pairedClip = flow.paired && gates.clipRequest(target,stage) && inputsFor(stage).length;
       if (!runsStep(stage) && !pairedClip) return pauseFlow(target,'Add a reference or a draft');
-      const reason = missingInput(stage);
-      if (reason) return pauseFlow(target,reason);
-      if (!flow.budget) return pauseFlow(target,'Job limit reached. Stop and start another run to change the limit.');
       if (flow.paired) flow.reason = 'Assigned to '+flow.client;
       void makeStep(stage);
-      return;
+    } catch (error) {
+      if (current()) pauseFlow(target,error.message);
     }
-    const choice = pickRecord(f);
-    const revision = choice?.snapshot.revision || activeRevision(card);
-    const gate = target.gates.find(g=>g.id===stage);
-    if (gate.locked && choice?.by !== 'person') return pauseFlow(target,'Pick a version on this locked gate');
-    if (choice && ['agent','person'].includes(choice.by)) return finishGate(target);
-    if (!eligible(revision) || stale(revision) || assetChanged(revision) || liveRevision(revision).asset?.offline)
-      return pauseFlow(target,'Pick a finished version to continue');
-    if (gates.pauseAt(target,stage,flow)) return pauseFlow(target,'Waiting for your pick');
-    if (!f.pickInfo) setPick(f,card,'range');
-    finishGate(target);
   }
 
   function recordMeasurement(card) {
