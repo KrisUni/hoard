@@ -1,3 +1,4 @@
+import {setPick} from './picks.js';
 import { buildAgentBrief } from './agent-brief.js';
 import { activeApproval, activeRevision, approvedLabel, safeURL } from './revisions.js';
 import * as gates from './gates.js';
@@ -504,7 +505,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const f = frame();
     const card = f.cards.at(-1);
     if (revision.spatial3d) activeRevision(card).spatial3d = revision.spatial3d;
-    f.pick = card.id;
+    setPick(f, card, 'range');
     enqueueSave();
     render();
     return card;
@@ -554,7 +555,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       void makeStep(stage);
       return;
     }
-    f.pick = card.id;
+    setPick(f, card, 'range');
     const revision = activeRevision(card);
     const approved = activeApproval(f);
     if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId)
@@ -592,7 +593,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
           const updated = {...personRevision(revision),assessment:result};
           card.revisions.push(updated);
           card.revisionId = updated.id;
-          frame().pick = card.id;
+          setPick(frame(), card, 'person');
         },result.summary);
         if (!result.passed && board().flow) pauseFlow(board(),result.summary);
       }});
@@ -1327,6 +1328,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
           revision.created = input.created;
         }
         if (parentCard && i === 0) {
+          if (dest.pick === parentCard.id && !dest.pickInfo) setPick(dest, parentCard, 'legacy');
           revision.parent = priorRevisionId || parentCard.revisionId;
           parentCard.revisions.push(revision);
           if (!input.earlier) parentCard.revisionId = revision.id;
@@ -1344,7 +1346,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
             .map(({pin}) => ({stage: pin.stage, cardId: pin.cardId}));
           dest.cards.push(lastCard);
           // The first concept added is the chosen one, so the next gates get to see it.
-          if (!dest.pick && !input.earlier && toBoard.gates?.find(gate => gate.id === toStage)?.kind === 'concept') dest.pick = lastCard.id;
+          if (!dest.pick && !input.earlier && toBoard.gates?.find(gate => gate.id === toStage)?.kind === 'concept') setPick(dest, lastCard, 'automatic');
         }
       });
       if (here && lastCard && !inputs.at(-1)?.earlier) {
@@ -1388,7 +1390,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     }
     edit(() => {
       frame().cards = currentCards().filter((card) => !ids.has(card.id));
-      if (ids.has(frame().pick)) frame().pick = null;
+      if (ids.has(frame().pick)) setPick(frame(), null);
       if (ids.has(frame().passed?.cardId)) delete frame().passed;
       if (ids.has(activeApproval(frame())?.cardId)) frame().approvalId = null;
       pruneShapes(frame());
@@ -1429,7 +1431,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     edit(() => {
       card.revisionId = revisionID || card.revisionId;
       if (board().gates) followPath(board(), activeStage(), id);
-      else frame().pick = id;
+      setPick(frame(), card, 'person');
       selection = new Set([id]);
     }, 'Preferred revision selected');
   }
@@ -1990,6 +1992,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         edit(() => {
           currentFrame.evidence[revision.id] = checks;
           (currentFrame.checkInputs ??= {})[revision.id] = key;
+          setPick(currentFrame, selected, 'person', revision.id);
           currentFrame.approvals.push(approval);
           currentFrame.approvalId = approval.id;
           delete currentFrame.passed;
@@ -2056,7 +2059,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       }
       if (!card.revisions.some(r => r.id === restored.revisionId)) card.revisions.push(duplicate(restored.snapshot.revision));
       card.revisionId = restored.revisionId;
-      frame().pick = card.id;
+      setPick(frame(), card, 'person');
       selection = new Set([card.id]);
     }, 'Previous decision restored');
   }
@@ -2380,7 +2383,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const earlier = !!changed || (!target.gates && !!card && activeRevision(card)?.id !== job.route?.revision);
     createCandidates(drafts.map((draft, i) => ({ ...draft, earlier, delivery: job.id + "-" + i })), { toBoard: target, toStage: stage, [target.gates ? 'alternativeOf' : 'revisionCardId']: card?.id });
     const added = phase.cards.find((entry) => entry.revisions?.some((revision) => revision.jobId === job.id));
-    if (added && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { phase.pick = added.id; enqueueSave(); render(); }
+    if (added && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { setPick(phase, added, run.flowId ? 'range' : 'automatic'); enqueueSave(); render(); }
     if (run.flowId && target.flow?.id===run.flowId && added) {
       if (target.flow.stopping) {
         keepStopped({target, stage});

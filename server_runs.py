@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import NAMESPACE_OID, uuid4, uuid5
 
+from picks import set_pick
 import agent_context
 import draft_review
 import gate_control
@@ -94,7 +95,8 @@ def create_board(workspace, db, client, token, body, project):
                  gates=gates, finalReview=True, stage=gates[0]["id"], frames=_frames(gates))
     if "concept" in fields:
         card = _concept(workspace, project, fields["concept"])
-        board["frames"]["concept"].update(cards=[card], pick=card["id"])
+        board["frames"]["concept"]["cards"].append(card)
+        set_pick(board["frames"]["concept"], card, card["revisions"][0], "agent", agent=client, user_request=fields.get("brief", ""))
     for _ in range(3):
         if exists:
             break
@@ -178,7 +180,9 @@ def approve(db, document, board, command, client, *, previews, capture):
             raise ValueError("The library file changed. The designer can add its current version as a new revision.")
         approval["snapshot"]["revision"] = {**revision, **frozen}
     frame.setdefault("approvals", []).append(approval)
-    frame.update(pick=card_id, approvalId=approval["id"])
+    frame["approvalId"] = approval["id"]
+    if not frame.get("pick"):
+        set_pick(frame, card, revision, "agent", agent=AGENTS[client][0], user_request=asked.strip())
     frame.pop("passed", None)
 
 
