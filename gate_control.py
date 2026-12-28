@@ -42,9 +42,7 @@ def shared_boards(document):
 
 
 def stages(board):
-    return board.get("gates") or [
-        {"id": key, "kind": key, "label": key.replace("_", " ").title()}
-        for key in board.get("frames", {})]
+    return board["gates"]
 
 
 def _summary(board, db, worker, progress, *, details=False, gate=None):
@@ -113,8 +111,8 @@ def _summary(board, db, worker, progress, *, details=False, gate=None):
         extra = dict(brief=board.get("brief", ""), links=[{"from": a, "to": b} for a,b in agent_context.cross_links(board)
                      if gate is None or gate in (a[0], b[0])])
     return {**extra, "parent": {k: parent[k] for k in ("boardId","stage","cardId","revisionId") if k in parent},
-            "board": board["id"], "title": board["title"], "mode": board.get("mode") or board.get("recipe", "classic"),
-            "classic": not bool(board.get("gates")), "gates": [describe(g) for g in gates if gate is None or gate == g["id"]],
+            "board": board["id"], "title": board["title"], "mode": board.get("mode"),
+            "gates": [describe(g) for g in gates if gate is None or gate == g["id"]],
             "suggested": [s["label"] for s in board.get("suggestedGates", [])],
             "removed": [dict(id=r["gate"]["id"], name=r["gate"]["label"]) for r in board.get("removedGates", [])],
             "finalReview": bool(board.get("finalReview")),
@@ -348,8 +346,6 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, pic
         raise ValueError("Board changed. Call inspect_gates again.")
     ids = [g["id"] for g in stages(board)]
     action = payload.get("action")
-    if not board.get("gates") and action not in ("run","pick"):
-        raise ValueError("Classic boards support runs and picks.")
     gate = payload.get("gate")
     if action == "continue":
         if board.get("flow"):
@@ -377,7 +373,7 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, pic
         if not isinstance(skip, list) or any(id_ not in path for id_ in skip) or all(id_ in skip for id_ in path):
             raise ValueError("Choose at least one enabled gate within this run.")
         if (end != gate or "choose" in payload) and payload.get("dispatch","server") == "server":
-            if not board.get("gates") or any(k in payload for k in ("only_parts","resume_from","note","card","revision_id")):
+            if any(k in payload for k in ("only_parts","resume_from","note","card","revision_id")):
                 raise ValueError("Choose a modular gate range without a directed edit.")
             import ranges
             return ranges.step(db,document,board,identity,worker,revision,payload,encoded,dispatch,workspace,pick)
@@ -410,8 +406,8 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, pic
         raise ValueError("Revise named parts in one server gate.")
     if "resume_from" in payload and not direct:
         raise ValueError("Resume one gate at a time.")
-    if not direct and (not board.get("gates") or "references" in payload):
-        raise ValueError("Use a single server gate for classic boards or extra references.")
+    if not direct and "references" in payload:
+        raise ValueError("Use a single server gate for extra references.")
     routing = {"worker": worker, "boards": inputs, "snapshot": _snapshot(document, inputs)}
     if action == "run":
         routing.update(stages=[s for s in path if s not in skip], jobs={})
@@ -508,8 +504,8 @@ def check_lock(document, board_id, stage, pins=()):
     The cards a job pinned decide, so lighting another path while it waits does not refuse it."""
     from picks import record
     boards = {b["id"]:b for b in document["data"].get("boards", [])}
-    board = boards.get(board_id, {})
-    if not board.get("gates"):
+    board = boards.get(board_id)
+    if not board:
         return
     for gate in board["gates"]:
         if gate["id"] == stage:

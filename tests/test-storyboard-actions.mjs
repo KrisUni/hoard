@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {window,document}=parseHTML('<html><body><main></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 let reduced=true;
@@ -20,7 +21,7 @@ const approval={id:'ok',cardId:'a',revisionId:'a1',snapshot:{caption:'The chosen
 const frames=Object.fromEntries(['concept','whitebox','build','surface','game','review'].map(k=>[k,phase()]));
 frames.concept=phase([card('a',0),card('b',400)],{pick:'a',approvals:[approval],approvalId:'ok'});
 frames.whitebox=phase([card('w',0)]);
-const boards={activeBoard:'one',boards:[{id:'one',title:'One',recipe:'location',stage:'concept',brief:'Keep it <short>.',frames}]};
+const boards=withGates({activeBoard:'one',boards:[{id:'one',title:'One',recipe:'location',stage:'concept',brief:'Keep it <short>.',frames}]});
 let offline=true;
 globalThis.fetch=async path=>{
   if(path==='/api/workspace/boards') return {ok:!offline,json:async()=>structuredClone({revision:1,data:boards})};
@@ -44,7 +45,7 @@ assert.equal(q('dialog').open,undefined); assert.match(root.textContent,/Could n
 await act('help'); assert.ok(q('dialog').open); assert.match(q('dialog').textContent,/Canvas shortcuts.*Back to the map/s); q('dialog').close();
 offline=false; await click('[data-sb-action=load]');
 await click('[data-map-board=one]');
-assert.equal(root.querySelectorAll('.sb-work').length,2);
+assert.equal(root.querySelectorAll('.sb-work').length,6);
 
 // A name that is no action does nothing, also one that every object has.
 const before=q('.sb-host').innerHTML;

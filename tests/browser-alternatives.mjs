@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {withGates} from './with-gates.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -35,7 +36,7 @@ try {
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.concept = frame([card('bridge', 'Bridge', 'concept.jpg', 20), card('pillar', 'Pillar', 'palette.jpg', 360)]);
   frames.concept.pick = 'bridge';
-  const boards = { activeBoard: 'e2e', boards: [{ id: 'e2e', title: 'E2E crossing', recipe: 'location', stage: 'concept', brief: '', frames }] };
+  const boards = withGates({ activeBoard: 'e2e', boards: [{ id: 'e2e', title: 'E2E crossing', recipe: 'location', stage: 'concept', brief: '', frames }] });
   const api = async (path, body) => (await fetch(`${origin}${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined)).json();
   const current = await api('/api/workspace/boards');
   await api('/api/workspace/boards', { revision: current.revision, data: boards });

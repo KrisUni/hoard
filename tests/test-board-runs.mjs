@@ -1,6 +1,7 @@
 // Approving a new direction when the next phase already contains work.
 import assert from 'node:assert/strict';
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 const {window,document} = parseHTML('<html><body><main></main></body></html>');
 Object.assign(globalThis, {window,document, CSS:{escape:s=>s}, ResizeObserver:class {observe(){} disconnect(){}},
@@ -43,7 +44,7 @@ for (const [phase, id] of [['concept','tower'],['whitebox','block']]) {
   revision.dependencies = dependencies;
   Object.assign(frames[phase],{cards:[card],pick:id,pickInfo:{by:'person',revisionId:revision.id}});
 }
-let db = {revision:1,data:{activeBoard:'b',boards:[{id:'b',title:'Bridge',recipe:'location',stage:'concept',brief:'Keep the route visible.',frames}]}};
+let db = {revision:1,data:withGates({activeBoard:'b',boards:[{id:'b',title:'Bridge',recipe:'location',stage:'concept',brief:'Keep the route visible.',frames}]})};
 const saved = () => db.data.boards[0].frames;
 const jobs = [{id:'old',board:'other',launch:true,tokens:{input:9000,output:0,cacheRead:0,cacheWrite:0,final:true}}];
 const calls = [], told = [];
@@ -85,12 +86,13 @@ await wait(200);
 assert.equal(saved().concept.pick,'tower');
 
 select('tower');
-click('alternative');
+event(root,'keydown',{key:'d',ctrlKey:true});
 await submit('alternative');
 const alternate = saved().concept.cards.find(c=>c.alternativeOf==='tower');
 click('pick');
 await wait(250);
 q(stage('whitebox')+' [data-sb-action=open-step]').click();
+event(q('dialog form'),'submit',{});
 for (let i=0; i<100 && calls.length===0; i++) await wait(30);
 assert.equal(calls.length,1);
 assert.ok(calls[0].dependencies.some(pin=>pin.cardId===alternate.id));
@@ -141,3 +143,4 @@ await wait(250);
 assert.equal(calls.length,1);
 assert.equal(saved().concept.pick,'tower');
 console.log('PASS dependent removal, live progress, token history, pick only');
+process.exit(0);

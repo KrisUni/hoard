@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { glb } from './glb-fixture.mjs';
+import {withGates} from './with-gates.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -42,8 +43,8 @@ try {
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.whitebox = frame([{ id: 'bridge', kind: 'draft', x: 20, y: 10, w: 300, h: 190, caption: 'Bridge', revisionId: 'b-1', revisions: [rev('b-1')] }]);
   Object.assign(frames.whitebox, { pick: 'bridge', pickInfo: { by: 'person', revisionId: 'b-1' } });
-  const boards = { activeBoard: 'bl', boards: [{ id: 'bl', title: 'Blender crossing', recipe: 'location', stage: 'whitebox', brief: '', frames,
-    cameras: [{ id: 'cam-1', name: 'Front', projection: 'perspective', position: [0, -10, 0], rotation: [0.707107, 0.707107, 0, 0], euler: [90, 0, 0], target: [0, 0, 0], lens: 50, sensor: 36, fov: 22.895, aspect: 1.777778, units: 'metres', axes: 'z-up', created: 'c0' }] }] };
+  const boards = withGates({ activeBoard: 'bl', boards: [{ id: 'bl', title: 'Blender crossing', recipe: 'location', stage: 'whitebox', brief: '', frames,
+    cameras: [{ id: 'cam-1', name: 'Front', projection: 'perspective', position: [0, -10, 0], rotation: [0.707107, 0.707107, 0, 0], euler: [90, 0, 0], target: [0, 0, 0], lens: 50, sensor: 36, fov: 22.895, aspect: 1.777778, units: 'metres', axes: 'z-up', created: 'c0' }] }] });
   const current = await api('/api/workspace/boards');
   await api('/api/workspace/boards', { revision: current.body.revision, data: boards });
   const stored = async () => (await api('/api/workspace/boards')).body.data.boards[0];

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {mountStoryboard} from '../web/storyboard.js';
 import {mountCompanion} from '../web/companion.js';
+import {withGates} from './with-gates.mjs';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 const {window,document} = parseHTML('<html><body data-tab="board"><main id="boardRoot"></main></body></html>');
 const location = {href:'http://localhost/?tab=board&demo=1&board=b&stage=concept&card=first&revision=a&seq=3'};
@@ -25,8 +26,8 @@ function card(id, revisionId) {
     revisions:[{id:'a',url:'/drafts/old.png',jobId:'origin'}, {id:'b',url:'/drafts/new.png',parent:'a'}]};
 }
 Object.assign(frames.concept,{cards:[card('first','b'),card('second','b')],pick:'second'});
-const data = {activeBoard:'b',boards:[{id:'b',title:'Desk',recipe:'location',stage:'concept',control:'codex',brief:'',frames},
-  {id:'other',title:'Lamp',recipe:'location',stage:'concept',brief:'',frames:{...structuredClone(frames),concept:{...frame(),cards:[card('bulb','b')]}}}]};
+const data = withGates({activeBoard:'b',boards:[{id:'b',title:'Desk',recipe:'location',stage:'concept',control:'codex',brief:'',frames},
+  {id:'other',title:'Lamp',recipe:'location',stage:'concept',brief:'',frames:{...structuredClone(frames),concept:{...frame(),cards:[card('bulb','b')]}}}]});
 let db = {revision:3,data};
 const next = {board:'b',stage:'concept',card:'second',revision:'b'};
 let state = {seq:3}, sent;

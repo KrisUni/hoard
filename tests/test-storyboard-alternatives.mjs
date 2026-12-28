@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {installFocusFixture} from './focus-fixture.mjs';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {window,document}=parseHTML('<html><body><main id="root"></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 window.matchMedia=()=>({matches:true});
@@ -29,7 +30,7 @@ Object.assign(frames.concept,{question:'Which crossing?',pick:'bridge',approvals
 // An arrow from Main's note, and a shared note in another phase, for the full-board summary.
 frames.concept.links=[{id:'link-1',from:'narrow',to:'bridge'}];
 frames.whitebox.cards=[{id:'wb-note',kind:'note',x:0,y:0,w:220,h:120,caption:'Route',text:'Keep the ramp gentle',private:false}];
-let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
+let state={revision:1,data:withGates({activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]})};
 globalThis.fetch=async(path,opt={})=>{
   let data;
   if(path==='/api/workspace/boards'){

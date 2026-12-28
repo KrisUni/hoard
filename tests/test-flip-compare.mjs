@@ -1,6 +1,7 @@
 // Arrow keys flip from card to card in the full view, and double-clicking one of several selected cards compares them.
 import assert from 'node:assert/strict';
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 const {window,document} = parseHTML('<html><body><main></main></body></html>');
 Object.assign(globalThis, {window,document, CSS:{escape:s=>s}, ResizeObserver:class {observe(){} disconnect(){}},
@@ -27,7 +28,7 @@ const frames = Object.fromEntries(['concept','whitebox','build','surface','game'
 const spatial3d = {version:1,transforms:[{node:0,object:'Leg',original:{location:[0,0,0],rotation:[1,0,0,0],scale:[1,1,1]},proposed:{location:[1,0,0],rotation:[1,0,0,0],scale:[1,1,1]}}]};
 frames.whitebox.cards = Object.entries(at).map(([id,[x,y]]) => ({id,kind:'draft',x,y,w:300,h:145,caption:id,revisionId:id+'1',
   revisions:[{id:id+'1',title:id,url:`/drafts/${id.repeat(64)}.glb`,kind:'Whitebox',...(id==='b' && {spatial3d})}]}));
-const db = {revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Bridge',recipe:'location',stage:'whitebox',brief:'',frames}]}};
+const db = {revision:1,data:withGates({activeBoard:'board',boards:[{id:'board',title:'Bridge',recipe:'location',stage:'whitebox',brief:'',frames}]})};
 globalThis.fetch = async url => ({ok:true,json:async()=>structuredClone(url==='/api/workspace/boards' ? db : {items:[],data:{},jobs:[],levels:[],sources:{},previews:{}})});
 
 let view, compared, ended = 0;

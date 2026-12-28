@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import test_gate_control as gates
 from boxes import boxes
+from classic_boards import add_gates
 import registry
 import server_runs
 
@@ -259,6 +260,7 @@ class BrowserFreeTests(unittest.TestCase):
 
     def test_a_change_to_another_board_does_not_refuse_a_run_or_a_linked_board(self):
         other = dict(id="other", title="Other", frames={"concept": {"cards": []}})
+        add_gates({"boards": [other]})
         run = dict(board="test", revision=self.create["revision"], gate="geometry", action="run", request_id="one",card="knight",revision_id="r1")
 
         def save(**board):
@@ -513,7 +515,7 @@ class BrowserFreeTests(unittest.TestCase):
         self.assertTrue(all("Left out" in item["unavailable"] for item in inputs if not item["sha256"]))
         self.assertEqual(len(inputs), len(kinds) + 1)
 
-    def test_classic_board_lock_and_input_change(self):
+    def test_lock_and_input_change(self):
         doc = self.ws.load("boards")
         board = doc["data"]["boards"][0]
         board["gates"][0]["locked"] = True
@@ -522,7 +524,7 @@ class BrowserFreeTests(unittest.TestCase):
                    card="knight", revision_id="r1")
         with self.assertRaisesRegex(ValueError, "locked"):
             self.codex.call("gate_command", cmd)
-        del board["gates"]
+        board["gates"][0]["locked"] = False
         cmd["revision"] = self.ws.save("boards", rev, doc["data"], reconcile=True)["revision"]
         job = dict(job_id=self.codex.call("gate_command", cmd)["job_id"])
         card = board["frames"]["geometry"]["cards"][0]

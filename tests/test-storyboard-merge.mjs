@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {installFocusFixture} from './focus-fixture.mjs';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {window,document}=parseHTML('<html><body><main id="root"></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 window.matchMedia=()=>({matches:true});
@@ -31,7 +32,7 @@ Object.assign(frames.concept,{pick:'bridge',approvals:[approval],approvalId:'ok'
 Object.assign(frames.whitebox,{pick:'wb',approvalId:'w1',cards:[{id:'wb',kind:'draft',x:0,y:0,w:275,h:155,caption:'Blockout',revisionId:'wb-1',revisions:[rev('wb-1')]}],
   approvals:[{id:'w1',cardId:'wb',revisionId:'wb-1',snapshot:{caption:'Blockout',revision:rev('wb-1')},checks:{},rationale:'',dependencies:[{boardId:'board',stage:'concept',cardId:'bridge',revisionId:'bridge-1'}]}]});
 frames.whitebox.cards[0].revisions[0].dependencies=frames.whitebox.approvals[0].dependencies;
-let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
+let state={revision:1,data:withGates({activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]})};
 let jobs=[], locked=new Set(), asked=[], jobsDown=false, rejectSave=0, saveGate=null, slowSaves=false, saving=0, overlapped=false;
 globalThis.fetch=async(path,opt={})=>{
   let data;
@@ -44,6 +45,7 @@ globalThis.fetch=async(path,opt={})=>{
   else if(path==='/api/workspace/library') data={data:{}};
   else if(path==='/api/jobs'){ if(jobsDown) return {ok:false,status:500,json:async()=>({})}; data={jobs}; }
   else if(path.startsWith('/api/assets?')){const card=new URLSearchParams(path.split('?')[1]).get('card');asked.push(card);data={id:'asset-'+card,locked:locked.has(card)};}
+  else if(path==='/api/jobs/gate-command') data={};
   else throw Error('Unexpected '+path);
   return {ok:true,json:async()=>structuredClone(data)};
 };

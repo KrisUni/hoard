@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {withGates} from './with-gates.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -36,8 +37,8 @@ try {
   // A board from before each board had one camera: it has one on the phase only.
   const older = structuredClone(frames);
   older.concept.viewport = { x: 90, y: -12, z: .7 };
-  const boards = { activeBoard: 'cam', boards: [{ id: 'cam', title: 'Camera', recipe: 'location', stage: 'concept', brief: '', frames },
-    { id: 'older', title: 'Older', recipe: 'location', stage: 'concept', brief: '', frames: older }] };
+  const boards = withGates({ activeBoard: 'cam', boards: [{ id: 'cam', title: 'Camera', recipe: 'location', stage: 'concept', brief: '', frames },
+    { id: 'older', title: 'Older', recipe: 'location', stage: 'concept', brief: '', frames: older }] });
   const api = async (path, body) => (await fetch(`${origin}${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined)).json();
   const current = await api('/api/workspace/boards');
   await api('/api/workspace/boards', { revision: current.revision, data: boards });

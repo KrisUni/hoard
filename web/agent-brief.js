@@ -14,12 +14,10 @@ function stepInputs({target, stage, stages, upstream, thread, threadName, media}
       if (url && !shared.some((input) => input.url === url)) shared.push({ name: label, url, ...(background && { background }) });
     }
   };
-  if (upstream) for (const item of upstream) add(item.title,item.revision);
+  for (const item of upstream) add(item.title,item.revision);
   for (const key of stages.slice(0, stages.indexOf(stage))) {
     const phase = target.frames[key];
-    const accepted = upstream
-      ? upstream.find(item => item.boardId === target.id && item.stage === key)?.result
-      : pickRecord(phase);
+    const accepted = upstream.find(item => item.boardId === target.id && item.stage === key)?.result;
     if (!accepted) continue;
     add(accepted.snapshot.caption, accepted.snapshot.revision, true);
     for (const { from, to } of phase.links || []) {
@@ -28,7 +26,7 @@ function stepInputs({target, stage, stages, upstream, thread, threadName, media}
       if (card) add(card.caption, activeRevision(card), true);
     }
   }
-  if (upstream) for (const item of thread) add(item.title,item.revision,true);
+  for (const item of thread) add(item.title,item.revision,true);
   // Drafts of different gates often share a title, so each file is named after its gate too.
   for (const item of thread) {
     const { file, view } = media(item.revision);
@@ -136,14 +134,14 @@ export function buildAgentBrief({target, stage, stages, labels, selected, relate
   const laneShared = shared.filter((note) => note.global !== true), globalShared = shared.filter((note) => note.global === true);
   const { boardSummary, crossArrows } = describeBoard({ target, stage, stages, labels, shared, pinned });
   const { spatial, spatialData, brief, reviewView, reviewedName } = describeReview({ selected, revision, related, stage, media });
-  const sourceNotes = upstream?.map(({result, revision}) => [
+  const sourceNotes = upstream.map(({result, revision}) => [
     result?.rationale, revision.assessment?.summary, revision.notes,
     revision.cues?.map(c => `${c.time} s · ${c.label}`).join('\n'),
   ].filter(Boolean).join('\n')).filter(Boolean).join('\n');
   const threadName = item => `${item.boardId === target.id ? labels[item.stage] : 'Linked board'}: ${item.title}`;
   const base = thread.find(item => item.revision.id === related?.revision?.id);
   let context = [target.brief,
-    target.gates && `Mode: ${gates.modes[gates.gateMode(target, stage)]} · Gate: ${labels[stage]}`,
+    `Mode: ${gates.modes[gates.gateMode(target, stage)]} · Gate: ${labels[stage]}`,
     sourceNotes,
     thread.length && `This step's thread, oldest first. ${base && !selected ? `Build on "${threadName(base)}". ` : ''}The rest is reference:\n${
       thread.toReversed().map(item => `- ${threadName(item)}`).join('\n')}`,
@@ -171,7 +169,7 @@ export function buildAgentBrief({target, stage, stages, labels, selected, relate
   // Where this job came from and where its drafts return, stored with the job (survives renames, collapses, restarts).
   const route = { lane, laneName, card: selected?.id || '', cardName: selected?.caption || '', revision: revision?.id || '',
     notes: laneShared.map((note) => note.id), globalNotes: globalShared.map((note) => note.id) };
-  const gate = target.gates?.find(g=>g.id===stage);
-  return { stage, board: target.id, request: gate && gates.promptFor(gate) + (selected ? `\n\nChange this: ${pinnedNotes(revision)}` : ''), context, spatial, spatialData, revision: revisionID, dependencies: pinned, route,
+  const gate = target.gates.find(g=>g.id===stage);
+  return { stage, board: target.id, request: gates.promptFor(gate) + (selected ? `\n\nChange this: ${pinnedNotes(revision)}` : ''), context, spatial, spatialData, revision: revisionID, dependencies: pinned, route,
     inputs: includePicked ? stepInputs({target, stage, stages, upstream, thread, threadName, media}, inputs) : inputs };
 }

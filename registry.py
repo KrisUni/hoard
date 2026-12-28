@@ -145,9 +145,7 @@ MIGRATIONS = [
 
 TYPES = ("Environment", "Prop", "Character", "Material", "Texture", "Animation", "VFX",
          "Encounter", "Concept", "Capture", "Other")
-RECIPE_TYPES = {"asset": "Prop", "animation_layered": "Animation", "vfx_layered": "VFX",
-                "location": "Environment", "concept": "Concept", "material": "Material",
-                "animation": "Animation", "effect": "VFX", "encounter": "Encounter"}
+MODE_TYPES = {"asset": "Prop", "animation_layered": "Animation", "vfx_layered": "VFX"}
 KIND_MODES = json.loads(Path(__file__).with_name("workflow_defaults.json").read_text(encoding="utf-8"))["kindModes"]
 STAGES = {"concept": "Concept", "whitebox": "Whitebox", "detail": "Detail mesh",
           "base_color": "Base color", "textures": "Textures & materials",
@@ -158,17 +156,6 @@ STAGES = {"concept": "Concept", "whitebox": "Whitebox", "detail": "Detail mesh",
           "build": "Build", "surface": "Surface and motion", "material": "Material",
           "animation": "Animation", "effect": "VFX", "encounter": "Encounter",
           "game": "In-engine QA", "review": "Review"}
-RECIPE_STAGES = {
-    "asset": ["concept", "whitebox", "detail", "base_color", "textures", "game"],
-    "animation_layered": ["anim_brief", "key_poses", "timing", "anim_polish", "game"],
-    "vfx_layered": ["vfx_concept", "vfx_shape", "vfx_color", "vfx_shaders", "game"],
-    "location": ["concept", "whitebox", "build", "surface", "game", "review"],
-    "concept": ["concept"],
-    "material": ["material", "game", "review"],
-    "animation": ["animation", "game", "review"],
-    "effect": ["effect", "game", "review"],
-    "encounter": ["encounter", "game", "review"],
-}
 # Roles that a person can attach explicitly, beside those derived from revisions.
 ROLES = {"concept_art", "image", "blender_source", "blender_object", "source_mesh", "preview_3d",
          "unreal", "material", "texture", "animation", "vfx", "capture", "archive", "other"}
@@ -222,9 +209,6 @@ def _clean(value, field, allowed=None):
     return value
 
 
-STAGE_ORDER = {stage: i for stages in RECIPE_STAGES.values() for i, stage in enumerate(stages)}
-
-
 def _lead(rows, boards):
     """The placement that speaks for an asset among rows on one board (rows in creation order)."""
     return max(enumerate(rows), key=lambda item: (
@@ -259,10 +243,8 @@ class _Boards:
         return next((g.get("label") for g in gates if g.get("id") == stage), STAGES.get(stage))
 
     def order(self, board_id, stage):
-        gates = self.boards.get(board_id, {}).get("gates")
-        if gates:
-            return next((i for i, g in enumerate(gates) if g.get("id") == stage), -1)
-        return STAGE_ORDER.get(stage, -1)
+        gates = self.boards.get(board_id, {}).get("gates") or []
+        return next((i for i, g in enumerate(gates) if g.get("id") == stage), -1)
 
     def frame(self, board_id, stage):
         board = self.boards.get(board_id)
@@ -423,9 +405,8 @@ def _protected(db, boards):
         cards = [{k: v for k, v in card.items() if k not in ("x", "y", "w", "h")}
                  for card in frame.get("cards", []) if isinstance(card, dict) and card.get("id") == key[2]]
         approvals = [a for a in frame.get("approvals") or [] if isinstance(a, dict) and a.get("cardId") == key[2]]
-        # Lighting another path moves the pick, which is not a change to the asset. Classic boards have no paths.
-        view = (None, None) if (boards.boards.get(key[0]) or {}).get("gates") else (boards.choice(*key), boards.preference(*key))
-        result[(row["asset_id"], *key)] = (cards, approvals, *view, boards.boards[key[0]].get("parent"))
+        # Lighting another path moves the pick, which is not a change to the asset.
+        result[(row["asset_id"], *key)] = (cards, approvals, boards.boards[key[0]].get("parent"))
     return result
 
 
@@ -542,7 +523,7 @@ class Registry:
                 board = boards.boards[board_id]
                 revision = next((r for r in card["revisions"] if isinstance(r, dict)), {})
                 name = (_text(card.get("caption")) or _text(revision.get("title")) or "Untitled asset")[:MAX_TEXT]
-                kind = RECIPE_TYPES.get(gate_mode(board, stage) or board.get("recipe"), "Other")
+                kind = MODE_TYPES.get(gate_mode(board, stage), "Other")
                 db.execute("INSERT INTO hoard_assets (id, name, type) VALUES (?, ?, ?)", (asset, name, kind))
                 created += 1
             bound[key] = asset

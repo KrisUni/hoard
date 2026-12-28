@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_bridge import PairedBridge
+from classic_boards import add_gates
 from config import Config
 from registry import _Boards
 import gate_control
@@ -53,16 +54,16 @@ class GateControlTest(unittest.TestCase):
                 check_move(gates, index, destination)
         check_move(gates, 2, 1)
 
-    def test_all_paired_clients_see_classic_boards_but_private_subtrees_stay_hidden(self):
+    def test_all_paired_clients_see_boards_but_private_subtrees_stay_hidden(self):
         ws = self.state.workspace
-        public = dict(id="classic", title="Walk", frames={"concept": {"cards": []}})
+        public = dict(id="walk", title="Walk", frames={"concept": {"cards": []}})
+        add_gates({"boards": [public]})
         private = dict(self.board, id="hidden", title="Hidden", control="")
         child = dict(public, id="linked", title="Child", parent={"boardId": "hidden"})
         ws.save("boards", self.request["revision"], {"boards": [public, private, child]})
         for agent in (self.codex, self.claude):
             boards = agent.call("gates", {})["boards"]
-            self.assertEqual([b["board"] for b in boards], ["classic"])
-            self.assertTrue(boards[0]["classic"])
+            self.assertEqual([b["board"] for b in boards], ["walk"])
             self.assertNotIn("Hidden", agent.call("hello", {})["project"])
 
     def test_scoped_delivery(self):
@@ -231,6 +232,7 @@ class GateControlTest(unittest.TestCase):
         ws = self.state.workspace
         boards = {"test": self.board, **{key: dict(id=key, title=key, frames={"concept": {"cards": []}})
                                          for key in ("source", "reference", "other")}}
+        add_gates({"boards": list(boards.values())})
         self.board["parent"] = dict(boardId="source", stage="concept", cardId="c", revisionId="r")
         reference = dict(board="reference", stage="concept", card="c", revision_id="r")
 

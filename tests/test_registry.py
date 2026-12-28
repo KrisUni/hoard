@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from classic_boards import add_gates
 from gate_control import check_lock
 from registry import AssetLocked, MIGRATIONS, Registry
 from workspace import Workspace
@@ -21,9 +22,11 @@ def card(cid, *revisions, current=None, caption=None, **extra):
 
 
 def board(bid, frames, **extra):
-    return {"id": bid, "title": bid.title(), "recipe": "location", "stage": "concept",
-            "frames": {stage: {"cards": cards, "approvals": [], "approvalId": None}
-                       for stage, cards in frames.items()}, **extra}
+    result = {"id": bid, "title": bid.title(), "recipe": "location", "stage": "concept",
+              "frames": {stage: {"cards": cards, "approvals": [], "approvalId": None}
+                         for stage, cards in frames.items()}, **extra}
+    add_gates({"boards": [result]})
+    return result
 
 
 def choose(frame, card_id, revision_id, dependencies=()):
@@ -59,7 +62,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(result, {"assets": 1, "created": 1, "revisions": 1})
         self.assertEqual(self.workspace.load("boards"), before)
         tower = self.asset_for("east", "concept", "tower")
-        self.assertEqual((tower["name"], tower["type"], tower["status"]), ("tower", "Environment", "draft"))
+        self.assertEqual((tower["name"], tower["type"], tower["status"]), ("tower", "Prop", "draft"))
         self.assertEqual(tower["currentRevision"], 1)
         self.assertEqual(tower["representationList"][0]["role"], "concept_art")
         self.assertEqual(tower["thumbnail"], "/storyboard-art/concept.jpg")
@@ -416,7 +419,6 @@ class RegistryTests(unittest.TestCase):
         before = self.workspace.load("boards")
         for change in (
                 lambda f: f["cards"].pop(0),
-                lambda f: f.update(pick=None, pickInfo=None),
                 lambda f: f["cards"][0]["revisions"][0].update(url="/drafts/new.glb"),
                 lambda f: f["cards"][0]["revisions"].append(revision("agent", jobId="job-1")),
                 lambda f: f["cards"][0].update(branch="new"),

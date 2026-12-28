@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {appTitle} from '../web/version.js';
 import {mountMap} from '../web/map.js';
+import {withGates} from './with-gates.mjs';
 
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 const {window, document} = parseHTML('<html data-version="2.10"><body><main></main></body></html>');
@@ -28,21 +29,18 @@ const gesture = (target, dx, dy) => {
 };
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, char =>
   ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[char]);
-const east = {id: 'east', title: 'East approach', recipe: 'location', stage: 'whitebox', frames: {
+const [east, west] = withGates({boards: [{id: 'east', title: 'East approach', recipe: 'location', stage: 'whitebox', frames: {
   concept: {pick: 'tower', approvalId: 'approved', approvals: [{id: 'approved'}], cards: [
     {id: 'first', revisions: [{id: 'first', url: '/causeway.jpg'}]},
     {id: 'tower', revisionId: 'current', revisions: [{id: 'old', url: '/old.jpg'}, {id: 'current', url: '/tower.jpg'}]},
   ]},
   whitebox: {pick:'w',cards:[{id:'w',revisionId:'v',revisions:[{id:'v'}]}]},
-}};
-const west = {id: 'west', title: 'West passage', recipe: 'location', stage: 'concept', frames: {}};
-const stages = {concept: {label: 'Concept'}, whitebox: {label: 'Whitebox'}, build: {label: 'Build'}};
-const recipes = {location: {label: 'Location or mesh', stages: ['concept', 'whitebox', 'build']}};
+}}, {id: 'west', title: 'West passage', recipe: 'location', stage: 'concept', frames: {}}]}).boards;
 let saved;
 let created = false;
 const opened = [], renamed = [];
 const mount = (boards, layout) => mountMap(root, {
-  boards, layout, project: 'Archtree', stages, recipes, esc,
+  boards, layout, project: 'Archtree', esc,
   preview: revision => revision ? `<img src="${esc(revision.url)}">` : '',
   stale: approval => approval.cardId === 'w',
   openBoard: (id, rect) => opened.push({id, rect}),

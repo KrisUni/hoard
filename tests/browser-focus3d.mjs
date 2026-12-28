@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { glb } from './glb-fixture.mjs';
+import {withGates} from './with-gates.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -39,7 +40,7 @@ try {
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.whitebox = frame([card('white', 'Bridge whitebox', whiteURL)]);
   frames.build = frame([card('build', 'Bridge build', buildURL)]);
-  const boards = { activeBoard: 'e2e', boards: [{ id: 'e2e', title: 'E2E bridge', recipe: 'location', stage: 'whitebox', brief: '', frames }] };
+  const boards = withGates({ activeBoard: 'e2e', boards: [{ id: 'e2e', title: 'E2E bridge', recipe: 'location', stage: 'whitebox', brief: '', frames }] });
   const current = await (await fetch(`${origin}/api/workspace/boards`)).json();
   const saved = await fetch(`${origin}/api/workspace/boards`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: current.revision, data: boards }) });
   assert.ok(saved.ok, 'board saved');

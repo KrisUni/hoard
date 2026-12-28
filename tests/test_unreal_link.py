@@ -22,6 +22,7 @@ import zlib
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from classic_boards import add_gates  # noqa: E402
 from config import Config  # noqa: E402
 import server  # noqa: E402
 import fake_unreal  # noqa: E402
@@ -57,8 +58,10 @@ def boards():
               "rotation": [0.766044, 0.642788, 0, 0], "euler": [80, 0, 0], "target": [0, 0, 0], "lens": 35, "sensor": 36,
               "fov": 32.269, "aspect": 1.777778, "units": "metres", "axes": "z-up"}
     game = {"cards": [], "approvals": [], "approvalId": None}
-    return {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "build", "cameras": [camera],
+    data = {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "build", "cameras": [camera],
                         "frames": {"build": frame, "game": game}}]}
+    add_gates(data)
+    return data
 
 
 def tree_digest(folder):

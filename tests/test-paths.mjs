@@ -4,6 +4,7 @@ const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
 import {followPath, nextOnPath, strings} from '../web/paths.js';
 import * as gates from '../web/gates.js';
+import {withGates} from './with-gates.mjs';
 const {window,document}=parseHTML('<html><body><main></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 globalThis.FormData=class{
@@ -70,8 +71,8 @@ Object.assign(f.geometry,{cards:[G1],pick:'G1',approvalId:approve(f.geometry,G1,
   assert.deepEqual([next('geometry','U',1),next('concept','B',-1)],[undefined,undefined],'nothing past an end');
 }
 
-const classic={id:'classic',title:'Classic concept',brief:'',stage:'concept',recipe:'concept',frames:{concept:gates.emptyFrame()}};
-let state={revision:1,data:{activeBoard:'b',boards:[board,classic]}};
+const plain={id:'plain',title:'Concept only',brief:'',stage:'concept',recipe:'concept',frames:{concept:gates.emptyFrame()}};
+let state={revision:1,data:withGates({activeBoard:'b',boards:[board,plain]})};
 let pauseSave;
 function holdNextRun() {
   let release;
@@ -179,10 +180,10 @@ q('dialog [name=note]').value='Longer legs';
 await submit();
 await until(()=>!pauseSave,'delayed save reaches the server');
 editor.goToMap();
-q('[data-map-board=classic]').click();
+q('[data-map-board=plain]').click();
 assert.equal(requests.length,0);
 release();
-await until(()=>state.data.activeBoard==='classic' && (jobs.length || frames().whitebox.run?.error),'the delayed launch settles');
+await until(()=>state.data.activeBoard==='plain' && (jobs.length || frames().whitebox.run?.error),'the delayed launch settles');
 assert.equal(requests.length,1,frames().whitebox.run?.error);
 assert.equal(requests[0].brief.board,'b');
 assert.equal(requests[0].brief.stage,'whitebox');

@@ -320,7 +320,7 @@ def upstream(board, stage, models=None, skipped=(), previews=None):
     if mode == "asset":
         mesh = next((pin for _, pin in meshes if pin != bake), bake)  # UVs go on the geometry. The sculpt is baked onto it.
         primary = (direction if kind == "whitebox" else mesh) or primary
-    elif mode:  # Classic boards have no mode.
+    else:
         model = next((pin for key, pin in meshes if KIND_MODES.get(key) == "asset"), None)
         if mode == "vfx_layered":
             motion = next((pin for key, pin, _ in choices if KIND_MODES.get(key) == "animation_layered"), None)

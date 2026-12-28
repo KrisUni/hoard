@@ -1,11 +1,10 @@
-// A classic six-phase location board with picture drafts, for board tests.
-import {RECIPES, STAGES} from '../web/board-stages.js';
+// A six-phase location board with picture drafts, for board tests.
+import {withGates} from './with-gates.mjs';
 
 export function sampleData() {
   const board = { id: 'east-approach', title: 'East approach', recipe: 'location', stage: 'concept', parent: null,
     brief: 'Ruined Gothic crossing. Keep the doorway visible from the first step. Leave the central path exposed.',
-    frames: Object.fromEntries(RECIPES.location.stages.map(stage =>
-      [stage, { cards: [], pick: null, evidence: {}, approvals: [], approvalId: null }])) };
+    frames: { concept: { cards: [], pick: null, evidence: {}, approvals: [], approvalId: null } } };
   const frame = board.frames.concept;
   const art = [
     ['causeway', 'Root causeway', 0, 62, 235, 225, 'A'],
@@ -17,7 +16,7 @@ export function sampleData() {
   frame.cards.push({ id: 'keep', kind: 'note', x: 983, y: 29, w: 227, h: 153, caption: 'Keep',
     text: 'The doorway must be visible from the first step. Keep the crossing exposed.', private: true });
   frame.pick = 'tower';
-  return { activeBoard: board.id, boards: [board] };
+  return withGates({ activeBoard: board.id, boards: [board] });
 }
 
 const examples = {
@@ -56,7 +55,7 @@ const placements = {
   game:[[0,8,737,414],[768,0,426,240],[785,320,350,145]],
 };
 
-export function populateExample(board, stages = STAGES) {
+export function populateExample(board) {
   board.walkthrough = true;
   const pins = [];
   for (const [stage, frame] of Object.entries(board.frames)) {
@@ -75,7 +74,7 @@ export function populateExample(board, stages = STAGES) {
     }
     const card = frame.cards.find(item => item.id === frame.pick);
     const revision = card.revisions[0];
-    const checks = Object.fromEntries(stages[stage].checks.map(check => [check, true]));
+    const checks = Object.fromEntries(board.gates.find(gate => gate.id === stage).checks.map(check => [check, true]));
     revision.dependencies=[...pins];
     frame.pickInfo={by:'person', revisionId:revision.id};
     frame.evidence[revision.id] = {...checks};

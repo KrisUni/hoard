@@ -4,6 +4,7 @@ const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
 import {acceptsChatWork,addChatWork,chatWork,createBoardSave} from '../web/board-save.js';
 import * as gates from '../web/gates.js';
+import {withGates} from './with-gates.mjs';
 const {window,document}=parseHTML('<html><body><main></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 globalThis.FormData=class{
@@ -26,7 +27,7 @@ const knight=gates.install({id:'knight',recipe:'asset',title:'Knight',brief:''},
 const A=card('A','/a.png');
 Object.assign(knight.frames.concept,{cards:[A],pick:'A',approvalId:'ok',
   approvals:[{id:'ok',cardId:'A',revisionId:'A-1',checks:{},dependencies:[],snapshot:{caption:'A',revision:A.revisions[0],notes:[]}}]});
-const plain=id=>({id,title:id,brief:'',stage:'concept',recipe:'concept',frames:{concept:gates.emptyFrame()}});
+const plain=id=>withGates({boards:[{id,title:id,brief:'',stage:'concept',recipe:'concept',frames:{concept:gates.emptyFrame()}}]}).boards[0];
 let state={revision:1,data:{activeBoard:'knight',boards:[knight,plain('other'),plain('spare')]}};
 let holdSave, holdRead, refuses, offline=false;
 const jobs=[], launched=[];

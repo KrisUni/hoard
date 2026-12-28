@@ -62,11 +62,6 @@
   overflow-wrap: anywhere;
 }
 .sb-production-label strong { line-height: 1.15; }
-.sb-production-stage.is-locked .sb-stagecard {
-  filter: grayscale(1);
-  opacity: .64;
-}
-.sb-production-stage.is-locked .sb-production-step { color: var(--sb-soft); }
 .sb-production-canvas {
   --sb-map-height: 86px;
   align-items: center;

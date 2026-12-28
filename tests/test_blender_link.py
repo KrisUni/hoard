@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "extension" / "blender"))
 from config import Config
+from classic_boards import add_gates
 import connections
 import server
 import client as extension_client  # the extension's own HTTP client, pure Python
@@ -52,8 +53,10 @@ def boards(blend_url="/drafts/" + "a" * 64 + ".blend", locked_caption="Bridge"):
     camera = {"id": "cam-1", "name": "Front", "projection": "perspective", "position": [0, -10, 0],
               "rotation": [0.707107, 0.707107, 0, 0], "euler": [90, 0, 0], "target": [0, 0, 0], "lens": 50,
               "sensor": 36, "fov": 22.895, "aspect": 1.777778, "units": "metres", "axes": "z-up"}
-    return {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "whitebox", "cameras": [camera],
+    data = {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "whitebox", "cameras": [camera],
                         "frames": {"whitebox": frame}}]}
+    add_gates(data)
+    return data
 
 
 class HoardFixture(unittest.TestCase):

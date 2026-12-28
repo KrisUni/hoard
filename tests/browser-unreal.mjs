@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { glb } from './glb-fixture.mjs';
+import {withGates} from './with-gates.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -47,7 +48,7 @@ try {
   const look = { id: 's-1', title: 'Stone look', url: upload.url, sha256: upload.sha256, kind: 'Craft draft', created: '2026-12-02T10:00:00Z' };
   frames.surface = { ...frame([{ id: 'look', kind: 'draft', x: 20, y: 10, w: 300, h: 190, caption: 'Stone look', revisionId: 's-1', revisions: [look] }]),
     pick: 'look', pickInfo: { by: 'person', revisionId: 's-1' } };
-  const boards = { activeBoard: 'ue', boards: [{ id: 'ue', title: 'Harbor crossing', recipe: 'location', stage: 'build', brief: '', frames, cameras: [] }] };
+  const boards = withGates({ activeBoard: 'ue', boards: [{ id: 'ue', title: 'Harbor crossing', recipe: 'location', stage: 'build', brief: '', frames, cameras: [] }] });
   const current = await api('/api/workspace/boards');
   await api('/api/workspace/boards', { revision: current.body.revision, data: boards });
   const stored = async () => (await api('/api/workspace/boards')).body.data.boards[0];
