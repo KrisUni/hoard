@@ -472,8 +472,7 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
         inputs.insert(1, dict(name="selection.glb", url=selected["url"]))
         prompt = ("Edit only selection.glb (input 2). The full first input is for alignment and reference. "
                   "Return just the selected nodes in their original coordinate system with the same exact names. "
-                  "Hoard combines them locally with every untouched part. Preserve existing texture maps. "
-                  "Use .parts.json if the selection has an editable parts file.\n" +
+                  "Hoard combines them locally with every untouched part. Preserve existing texture maps.\n" +
                   (note or "Follow the saved review notes and spatial annotations."))
     context.append(spatial)
     summary = "\n".join(dict.fromkeys(line for line in context if line))

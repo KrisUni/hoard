@@ -1527,7 +1527,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     return [
       ...Array.from(removed, (object) => ({ node: nodeOf(object), remove: true })),
       ...changed.map((object) => ({ node: nodeOf(object), translation: object.position.toArray(),
-        rotation: object.quaternion.toArray(), scale: object.scale.toArray(), euler: worldOf(object).euler })),
+        rotation: object.quaternion.toArray(), scale: object.scale.toArray() })),
     ];
   }
   const signature = () => JSON.stringify([reviewData(), modelChanges(), lights]);

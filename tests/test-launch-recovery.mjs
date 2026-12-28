@@ -54,7 +54,7 @@ assert.equal(frame.run,undefined);
 let posted;
 for (const id of ['codex','antigravity','claude']) {
   posted = undefined;
-  const methods = ['python','hoard',...(id==='claude'?['blender']:[])];
+  const methods = [...(id==='claude'?['blender']:[]),'python'];
   globalThis.fetch = async (path,options) => {
     if (path==='/api/connections') return result({clients:[{id,kind:'agent',connected:true,automatic:true,buildMethods:methods}]});
     posted=JSON.parse(options.body);

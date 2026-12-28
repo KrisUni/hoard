@@ -39,7 +39,7 @@ Your saved markup, cues and 3D notes go with the request. Previews appear in the
 
 ## Who does the work and who pays
 
-By default the chat that sends a `run` does the work, so its cost is part of that chat. To let Hoard start its own CLI run, as the Make button does, add all three of `launch=true`, `agent` (`claude`, `codex` or `antigravity`) and `build_with` (`blender` or `python`). That run is charged to your account for that CLI. It uses the model set on the gate, or else the one in Connections. Only ask for it when the user did.
+By default the chat that sends a `run` does the work, so its cost is part of that chat. To let Hoard start its own CLI run, as the Make button does, add `launch=true` and `agent` (`claude`, `codex` or `antigravity`). `build_with` can be `blender` or `python`. Without it Hoard uses Blender where that agent can, otherwise Python. The Make button and the Ask agent form have the same default. That run is charged to your account for that CLI. It uses the model set on the gate, or else the one in Connections. Only ask for it when the user did.
 
 - The `agent` must be paired in Connections and its CLI installed. `blender` needs Claude Code and Blender.
 - Hoard refuses a launch while any CLI run it started is active, on any board. The same request ID never starts a second run.
@@ -86,7 +86,7 @@ To have a second agent check the drafts of a gate, open **Gates → Edit** and t
 
 ## Small changes
 
-Choose **Alternate → Limit edits to named parts**, or send a single-gate MCP request with `card`, `revision_id`, `note` and `only_parts` such as `["Neck"]`. The first file is the full reference. Edit the second file, `selection.glb`, and keep the exact names. Hoard assembles the selected nodes with the untouched original nodes locally. A model with embedded Hoard parts should return a parts file. Leave the selection empty for rigged models, animation, hierarchies, unsupported extensions, additions or renames. Check the assembled boundaries and shared textures before approval.
+Choose **Alternate → Limit edits to named parts**, or send a single-gate MCP request with `card`, `revision_id`, `note` and `only_parts` such as `["Neck"]`. The first file is the full reference. Edit the second file, `selection.glb`, and keep the exact names. Hoard assembles the selected nodes with the untouched original nodes locally. Leave the selection empty for rigged models, animation, hierarchies, unsupported extensions, additions or renames. Check the assembled boundaries and shared textures before approval.
 
 ## Comparing cost
 

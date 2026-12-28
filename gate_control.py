@@ -217,7 +217,7 @@ def launched(db):
 
 
 def _check_launch(db, payload):
-    """A run that Hoard starts itself costs extra, so nothing about it is assumed.
+    """A run that Hoard starts itself costs extra, so the agent that is charged is never assumed. jobs.py fills in build_with.
 
     One at a time also keeps a launched CLI, which may load this connector too, from starting another."""
     if "launch" in payload and type(payload["launch"]) is not bool:
@@ -228,7 +228,7 @@ def _check_launch(db, payload):
         return
     from connections import AGENTS
     if payload.get("agent") not in list(AGENTS) or payload.get("build_with") not in ("blender", "python"):
-        raise ValueError(f"To launch, choose an agent ({', '.join(AGENTS)}) and build_with (blender or python).")
+        raise ValueError(f"To launch, choose an agent ({', '.join(AGENTS)}). build_with can be blender or python.")
     if payload["build_with"] == "blender" and payload["agent"] != "claude":
         raise ValueError("Only a direct Claude Code run can build with Blender.")
     if launched(db):

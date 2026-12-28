@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_bridge import PairedBridge
 from cli_runner import UnfinishedRun
 from config import Config
-from parts import FORMAT, build_glb
+from boxes import boxes
 from server import build_server
 from workspace_backup import export_workspace
 
@@ -185,7 +185,7 @@ class ConnectionTest(unittest.TestCase):
             self.start()
             self.assertEqual(run.call_count,1)
 
-    def test_blender_is_used_only_when_chosen_and_found(self):
+    def test_a_run_uses_blender_when_it_can_unless_told_otherwise(self):
         with patch("connections.executable", return_value="/fake/client"), patch("jobs.executable", return_value="/fake/client"), \
                 patch("cli_runner.run_client", return_value=([("draft.png", b"draft")], [])) as run:
             self.connect("claude")
@@ -193,18 +193,28 @@ class ConnectionTest(unittest.TestCase):
             jobs.blender = None
             with self.assertRaises(HTTPError):
                 self.request("jobs", self.brief(agent="claude", launch=True, buildWith="blender"))
-            jobs.blender = "/fake/blender"
-            for choice, blender in (({"buildWith": "blender"}, "/fake/blender"), ({}, None)):
-                task = self.request("jobs", self.brief(agent="claude", launch=True, **choice))
+            self.connect("codex")
+            for agent, choice, found, used in (
+                    ("claude", {}, "/fake/blender", "blender"), ("claude", {}, None, "python"),
+                    ("claude", {"buildWith": "python"}, "/fake/blender", "python"),
+                    ("codex", {}, "/fake/blender", "python")):
+                jobs.blender = found
+                task = self.request("jobs", self.brief(agent=agent, launch=True, **choice))
+                self.assertEqual(task["buildWith"], used)
                 for _ in range(120):
                     if self.request("jobs/" + task["id"])["status"] == "ready":
                         break
                     time.sleep(.025)
-                self.assertEqual(run.call_args.args[5], blender)
+                self.assertEqual(run.call_args.args[5], "/fake/blender" if used == "blender" else None)
+            # Runs of earlier versions can have no method. A retry gets the current default.
+            with jobs._connect(write=True) as db:
+                old = jobs._get(db, task["id"])
+                del old["buildWith"]
+                jobs._save(db, {**old, "status": "failed"})
+            self.assertEqual(self.request(f"jobs/{task['id']}/retry", {"requestId": "f" * 32})["buildWith"], "python")
 
     def test_scripts_stay_with_their_draft_and_its_hand_edited_copy(self):
-        model = build_glb({"format": FORMAT, "parts": [
-            {"name": name, "shape": "box", "position": [0, 0, 0], "size": [1, 1, 1]} for name in ("Head", "Handle")]})
+        model = boxes(Head=(1, 1, 1), Handle=(1, 1, 1))
         with patch("connections.executable", return_value="/fake/client"), patch("jobs.executable", return_value="/fake/client"), \
                 patch("cli_runner.run_client", return_value=([("mace.glb", model)], [("build.py", b"spikes = 8")])) as run:
             self.connect("claude")
@@ -225,8 +235,7 @@ class ConnectionTest(unittest.TestCase):
             self.assertEqual([result["name"] for result in task["results"]], ["mace.glb"])
             made = task["results"][0]["url"]
             edited = self.request("model-edit", {"url": made, "changes": [{"node": 0, "remove": True}]})["url"]
-            other = self.httpd.RequestHandlerClass.state.workspace.upload("sword.glb", build_glb({"format": FORMAT, "parts": [
-                {"name": "Blade", "shape": "box", "position": [0, 0, 0], "size": [1, 1, 1]}]}))["url"]
+            other = self.httpd.RequestHandlerClass.state.workspace.upload("sword.glb", boxes(Blade=(1, 1, 1)))["url"]
             self.stop()
             self.start()
             original, changed, unrelated = finish(made, edited, other)[1]
@@ -236,7 +245,7 @@ class ConnectionTest(unittest.TestCase):
 
     def test_a_materials_script_runs_again_on_a_new_mesh_without_an_agent(self):
         def mesh(size, name="Blade"):
-            return build_glb({"format": FORMAT, "parts": [{"name": name, "shape": "box", "position": [0, 0, 0], "size": [size, 1, 1]}]})
+            return boxes(**{name: (size, 1, 1)})
         script = b"""
 from pathlib import Path
 from model_view import _open, render
@@ -298,8 +307,7 @@ render('output/sword.glb', 'view.png')
             self.assertEqual(run.call_count, 1)
 
     def test_a_report_stays_with_its_draft_and_a_failed_run_keeps_its_model(self):
-        model = build_glb({"format": FORMAT, "parts": [
-            {"name": "Head", "shape": "box", "position": [0, 0, 0], "size": [1, 1, 1]}]})
+        model = boxes(Head=(1, 1, 1))
         def done(exe, job, inputs, cancelled, progress, blender):
             progress.report = "The eyes are a guess."
             return [("mace.glb", model)], []

@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cli_runner
-import parts
+from boxes import boxes
 from jobs import MAX_INPUT
 from progress import Progress
 
@@ -206,23 +206,19 @@ class LocalAgentRunnerTest(unittest.TestCase):
 
     def test_a_claude_run_reports_each_action_and_its_model_so_far(self):
         seen = self.root / "seen"
+        model = boxes(Deck=(1, 1, 1))
         client = self.fixture(f"""
             import json, time
             from pathlib import Path
-            part = {{"name": "Deck", "shape": "box", "position": [0, 0, 0], "size": [1, 1, 1]}}
-            text = json.dumps({{"file_path": "/x/output/deck.parts.json", "content": json.dumps({{"format": "hoard-parts-v1", "parts": [part] * 2}})}})
             send = lambda event: print(json.dumps(event), flush=True)
-            partial = lambda event: send({{"type": "stream_event", "event": event}})
             use = lambda name, values: send({{"type": "assistant", "message": {{"content": [{{"type": "tool_use", "name": name, "input": values}}]}}}})
             send({{"type": "assistant", "message": {{"content": [{{"type": "text", "text": "Blocking out the deck."}}]}}}})
             use("Read", {{"file_path": "/x/inputs/input-1.png"}})
-            partial({{"type": "content_block_start", "content_block": {{"type": "tool_use", "name": "Write"}}}})
-            for start in range(0, len(text), 7):
-                partial({{"type": "content_block_delta", "delta": {{"type": "input_json_delta", "partial_json": text[start:start + 7]}}}})
+            use("Write", {{"file_path": "/x/build.py"}})
             use("Bash", {{"command": "echo private-token", "description": "Render the deck"}})
-            output = Path("output/deck.parts.json")
-            output.write_text('{{"format": "hoard-parts-v1", "parts": [')
-            output.write_text(json.dumps({{"format": "hoard-parts-v1", "parts": [part]}}))
+            output = Path("output/deck.glb")
+            output.write_bytes({model[:40]!r})
+            output.write_bytes({model!r})
             while not Path({str(seen)!r}).exists():
                 time.sleep(.02)
             print(json.dumps({{"type":"result","usage":{{"input_tokens":123,"output_tokens":45}}}}), end="")
@@ -239,7 +235,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
         self.assertEqual(drafts, [("deck.glb", progress.model)])
         public = progress.public()
         self.assertEqual([line["text"] for line in public["lines"]],
-                         ["Blocking out the deck.", "Looking at Bell tower", "Writing parts: 2", "Running a command"])
+                         ["Blocking out the deck.", "Looking at Bell tower", "Writing build.py", "Running a command"])
         self.assertEqual([(line["text"], line["said"]) for line in progress.log()][::3],
                          [("Blocking out the deck.", True), ("Render the deck", False)])
         self.assertEqual(public["model"], 1)
@@ -320,7 +316,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
             import json, subprocess, sys
             prompt = json.loads(sys.stdin.readline())["message"]["content"][0]["text"]
             assert "--allowedTools=Bash(./blender:*)" in sys.argv
-            assert "./blender --python work/build.py" in prompt and "hoard-parts-v1" not in prompt
+            assert "./blender --python work/build.py" in prompt and "model_writer.py" not in prompt
             subprocess.run(["./blender", "--python", "work/build.py"], check=True)
             from pathlib import Path
             Path("work/build.py").write_text("spikes = 8")
@@ -436,8 +432,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
                     assert Path(script).read_text() == "spikes = 8"
             assert not Path("outside.py").exists()
         """)
-        part = {"name": "Spike", "shape": "box", "position": [0, 0, 0], "size": [1, 1, 1]}
-        model = parts.build_glb({"format": parts.FORMAT, "parts": [part]})
+        model = boxes(Spike=(1, 1, 1))
         moved = {"object": "Spike", "proposed": {"location": [0, 0, 5], "euler": [0, 0, 0], "scale": [1, 1, 1]}}
         review = json.dumps({"model": {"file": "/drafts/mace.glb"}, "transforms": [moved]}).encode()
 
@@ -458,7 +453,7 @@ class LocalAgentRunnerTest(unittest.TestCase):
         self.assertNotIn("scripts", sword)
         self.assertTrue(seen(True, inputs)[0][0]["editedSinceScripts"])
         moved_by_hand = seen(False, [*inputs, ("Review", review)])[0][0]
-        self.assertTrue(moved_by_hand["editedSinceScripts"] and moved_by_hand["editsApplied"])
+        self.assertTrue(moved_by_hand["editedSinceScripts"])
         self.assertEqual(seen(False, inputs, "../../outside.py")[0][0]["scripts"], ["inputs/input-1-scripts/outside.py"])
 
 

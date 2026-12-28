@@ -2,6 +2,7 @@
 // One instance per mounted editor. What may start, where a draft goes and how a run looks stay in the editor.
 // Work is found by its IDs after every wait, because undo and a refresh replace the board objects.
 import { createRunMonitor } from './run-monitor.js';
+import { BUILD_LABELS } from './steps.js';
 import { dropRun, failRun, findRun, runsOf, setRuns } from './runs.js';
 
 // The editor passes these for the results:
@@ -46,7 +47,7 @@ export function createBoardRuns({ getData, saves, runAgent, render, paused, onPo
       if (!current()) return;
       starting.set(id, 'launching');
       const job = await runAgent(brief, request, id, buildWith, { ...options, boardRevision: saves.revision });
-      if (current()) current().agentName = [job.agentName, job.model, job.buildWith === 'python' ? 'Python script' : job.buildWith && 'Blender'].filter(Boolean).join(' · ');
+      if (current()) current().agentName = [job.agentName, job.model, BUILD_LABELS[job.buildWith]].filter(Boolean).join(' · ');
       else await cancelJob(id);
     } catch (error) {
       if (current()) {

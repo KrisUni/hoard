@@ -499,14 +499,17 @@ class Jobs:
                 if type(value) is not int or not 0 <= value <= maximum:
                     raise ValueError("Invalid review limit.")
                 payload[field] = value
-        if route.get("buildWith") == "python" and launch:
-            payload["buildWith"] = "python"
-        elif route.get("buildWith"):
-            if route["buildWith"] != "blender" or agent != "claude" or not launch:
+        if launch:
+            methods = build_methods(agent, self.blender)
+            payload["buildWith"] = route.get("buildWith") or methods[0]
+            if payload["buildWith"] == "blender" and agent != "claude":
                 raise ValueError("Only a direct Claude Code run can build with Blender.")
-            if "blender" not in build_methods(agent, self.blender):
+            if payload["buildWith"] == "blender" and "blender" not in methods:
                 raise ValueError("Blender was not found or is unsupported on this platform. Install it, restart Hoard, or build without Blender.")
-            payload["buildWith"] = "blender"
+            if payload["buildWith"] not in methods:
+                raise ValueError(f"Choose a build method: {', '.join(methods)}.")
+        elif route.get("buildWith"):
+            raise ValueError("Only a direct run has a build method.")
         handle = body.get("commandHandle")
         if "commandHandle" in body and (parent or not agent or not _token(handle)):
             raise ValueError("A gate command requires an assigned job.")
@@ -1105,6 +1108,8 @@ class Jobs:
                 return server_runs.create_board(self.workspace, db, client, signature, body,
                                                 getattr(self.connections.cfg, "base", self.root.parent))
         if op in ("gates", "gate_command", "command_status"):
+            if body.get("launch") is True and body.get("agent") in list(AGENTS):
+                body.setdefault("build_with", build_methods(body["agent"], self.blender)[0])
             launches = []
             with self._connect(write=op != "gates") as db:
                 result = gate_control.paired(db, self.workspace.load("boards"), client, signature, body,

@@ -4,6 +4,7 @@ import {openConnections} from './connections.js';
 import {pickModel} from './model-picker.js';
 import {spatialFileNames, spatialFiles, spatialInstructions} from './spatial.js';
 import {validSpatialData} from './spatial3d.js';
+import {BUILD_LABELS} from './steps.js';
 
 const STATUS = {
   queued: 'Queued', working: 'Working', ready: 'Ready to review',
@@ -260,7 +261,7 @@ export function openAgent({stage, board, revision = '', request = '', context = 
           <button type="button" class="agent-launch" aria-describedby="agent-launch-note" hidden>Run with CLI</button>
         </div>
         <p id="agent-launch-note" class="agent-muted agent-launch-note" hidden>
-          Running sends the instructions and selected files to your provider and may use credits. The CLI starts in a temporary folder with your client’s normal permissions. You review and add drafts to the board yourself.
+          Running sends the instructions and selected files to your provider and may use credits. The CLI starts in a temporary folder with your client’s normal permissions and can run local code. You review and add drafts to the board yourself.
         </p>
       </form>
       <div class="agent-message" role="status" aria-live="polite"></div>
@@ -403,7 +404,7 @@ export function openAgent({stage, board, revision = '', request = '', context = 
     </li>`).join('');
     return `
       <summary>
-        <div><strong>${escape(job.request)}</strong><small>${escape([jobTag, job.model, timeLabel(job.created), job.tokens && tokenLabel(job.tokens)].filter(Boolean).join(' · '))}</small></div>
+        <div><strong>${escape(job.request)}</strong><small>${escape([jobTag, job.model, BUILD_LABELS[job.buildWith], timeLabel(job.created), job.tokens && tokenLabel(job.tokens)].filter(Boolean).join(' · '))}</small></div>
         <span class="agent-status" data-status="${escape(job.status)}">${escape(STATUS[job.status] || job.status)}</span>
       </summary>
       <div class="agent-job-body">

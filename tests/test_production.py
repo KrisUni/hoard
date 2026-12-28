@@ -29,14 +29,13 @@ import time
 from unittest.mock import patch
 from uuid import uuid4
 
-import parts
+from boxes import boxes
+import model_checks
 import test_gate_control as gates
 
 
 def model(size=1):
-    return parts.build_glb({"format": parts.FORMAT, "parts": [
-        dict(name="Helmet", shape="box", position=[0,0,1], size=[size,1,1]),
-        dict(name="Cloak", shape="box", position=[0,1,0], size=[2,2,2])]})
+    return boxes(Helmet=(size, 1, 1), Cloak=(2, 2, 2))
 
 
 class ProductionTest(unittest.TestCase):
@@ -188,9 +187,10 @@ print(json.dumps(dict(type='result', result='Done', total_cost_usd=.5)), flush=T
     def test_a_chat_stops_and_resumes_a_launched_run(self):
         self.fake(f"Path('output/hat.glb').write_bytes({model()!r})\ntime.sleep(30)")
         ask = dict(board="test", revision=self.request["revision"], request_id="paid", action="run", gate="whitebox",
-                   launch=True, agent="codex", build_with="python")
+                   launch=True, agent="codex")
         job = dict(job_id=self.claude.call("gate_command", ask)["job_id"])
-        self.wait(dict(id=job["job_id"]), lambda j: j.get("checkpoint"))
+        started = self.wait(dict(id=job["job_id"]), lambda j: j.get("checkpoint"))
+        self.assertEqual(started["buildWith"], "python")  # the default for this agent
         self.claude.call("stop_run", job)
         self.wait(dict(id=job["job_id"]), lambda j: j["status"] == "stopped")
         self.assertEqual(self.claude.call("stop_run", job)["status"], "stopped")
@@ -530,18 +530,14 @@ Path('output/model.glb').write_bytes({model()!r})
         intent = self.select_parts()
         with self.assertRaisesRegex(ValueError, "exact selected"):
             self.post(gateIntent=dict(intent,only_parts=["Helmet 2"]))
-        self.fake("""
-prompt = sys.stdin.read()
-file = json.loads(prompt.split('Hoard brief:\\n')[-1])['inputs'][1]['parts']
-doc = json.loads(Path(file).read_text())
-assert len(doc['parts'])==1 and doc['parts'][0]['name']=='Helmet'
-doc['parts'][0]['size'][0] = 4
-Path('output/wider.parts.json').write_text(json.dumps(doc))
+        self.fake(f"""
+selection = Path(json.loads(sys.stdin.read().split('Hoard brief:\\n')[-1])['inputs'][1]['file']).read_bytes()
+assert b'Helmet' in selection and b'Cloak' not in selection
+Path('output/wider.glb').write_bytes({boxes(Helmet=(4, 1, 1))!r})
 """)
         result = self.wait(self.post(gateIntent=intent),lambda x:x["status"] in ("failed","ready"))
         self.assertEqual(result["status"],"ready", result.get("message"))
-        self.assertEqual(result["results"][0]["modelStats"]["names"],["Helmet","Cloak"])
-        self.assertEqual(self.ws.draft(result["results"][0]["url"].split("/")[-1]).read_bytes(), model(4))
+        self.assertEqual(result["results"][0]["modelStats"]["localSizes"], {"Helmet": [4, 1, 1], "Cloak": [2, 2, 2]})
 
     def test_scoped_bridge_discards_unrequested_changes(self):
         intent = self.select_parts()
@@ -550,16 +546,13 @@ Path('output/wider.parts.json').write_text(json.dumps(doc))
         brief = self.codex.call("claim", job)
         self.assertEqual(brief["inputs"][1]["name"],"selection.glb")
         path = Path(brief["outputDirectory"]) / "work.glb"
-        draft = parts.read_parts(model(2))
-        draft["parts"][1]["size"][0] = 10
-        path.write_bytes(parts.build_glb(draft))
+        path.write_bytes(boxes(Helmet=(2, 1, 1), Cloak=(10, 2, 2)))
         self.codex.call("file",dict(job,path=str(path)))
         result = self.jobs.handle("GET","/api/jobs/"+job["job_id"])["results"][0]
-        self.assertEqual(self.ws.draft(result["url"].split("/")[-1]).read_bytes(),model(2))
+        self.assertEqual(result["modelStats"]["localSizes"], {"Helmet": [2, 1, 1], "Cloak": [2, 2, 2]})
 
     def test_almos_neck_round_trip(self):
         import demo_almos
-        import model_checks
         import part_revision
         for file in ("geometry.glb","textured.glb"):
             original = (demo_almos.FOLDER/file).read_bytes()

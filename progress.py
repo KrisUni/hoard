@@ -14,7 +14,6 @@ MAX_LINES = 30
 MAX_LOG = 2000
 MAX_REPORT = 4000
 MAX_PENDING = 64 * 1024 * 1024
-PART = '\\"shape\\"'  # one part, as it appears inside a file that is still being written
 
 
 # Keep disjoint counts. Claude reports cache reads and writes separately.
@@ -45,9 +44,6 @@ class Progress:
         self._log = deque(maxlen=MAX_LOG)  # in full, for the person watching this run
         self._seen = time.monotonic()
         self._pending = b""
-        self._tool = ""
-        self._tail = ""
-        self._parts = 0
         self.names = {}  # copied input file -> the name shown on the board
         self.model = b""
         self.report = ""  # what the agent said when it was done, for the agents that use its draft
@@ -123,19 +119,17 @@ class Progress:
         with self._lock:
             self._hang_up()
 
-    def say(self, text, replace=False, full=None, said=False):
+    def say(self, text, full=None, said=False):
         text = " ".join(str(text).split())[:200]
         at = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._lock:
-            self._add(self._lines, {"at": at, "text": text}, replace)
-            self._add(self._log, {"at": at, "text": str(full or text).strip()[:20000], "said": said}, replace)
+            self._add(self._lines, {"at": at, "text": text})
+            self._add(self._log, {"at": at, "text": str(full or text).strip()[:20000], "said": said})
 
     @staticmethod
-    def _add(lines, entry, replace):
+    def _add(lines, entry):
         if not entry["text"] or (lines and lines[-1]["text"] == entry["text"]):
             return
-        if replace and lines and not lines[-1].get("you"):
-            lines.pop()
         lines.append(entry)
 
     def log(self):
@@ -244,15 +238,6 @@ class Progress:
         block = event.get("content_block") or {}
         if event["type"] == "content_block_start" and block.get("type") == "thinking":
             self.say("Thinking")
-        elif event["type"] == "content_block_start" and block.get("type") == "tool_use":
-            self._tool, self._tail, self._parts = block["name"], "", 0
-        elif event["type"] == "content_block_delta" and self._tool in ("Write", "Edit"):
-            text = self._tail + event["delta"].get("partial_json", "")
-            found = text.count(PART)
-            self._tail = text[-(len(PART) - 1):]
-            if found:
-                self.say(f"Writing parts: {self._parts + found}", replace=self._parts > 0)
-                self._parts += found
 
     def _message(self, message):
         for block in message["content"]:
@@ -268,7 +253,7 @@ class Progress:
         if tool == "Read":
             return f"Looking at {self.names.get(file, file)}"
         if tool in ("Write", "Edit"):
-            return "Saving the model" if file.endswith(".parts.json") else f"Writing {file}"
+            return f"Writing {file}"
         if tool == "Bash":
             # The command itself can hold private text, so it is not shown.
             return "Running Blender" if "./blender" in str(values.get("command", "")) else "Running a command"
