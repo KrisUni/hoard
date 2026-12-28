@@ -95,7 +95,9 @@ class WorkspaceBackupTests(unittest.TestCase):
         original = snapshot_workspace(self.root, store)
         registry = Registry(self.workspace)
         registry.sync()
-        self.assertEqual(self.workspace.load("boards"), dict(before, revision=before["revision"] + 1))
+        saved = self.workspace.load("boards")
+        self.assertEqual(saved["revision"], before["revision"] + 1)
+        self.assertEqual(saved["data"]["boards"][0]["frames"]["build"], board["frames"]["build"])
         registry.add_representation("old", {"role": "unreal", "ref": {"path": "/Game/Archtree/Bridge"}})
         registry.set_lock("old", {"locked": True})
         upgraded = snapshot_workspace(self.root, store)
@@ -135,6 +137,55 @@ class WorkspaceBackupTests(unittest.TestCase):
         self.assertNotIn("approvalId",converted)
         self.assertNotIn("passed",converted)
         self.assertIsNone(board["frames"]["geometry"]["pick"])
+
+    def test_boards_from_before_gates_get_them_and_keep_their_content(self):
+        def card(name, **extra):
+            return dict(id=name, revisionId=name + "1", revisions=[dict(id=name + "1")], **extra)
+        pin = dict(boardId="old", stage="concept", cardId="art", revisionId="art1")
+        approval = dict(id="a", cardId="mesh", revisionId="mesh1", dependencies=[pin])
+        lane = dict(id="lane", name="Ruined")
+        frames = dict(
+            concept=dict(cards=[card("art"), dict(id="n", kind="note", text="Keep it open", private=True)], pick="art",
+                         pickInfo=dict(revisionId="art1", by="legacy"), evidence={}),
+            build=dict(cards=[card("mesh", branch="lane")], branches=[lane], pick="mesh", approvals=[approval],
+                       pickInfo=dict(revisionId="mesh1", by="person"), evidence={"mesh1": {"Collision checked": True}}))
+        link = dict(id="l", **{"from": dict(stage="concept", cardId="art"), "to": dict(stage="build", cardId="mesh")})
+        old = dict(id="old", title="Gate", recipe="location", stage="build", control="", links=[link], frames=frames)
+        child = dict(id="child", recipe="encounter", stage="encounter", parent=dict(boardId="old", stage="build", cardId="mesh"),
+                     frames=dict(encounter=dict(cards=[card("take")], pick=None, evidence={})))
+        # A link that the designer removed from a board with gates must not come back.
+        modern = dict(id="new", mode="asset", stage="concept", gates=[dict(id=k, kind=k, label=k) for k in ("concept", "geometry")],
+                      frames=dict(concept=dict(cards=[card("art")], pick=None), geometry=dict(cards=[card("mesh")], pick=None,
+                                  approvals=[dict(approval, dependencies=[dict(pin, boardId="new")])])))
+        before = dict(boards=[old, child, modern])
+
+        for version in (5, 6):  # before and after picks replaced approvals
+            with self.subTest(version=version):
+                workspace = Workspace(self.base / f"v{version}")
+                workspace.save("boards", 0, before)
+                with workspace._connect(write=True) as db:
+                    db.executescript("\n".join(MIGRATIONS[:version]))
+                    db.execute(f"PRAGMA user_version = {version}")
+                Registry(workspace)
+                after = workspace.load("boards")
+                board, inner, untouched = after["data"]["boards"]
+                self.assertEqual([(g["id"], g["kind"]) for g in board["gates"]],
+                                 [("concept", "concept"), ("whitebox", "whitebox"), ("build", "geometry"),
+                                  ("surface", "materials"), ("game", "integration"), ("review", "evidence")])
+                self.assertEqual({g["id"] for g in board["gates"]}, set(board["frames"]))
+                self.assertEqual({k: board[k] for k in old if k != "frames"}, {k: old[k] for k in old if k != "frames"})
+                self.assertEqual(board["frames"]["concept"], frames["concept"])
+                mesh = dict(frames["build"]["cards"][0], madeFrom=[pin])
+                self.assertEqual(board["frames"]["build"], dict(frames["build"], cards=[mesh]))
+                self.assertEqual([g["kind"] for g in inner["gates"]], ["evidence", "integration", "evidence"])
+                self.assertEqual((inner["parent"], inner["frames"]["encounter"]), (child["parent"], child["frames"]["encounter"]))
+                if version == 6:
+                    self.assertEqual(untouched, modern)
+                Registry(workspace)
+                self.assertEqual(workspace.load("boards"), after)
+                point, = (self.base / f"v{version}-before-picks").glob("*.json")
+                restore_workspace(self.base / f"back{version}", point)
+                self.assertEqual(Workspace(self.base / f"back{version}", read_only=True).load("boards")["data"], before)
 
     def test_concurrent_save_cancels_the_restore_point(self):
         from unittest.mock import patch

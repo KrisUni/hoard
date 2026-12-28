@@ -50,7 +50,7 @@ Done so far
 ### 1.15 follow-up on Canvas 1.19
 
 - Incremental backups use `workspace_backup.py snapshot` with a separate store. A verified inventory for each restore point reuses unchanged objects. Stop the server and workers first. ZIP export and restore remain available.
-- Schema 4 retains removed placements for identity recovery on undo. Schema 5 adds persistent locks. Back up before upgrading. Use a pre-upgrade restore point to return to a previous build.
+- Schema 4 retains removed placements for identity recovery on undo. Schema 5 adds persistent locks. Schema 7 gives boards from before gates a gate for each phase (`classic_boards.py`). Back up before upgrading. Use a pre-upgrade restore point to return to a previous build.
 - **Lock asset** and **Unlock asset** use `POST /api/assets/<id>/lock` with a boolean `locked`. Unlock also requires the asset name in `confirm`. Board saves reconcile and check locked placements in one transaction. Rejected edits return HTTP 423. Agents can still produce independent drafts.
 - The asset browser edits manual references in place through `POST /api/assets/<id>/representations/<rid>`. Generated and revision-derived links remain read-only.
 - Dependency edits show downstream impact. The server rejects new manual cycles across both explicit and derived edges. Approval-derived inputs survive manual removal. Merge-time validation arrived with 1.21.
