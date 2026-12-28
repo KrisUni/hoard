@@ -156,6 +156,15 @@ globalThis.fetch=async(path,opt={})=>{
     return response(state);
   }
   if(path==='/api/board-events')return response({revision:state.revision,runs:[]});
+  if(path==='/api/jobs/range-step'){
+    const {gate}=body, target=saved(), f=target.frames[gate], flow=target.flow;
+    assert.equal(flow.path[0],gate);
+    const card=f.cards.find(c=>c.id===f.pick) || f.cards.find(c=>c.kind!=='note');
+    if (!card) return response(flow.budget ? {action:'start'} : {action:'pause',reason:'Job limit reached'});
+    if (['person','agent'].includes(f.pickInfo?.by)) return response({action:'pass'});
+    if (gates.pauseAt(target,gate,flow)) return response({action:'pause',reason:'Waiting for your pick'});
+    return response(f.pickInfo ? {action:'pass'} : {action:'pick',card:card.id,revision_id:card.revisionId});
+  }
   if(path==='/api/jobs/gate-command'){
     const c=command;
     command=null;
@@ -267,7 +276,7 @@ assert.equal(saved().frames.whitebox.pickInfo.by,'person');
 assert.ok(!saved().frames.geometry.approvalId);
 assert.ok(saved().frames.geometry.pickInfo);
 assert.equal(saved().flow,undefined);
-console.log('PASS mode libraries, isolated custom gates, template, paired run, skip, human stop, mesh pins and no automatic approval');
+console.log('PASS mode libraries, isolated custom gates, template, paired run, skip, human stop, mesh pins and attributed picks');
 
 // Gate tools, imports and menu actions must keep their identity after editing.
 assert.equal(gates.assessment('gameplay',1.8,1.2).passed,false);
@@ -371,7 +380,7 @@ await wait();
 console.log('PASS a chat-launched range with one session and a job limit');
 
 // A range waits at a review gate. A chat's approval, saved by the server, lets it go on.
-const chatApproves=async stage=>{
+const chatPicks=async stage=>{
   await wait(400);
   const data=structuredClone(state.data), frame=data.boards[0].frames[stage], card=frame.cards.find(c=>c.id===frame.pick);
   const id='chat-'+stage;
@@ -385,9 +394,9 @@ command={action:'review',gate:'materials',review:true};
 for(let i=0;i<50 && !saved().gates.find(g=>g.id==='materials').review;i++) await wait(100);
 commandHandle='k'.repeat(32);
 command={action:'run',gate:'materials',through:'lighting',budget:1,launch:true,agent:'codex',build_with:'python'};
-for(let i=0;i<50 && !/Waiting for your review/.test(saved().flow?.reason);i++) await wait(100);
-assert.equal(requests.length,3,'nothing runs before the approval');
-await chatApproves('materials');
+for(let i=0;i<50 && !/Waiting for your pick/.test(saved().flow?.reason);i++) await wait(100);
+assert.equal(requests.length,3,'nothing runs before the pick');
+await chatPicks('materials');
 for(let i=0;i<50 && requests.length<4;i++) await wait(100);
 assert.deepEqual([requests.length,requests[3]?.stage],[4,'texturing'],JSON.stringify(saved().flow));
 assert.equal(saved().frames.materials.pickInfo.agent,'Codex');
@@ -403,7 +412,7 @@ await wait();
   Object.assign(decision,byChat);
   assert.equal(gates.blockedBy(board,'geometry',()=>false).id,'concept','only a person opens a lock');
 }
-console.log('PASS a range goes on after an approval by a chat, and a lock waits for the person');
+console.log('PASS a range goes on after an pick by a chat, and a lock waits for the person');
 const locked=gates.install({},gates.template('asset'));
 locked.gates.find(g=>g.id==='whitebox').locked=true;
 assert.equal(gates.blockedBy(locked,'geometry',()=>false).id,'whitebox');

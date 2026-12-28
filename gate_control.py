@@ -279,7 +279,7 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, pic
     worker, request = identify(body)
     payload = {k: body[k] for k in ("action", "gate", "through", "skip", "position", "review", "agent_review", "budget",
                                     "name", "reason", "instructions", "tool", "card", "revision_id", "note", "dispatch", "references", "resume_from", "only_parts",
-                                    "checks", "user_request", *LAUNCH)
+                                    "checks", "user_request", "choose", "range_id", *LAUNCH)
                if k in body}
     encoded = json.dumps(payload, sort_keys=True)
     identity = client, token, request
@@ -297,6 +297,8 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, pic
             raise ValueError("This request is unavailable to this bridge session.")
         if not query and (old["board"] != board_id or old["payload"] != encoded):
             raise ValueError("Choose a new command ID for a different request.")
+        if "answer" in routing:
+            return routing["answer"]
         status = _status(db, document, old)
         result = {"status": status}
         if routing.get("latest"):
@@ -325,6 +327,13 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, pic
     if not board.get("gates") and action not in ("run","pick"):
         raise ValueError("Classic boards support runs and picks.")
     gate = payload.get("gate")
+    if action == "continue":
+        if board.get("flow"):
+            raise ValueError("The editor is running another range.")
+        import ranges
+        return ranges.step(db,document,board,identity,worker,revision,payload,encoded,dispatch,workspace,pick)
+    if "choose" in payload and (action != "run" or payload.get("dispatch") == "editor"):
+        raise ValueError("Use choose with a server range.")
     if action not in ("run", "move", "review", "suggest", "edit", "pick") or gate not in ids:
         raise ValueError("Choose run, move, review, suggest, edit or pick and an existing gate ID.")
     if action != "pick":
@@ -343,6 +352,11 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, pic
         path = ids[ids.index(gate):ids.index(end)+1]
         if not isinstance(skip, list) or any(id_ not in path for id_ in skip) or all(id_ in skip for id_ in path):
             raise ValueError("Choose at least one enabled gate within this run.")
+        if (end != gate or "choose" in payload) and payload.get("dispatch","server") == "server":
+            if not board.get("gates") or any(k in payload for k in ("only_parts","resume_from","note","card","revision_id")):
+                raise ValueError("Choose a modular gate range without a directed edit.")
+            import ranges
+            return ranges.step(db,document,board,identity,worker,revision,payload,encoded,dispatch,workspace,pick)
         check_lock(document, board["id"], next(i for i in path if i not in skip))
         _check_launch(db, payload)
     elif action == "move":
@@ -442,6 +456,8 @@ def bind_run(db, document, handle, job, job_id, replaces=None):
     if command.get("card") and (job.get("route", {}).get("card") != command["card"]
                                 or job["revision"] != command["revision_id"]):
         raise ValueError("This job must use the requested card and revision.")
+    if routing.get("serverRange"):
+        job["_rangePath"] = routing["stages"]
     job["_targetWorker"] = routing["worker"]
     check_target(document, job)
     routing["jobs"][stage] = job_id

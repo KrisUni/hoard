@@ -41,6 +41,7 @@ def model(size=1):
 class ProductionTest(unittest.TestCase):
     def setUp(self):
         gates.GateControlTest.setUp(self)
+        self.request.pop("dispatch",None)
         self.jobs = self.state.jobs
         self.ws = self.state.workspace
         self.root = self.ws.root
@@ -200,8 +201,8 @@ print(json.dumps(dict(type='result', result='Done', total_cost_usd=.5)), flush=T
         self.assertEqual(len(self.claude.call("get_run", dict(job_id=again["job_id"]))["attempts"]), 2)
 
     def test_a_queued_command_only_launches_what_it_asked_for(self):
-        paired = dict(self.request, request_id="paired")
-        launched = dict(self.request, request_id="launched", launch=True, agent="claude", build_with="python")
+        paired = dict(self.request, request_id="paired",dispatch="editor")
+        launched = dict(self.request, request_id="launched",dispatch="editor", launch=True, agent="claude", build_with="python")
         job = dict(board="test", stage="whitebox", revision="")
         cli = dict(launch=True, agent="claude", buildWith="python")
         document = self.ws.load("boards")
@@ -221,7 +222,7 @@ print(json.dumps(dict(type='result', result='Done', total_cost_usd=.5)), flush=T
 
     @unittest.skipUnless(os.name == "posix", "uses an executable script")
     def test_a_person_can_retry_a_failed_step_of_a_launched_range(self):
-        ask = dict(self.request, launch=True, agent="claude", build_with="python", budget=1)
+        ask = dict(self.request, dispatch="editor",launch=True, agent="claude", build_with="python", budget=1)
         self.codex.call("gate_command", ask)
         handle = self.jobs.handle("POST", "/api/jobs/gate-command", ask)["commandHandle"]
         path = ["whitebox", "g_copy", "geometry"]

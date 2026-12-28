@@ -44,7 +44,7 @@ class GateControlTest(unittest.TestCase):
         ws = self.state.workspace
         rev = ws.save("boards",ws.load("boards")["revision"],{"boards":[self.board]},reconcile=True)["revision"]
         self.request = dict(board="test", revision=rev, request_id="first", action="run", gate="whitebox",
-                            through="geometry", skip=["gameplay"], budget=2)
+                            through="geometry", skip=["gameplay"], budget=2,dispatch="editor")
 
     def test_concept_stays_first(self):
         gates = [{"id": k, "kind": k, "label": k} for k in ("concept", "palette", "geometry")]

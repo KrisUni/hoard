@@ -386,6 +386,7 @@ class Jobs:
     def _dispatch(self, launches, db, document, board, command, client, handle):
         """Make the job for a single gate. One that Hoard launches starts only after this transaction."""
         payload = server_runs.brief(self.workspace, document, board, command, previews=self.preview_index(),
+                                    skipped=command.get("skip",[]),
                                     capture=self.capture_asset)
         if command.get("resume_from"):
             payload["resumeFrom"] = command["resume_from"]
@@ -956,7 +957,16 @@ class Jobs:
             if report:
                 for result in job["results"]:
                     self._keep_run(job["id"], self.workspace.draft(result["url"].removeprefix("/drafts/")).read_bytes(), (), report)
-            return self._brief(job)
+            reply = self._brief(job)
+            if item := job.get("presentation"):
+                document = self.workspace.load("boards")
+                board = next((b for b in gate_control.shared_boards(document) if b["id"] == item["board"]),None)
+                if board:
+                    order = job.get("_rangePath") or [g["id"] for g in gate_control.stages(board)]
+                    after = order[order.index(item["stage"])+1:] if item["stage"] in order else []
+                    reply.update(card=item["card"],revision_id=item["revision"],board_revision=document["revision"],
+                                 next_gate=next(iter(after),None))
+            return reply
         raise ValueError("Unknown job bridge operation.")
 
     def _exchange_file(self, body, permitted):
@@ -1416,6 +1426,10 @@ class Jobs:
                 }
         if method == "POST" and not isinstance(body, dict):
             raise ValueError("Provide a job request object.")
+        if method == "POST" and parts[2:] == ["range-step"]:
+            import ranges
+            with self._connect() as db:
+                return ranges.page_step(db,self.workspace.load("boards"),body)
         if method == "POST" and parts[2:] == ["preview"]:
             return self._board_request(body, self.workspace.load("boards"), preview=True)
         if method == "POST" and parts[2:] == ["gate-command"]:
