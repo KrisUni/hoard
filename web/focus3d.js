@@ -47,6 +47,10 @@ const ICONS = {
   reset: 'M4 11a8 8 0 118 9M4 6v5h5',
   only: 'M12 15a3 3 0 100-6 3 3 0 000 6zM4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
   more: 'M6 9l6 6 6-6',
+  snap: 'M6 4v8a6 6 0 0012 0V4h-4v8a2 2 0 01-4 0V4zM6 8h4m4 0h4',
+  local: 'M12 13V4m0 9l7 4m-7-4l-7 4M9.5 6.5L12 4l2.5 2.5',
+  ghosts: 'M9 9h11v11H9zM15 6V4h-2m-3 0H8M6 4H4v2m0 3v2m0 3v1h2',
+  changed: 'M12 16a4 4 0 100-8 4 4 0 000 8z',
 };
 const TOOLS = [
   ['select', 'Select', 'V'],
@@ -64,16 +68,13 @@ const TOOLS = [
   ['compare', 'Compare', 'K'],
 ];
 const TRANSFORM_TOOLS = { move: 'translate', rotate: 'rotate', scale: 'scale' };
-const SELECTION_TOOLS = new Set(['select', 'measure', 'move', 'rotate', 'scale']);
-const BOXED_TOOLS = new Set(['measure', 'move', 'rotate', 'scale']);  // Select outlines the selection instead
-const PANELS = { move: 'transform', rotate: 'transform', scale: 'transform' };
+const PART_TOOLS = new Set(['select', 'move', 'rotate', 'scale']);  // Outlines, the bar beside the part and the pictures of the parts
+const SELECTION_TOOLS = new Set([...PART_TOOLS, 'measure']);
+const NUMBERS = [['move', 'location', 'Location', .01, 'm'], ['rotate', 'rotation', 'Rotation', 1, '°'], ['scale', 'scale', 'Scale', .01, '×']];
 // These start from their settings, not from the model. A narrow window hides the settings until they are opened.
 const SETTINGS_TOOLS = new Set(['section', 'lighting', 'camera', 'compare']);
 const HINTS = {
   bones: 'Click a bone or a spot on the model. That bone bends, and what it moves turns orange.',
-  move: 'Select an object, then drag an arrow or type a location. Moves alone are saved as proposals.',
-  rotate: 'Select an object, then drag a ring or type angles. Angles are Blender\'s XYZ Euler degrees.',
-  scale: 'Drag a handle or type factors. Save revision creates an edited model with all current transforms.',
   draw: 'Drag on the model to draw. Right-drag orbits, middle-drag pans.',
   pin: 'Click the model to pin a note to that spot.',
   mask: 'Drag from a point on the model to size a region. Right-drag orbits.',
@@ -251,7 +252,6 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   const option = (other) => `<option value="${esc(other.id)}"${other.kind === 'missing' ? ' disabled' : ''}>${esc(other.label)}</option>`;
   const grouped = (list) => [...new Set(list.map((other) => other.group || 'Board'))]
     .map((group) => `<optgroup label="${esc(group)}">${list.filter((other) => (other.group || 'Board') === group).map(option).join('')}</optgroup>`).join('');
-  const deleteButton = onSave ? `<button type="button" class="hf-button f3-delete" data-f3-action="deletePart" aria-keyshortcuts="Backspace Delete" title="Delete selected part (Backspace or Delete)">${icon('remove', 16)}Delete</button>` : '';
   const segmented = (name, entries) => `<div class="f3-segments" role="group">${entries.map(([value, label]) => `<button ${TOGGLE} class="hf-button" data-f3-${name}="${value}">${esc(label)}</button>`).join('')}</div>`;
   dialog.innerHTML = `
     <header class="hf-header">
@@ -272,7 +272,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       <nav class="hf-toolbar" aria-label="3D Focus tools">
         ${TOOLS.map(([tool, label, key]) => `<button ${TOGGLE} class="hf-tool" data-f3-tool="${tool}" title="${label} (${key})" aria-label="${label}" aria-keyshortcuts="${key}">${icon(tool, 19)}<span>${label}</span></button>`).join('')}
       </nav>
-      <div class="hf-stage f3-stage" data-tool="select" tabindex="-1">
+      <div class="hf-stage f3-stage is-parts" data-tool="select" tabindex="-1">
         <div class="f3-view"></div>
         <div class="f3-gate" hidden><img class="f3-reference" alt="" hidden></div>
         <div class="f3-labels" aria-hidden="true"></div>
@@ -280,6 +280,9 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         <div class="f3-cursor" hidden></div>
         <div class="f3-split" hidden role="slider" aria-label="Comparison divider" aria-valuemin="0" aria-valuemax="100" tabindex="0"><span>A</span><span>B</span></div>
         <div class="f3-badge" hidden></div>
+        <div class="f3-tool-options" role="toolbar" aria-label="Handle options">
+          ${[['snap', 'Snap to steps of 0.1 m, 15° and 0.1'], ['local', 'Local axes'], ['ghosts', 'Show where changed parts started']].map(([name, label]) => `<button ${TOGGLE} class="hf-button hf-icon" data-f3-action="${name}" title="${label}" aria-label="${label}">${icon(name)}</button>`).join('')}
+        </div>
         <div class="f3-part-bar" role="toolbar" aria-label="Selected parts" hidden>
           <div class="f3-row">
             <strong class="f3-part-name"></strong>
@@ -287,19 +290,26 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
             <button ${TOGGLE} class="hf-button hf-icon" data-f3-action="onlyPart" title="Show only this" aria-label="Show only this">${icon('only')}</button>
             ${onSave ? `<button type="button" class="hf-button hf-icon" data-f3-action="notePart" title="Note what to change here" aria-label="Note what to change here">${icon('pin')}</button>
             <button type="button" class="hf-button hf-icon f3-delete" data-f3-action="deletePart" aria-keyshortcuts="Backspace Delete" title="Delete (Backspace or Delete)" aria-label="Delete">${icon('remove')}</button>` : ''}
+            <button type="button" class="hf-button hf-icon" data-f3-action="resetObject" title="Put back where it started" aria-label="Put back where it started" hidden>${icon('reset')}</button>
             <button type="button" class="hf-button hf-icon f3-more" data-f3-action="partNumbers" aria-expanded="false" aria-controls="f3-part-numbers" title="Size and numbers" aria-label="Size and numbers">${icon('more', 14)}</button>
           </div>
           <div class="f3-part-numbers" id="f3-part-numbers" hidden>
-            <div class="f3-object"></div>
-            ${onSave ? `<div class="f3-uniform f3-field"><label for="f3-factor">Scale by (%)</label><input id="f3-factor" type="number" value="100" step="1" min="0" max="10000" data-f3-input="factor" aria-label="Scale by percent"><button class="hf-button" type="button" data-f3-action="resizePart">Apply</button></div>
-            <button type="button" class="hf-button" data-f3-action="partAxes">${icon('scale', 16)}XYZ scale</button>` : ''}
+            <div class="f3-object" data-f3-for="select"></div>
+            ${NUMBERS.map(([tool, kind, label, step, unit]) => `<div class="f3-xyz" data-f3-for="${tool}">${['X', 'Y', 'Z'].map((axis, i) => `<label><i class="is-${axis.toLowerCase()}">${axis}</i><input type="number" step="${step}" data-f3-tf="${kind}" data-axis="${i}" aria-label="${label} ${axis}"></label>`).join('')}<span title="${label}">${unit}</span></div>`).join('')}
+            <p class="f3-meta f3-change" data-f3-for="move rotate scale"></p>
+            ${onSave ? `<div class="f3-uniform f3-field" data-f3-for="select scale"><label for="f3-factor">Scale by (%)</label><input id="f3-factor" type="number" value="100" step="1" min="0" max="10000" data-f3-input="factor" aria-label="Scale by percent"><button class="hf-button" type="button" data-f3-action="resizePart">Apply</button></div>
+            <button type="button" class="hf-button" data-f3-action="partAxes" data-f3-for="select">${icon('scale', 16)}XYZ scale</button>` : '<p class="f3-meta">Read-only revision</p>'}
           </div>
         </div>
         <div class="f3-parts" hidden>
           <div class="f3-tiles f3-part-tray" role="group" aria-label="Parts in this group" hidden></div>
           <div class="f3-part-strip">
             <input type="search" data-f3-input="findPart" placeholder="Find" aria-label="Find a part by name">
-            <button ${TOGGLE} class="hf-button hf-icon f3-tile" data-f3-action="whole" data-f3-tip="Whole model" aria-label="Whole model">${icon('section', 24)}</button>
+            <div class="f3-part-modes">
+              <button type="button" class="hf-button hf-icon f3-tile" data-f3-action="resetAll" data-f3-tip="Put every part back" aria-label="Put every part back" hidden>${icon('reset')}</button>
+              <button ${TOGGLE} class="hf-button hf-icon f3-tile" data-f3-action="changed" data-f3-tip="Changed parts" aria-label="Changed parts" hidden>${icon('changed', 24)}<span data-f3-out="changed"></span></button>
+              <button ${TOGGLE} class="hf-button hf-icon f3-tile" data-f3-action="whole" data-f3-tip="Whole model" aria-label="Whole model">${icon('section', 24)}</button>
+            </div>
             <div class="f3-tiles f3-part-groups" role="group" aria-label="Parts"></div>
           </div>
         </div>
@@ -322,23 +332,6 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         <section class="hf-properties">
           <h3 class="f3-panel-title"></h3>
           <p class="hf-hint"></p>
-          <div class="f3-panel" data-panel="transform" hidden>
-            <div class="f3-selection-bar"><span data-f3-selected></span>${deleteButton}</div>
-            <p class="hf-layer-empty f3-transform-empty">Select an object to change it.</p>
-            <div class="f3-transform" hidden>
-              <strong class="f3-transform-name"></strong>
-              <div class="f3-xyz"><span>Location (m)</span>${['X', 'Y', 'Z'].map((axis, i) => `<label><i class="is-${axis.toLowerCase()}">${axis}</i><input type="number" step="0.01" data-f3-tf="location" data-axis="${i}" aria-label="Location ${axis}"></label>`).join('')}</div>
-              <div class="f3-xyz"><span>Rotation (°)</span>${['X', 'Y', 'Z'].map((axis, i) => `<label><i class="is-${axis.toLowerCase()}">${axis}</i><input type="number" step="1" data-f3-tf="rotation" data-axis="${i}" aria-label="Rotation ${axis}"></label>`).join('')}</div>
-              <div class="f3-xyz"><span>Scale</span>${['X', 'Y', 'Z'].map((axis, i) => `<label><i class="is-${axis.toLowerCase()}">${axis}</i><input type="number" step="0.01" data-f3-tf="scale" data-axis="${i}" aria-label="Scale ${axis}"></label>`).join('')}</div>
-              <button type="button" class="hf-button" data-f3-action="resetObject">${icon('reset', 16)}Reset selection</button>
-            </div>
-            <label class="f3-check" title="Steps of 0.1 m, 15° and 0.1"><input type="checkbox" data-f3-input="snap"> Snap</label>
-            <label class="f3-check"><input type="checkbox" data-f3-input="local"> Local axes</label>
-            <label class="f3-check" title="Wireframes where changed objects started"><input type="checkbox" data-f3-input="ghosts"> Show originals</label>
-            <h4>Changes <span class="f3-count" data-f3-out="changed"></span></h4>
-            <div class="f3-changes"></div>
-            <button type="button" class="hf-button" data-f3-action="resetAll" hidden>Reset all objects</button>
-          </div>
           <div class="f3-panel" data-panel="draw" hidden>
             <label>Colour</label>
             <div class="hf-swatches" role="group" aria-label="Colour">${COLORS.map(([color, label]) => `<button ${TOGGLE} data-f3-color="${color}" style="--swatch:${color}" title="${label}" aria-label="${label}"></button>`).join('')}</div>
@@ -520,7 +513,6 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   let selected = null; // Last part picked, used for previous/next navigation.
   const pivot = new THREE.Object3D();
   scenes.helpers.add(pivot);
-  const transformTarget = () => selection.size > 1 ? pivot : selected;
   const selectionName = () => selection.size > 1 ? `${selection.size} parts` : selected ? nameOf(selected) : 'Whole model';
   const boxOf = (parts) => [...parts].reduce((box, part) => box.expandByObject(part), new THREE.Box3());
   const selectionBox = () => boxOf(selection);
@@ -1049,7 +1041,6 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   function updatePartBar() {
     if (!model) return;
     query('.f3-part-bar').hidden = !selected;
-    for (const label of all('[data-f3-selected]')) label.textContent = onSave ? `${selection.size} of ${objectsOf(model).length} selected` : 'Read-only revision';
     for (const button of all('.f3-delete')) button.disabled = !selected || wholeSelected();
     if (!selected) return;
     const list = objectsOf(model);
@@ -1063,6 +1054,9 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     const rest = unselectedParts();
     query('[data-f3-action="onlyPart"]').disabled = !rest.length;
     query('[data-f3-action="onlyPart"]').setAttribute('aria-pressed', String(rest.length > 0 && rest.every((part) => hiddenObjects.has(part))));
+    const changed = [...selection].filter(isChanged);
+    query('[data-f3-action="resetObject"]').hidden = !TRANSFORM_TOOLS[tool] || !changed.length;
+    query('.f3-change').textContent = changed.length ? changed.length > 1 ? `${changed.length} parts changed` : changeOf(changed[0]) : '';
     const entries = topLevel(selection).map(describe);
     const facts = entries.length === 1 ? entries[0] : {
       box: selectionBox(), triangles: entries.reduce((sum, item) => sum + item.triangles, 0),
@@ -1077,15 +1071,26 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   // Beside the selection, kept inside the view and above the row of pictures that a narrow window has.
   function placePartBar() {
     const bar = query('.f3-part-bar');
-    if (tool !== 'select' || bar.hidden) return;
+    if (!PART_TOOLS.has(tool) || bar.hidden) return;
+    bar.style.visibility = gizmo.dragging ? 'hidden' : '';  // the change shows at the handle instead
     const { min, max } = selectionBox();
     const corners = [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => screenOf(new THREE.Vector3(x, y, z)))));
+    if (gizmo.object) {
+      const [x, y] = screenOf(pivot.position), reach = handleReach();
+      corners.push([x - reach, y - reach], [x + reach, y + reach]);
+    }
     const xs = corners.map(([x]) => x), ys = corners.map(([, y]) => y);
     const { width, height } = size(), tray = query('.f3-part-tray').getBoundingClientRect();
     const covered = tray.left < viewHost.getBoundingClientRect().right ? tray.height : 0;
     const right = Math.max(...xs) + 14, left = Math.min(...xs) - 14 - bar.offsetWidth;
     const x = clamp(right + bar.offsetWidth > width - 10 && left > 10 ? left : right, 10, Math.max(10, width - bar.offsetWidth - 10));
-    const y = clamp(Math.min(...ys), 10, Math.max(10, height - bar.offsetHeight - 10 - covered));
+    const beside = right + bar.offsetWidth <= width - 10 || left > 10;
+    const options = query('.f3-tool-options');  // takes no space in Select
+    const top = x < options.offsetLeft + options.offsetWidth ? options.offsetTop + options.offsetHeight + 6 : 10;
+    const bottom = Math.max(top, height - bar.offsetHeight - 10 - covered);
+    // With no room at either side, the bar goes above or below, so it never covers the handles.
+    const above = Math.min(...ys) - bar.offsetHeight - 14, below = Math.max(...ys) + 14;
+    const y = clamp(!gizmo.object || beside ? Math.min(...ys) : above >= top ? above : below, top, bottom);
     bar.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
   }
   // The parts that "Show only this" hides. Hiding a parent or child of the selection would hide the selection too.
@@ -1108,7 +1113,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     setHidden(rest, hide);
     if (hide) setHidden([...selection], false);
   }
-  // Select outlines the chosen and hovered parts. Hidden parts keep a faint shape, so they can be clicked and shown again.
+  // Select, Move, Rotate and Scale outline the chosen and hovered parts. Hidden parts keep a faint shape, so they can be clicked and shown again.
   const outline = createOutline(renderer);
   hiddenShapes.userData.material = new THREE.MeshBasicMaterial({ color: 0x9fb3ad, transparent: true, opacity: .01, depthTest: false, depthWrite: false });
   // Fill a group with copies of the parts, drawn in the group's own material.
@@ -1143,15 +1148,9 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     for (const part of parts) if (part && !removed.has(part)) selection.add(part);
     selected = [...selection].at(-1) || null;
     if (helpers.selection) { disposeGroup(helpers.selection); helpers.selection = null; }
-    if (selection.size > 1) {
-      if (savedPivot) savedPivot.decompose(pivot.position, pivot.quaternion, pivot.scale);
-      else {
-        selectionBox().getCenter(pivot.position);
-        pivot.quaternion.identity();
-        pivot.scale.setScalar(1);
-      }
-      pivot.updateMatrixWorld(true);
-    }
+    if (savedPivot) savedPivot.decompose(pivot.position, pivot.quaternion, pivot.scale);
+    else if (selected) placePivot();
+    pivot.updateMatrixWorld(true);
     if (selected) {
       helpers.selection = new THREE.Group();
       for (const part of selection) {
@@ -1160,37 +1159,47 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         box.renderOrder = 6;
         helpers.selection.add(box);
       }
-      helpers.selection.visible = BOXED_TOOLS.has(tool);
+      helpers.selection.visible = tool === 'measure';
       scenes.helpers.add(helpers.selection);
     }
     if (onSave) input('factor').value = '100';
     updatePartBar();
     syncGizmo();
-    syncTransformPanel();
+    syncNumbers();
     renderObjects();
     say(selected ? `${selectionName()} selected` : 'Selection cleared');
     request();
   }
+  let onlyChanged = false;
   function renderObjects() {
     if (!model) return;
     updateShapes();
     const list = objectsOf(model), groups = partGroups();
+    const changed = new Set(TRANSFORM_TOOLS[tool] ? changedObjects() : []);
+    onlyChanged &&= changed.size > 0;
+    query('[data-f3-action="changed"]').hidden = !changed.size;
+    query('[data-f3-action="changed"]').setAttribute('aria-pressed', String(onlyChanged));
+    query('[data-f3-action="resetAll"]').hidden = !onlyChanged;
+    out('changed').textContent = changed.size;
     const find = input('findPart').value.trim().toLowerCase();
     const open = selected && !wholeSelected() && groups.find(({ indexes }) => indexes.length > 1 && indexes.includes(list.indexOf(selected)));
     const single = (index) => ({ label: nameOf(list[index]), indexes: [index] });
     const tray = query('.f3-part-tray');
     query('.f3-parts').hidden = false;
     query('[data-f3-action="whole"]').setAttribute('aria-pressed', String(wholeSelected()));
-    fillTiles(query('.f3-part-groups'), find ? list.map((_, index) => single(index)).filter(({ label }) => label.toLowerCase().includes(find)) : groups, list);
-    tray.hidden = !open || !!find;
-    fillTiles(tray, tray.hidden ? [] : open.indexes.map(single), list);
+    const matches = (part) => nameOf(part).toLowerCase().includes(find) && (!onlyChanged || changed.has(part));
+    fillTiles(query('.f3-part-groups'), find || onlyChanged ? list.map((_, index) => single(index)).filter(({ indexes }) => matches(list[indexes[0]])) : groups, list, changed);
+    tray.hidden = !open || !!find || onlyChanged;
+    fillTiles(tray, tray.hidden ? [] : open.indexes.map(single), list, changed);
   }
-  function fillTiles(host, entries, list) {
+  function fillTiles(host, entries, list, changed) {
     host.innerHTML = entries.map(({ label, indexes }) => {
       const chosen = indexes.filter((index) => selection.has(list[index])).length;
       const hidden = indexes.every((index) => hiddenObjects.has(list[index]));
       const count = indexes.length > 1 ? `, ${indexes.length} parts` : '';
-      return `<button type="button" class="hf-button f3-tile${hidden ? ' is-hidden' : ''}" data-f3-object="${indexes.join()}" data-f3-tip="${esc(label)}" aria-pressed="${chosen === indexes.length ? 'true' : chosen ? 'mixed' : 'false'}" aria-label="${esc(label)}${count}${hidden ? ', hidden' : ''}">${count ? `<span>${indexes.length}</span>` : ''}</button>`;
+      const edits = indexes.filter((index) => changed.has(list[index]));
+      const change = !edits.length ? '' : count ? ` · ${edits.length} changed` : ` · ${changeOf(list[edits[0]])}`;
+      return `<button type="button" class="hf-button f3-tile${hidden ? ' is-hidden' : ''}${change ? ' is-changed' : ''}" data-f3-object="${indexes.join()}" data-f3-tip="${esc(label + change)}" aria-pressed="${chosen === indexes.length ? 'true' : chosen ? 'mixed' : 'false'}" aria-label="${esc(label)}${count}${esc(change)}${hidden ? ', hidden' : ''}">${count ? `<span>${indexes.length}</span>` : ''}</button>`;
     }).join('');
     entries.forEach(({ indexes }, at) => host.children[at].prepend(pictureOf(indexes.map((index) => list[index]))));
   }
@@ -1261,16 +1270,17 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     tip.hidden = !text;
     if (!text) return;
     tip.textContent = text;
+    const above = y - tip.offsetHeight - 10;  // at the top edge it goes below the button instead
     const { offsetLeft, offsetWidth } = query('.f3-parts');  // the pictures can sit to the right of the stage
-    tip.style.transform = `translate(${clamp(x - tip.offsetWidth / 2, 6, Math.max(6, offsetLeft + offsetWidth - tip.offsetWidth - 6))}px, ${Math.max(6, y - tip.offsetHeight - 10)}px)`;
+    tip.style.transform = `translate(${clamp(x - tip.offsetWidth / 2, 6, Math.max(6, offsetLeft + offsetWidth - tip.offsetWidth - 6))}px, ${above < 6 ? y + 44 : above}px)`;
   }
   function tipOverModel(event) {
     const { clientX, clientY } = event;
     showTip('');
-    if (tool !== 'select' || !model || moving) return;
+    if (!PART_TOOLS.has(tool) || !model || moving || gizmo.axis) return;
     // Large models take a while to test, so wait for the pointer to rest.
     hoverTimer = setTimeout(() => {
-      if (closed || tool !== 'select') return;
+      if (closed || !PART_TOOLS.has(tool)) return;
       const part = partUnder({ clientX, clientY });
       const rect = stage.getBoundingClientRect();
       if (part) showTip(nameOf(part), clientX - rect.left, clientY - rect.top, [part]);
@@ -1280,7 +1290,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   function partUnder(event, quiet = true) {
     const found = hit(event, { quiet });
     if (found) return objectOf(found.object, model);
-    return (tool === 'select' && pointerNDC(event) && raycaster.intersectObjects(hiddenShapes.children)[0]?.object.userData.part) || null;
+    return (PART_TOOLS.has(tool) && pointerNDC(event) && raycaster.intersectObjects(hiddenShapes.children)[0]?.object.userData.part) || null;
   }
   for (const type of ['pointerover', 'focusin']) stage.addEventListener(type, (event) => {
     const button = event.target.closest('[data-f3-tip]');
@@ -1302,12 +1312,10 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     query('[data-f3-action="side"]').setAttribute('aria-pressed', 'true');
   }
 
-  // Show what was clicked in the pictures or the inspector, without moving the orbit target or taking keyboard focus.
+  // Show what was clicked in the pictures, without moving the orbit target or taking keyboard focus.
   function revealSelection() {
-    if (!selected || (tool !== 'select' && !TRANSFORM_TOOLS[tool])) return;
-    if (tool !== 'select') openSide();
-    const shown = tool === 'select' ? all('.f3-tile:is([aria-pressed="true"], [aria-pressed="mixed"])') : [query('.f3-transform-name')];
-    for (const element of shown) element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (!selected || !PART_TOOLS.has(tool)) return;
+    for (const element of all('.f3-tile:is([aria-pressed="true"], [aria-pressed="mixed"])')) element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
   function deletePart() {
@@ -1353,8 +1361,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (selection.size > 1) {
       pivot.position.copy(center);
       pivot.scale.multiplyScalar(factor);
-      pivot.updateMatrixWorld(true);
-    }
+    } else if (selected) placePivot();
+    pivot.updateMatrixWorld(true);
     field.value = '100';
     afterTransform();
     stage.focus({ preventScroll: true });
@@ -1744,7 +1752,6 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     renderMasks();
     renderPins();
     renderMeasures();
-    syncTransformPanel();
     renderGhosts();
     if (overlays.origins) rebuildOverlays();
     syncDirty();
@@ -1752,7 +1759,10 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   function syncDirty() {
     const dirty = isDirty();
     const save = query('[data-f3-action="save"]');
-    if (save) save.disabled = !dirty || saving;
+    if (save) {
+      save.disabled = !dirty || saving;
+      save.title = `Save ${modelChanges() ? 'the edited model as' : changedObjects().length ? 'the moved and turned parts as proposals in' : 'this review as'} a new draft revision (Ctrl+S)`;
+    }
     query('[data-f3-action="undo"]').disabled = !history.undo.length;
     query('[data-f3-action="redo"]').disabled = !history.redo.length;
     const ask = query('[data-f3-action="ask"]');
@@ -1760,55 +1770,94 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
 
   // Move, rotate and scale on the working clone.
-  // The gizmo moves one temporary pivot. Apply the same delta to every selected
-  // root from its drag-start pose, without changing the model hierarchy.
-  function groupStart() {
-    if (selection.size < 2) return null;
+  // Where the handle holds a part, in the part's own space, so it stays put when the part turns or grows.
+  // Many models save every origin on the floor, so an origin outside the part gives way to the part's centre.
+  function holdOf(part) {
+    part.updateWorldMatrix(true, true);
+    const inverse = part.matrixWorld.clone().invert(), box = new THREE.Box3();
+    eachMesh(part, (mesh) => {
+      const shape = mesh.boundingBox === undefined ? mesh.geometry : mesh;  // skinned and instanced meshes have their own box
+      if (!shape.boundingBox) shape.computeBoundingBox();
+      box.union(shape.boundingBox.clone().applyMatrix4(inverse.clone().multiply(mesh.matrixWorld)));
+    });
+    const origin = new THREE.Vector3();
+    return box.isEmpty() || box.containsPoint(origin) ? origin : box.getCenter(origin);
+  }
+  function placePivot() {
+    if (selection.size > 1) {
+      selectionBox().getCenter(pivot.position);
+      pivot.quaternion.identity();
+      pivot.scale.setScalar(1);
+      return;
+    }
+    const hold = holdOf(selected);
+    selected.matrixWorld.decompose(pivot.position, pivot.quaternion, pivot.scale);
+    pivot.position.copy(hold.applyMatrix4(selected.matrixWorld));
+  }
+  // The gizmo moves the pivot. Apply the same delta to every selected root
+  // from its drag-start pose, without changing the model hierarchy.
+  function pivotStart() {
     return {
-      position: pivot.position.clone(), rotation: pivot.quaternion.clone(), scale: pivot.scale.clone(),
+      position: pivot.position.clone(), rotation: pivot.quaternion.clone(), scale: pivot.scale.clone(), world: worldOf(pivot),
       parts: topLevel(selection).map((part) => {
         part.updateWorldMatrix(true, false);
-        return { part, world: part.matrixWorld.clone(), scale: part.scale.clone() };
+        return { part, world: part.matrixWorld.clone(), rotation: part.quaternion.clone(), scale: part.scale.clone() };
       }),
     };
   }
-  function applyGroup(start) {
-    if (!start) return;
+  function applyPivot(start) {
+    pivot.updateMatrixWorld(true);
     const ratio = pivot.scale.clone().divide(start.scale);
     const inverse = start.rotation.clone().invert();
-    const turn = pivot.quaternion.clone().multiply(inverse);
-    for (const { part, world, scale } of start.parts) {
-      const offset = new THREE.Vector3().setFromMatrixPosition(world).sub(start.position)
-        .applyQuaternion(inverse).multiply(ratio).applyQuaternion(pivot.quaternion);
-      const next = new THREE.Matrix4().makeRotationFromQuaternion(turn).multiply(world);
-      next.setPosition(offset.add(pivot.position));
-      setWorldMatrix(part, next);
+    const turn = new THREE.Matrix4().makeRotationFromQuaternion(pivot.quaternion.clone().multiply(inverse));
+    for (const { part, world, rotation, scale } of start.parts) {
+      const place = new THREE.Vector3().setFromMatrixPosition(world).sub(start.position)
+        .applyQuaternion(inverse).multiply(ratio).applyQuaternion(pivot.quaternion).add(pivot.position);
+      // The turn as the parent sees it. The part keeps its own scale, so a mirrored part stays mirrored and a move stays only a move.
+      const local = part.parent.matrixWorld.clone().invert().multiply(turn).multiply(part.parent.matrixWorld);
+      local.decompose(new THREE.Vector3(), part.quaternion, new THREE.Vector3());
+      part.quaternion.multiply(rotation);
+      part.position.copy(part.parent.worldToLocal(place));
       part.scale.copy(scale).multiply(ratio);
       part.updateMatrixWorld(true);
     }
   }
-  let dragStart = null, groupDrag = null;
+  // Whether any part differs from a saved state by more than rounding.
+  function movedSince(saved) {
+    return state().locals.some((local, index) => local.flat().some((value, at) => Math.abs(value - saved.locals[index].flat()[at]) > 1e-9));
+  }
+  let dragStart = null, pivotDrag = null;
   gizmo.addEventListener('change', request);
-  gizmo.addEventListener('objectChange', () => { applyGroup(groupDrag); syncTransformPanel(); });
+  gizmo.addEventListener('objectChange', () => {
+    if (!pivotDrag) return;
+    applyPivot(pivotDrag);
+    syncNumbers();
+    copyParts(outline.groups.chosen, selection);
+    const [x, y] = screenOf(pivot.position);
+    showTip(describeChange(pivotDrag.world, worldOf(pivot)), x, y - handleReach());
+  });
   gizmo.addEventListener('dragging-changed', (event) => {
     controls.enabled = !event.value;
-    if (event.value) { dragStart = state(); groupDrag = groupStart(); return; }
-    groupDrag = null;
+    if (event.value) { dragStart = state(); pivotDrag = pivotStart(); return; }
+    pivotDrag = null;
+    showTip('');
     const before = dragStart;
     dragStart = null;
     if (before && overTransformLimit(before)) return;
-    if (before && JSON.stringify(before.locals) !== JSON.stringify(state().locals)) {
+    if (before && movedSince(before)) {
       remember(before);
       if (selection.size > 1) say(`Updated ${selectionName()}`);
-      else if (selected && isChanged(selected)) say(`${nameOf(selected)}: ${describeChange(originals.get(selected).world, worldOf(selected))}`);
+      else if (selected && isChanged(selected)) say(`${nameOf(selected)}: ${changeOf(selected)}`);
     }
     afterTransform();
   });
+  // How far the handles reach from the pivot, in pixels. The gizmo keeps this size at any distance.
+  const handleReach = () => size().height * (tool === 'rotate' ? .16 : .12);
   function syncGizmo() {
     const mode = TRANSFORM_TOOLS[tool];
     if (mode && selected && model && isVisible(selected)) {
       gizmo.setMode(mode);
-      if (gizmo.object !== transformTarget()) gizmo.attach(transformTarget());
+      if (!gizmo.object) gizmo.attach(pivot);
     } else if (gizmo.object) gizmo.detach();
     gizmo.setSpace(transformOptions.local ? 'local' : 'world');
     gizmo.setTranslationSnap(transformOptions.snap ? .1 : null);
@@ -1819,33 +1868,28 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   function afterTransform() {
     updateModelBounds();
     updatePartBar();
-    updateShapes();
-    syncTransformPanel();
+    renderObjects();
+    syncNumbers();
     renderGhosts();
     syncDirty();
     request();
   }
-  function syncTransformPanel() {
-    if (!model) return;
-    const editor = query('.f3-transform');
-    editor.hidden = !selected;
-    query('.f3-transform-empty').hidden = !!selected;
-    if (selected) {
-      query('.f3-transform-name').textContent = selectionName();
-      const now = worldOf(transformTarget());
-      const values = { location: now.location, rotation: now.euler, scale: now.scale };
-      for (const field of all('[data-f3-tf]')) {
-        if (doc.activeElement === field) continue;
-        field.value = String(+values[field.dataset.f3Tf][Number(field.dataset.axis)].toFixed(field.dataset.f3Tf === 'rotation' ? 2 : 4));
-      }
-      query('[data-f3-action="resetObject"]').disabled = ![...selection].some(isChanged);
+  // Several parts show the pivot's numbers. One part shows its own, so Location is its saved origin, as in Blender.
+  const shownWorld = () => worldOf(selection.size > 1 ? pivot : selected);
+  function syncNumbers() {
+    if (!selected) return;
+    const now = shownWorld();
+    const values = { location: now.location, rotation: now.euler, scale: now.scale };
+    for (const field of all('[data-f3-tf]')) {
+      if (doc.activeElement === field) continue;
+      field.value = String(+values[field.dataset.f3Tf][Number(field.dataset.axis)].toFixed(field.dataset.f3Tf === 'rotation' ? 2 : 4));
     }
-    const objects = objectsOf(model);
-    const changed = objects.filter(isChanged);
-    out('changed').textContent = changed.length || '';
-    query('[data-f3-action="resetAll"]').hidden = !changed.length;
-    query('.f3-changes').innerHTML = changed.length ? changed.map((object) => `<button type="button" class="hf-layer f3-change" data-f3-changed="${objects.indexOf(object)}" aria-pressed="${selection.has(object)}"><span>${esc(nameOf(object))}</span><small>${esc(describeChange(originals.get(object).world, worldOf(object)))}</small></button>`).join('')
-      : '<p class="hf-layer-empty">No objects changed.</p>';
+  }
+  // What changed, told from where the handle holds the part. Turning a part around its middle is not a move.
+  function changeOf(part) {
+    const start = originals.get(part), hold = holdOf(part);
+    const held = (world, matrix) => ({ ...world, location: C.toZup(hold.clone().applyMatrix4(matrix).toArray()) });
+    return describeChange(held(start.world, start.matrixWorld), held(worldOf(part), part.matrixWorld));
   }
   // A review keeps at most LIMITS.transforms changed objects. Going over undoes the change instead of losing one on save.
   function overTransformLimit(before) {
@@ -1858,29 +1902,22 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   function setField(field) {
     if (!selected) return;
     const kind = field.dataset.f3Tf, axis = Number(field.dataset.axis), value = Number(field.value);
-    if (field.value === '' || !Number.isFinite(value) || kind === 'scale' && Math.abs(value) < 1e-4) { syncTransformPanel(); return; }
-    const target = transformTarget(), group = groupStart();
-    target.updateWorldMatrix(true, false);
-    const position = new THREE.Vector3(), quaternion = new THREE.Quaternion(), scale = new THREE.Vector3();
-    target.matrixWorld.decompose(position, quaternion, scale);
-    const before = state();
+    if (field.value === '' || !Number.isFinite(value) || kind === 'scale' && Math.abs(value) < 1e-4) { syncNumbers(); return; }
+    const start = pivotStart(), before = state();
     if (kind === 'location') {
-      const location = C.toZup(position.toArray());
-      location[axis] = value;
-      position.fromArray(C.fromZup(location));
+      const step = [0, 0, 0];
+      step[axis] = value - shownWorld().location[axis];
+      pivot.position.add(toVector(C.fromZup(step)));
     } else if (kind === 'scale') {
-      const factors = [scale.x, scale.z, scale.y];
-      factors[axis] = value;
-      scale.set(factors[0], factors[2], factors[1]);
+      pivot.scale[['x', 'z', 'y'][axis]] = value;
     } else {
-      const euler = C.eulerXYZ(C.objectQuaternionToZup(quaternion.toArray()));
+      const euler = C.eulerXYZ(C.objectQuaternionToZup(pivot.quaternion.toArray()));
       euler[axis] = value;
-      quaternion.fromArray(C.objectQuaternionFromZup(C.quaternionFromEuler(euler)));
+      pivot.quaternion.fromArray(C.objectQuaternionFromZup(C.quaternionFromEuler(euler)));
     }
-    setWorldMatrix(target, new THREE.Matrix4().compose(position, quaternion, scale));
-    applyGroup(group);
+    applyPivot(start);
     if (overTransformLimit(before)) return;
-    if (JSON.stringify(before.locals) !== JSON.stringify(state().locals)) remember(before);
+    if (movedSince(before)) remember(before);
     afterTransform();
   }
   function resetObjects(list) {
@@ -1895,7 +1932,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       object.updateMatrixWorld(true);
     }
     afterTransform();
-    if (selection.size > 1) setSelection([...selection]);
+    setSelection([...selection]);
     say(targets.length === 1 ? `${nameOf(targets[0])} is back where it started` : 'Every object is back where it started');
   }
   // Wireframes where changed objects started. They share the model's geometry.
@@ -2125,9 +2162,6 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     for (const button of all('[data-f3-intent]')) button.setAttribute('aria-pressed', String(button.dataset.f3Intent === brush.intent));
     input('width').value = String(brush.width);
     out('width').textContent = `${brush.width} px`;
-    input('snap').checked = transformOptions.snap;
-    input('local').checked = transformOptions.local;
-    input('ghosts').checked = transformOptions.ghosts;
   }
   function removeItem(spec) {
     const [kind, index] = spec.split(':');
@@ -2311,7 +2345,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     renderer.setViewport(0, 0, width, height);
     renderer.autoClear = true;
     const other = compare.model ? compare.mode : null;
-    hiddenShapes.visible = tool === 'select' && !moving;  // they stand still, so a walking model would leave them behind
+    hiddenShapes.visible = PART_TOOLS.has(tool) && !moving;  // they stand still, so a walking model would leave them behind
     for (const box of helpers.selection?.children || []) box.update();
     const helpersPass = (w = width) => {
       renderer.autoClear = false;
@@ -2449,8 +2483,9 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     labelLight();
     stage.dataset.tool = tool;
     for (const button of all('[data-f3-tool]')) button.setAttribute('aria-pressed', String(button.dataset.f3Tool === tool));
-    const panelName = PANELS[tool] || tool;
-    for (const panel of all('.f3-panel')) panel.hidden = panel.dataset.panel !== panelName;
+    stage.classList.toggle('is-parts', PART_TOOLS.has(tool));
+    for (const panel of all('.f3-panel')) panel.hidden = panel.dataset.panel !== tool;
+    for (const row of all('[data-f3-for]')) row.hidden = !row.dataset.f3For.split(' ').includes(tool);
     // Drawing and masks take the left button; the right button orbits instead.
     const sketching = tool === 'draw' || tool === 'mask';
     controls.mouseButtons = sketching ? { LEFT: -1, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE } : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
@@ -2460,11 +2495,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (tool !== 'measure') { pending = hover = null; cursor.hidden = true; renderMeasures(); }
     query('.f3-side').scrollTop = 0;
     if (SETTINGS_TOOLS.has(tool)) openSide();
-    // Select works on the model and its pictures. Its sidebar holds only the view settings, folded until asked for.
+    // These work on the model and the pictures of its parts. Their sidebar holds only the view settings, folded until asked for.
     const side = query('[data-f3-action="side"]');
-    side.title = tool === 'select' ? 'Shading, grid and scale figures' : 'Show tool settings';
+    side.title = PART_TOOLS.has(tool) ? 'Shading, grid and scale figures' : 'Show tool settings';
     side.setAttribute('aria-label', side.title);
-    if (tool === 'select') {
+    if (PART_TOOLS.has(tool)) {
       query('.hf-workspace').classList.remove('is-side-open');
       side.setAttribute('aria-pressed', 'false');
     }
@@ -2473,9 +2508,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (tool === 'compare') syncCompare();
     if (bonesChanged) syncMoving();
     showReference();
-    if (helpers.selection) helpers.selection.visible = BOXED_TOOLS.has(tool);
+    if (helpers.selection) helpers.selection.visible = tool === 'measure';
     syncGizmo();
-    if (panelName === 'transform') syncTransformPanel();
+    updatePartBar();
+    renderObjects();
+    if (TRANSFORM_TOOLS[tool] && !selected) say(`Pick a part to ${tool}.`);
     placeGate();
     request();
   }
@@ -2570,13 +2607,12 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   dialog.addEventListener('click', (event) => {
     const target = event.target.closest('button');
     if (!target || target.disabled) return;
-    const { f3Tool, f3Action, f3Axis, f3Projection, f3Mode, f3View, f3Camera, f3Object, f3Measure, f3Remove, f3Changed, f3Pin, f3Color, f3Intent, f3UnrealView, f3UnrealAdd } = target.dataset;
+    const { f3Tool, f3Action, f3Axis, f3Projection, f3Mode, f3View, f3Camera, f3Object, f3Measure, f3Remove, f3Pin, f3Color, f3Intent, f3UnrealView, f3UnrealAdd } = target.dataset;
     if (f3Tool) setTool(f3Tool);
     else if (target.dataset.f3Bone) { bone = Number(target.dataset.f3Bone); syncMoving(); }
     else if (f3UnrealAdd) addUnrealCamera(f3UnrealAdd);
     else if (f3UnrealView) { const camera = unrealChoice(f3UnrealView); if (camera) { applyCamera(camera); activeCamera = null; syncCameraPanel(); say(`Looking through ${camera.name} from Unreal. Add keeps it on the board.`); } }
     else if (f3Remove) removeItem(f3Remove);
-    else if (f3Changed !== undefined) { const object = objectsOf(model)[Number(f3Changed)]; if (object) select(object, event.ctrlKey || event.metaKey); }
     else if (f3Pin !== undefined) { setTool('pin'); query(`[data-f3-pin-text="${Number(f3Pin)}"]`)?.focus({ preventScroll: true }); }
     else if (f3Color) { brush.color = f3Color; syncBrush(); }
     else if (f3Intent) { brush.intent = f3Intent; syncBrush(); }
@@ -2631,7 +2667,14 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (name === 'confirmSave') { query('.f3-confirm').hidden = true; void save().then((done) => { if (done) exit(exitAfter); }); }
     else if (name === 'discard') { const after = exitAfter; finish(); after?.(); }
     else if (name === 'keepEditing') { query('.f3-confirm').hidden = true; exitAfter = null; exitWhenSaved = false; say(''); stage.focus({ preventScroll: true }); }
-    else if (name === 'resetObject') { if (selected) resetObjects([...selection]); }
+    else if (name in transformOptions) {
+      transformOptions[name] = !transformOptions[name];
+      query(`[data-f3-action="${name}"]`).setAttribute('aria-pressed', String(transformOptions[name]));
+      syncGizmo();
+      renderGhosts();
+    }
+    else if (name === 'changed') { onlyChanged = !onlyChanged; renderObjects(); }
+    else if (name === 'resetObject') resetObjects([...selection]);
     else if (name === 'resetAll') resetObjects(objectsOf(model));
     else if (name === 'swap') { compare.showB = !compare.showB; syncCompare(); }
     else if (name === 'sheet') void phaseSheet();
@@ -2680,7 +2723,6 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       renderMasks();
       syncDirty();
     }
-    else if (name === 'snap' || name === 'local' || name === 'ghosts') { transformOptions[name] = target.checked; syncGizmo(); renderGhosts(); }
     else if (name === 'aspect') { view.aspect = Number(target.value); updateProjection(); placeGate(); syncCameraPanel(); markCameraMoved(); request(); }
     else if (name === 'gate') { view.gate = target.checked; placeGate(); }
     else if (name === 'cameraName') renameCamera(target.value);
@@ -2878,7 +2920,6 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     rebuildOverlays();
     updateSection();
     applyShading();
-    syncTransformPanel();
     syncDirty();
     stage.focus({ preventScroll: true });
     preparing = true;
@@ -2908,6 +2949,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     get selectedParts() { return [...selection].map(nameOf); },
     // Select an object by its Blender name (tests and tools).
     selectObject(name, toggle = false) { const object = model && objectsOf(model).find((entry) => nameOf(entry) === name || entry.name === name); select(object || null, toggle); return !!object; },
+    // Where the move, rotate and scale handle sits (Z-up), for tests and tools.
+    get handle() { return gizmo.object ? C.toZup(pivot.position.toArray()) : null; },
     get review() { return reviewData(); },
     // Model B in compare: its label and each object's world location (Z-up), for tests and tools.
     get compared() { return compare.model ? { label: compare.other?.label, objects: objectsOf(compare.model).map((object) => ({ name: nameOf(object), location: worldOf(object).location })) } : null; },
