@@ -14,6 +14,8 @@ import * as C from './coords.js';
 import { normalizeLighting, lightingRig, MAX_LIGHTS } from './lighting3d.js';
 import { wheelZoomFactor } from './camera.js';
 import { INTENTS, LIMITS, normalizeSpatial3d, describeChange } from './spatial3d.js';
+import { groupParts } from './part-groups.js';
+import { createOutline } from './outline3d.js';
 import { unrealCameraChoices, mergeUnrealCamera, levelName } from './unreal.js';
 
 const ICONS = {
@@ -43,6 +45,8 @@ const ICONS = {
   redo: 'M15 6l5 5-5 5m5-5H10a5 5 0 000 10',
   ask: 'M12 3l1.9 6.1L20 11l-6.1 1.9L12 19l-1.9-6.1L4 11l6.1-1.9L12 3zm7 13v5m-2.5-2.5h5',
   reset: 'M4 11a8 8 0 118 9M4 6v5h5',
+  only: 'M12 15a3 3 0 100-6 3 3 0 000 6zM4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5',
+  more: 'M6 9l6 6 6-6',
 };
 const TOOLS = [
   ['select', 'Select', 'V'],
@@ -61,12 +65,12 @@ const TOOLS = [
 ];
 const TRANSFORM_TOOLS = { move: 'translate', rotate: 'rotate', scale: 'scale' };
 const SELECTION_TOOLS = new Set(['select', 'measure', 'move', 'rotate', 'scale']);
+const BOXED_TOOLS = new Set(['measure', 'move', 'rotate', 'scale']);  // Select outlines the selection instead
 const PANELS = { move: 'transform', rotate: 'transform', scale: 'transform' };
 // These start from their settings, not from the model. A narrow window hides the settings until they are opened.
 const SETTINGS_TOOLS = new Set(['section', 'lighting', 'camera', 'compare']);
 const HINTS = {
   bones: 'Click a bone or a spot on the model. That bone bends, and what it moves turns orange.',
-  select: 'Click a part or its name. Ctrl/⌘-click to add or remove parts. Backspace deletes the selection.',
   move: 'Select an object, then drag an arrow or type a location. Moves alone are saved as proposals.',
   rotate: 'Select an object, then drag a ring or type angles. Angles are Blender\'s XYZ Euler degrees.',
   scale: 'Drag a handle or type factors. Save revision creates an edited model with all current transforms.',
@@ -95,6 +99,7 @@ const MASK_COLORS = { modify: '#79baff', preserve: '#83e7a5', remove: '#f7757e' 
 // Blender's axis colours. Three's Y is Blender's Z (up) and Three's Z is Blender's −Y.
 const GIZMO_COLORS = { 0xff0000: 0xff5c6c, 0x00ff00: 0x5b9dff, 0x0000ff: 0x7ee08e };
 const CAPSULE_KEY = 'hoard-focus3d-capsule';
+const THUMB = 240;  // pixels of a part's picture
 const TOGGLE = 'type="button" aria-pressed="false"';
 
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -275,6 +280,30 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         <div class="f3-cursor" hidden></div>
         <div class="f3-split" hidden role="slider" aria-label="Comparison divider" aria-valuemin="0" aria-valuemax="100" tabindex="0"><span>A</span><span>B</span></div>
         <div class="f3-badge" hidden></div>
+        <div class="f3-part-bar" role="toolbar" aria-label="Selected parts" hidden>
+          <div class="f3-row">
+            <strong class="f3-part-name"></strong>
+            <button type="button" class="hf-button hf-icon" data-f3-action="hidePart"></button>
+            <button ${TOGGLE} class="hf-button hf-icon" data-f3-action="onlyPart" title="Show only this" aria-label="Show only this">${icon('only')}</button>
+            ${onSave ? `<button type="button" class="hf-button hf-icon" data-f3-action="notePart" title="Note what to change here" aria-label="Note what to change here">${icon('pin')}</button>
+            <button type="button" class="hf-button hf-icon f3-delete" data-f3-action="deletePart" aria-keyshortcuts="Backspace Delete" title="Delete (Backspace or Delete)" aria-label="Delete">${icon('remove')}</button>` : ''}
+            <button type="button" class="hf-button hf-icon f3-more" data-f3-action="partNumbers" aria-expanded="false" aria-controls="f3-part-numbers" title="Size and numbers" aria-label="Size and numbers">${icon('more', 14)}</button>
+          </div>
+          <div class="f3-part-numbers" id="f3-part-numbers" hidden>
+            <div class="f3-object"></div>
+            ${onSave ? `<div class="f3-uniform f3-field"><label for="f3-factor">Scale by (%)</label><input id="f3-factor" type="number" value="100" step="1" min="0" max="10000" data-f3-input="factor" aria-label="Scale by percent"><button class="hf-button" type="button" data-f3-action="resizePart">Apply</button></div>
+            <button type="button" class="hf-button" data-f3-action="partAxes">${icon('scale', 16)}XYZ scale</button>` : ''}
+          </div>
+        </div>
+        <div class="f3-parts" hidden>
+          <div class="f3-tiles f3-part-tray" role="group" aria-label="Parts in this group" hidden></div>
+          <div class="f3-part-strip">
+            <input type="search" data-f3-input="findPart" placeholder="Find" aria-label="Find a part by name">
+            <button ${TOGGLE} class="hf-button hf-icon f3-tile" data-f3-action="whole" data-f3-tip="Whole model" aria-label="Whole model">${icon('section', 24)}</button>
+            <div class="f3-tiles f3-part-groups" role="group" aria-label="Parts"></div>
+          </div>
+        </div>
+        <span class="f3-label f3-tip" aria-hidden="true" hidden></span>
         <p class="hf-stage-message" role="status">Loading model…</p>
         <div class="f3-confirm" role="alertdialog" aria-label="Unsaved review" hidden>
           <p>This review has unsaved changes.</p>
@@ -293,23 +322,6 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         <section class="hf-properties">
           <h3 class="f3-panel-title"></h3>
           <p class="hf-hint"></p>
-          <div class="f3-panel" data-panel="select">
-            <div class="f3-selection-bar"><span data-f3-selected></span>${deleteButton}</div>
-            <div class="f3-part-card">
-              <div class="f3-part-nav">
-                <button type="button" class="hf-button hf-icon" data-f3-action="prevPart" aria-label="Previous part">${icon('back')}</button>
-                <strong class="f3-part-name">Whole model</strong>
-                <button type="button" class="hf-button hf-icon" data-f3-action="nextPart" aria-label="Next part">${icon('back')}</button>
-              </div>
-              <canvas class="f3-part-preview" width="420" height="210" aria-label="Isolated part preview" hidden></canvas>
-              <div class="f3-object" hidden></div>
-              ${onSave ? `<div class="f3-uniform f3-field"><label for="f3-factor">Scale by (%)</label><input id="f3-factor" type="number" value="100" step="1" min="0" max="10000" data-f3-input="factor" aria-label="Scale by percent"><button class="hf-button" type="button" data-f3-action="resizePart">Apply</button></div>
-              <button type="button" class="hf-button f3-part-actions" data-f3-action="partAxes" hidden>${icon('scale', 16)}XYZ scale</button>` : ''}
-            </div>
-            <button type="button" class="hf-layer" data-f3-action="whole">${icon('section', 16)}Whole model</button>
-            <h4>Parts <span class="f3-count"></span></h4>
-            <div class="f3-objects" role="group" aria-label="Objects"></div>
-          </div>
           <div class="f3-panel" data-panel="transform" hidden>
             <div class="f3-selection-bar"><span data-f3-selected></span>${deleteButton}</div>
             <p class="hf-layer-empty f3-transform-empty">Select an object to change it.</p>
@@ -510,7 +522,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   scenes.helpers.add(pivot);
   const transformTarget = () => selection.size > 1 ? pivot : selected;
   const selectionName = () => selection.size > 1 ? `${selection.size} parts` : selected ? nameOf(selected) : 'Whole model';
-  const selectionBox = () => [...selection].reduce((box, part) => box.expandByObject(part), new THREE.Box3());
+  const boxOf = (parts) => [...parts].reduce((box, part) => box.expandByObject(part), new THREE.Box3());
+  const selectionBox = () => boxOf(selection);
   function topLevel(parts) {
     return [...parts].filter((part) => {
       for (let p = part.parent; p && p !== model; p = p.parent) if (parts.has(p)) return false;
@@ -553,7 +566,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   let exitAfter = null, exitWhenSaved = false;  // a pending close, Details or Ask Agent
   const pinsHost = query('.f3-pins');
   const annotations = { strokes: new THREE.Group(), masks: new THREE.Group(), ghosts: new THREE.Group(), sketch: null };
-  scenes.helpers.add(annotations.strokes, annotations.masks, annotations.ghosts);
+  const hiddenShapes = new THREE.Group();
+  scenes.helpers.add(annotations.strokes, annotations.masks, annotations.ghosts, hiddenShapes);
   const lineMaterials = new Set();
 
   function say(text) { status.textContent = text; }
@@ -1030,65 +1044,98 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
 
   // ----- selection and objects -----
-  function updatePartPanel() {
+  const partGroups = () => groupParts(objectsOf(model).map(nameOf));
+  const wholeSelected = () => selection.size === objectsOf(model).length;
+  function updatePartBar() {
     if (!model) return;
-    const list = objectsOf(model);
-    const preview = query('.f3-part-preview');
-    preview.hidden = !selected;
-    query('.f3-part-name').textContent = selectionName();
-    for (const label of all('[data-f3-selected]')) label.textContent = onSave ? `${selection.size} of ${list.length} selected` : 'Read-only revision';
-    query('[data-f3-action="whole"]').setAttribute('aria-pressed', String(!selected));
-    if (onSave) {
-      query('.f3-part-actions').hidden = !selected;
-      for (const button of all('.f3-delete')) button.disabled = !selected || selection.size === list.length;
-    }
-    const panel = query('.f3-object');
-    panel.hidden = !selected;
+    query('.f3-part-bar').hidden = !selected;
+    for (const label of all('[data-f3-selected]')) label.textContent = onSave ? `${selection.size} of ${objectsOf(model).length} selected` : 'Read-only revision';
+    for (const button of all('.f3-delete')) button.disabled = !selected || wholeSelected();
     if (!selected) return;
-    const parts = topLevel(selection);
-    const entries = parts.map(describe);
+    const list = objectsOf(model);
+    const group = partGroups().find(({ indexes }) => indexes.length === selection.size && indexes.every((index) => selection.has(list[index])));
+    query('.f3-part-name').textContent = selection.size === 1 ? nameOf(selected) : wholeSelected() ? 'Whole model' : group ? `${group.label} · ${selection.size}` : selectionName();
+    const hidden = [...selection].some((part) => hiddenObjects.has(part));
+    const eye = query('[data-f3-action="hidePart"]');
+    eye.innerHTML = icon(hidden ? 'hidden' : 'eye');
+    eye.title = hidden ? 'Show' : 'Hide';
+    eye.setAttribute('aria-label', eye.title);
+    const rest = unselectedParts();
+    query('[data-f3-action="onlyPart"]').disabled = !rest.length;
+    query('[data-f3-action="onlyPart"]').setAttribute('aria-pressed', String(rest.length > 0 && rest.every((part) => hiddenObjects.has(part))));
+    const entries = topLevel(selection).map(describe);
     const facts = entries.length === 1 ? entries[0] : {
       box: selectionBox(), triangles: entries.reduce((sum, item) => sum + item.triangles, 0),
       materials: [...new Set(entries.flatMap((item) => item.materials))],
       origin: C.toZup(pivot.position.toArray()),
     };
-    panel.innerHTML = `<dl><dt>Size</dt><dd>${esc(sizeText(facts.box))} m</dd>
+    query('.f3-object').innerHTML = `<dl><dt>Size</dt><dd>${esc(sizeText(facts.box))} m</dd>
       <dt>Origin</dt><dd>${facts.origin.map((v) => +v.toFixed(2)).join(', ')}</dd>
       <dt>Triangles</dt><dd>${facts.triangles.toLocaleString()}</dd>
       <dt>Materials</dt><dd>${esc(facts.materials.join(', '))}</dd></dl>`;
-    // Share the renderer with the main view. Only the current part needs a still.
-    const temp = addLights(new THREE.Scene());
-    temp.background = new THREE.Color(BACKGROUND);
-    for (const part of parts) eachMesh(part, (mesh) => {
-      const copy = new THREE.Mesh(mesh.geometry, mesh.userData.base);
-      copy.matrixAutoUpdate = false;
-      copy.matrix.copy(mesh.matrixWorld);
-      temp.add(copy);
-    });
-    const sphere = facts.box.getBoundingSphere(new THREE.Sphere());
-    const r = Math.max(sphere.radius, .001);
-    const shot = new THREE.OrthographicCamera(-2.15*r, 2.15*r, 1.075*r, -1.075*r, .01*r, 10*r);
-    shot.position.copy(sphere.center).addScaledVector(new THREE.Vector3(1, .7, 1.25), 2*r);
-    shot.lookAt(sphere.center);
-    const height = Math.min(canvas.height, Math.floor(canvas.width / 2), preview.height);
-    const width = height * 2;
-    if (height < 1) return;
-    renderer.setScissorTest(false);
-    renderer.setViewport(0, 0, width / renderer.getPixelRatio(), height / renderer.getPixelRatio());
-    const clipping = renderer.localClippingEnabled;
-    renderer.localClippingEnabled = false;
-    try { renderer.render(temp, shot); }
-    finally { renderer.localClippingEnabled = clipping; request(); }
-    preview.getContext('2d').drawImage(canvas, 0, canvas.height - height, width, height, 0, 0, preview.width, preview.height);
   }
-  function select(object, toggle = false) {
+  // Beside the selection, kept inside the view and above the row of pictures that a narrow window has.
+  function placePartBar() {
+    const bar = query('.f3-part-bar');
+    if (tool !== 'select' || bar.hidden) return;
+    const { min, max } = selectionBox();
+    const corners = [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => screenOf(new THREE.Vector3(x, y, z)))));
+    const xs = corners.map(([x]) => x), ys = corners.map(([, y]) => y);
+    const { width, height } = size(), tray = query('.f3-part-tray').getBoundingClientRect();
+    const covered = tray.left < viewHost.getBoundingClientRect().right ? tray.height : 0;
+    const right = Math.max(...xs) + 14, left = Math.min(...xs) - 14 - bar.offsetWidth;
+    const x = clamp(right + bar.offsetWidth > width - 10 && left > 10 ? left : right, 10, Math.max(10, width - bar.offsetWidth - 10));
+    const y = clamp(Math.min(...ys), 10, Math.max(10, height - bar.offsetHeight - 10 - covered));
+    bar.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+  }
+  // The parts that "Show only this" hides. Hiding a parent or child of the selection would hide the selection too.
+  function unselectedParts() {
+    const related = (a, b) => !!a.getObjectById(b.id) || !!b.getObjectById(a.id);
+    return objectsOf(model).filter((part) => ![...selection].some((chosen) => related(part, chosen)));
+  }
+  function setHidden(parts, hide) {
+    for (const part of parts) {
+      if (hide) hiddenObjects.add(part); else hiddenObjects.delete(part);
+      part.visible = !hide;
+    }
+    updatePartBar();
+    renderObjects();
+    request();
+  }
+  function showOnly() {
+    const rest = unselectedParts();
+    const hide = rest.some((part) => !hiddenObjects.has(part));
+    setHidden(rest, hide);
+    if (hide) setHidden([...selection], false);
+  }
+  // Select outlines the chosen and hovered parts. Hidden parts keep a faint shape, so they can be clicked and shown again.
+  const outline = createOutline(renderer);
+  hiddenShapes.userData.material = new THREE.MeshBasicMaterial({ color: 0x9fb3ad, transparent: true, opacity: .01, depthTest: false, depthWrite: false });
+  // Fill a group with copies of the parts, drawn in the group's own material.
+  function copyParts(group, parts) {
+    group.clear();
+    const meshes = new Set();
+    for (const part of parts) if (!removed.has(part)) eachMesh(part, (mesh) => meshes.add(mesh));
+    for (const mesh of meshes) {
+      const shape = new THREE.Mesh(mesh.geometry, group.userData.material);
+      shape.matrixAutoUpdate = false;
+      shape.matrix.copy(mesh.matrixWorld);
+      shape.userData.part = objectOf(mesh, model);
+      group.add(shape);
+    }
+    group.updateMatrixWorld(true);
+  }
+  function updateShapes() {
+    copyParts(hiddenShapes, hiddenObjects);
+    copyParts(outline.groups.chosen, selection);
+  }
+  function select(object, toggle = false) { selectParts(object ? [object] : [], toggle); }
+  function selectParts(parts, toggle = false) {
     if (gizmo.dragging) return;
     stopWalk();
     const next = new Set(toggle ? selection : []);
-    if (object) {
-      if (next.has(object)) next.delete(object);
-      else next.add(object);
-    }
+    const on = parts.every((part) => next.has(part));
+    for (const part of parts) if (on) next.delete(part); else next.add(part);
     setSelection(next);
   }
   function setSelection(parts, savedPivot) {
@@ -1113,10 +1160,11 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         box.renderOrder = 6;
         helpers.selection.add(box);
       }
-      helpers.selection.visible = SELECTION_TOOLS.has(tool);
+      helpers.selection.visible = BOXED_TOOLS.has(tool);
       scenes.helpers.add(helpers.selection);
     }
-    updatePartPanel();
+    if (onSave) input('factor').value = '100';
+    updatePartBar();
     syncGizmo();
     syncTransformPanel();
     renderObjects();
@@ -1125,14 +1173,128 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
   function renderObjects() {
     if (!model) return;
-    const list = objectsOf(model);
-    query('.f3-count').textContent = list.length;
-    query('.f3-objects').innerHTML = list.map((object, index) => {
-      const name = object.userData?.name || object.name || `Object ${index + 1}`;
-      const hidden = hiddenObjects.has(object);
-      return `<div class="f3-object-row${hidden ? ' is-hidden' : ''}"><button type="button" class="hf-layer" data-f3-object="${index}" aria-pressed="${selection.has(object)}"><span>${esc(name)}</span></button><button type="button" class="hf-button hf-icon f3-eye" data-f3-visibility="${index}" aria-pressed="${!hidden}" title="${hidden ? 'Show' : 'Hide'} ${esc(name)}" aria-label="${hidden ? 'Show' : 'Hide'} ${esc(name)}">${icon(hidden ? 'hidden' : 'eye', 16)}</button></div>`;
-    }).join('');
+    updateShapes();
+    const list = objectsOf(model), groups = partGroups();
+    const find = input('findPart').value.trim().toLowerCase();
+    const open = selected && !wholeSelected() && groups.find(({ indexes }) => indexes.length > 1 && indexes.includes(list.indexOf(selected)));
+    const single = (index) => ({ label: nameOf(list[index]), indexes: [index] });
+    const tray = query('.f3-part-tray');
+    query('.f3-parts').hidden = false;
+    query('[data-f3-action="whole"]').setAttribute('aria-pressed', String(wholeSelected()));
+    fillTiles(query('.f3-part-groups'), find ? list.map((_, index) => single(index)).filter(({ label }) => label.toLowerCase().includes(find)) : groups, list);
+    tray.hidden = !open || !!find;
+    fillTiles(tray, tray.hidden ? [] : open.indexes.map(single), list);
   }
+  function fillTiles(host, entries, list) {
+    host.innerHTML = entries.map(({ label, indexes }) => {
+      const chosen = indexes.filter((index) => selection.has(list[index])).length;
+      const hidden = indexes.every((index) => hiddenObjects.has(list[index]));
+      const count = indexes.length > 1 ? `, ${indexes.length} parts` : '';
+      return `<button type="button" class="hf-button f3-tile${hidden ? ' is-hidden' : ''}" data-f3-object="${indexes.join()}" data-f3-tip="${esc(label)}" aria-pressed="${chosen === indexes.length ? 'true' : chosen ? 'mixed' : 'false'}" aria-label="${esc(label)}${count}${hidden ? ', hidden' : ''}">${count ? `<span>${indexes.length}</span>` : ''}</button>`;
+    }).join('');
+    entries.forEach(({ indexes }, at) => host.children[at].prepend(pictureOf(indexes.map((index) => list[index]))));
+  }
+
+  // Pictures of parts, drawn a few at a time with the main renderer and then kept.
+  const pictures = new Map(), waiting = [];  // part ids -> canvas; the pictures still to draw
+  const pictureScene = addLights(new THREE.Scene());
+  pictureScene.traverse((node) => { if (node.isLight) node.intensity *= 2; });
+  pictureScene.background = new THREE.Color(0x2b302f);
+  let pictureTimer = 0;
+  function pictureOf(parts) {
+    const key = parts.map((part) => part.id).join();
+    if (!pictures.has(key)) {
+      const target = doc.createElement('canvas');
+      target.width = target.height = THUMB;
+      pictures.set(key, target);
+      waiting.push({ target, parts });
+      pictureTimer ||= setTimeout(drawPictures);
+    }
+    return pictures.get(key);
+  }
+  function drawPictures() {
+    pictureTimer = 0;
+    if (closed || preparing) return;  // drawn once the model is ready
+    const start = performance.now();
+    while (waiting.length && performance.now() - start < 12) drawPicture(waiting.shift());
+    if (waiting.length) pictureTimer = setTimeout(drawPictures);
+    request();
+  }
+  function drawPicture({ target, parts }) {
+    const copies = new THREE.Group(), flat = [];
+    // Parts far apart, such as a pair of hands, would be specks. The largest one stands for them.
+    const radius = (list) => boxOf(list).getBoundingSphere(new THREE.Sphere()).radius;
+    const largest = parts.reduce((a, b) => radius([b]) > radius([a]) ? b : a);
+    const drawn = radius(parts) > 2.5 * radius([largest]) ? [largest] : topLevel(new Set(parts));
+    for (const part of drawn) eachMesh(part, (mesh) => {
+      // Without reflections metal is nearly black, so draw plain colours.
+      const plain = [mesh.userData.base].flat().map((base) => new THREE.MeshLambertMaterial(Object.fromEntries(
+        ['color', 'map', 'emissive', 'emissiveMap', 'vertexColors', 'alphaTest', 'transparent', 'opacity', 'side'].filter((key) => base[key] !== undefined).map((key) => [key, base[key]]))));
+      flat.push(...plain);
+      const copy = new THREE.Mesh(mesh.geometry, plain.length > 1 ? plain : plain[0]);
+      copy.matrixAutoUpdate = false;
+      copy.matrix.copy(mesh.matrixWorld);
+      copies.add(copy);
+    });
+    pictureScene.add(copies);
+    const sphere = new THREE.Box3().setFromObject(copies).getBoundingSphere(new THREE.Sphere());
+    const r = Math.max(sphere.radius, .001);
+    const shot = new THREE.OrthographicCamera(-r, r, r, -r, .01 * r, 10 * r);
+    shot.position.copy(sphere.center).addScaledVector(new THREE.Vector3(1, .7, 1.25), 2 * r);
+    shot.lookAt(sphere.center);
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, THUMB / renderer.getPixelRatio(), THUMB / renderer.getPixelRatio());
+    const clipping = renderer.localClippingEnabled;
+    renderer.localClippingEnabled = false;
+    try { renderer.render(pictureScene, shot); }
+    finally { renderer.localClippingEnabled = clipping; pictureScene.remove(copies); for (const material of flat) material.dispose(); }
+    target.getContext('2d').drawImage(canvas, 0, canvas.height - THUMB, THUMB, THUMB, 0, 0, THUMB, THUMB);
+  }
+
+  // The name of what is under the pointer, on the model or in the pictures, which is outlined in the model.
+  const tip = query('.f3-tip');
+  let hoverTimer = 0;
+  function showTip(text, x, y, parts = []) {
+    clearTimeout(hoverTimer);
+    copyParts(outline.groups.hover, parts);
+    request();
+    tip.hidden = !text;
+    if (!text) return;
+    tip.textContent = text;
+    const { offsetLeft, offsetWidth } = query('.f3-parts');  // the pictures can sit to the right of the stage
+    tip.style.transform = `translate(${clamp(x - tip.offsetWidth / 2, 6, Math.max(6, offsetLeft + offsetWidth - tip.offsetWidth - 6))}px, ${Math.max(6, y - tip.offsetHeight - 10)}px)`;
+  }
+  function tipOverModel(event) {
+    const { clientX, clientY } = event;
+    showTip('');
+    if (tool !== 'select' || !model || moving) return;
+    // Large models take a while to test, so wait for the pointer to rest.
+    hoverTimer = setTimeout(() => {
+      if (closed || tool !== 'select') return;
+      const part = partUnder({ clientX, clientY });
+      const rect = stage.getBoundingClientRect();
+      if (part) showTip(nameOf(part), clientX - rect.left, clientY - rect.top, [part]);
+    }, 60);
+  }
+  // Visible parts win. The faint shape of a hidden part counts only where nothing else is.
+  function partUnder(event, quiet = true) {
+    const found = hit(event, { quiet });
+    if (found) return objectOf(found.object, model);
+    return (tool === 'select' && pointerNDC(event) && raycaster.intersectObjects(hiddenShapes.children)[0]?.object.userData.part) || null;
+  }
+  for (const type of ['pointerover', 'focusin']) stage.addEventListener(type, (event) => {
+    const button = event.target.closest('[data-f3-tip]');
+    if (!button || !model) return;
+    const rect = button.getBoundingClientRect(), base = stage.getBoundingClientRect();
+    const list = objectsOf(model);
+    showTip(button.dataset.f3Tip, rect.left + rect.width / 2 - base.left, rect.top - base.top, (button.dataset.f3Object || '').split(',').filter(Boolean).map((index) => list[index]));
+  });
+  // A mouse wheel only scrolls up and down. The pictures run sideways.
+  query('.f3-parts').addEventListener('wheel', (event) => {
+    const row = event.target.closest('.f3-tiles');
+    if (row && !event.deltaX) row.scrollLeft += event.deltaY;
+  }, { passive: true });
+  for (const type of ['pointerout', 'focusout']) stage.addEventListener(type, () => showTip(''));
 
   function openSide() {
     if (!window.matchMedia?.('(max-width: 760px)').matches) return;
@@ -1140,27 +1302,14 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     query('[data-f3-action="side"]').setAttribute('aria-pressed', 'true');
   }
 
-  // The parts list and the inspector scroll independently. Reveal the clicked
-  // row in both, without moving the orbit target or taking keyboard focus.
+  // Show what was clicked in the pictures or the inspector, without moving the orbit target or taking keyboard focus.
   function revealSelection() {
     if (!selected || (tool !== 'select' && !TRANSFORM_TOOLS[tool])) return;
-    openSide();
-    const row = tool === 'select'
-      ? query(`[data-f3-object="${objectsOf(model).indexOf(selected)}"]`)
-      : query('.f3-transform-name');
-    row?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    if (tool !== 'select') openSide();
+    const shown = tool === 'select' ? all('.f3-tile:is([aria-pressed="true"], [aria-pressed="mixed"])') : [query('.f3-transform-name')];
+    for (const element of shown) element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }
 
-  function cyclePart(step) {
-    if (!model) return;
-    const list = objectsOf(model);
-    const index = selected ? list.indexOf(selected) : step > 0 ? -1 : 0;
-    select(list[(index + step + list.length) % list.length]);
-    if (selected) {
-      const row = query(`[data-f3-object="${list.indexOf(selected)}"]`);
-      if (row) query('.f3-objects').scrollTop += row.getBoundingClientRect().top - query('.f3-objects').getBoundingClientRect().top;
-    }
-  }
   function deletePart() {
     if (!onSave || !selected || gizmo.dragging || saving || !query('.f3-confirm').hidden || !query('.f3-sheet').hidden) return;
     const objects = objectsOf(model);
@@ -1669,7 +1818,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
   function afterTransform() {
     updateModelBounds();
-    updatePartPanel();
+    updatePartBar();
+    updateShapes();
     syncTransformPanel();
     renderGhosts();
     syncDirty();
@@ -1917,15 +2067,30 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (overB(event)) return;
     const found = hit(event);
     if (!found) { say('Click on the model to pin a note.'); return; }
+    addPin(objectOf(found.object, model), found);
+  }
+  function addPin(object, { point, face, object: mesh }, text = '') {
     if (pins.length >= LIMITS.pins) { say('This review has as many notes as it can keep.'); return; }
-    const object = objectOf(found.object, model);
-    const normal = found.face ? found.face.normal.clone().transformDirection(found.object.matrixWorld).toArray() : null;
+    const normal = face ? face.normal.clone().transformDirection(mesh.matrixWorld).toArray() : null;
     remember();
-    pins.push({ id: uid(), point: found.point.toArray(), normal, node: nodeOf(object), object: nameOf(object), text: '' });
+    pins.push({ id: uid(), point: point.toArray(), normal, node: nodeOf(object), object: nameOf(object), text });
     renderPins();
     syncDirty();
     query(`[data-f3-pin-text="${pins.length - 1}"]`)?.focus({ preventScroll: true });
     say(`Note ${pins.length} pinned to ${nameOf(object)}. Type what should change.`);
+  }
+  // Pin a note to the selection from its own bar: on the surface that faces the camera, else at its centre.
+  function notePart() {
+    if (!onSave || !selected) return;
+    const center = selectionBox().getCenter(new THREE.Vector3());
+    raycaster.setFromCamera(center.clone().project(camera), camera);
+    const found = raycaster.intersectObjects([...selection])[0];
+    const names = [...selection].map(nameOf).join(', ');
+    // The pin records one part. Name the others in the note, so the agent sees them too.
+    const text = selection.size === 1 ? '' : wholeSelected() ? 'Whole model: ' : names.length < LIMITS.text / 2 ? `${names}: ` : `${selection.size} parts, from ${nameOf([...selection][0])} to ${nameOf(selected)}: `;
+    setTool('pin');
+    openSide();  // before addPin, which puts the cursor in the note
+    addPin(selected, found || { point: center }, text);
   }
   function renderPins() {
     pinsHost.innerHTML = pins.map((pin, index) => `<button type="button" class="f3-pin" data-f3-pin="${index}" title="${esc(pin.text || `Note ${index + 1}`)}" aria-label="Note ${index + 1}">${index + 1}</button>`).join('');
@@ -1984,7 +2149,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     shot.updateProjectionMatrix();
     shot.updateMatrixWorld(true);
     const frameBox = currentGate();
-    const hide = [gizmo, helpers.selection, helpers.grid, annotations.ghosts].filter(Boolean);
+    const hide = [gizmo, helpers.selection, helpers.grid, annotations.ghosts, hiddenShapes].filter(Boolean);
     const visible = hide.map((node) => node.visible);
     for (const node of hide) node.visible = false;
     for (const material of lineMaterials) material.resolution.set(frameBox.width, frameBox.height);
@@ -2146,8 +2311,14 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     renderer.setViewport(0, 0, width, height);
     renderer.autoClear = true;
     const other = compare.model ? compare.mode : null;
+    hiddenShapes.visible = tool === 'select' && !moving;  // they stand still, so a walking model would leave them behind
     for (const box of helpers.selection?.children || []) box.update();
-    const helpersPass = () => { renderer.autoClear = false; renderer.render(scenes.helpers, camera); renderer.autoClear = true; };
+    const helpersPass = (w = width) => {
+      renderer.autoClear = false;
+      renderer.render(scenes.helpers, camera);
+      renderer.autoClear = true;
+      if (hiddenShapes.visible) outline.draw(camera, w, height);
+    };
     if (other === 'side') {
       const half = Math.floor(width / 2);
       updateProjection(half / height);
@@ -2156,7 +2327,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
         renderer.setViewport(x, 0, w, height);
         renderer.setScissor(x, 0, w, height);
         renderer.render(scene, camera);
-        helpersPass();
+        helpersPass(w);
       }
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, width, height);
@@ -2184,7 +2355,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
       element.style.transform = `translate(${x}px, ${y}px) translate(-50%, -125%)`;
     }
     placePins(width, height, side);
-
+    placePartBar();
   }
 
   // ----- tools and events -----
@@ -2285,15 +2456,24 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     controls.mouseButtons = sketching ? { LEFT: -1, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE } : { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
     controls.touches.ONE = sketching ? -1 : THREE.TOUCH.ROTATE;
     query('.f3-panel-title').textContent = TOOLS.find(([key]) => key === tool)[1];
-    query('.hf-hint').textContent = HINTS[tool];
+    query('.hf-hint').textContent = HINTS[tool] || '';
     if (tool !== 'measure') { pending = hover = null; cursor.hidden = true; renderMeasures(); }
     query('.f3-side').scrollTop = 0;
     if (SETTINGS_TOOLS.has(tool)) openSide();
+    // Select works on the model and its pictures. Its sidebar holds only the view settings, folded until asked for.
+    const side = query('[data-f3-action="side"]');
+    side.title = tool === 'select' ? 'Shading, grid and scale figures' : 'Show tool settings';
+    side.setAttribute('aria-label', side.title);
+    if (tool === 'select') {
+      query('.hf-workspace').classList.remove('is-side-open');
+      side.setAttribute('aria-pressed', 'false');
+    }
+    showTip('');
     if (tool === 'camera') syncCameraPanel();
     if (tool === 'compare') syncCompare();
     if (bonesChanged) syncMoving();
     showReference();
-    if (helpers.selection) helpers.selection.visible = SELECTION_TOOLS.has(tool);
+    if (helpers.selection) helpers.selection.visible = BOXED_TOOLS.has(tool);
     syncGizmo();
     if (panelName === 'transform') syncTransformPanel();
     placeGate();
@@ -2315,7 +2495,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   function onPointerMove(event) {
     if (closed) return;
     if (sketch) { continueSketch(event); return; }
-    if (!event.buttons) moveCursor(event);
+    if (!event.buttons) { moveCursor(event); tipOverModel(event); }
   }
   function onPointerCancel() { if (sketch) cancelSketch(); press = null; }
   function onPointerUp(event) {
@@ -2359,8 +2539,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     }
     if (SELECTION_TOOLS.has(tool)) {
       stage.focus({ preventScroll: true });
-      const found = hit(event);
-      select(found ? objectOf(found.object, model) : null, multi);
+      select(partUnder(event, false), multi);
       revealSelection();
     }
   }
@@ -2391,7 +2570,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   dialog.addEventListener('click', (event) => {
     const target = event.target.closest('button');
     if (!target || target.disabled) return;
-    const { f3Tool, f3Action, f3Axis, f3Projection, f3Mode, f3View, f3Camera, f3Object, f3Visibility, f3Measure, f3Remove, f3Changed, f3Pin, f3Color, f3Intent, f3UnrealView, f3UnrealAdd } = target.dataset;
+    const { f3Tool, f3Action, f3Axis, f3Projection, f3Mode, f3View, f3Camera, f3Object, f3Measure, f3Remove, f3Changed, f3Pin, f3Color, f3Intent, f3UnrealView, f3UnrealAdd } = target.dataset;
     if (f3Tool) setTool(f3Tool);
     else if (target.dataset.f3Bone) { bone = Number(target.dataset.f3Bone); syncMoving(); }
     else if (f3UnrealAdd) addUnrealCamera(f3UnrealAdd);
@@ -2407,24 +2586,13 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (f3View) standardView(f3View);
     else if (f3Camera) { const record = cameraList.find((entry) => entry.id === f3Camera); if (record) { applyCamera(record); say(`Viewing ${record.name}`); } }
     else if (f3Object !== undefined) {
-      const object = objectsOf(model)[Number(f3Object)];
+      const list = objectsOf(model), parts = f3Object.split(',').map((index) => list[index]);
       const multi = event.ctrlKey || event.metaKey;
-      select(!multi && selection.size === 1 && object === selected ? null : object, multi);
+      const same = parts.length === selection.size && parts.every((part) => selection.has(part));
+      selectParts(!multi && same ? [] : parts, multi);
       stage.focus({ preventScroll: true });
     }
-    else if (f3Visibility !== undefined) {
-      const object = objectsOf(model)[Number(f3Visibility)];
-      if (!object) return;
-      const show = hiddenObjects.has(object);
-      const targets = selection.has(object) ? [...selection] : [object];
-      for (const part of targets) {
-        if (show) hiddenObjects.delete(part); else hiddenObjects.add(part);
-        part.visible = show;
-      }
-      if (!show && selection.has(object)) select(null);
-      renderObjects();
-      request();
-    } else if (f3Measure !== undefined) removeItem(`measures:${Number(f3Measure)}`);
+    else if (f3Measure !== undefined) removeItem(`measures:${Number(f3Measure)}`);
     else if (f3Action) action(f3Action);
   });
   function action(name) {
@@ -2442,9 +2610,16 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     else if (name === 'copyUnreal') void copyUnreal();
     else if (name === 'captureUnreal') void captureUnreal();
     else if (name === 'clearMeasures') { remember(); measures.length = 0; pending = hover = null; renderMeasures(); syncDirty(); }
-    else if (name === 'prevPart') cyclePart(-1);
-    else if (name === 'nextPart') cyclePart(1);
-    else if (name === 'whole') select(null);
+    else if (name === 'whole') { if (model) selectParts(wholeSelected() ? [] : objectsOf(model)); }
+    else if (name === 'hidePart') setHidden([...selection], ![...selection].some((part) => hiddenObjects.has(part)));
+    else if (name === 'onlyPart') showOnly();
+    else if (name === 'notePart') notePart();
+    else if (name === 'partNumbers') {
+      const numbers = query('.f3-part-numbers');
+      numbers.hidden = !numbers.hidden;
+      query('[data-f3-action="partNumbers"]').setAttribute('aria-expanded', String(!numbers.hidden));
+      placePartBar();
+    }
     else if (name === 'play') { playing = !playing; syncMoving(); }
     else if (name === 'resizePart') resizePart();
     else if (name === 'partAxes') { setTool('scale'); stage.focus({ preventScroll: true }); }
@@ -2469,7 +2644,8 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
   dialog.addEventListener('input', (event) => {
     const name = event.target.dataset.f3Input;
-    if (name === 'section') { section.offset = Number(event.target.value) / 1000; updateSection(); }
+    if (name === 'findPart') renderObjects();
+    else if (name === 'section') { section.offset = Number(event.target.value) / 1000; updateSection(); }
     else if (name === 'lens') { view.lens = Number(event.target.value); updateProjection(); syncCameraPanel(); markCameraMoved(); request(); }
     else if (name === 'opacity') { compare.opacity = Number(event.target.value) / 100; syncCompare(); }
     else if (name === 'refOpacity') { applyImageCompare(); }
@@ -2537,6 +2713,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (command && event.key.toLowerCase() === 's' && onSave) { event.preventDefault(); void save(); return; }
     if (event.isComposing || event.target.isContentEditable) return;
     if (event.key === 'Enter' && event.target.matches('[data-light]')) { event.preventDefault(); stage.focus({ preventScroll: true }); return; }
+    if (event.key === 'Escape' && event.target.dataset.f3Input === 'findPart' && event.target.value) { event.preventDefault(); event.target.value = ''; renderObjects(); return; }
     if (event.key === 'Enter' && event.target.dataset.f3Input === 'factor') { event.preventDefault(); resizePart(); return; }
     if (event.target.closest?.('select, textarea, input:not([type="checkbox"]):not([type="range"])')) {
       if (event.key === 'Enter' && event.target.dataset.f3Input === 'cameraName') { event.preventDefault(); renameCamera(event.target.value); stage.focus({ preventScroll: true }); }
@@ -2613,6 +2790,10 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     for (const group of [...annotations.masks.children]) disposeGroup(group);
     annotations.ghosts.clear();
     ghostMaterial.dispose();
+    hiddenShapes.userData.material.dispose();
+    outline.dispose();
+    clearTimeout(hoverTimer);
+    clearTimeout(pictureTimer);
     cancelAnimationFrame(frameRequest);
     observer.disconnect();
     canvas.removeEventListener('wheel', zoomAtPointer, true);
@@ -2686,7 +2867,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     if (spatial?.transforms?.length) updateModelBounds();
     loaded = true;
     refreshLighting();
-    updatePartPanel();
+    updatePartBar();
     baseline = signature();
     // A walk opens moving, until work on the model starts. A rig without one opens on its bones.
     if (source.animations.length && ['select', 'bones'].includes(initialTool) && !window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
@@ -2703,7 +2884,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
     preparing = true;
     try { await prepare(renderer, scenes.a, camera); } finally { preparing = false; }
     if (closed) return;
-    request();
+    drawPictures();
     // Opened from the revision timeline: start in Compare with the chosen revision as B.
     if (compareWith && others.some((entry) => entry.id === compareWith)) {
       setTool('compare');

@@ -117,16 +117,10 @@
 .f3-row .hf-button:first-child { flex: 1; }
 .f3-meta { margin: 0; color: var(--hf-dim); font-size: 12px; }
 .hoard-focus3d .f3-primary { border-color: #527460; color: var(--hf-mint); }
-.f3-object { padding: 10px; border: 1px solid var(--hf-line); border-radius: 8px; background: var(--hf-canvas); }
-.f3-object strong { display: block; margin-bottom: 6px; overflow-wrap: anywhere; }
 .f3-object dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; font-size: 12px; }
 .f3-object dt { color: var(--hf-dim); }
 .f3-object dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .f3-objects, .f3-cameras, .f3-measures { display: grid; gap: 4px; }
-.f3-object-row { display: flex; gap: 4px; min-width: 0; }
-.f3-object-row .hf-layer { flex: 1; }
-.f3-object-row.is-hidden .hf-layer { color: var(--hf-dim); text-decoration: line-through; }
-.hoard-focus3d .f3-eye { flex-basis: 30px; width: 30px; min-height: 30px; border-color: transparent; background: transparent; color: var(--hf-dim); }
 .hoard-focus3d .f3-camera { flex-direction: column; align-items: flex-start; gap: 0; min-height: 44px; padding-block: 4px; }
 .f3-camera small { color: var(--hf-dim); font-weight: 500; font-size: 11px; }
 .f3-camera-edit { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--hf-line); }
@@ -260,15 +254,7 @@
   .f3-stats { font-size: 11px; }
 }
 
-/* A single isolated preview keeps large assemblies inexpensive to browse. */
 .f3-side .hf-properties, .f3-panel, .f3-objects { grid-template-columns: minmax(0, 1fr); }
-.f3-part-card { display: grid; gap: 9px; padding: 9px; background: var(--hf-canvas); border: 1px solid var(--hf-line); border-radius: 9px; }
-.f3-part-nav { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; text-align: center; }
-.f3-part-name { overflow-wrap: anywhere; color: var(--hf-mint); }
-.f3-part-nav [data-f3-action='nextPart'] svg { transform: rotate(180deg); }
-.f3-part-preview { width: 100%; border-radius: 6px; }
-.f3-part-card .f3-object { padding: 0; border: 0; }
-.f3-part-card .f3-uniform { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; }
 .hoard-focus3d .f3-delete { color: #ff9a9f; border-color: #714548; }
 .hoard-focus3d .f3-delete:not(:disabled):hover { background: #522f32; color: #ffe4e4; }
 .f3-objects { max-height: 32vh; overflow-y: auto; }
@@ -288,5 +274,62 @@
 .f3-count-lights, .f3-field output { margin-left: auto; float: right; color: var(--hf-dim); font-variant-numeric: tabular-nums; }
 
 .f3-side { scroll-padding-top: 48px; }
-.f3-object-row [aria-pressed="true"][data-f3-object] { box-shadow: inset 3px 0 var(--hf-mint); }
 .f3-label.is-light { background: #2e261b; color: #ffdfa8; border-color: #b89c64; }
+
+/* Select: actions beside the part and pictures of the parts. The pictures fill the sidebar, or a row under the model in a narrow window.
+   The sidebar's own content is only the view settings, folded until asked for. */
+.hoard-focus3d:has(.f3-stage[data-tool='select']) .f3-side > :not(.f3-view-settings),
+.f3-stage:not([data-tool='select']) > :is(.f3-part-bar, .f3-parts) { display: none; }
+.f3-part-bar {
+  position: absolute; z-index: 3; top: 0; left: 0;
+  max-width: min(330px, calc(100% - 20px));
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--hf-panel);
+  box-shadow: 0 4px 18px #0007;
+}
+.f3-part-bar > .f3-row { align-items: center; gap: 2px; }
+.f3-part-name { flex: 1; min-width: 0; padding-inline: 8px; overflow: hidden; color: var(--hf-mint); text-overflow: ellipsis; white-space: nowrap; }
+.hoard-focus3d .f3-part-bar .hf-icon { flex: 0 0 34px; border-color: transparent; background: transparent; }
+.hoard-focus3d .f3-part-bar .hf-icon[aria-pressed='true'] { background: var(--hf-active); }
+.hoard-focus3d .f3-part-bar .f3-more { flex-basis: 24px; width: 24px; color: var(--hf-dim); }
+.f3-more[aria-expanded='true'] svg { transform: rotate(180deg); }
+.f3-part-numbers { display: grid; gap: 9px; padding: 8px; }
+.f3-part-numbers .f3-object { max-height: 30vh; overflow-y: auto; }
+.f3-uniform { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.f3-uniform label { color: var(--hf-dim); font-size: 12px; }
+.f3-parts { position: absolute; z-index: 3; right: 0; bottom: 0; left: 0; }
+.f3-part-strip { display: flex; align-items: center; gap: 6px; height: 76px; padding-inline: 12px; background: var(--hf-panel); }
+.f3-part-strip input {
+  flex: 0 0 74px; width: 74px; min-height: 32px; padding: 0 8px;
+  border: 0; border-radius: 8px; background: var(--hf-control); color: var(--hf-text);
+}
+.f3-tiles { display: flex; gap: 6px; min-width: 0; padding: 5px; overflow-x: auto; scrollbar-width: thin; }
+.f3-part-tray { width: fit-content; max-width: calc(100% - 24px); margin: 0 auto 8px; border-radius: 14px; background: var(--hf-panel); box-shadow: 0 4px 18px #0007; }
+.hoard-focus3d .f3-tile { position: relative; flex: 0 0 54px; width: 54px; height: 54px; padding: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; }
+.f3-tile canvas { width: 100%; height: 100%; object-fit: contain; }
+.f3-tile span { position: absolute; right: 4px; bottom: 2px; font-size: 11px; line-height: 14px; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.f3-tile.is-hidden canvas { opacity: .22; }
+.hoard-focus3d .f3-parts .f3-tile[aria-pressed='true'] { border-color: var(--hf-mint); }
+.hoard-focus3d .f3-parts .f3-tile[aria-pressed='mixed'] { border: 2px dashed var(--hf-mint); }
+.f3-tip { z-index: 4; pointer-events: none; }
+@media (max-width: 760px) {
+  .hoard-focus3d:has(.f3-stage[data-tool='select']) .hf-side,
+  .f3-stage[data-tool='select'] .f3-view { bottom: 76px; }
+  .f3-part-strip input { font-size: 16px; }
+}
+@media (min-width: 761px) {
+  /* Beside the stage, over the sidebar's column, so the view keeps the same size in every tool. */
+  .f3-stage[data-tool='select'] { overflow: visible; }
+  .f3-parts { inset: 0 auto 0 100%; display: flex; flex-direction: column-reverse; width: 272px; border-inline-start: 1px solid var(--hf-line); background: var(--hf-panel); }
+  .f3-part-strip { flex: 1; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) auto; align-items: stretch; gap: 8px; height: auto; min-height: 0; padding: 12px 12px 0; }
+  .f3-part-strip input { width: auto; }
+  .hoard-focus3d .f3-part-strip > .f3-tile { width: 38px; height: 38px; }
+  .f3-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 120px; align-content: start; padding: 0 0 12px; overflow: hidden auto; }
+  .f3-part-groups { grid-column: 1 / -1; }
+  .hoard-focus3d .f3-tiles .f3-tile { width: auto; height: auto; }
+  .f3-part-tray { flex: 0 1 auto; width: auto; max-width: none; max-height: 45%; margin: 0; padding: 12px; border-top: 1px solid var(--hf-line); border-radius: 0; box-shadow: none; }
+  .hoard-focus3d:has(.f3-stage[data-tool='select']) .hf-side { position: relative; z-index: 4; align-self: end; max-height: 100%; }
+  .hoard-focus3d:has(.f3-stage[data-tool='select']) .hf-workspace:not(.is-side-open) .hf-side { display: none; }
+  .hoard-focus3d:has(.f3-stage[data-tool='select']) .hf-side-toggle { display: inline-flex; }
+}

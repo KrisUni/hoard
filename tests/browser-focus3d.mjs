@@ -59,22 +59,29 @@ try {
   const focus = (body, arg) => page.evaluate(body, arg);
 
   // Keep the assembly in view and browse its individual parts. Typing never deletes geometry.
-  await page.click('[data-f3-action="nextPart"]');
+  assert.equal(await page.isVisible('.f3-view-settings'), false, 'the view settings start folded');
+  const viewWidth = () => page.evaluate(() => document.querySelector('.f3-view').clientWidth);
+  const selectWidth = await viewWidth();
+  await page.keyboard.press('t');
+  assert.equal(await viewWidth(), selectWidth, 'the view keeps its size between tools');
+  await page.keyboard.press('v');
+  await page.click('[data-f3-object="0"]');
   assert.equal(await page.textContent('.f3-part-name'), 'Deck');
-  assert.ok(await page.isVisible('.f3-part-preview'));
+  assert.equal(await page.isVisible('.f3-object'), false, 'the numbers start folded');
+  await page.click('[data-f3-action="partNumbers"]');
   await page.fill('[data-f3-input="factor"]', '1500');
   await page.keyboard.press('End');
   await page.keyboard.press('Backspace');
-  assert.equal(await page.locator('.f3-object-row').count(), 2);
+  assert.equal(await page.locator('.f3-part-groups .f3-tile').count(), 2);
   await page.click('[data-f3-action="resizePart"]');
   assert.match(await page.textContent('.f3-object'), /9 × 3 × 0.45/);
   await page.click('[data-f3-object="1"]');
   await page.keyboard.press('Backspace');
-  assert.equal(await page.locator('.f3-object-row').count(), 1);
+  assert.equal(await page.locator('.f3-part-groups .f3-tile').count(), 1);
   await page.keyboard.press('Control+z');
   assert.equal(await page.getAttribute('[data-f3-object="1"]','aria-pressed'), 'true');
-  await page.click('[data-panel="select"] [data-f3-action="deletePart"]');
-  assert.equal(await page.locator('.f3-object-row').count(), 1);
+  await page.click('.f3-part-bar [data-f3-action="deletePart"]');
+  assert.equal(await page.locator('.f3-part-groups .f3-tile').count(), 1);
   await page.keyboard.press('Control+z');
   await page.keyboard.press('Control+z');
   assert.equal(await page.textContent('.f3-stats'), stats);
@@ -125,12 +132,31 @@ try {
 
   assert.ok(await focus(() => {
     const row = document.querySelector('[data-f3-object="1"]').getBoundingClientRect();
-    const side = document.querySelector('.f3-side').getBoundingClientRect();
-    return row.top >= side.top && row.bottom <= side.bottom + 1;
+    const strip = document.querySelector('.f3-part-groups').getBoundingClientRect();
+    return row.left >= strip.left && row.right <= strip.right + 1 && row.top >= strip.top && row.bottom <= strip.bottom + 1;
   }));
+  // Hide it from its own bar, then find it again by clicking the faint shape it leaves.
+  await page.click('[data-f3-action="hidePart"]');
+  assert.ok(await page.locator('[data-f3-object="1"].is-hidden').count());
+  await page.mouse.click(110, 130);
+  assert.equal(await page.isVisible('.f3-part-bar'), false, 'a click beside the model clears the selection');
+  await page.mouse.click(px, py);
+  assert.equal(await focus(() => document.querySelector('.hoard-focus3d').focus3d.selected), 'Pillar', 'a hidden part can still be clicked');
+  await page.click('[data-f3-action="hidePart"]');
+  assert.equal(await page.locator('.f3-tile.is-hidden').count(), 0);
+  await page.click('[data-f3-action="onlyPart"]');
+  assert.equal(await page.getAttribute('[data-f3-object="0"]', 'aria-label'), 'Deck, hidden');
+  await page.click('[data-f3-action="onlyPart"]');
+  // A note from the bar lands on the part and opens for typing.
+  await page.click('[data-f3-action="notePart"]');
+  assert.equal(await focus(() => document.querySelector('.hoard-focus3d').focus3d.review.pins[0].object), 'Pillar');
+  assert.ok(await focus(() => document.activeElement.matches('[data-f3-pin-text="0"]')));
+  await focus(() => document.querySelector('.f3-stage').focus());
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('v');
   await page.click('[data-f3-object="0"]', {modifiers:['Meta']});
   assert.equal(await focus(() => document.querySelector('.hoard-focus3d').focus3d.selectedParts.length), 2);
-  assert.ok(await page.isDisabled('[data-panel="select"] .f3-delete'), 'cannot remove every part');
+  assert.ok(await page.isDisabled('.f3-part-bar .f3-delete'), 'cannot remove every part');
   await page.fill('[data-f3-input="factor"]', '200');
   await page.click('[data-f3-action="resizePart"]');
   assert.match(await page.textContent('.f3-stats'), /12 × 4 × 6\.3 m/);
