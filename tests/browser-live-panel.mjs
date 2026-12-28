@@ -65,7 +65,7 @@ try {
     const name = `${width} wide, ${Math.round(z * 100)}%, ${height || 430} high`;
     if (process.env.SHOTS) { await page.screenshot({ path: join(process.env.SHOTS, `${name.replace(/\W+/g, '-')}.png`) }); console.log(name, JSON.stringify(seen)); }
     // On a phone zoomed far out there is only room for the buttons.
-    if (seen.over > 0 || (!seen.title && !(width === 390 && z < .62)) || seen.clickable.join() !== 'Watch,Cancel,Make another') problems.push(`${name}: ${JSON.stringify(seen)}`);
+    if (seen.over > 0 || (!seen.title && !(width === 390 && z < .62)) || seen.clickable.join() !== 'Watch,Stop,Make another') problems.push(`${name}: ${JSON.stringify(seen)}`);
   }
   assert.deepEqual(problems, [], 'the row stays inside its gate and its buttons can be clicked');
   assert.deepEqual(errors, []);

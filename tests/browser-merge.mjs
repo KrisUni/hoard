@@ -37,10 +37,10 @@ try {
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.concept = frame([card('bridge', 'Bridge', 'concept.jpg', 20), card('pillar', 'Pillar', 'palette.jpg', 360)]);
   const snap = (c) => ({ caption: c.caption, revision: c.revisions[0] });
-  Object.assign(frames.concept, { pick: 'bridge', approvalId: 'ok', approvals: [{ id: 'ok', cardId: 'bridge', revisionId: 'bridge-1', rationale: '', checks: {}, dependencies: [], created: 't0', snapshot: snap(frames.concept.cards[0]) }] });
+  Object.assign(frames.concept, { pick: 'bridge', pickInfo: { by: 'person', revisionId: 'bridge-1' }, approvals: [{ id: 'ok', cardId: 'bridge', revisionId: 'bridge-1', rationale: '', checks: {}, dependencies: [], created: 't0', snapshot: snap(frames.concept.cards[0]) }] });
   frames.whitebox = frame([card('wb', 'Blockout', 'style-sheet.jpg', 20)]);
-  Object.assign(frames.whitebox, { pick: 'wb', approvalId: 'w1', approvals: [{ id: 'w1', cardId: 'wb', revisionId: 'wb-1', rationale: '', checks: {}, created: 't1', snapshot: snap(frames.whitebox.cards[0]),
-    dependencies: [{ boardId: 'e2e', stage: 'concept', cardId: 'bridge', revisionId: 'bridge-1' }] }] });
+  frames.whitebox.cards[0].revisions[0].dependencies = [{ boardId: 'e2e', stage: 'concept', cardId: 'bridge', revisionId: 'bridge-1' }];
+  Object.assign(frames.whitebox, { pick: 'wb', pickInfo: { by: 'person', revisionId: 'wb-1' } });
   const boards = withGates({ activeBoard: 'e2e', boards: [{ id: 'e2e', title: 'E2E crossing', recipe: 'location', stage: 'concept', brief: '', frames }] });
   const api = async (path, body) => (await fetch(`${origin}${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined)).json();
   const current = await api('/api/workspace/boards');
@@ -71,7 +71,7 @@ try {
   const bridgeA = phase.cards.find((c) => c.alternativeOf === 'bridge');
   const pillarA = phase.cards.find((c) => c.alternativeOf === 'pillar');
   const approvals = JSON.stringify(phase.approvals);
-  const whitebox = JSON.stringify((await stored()).frames.whitebox.approvals);
+  const whitebox = JSON.stringify((await stored()).frames.whitebox);
   const assetsBefore = (await api('/api/assets')).assets.map((a) => a.id).sort();
 
   // Replace the bridge only.
@@ -81,7 +81,7 @@ try {
   await page.click('[data-sb-section="concept"] .sb-footer [data-sb-action="replace-main"]');
   await page.waitForSelector('dialog[open] [data-sb-replace]');
   const impact = await page.textContent('dialog[open] [data-sb-impact]');
-  assert.match(impact, /Main's Bridge holds the approval of this phase on v1, Whitebox is approved on v1/);
+  assert.match(impact, /Main's Bridge is picked for this phase on v1, was approved earlier on v1, Whitebox is picked on v1/);
   assert.ok(await page.isChecked('dialog[open] [name=prefer]'));
   if (shots) await page.screenshot({ path: join(shots, 'merge-preview.png') });
   await page.click('dialog[open] button[type=submit]');
@@ -93,7 +93,7 @@ try {
   assert.equal(by('pillar').branch, undefined, 'only the chosen object moved');
   assert.equal(phase.pick, bridgeA.id);
   assert.equal(JSON.stringify(phase.approvals), approvals);
-  assert.equal(JSON.stringify((await stored()).frames.whitebox.approvals), whitebox);
+  assert.equal(JSON.stringify((await stored()).frames.whitebox), whitebox);
   // The registry keeps one asset per object and names the swapped lanes.
   const { assets } = await api('/api/assets');
   assert.deepEqual(assets.map((a) => a.id).sort(), assetsBefore, 'no asset is created or lost');
@@ -140,16 +140,16 @@ try {
   await page.click('[data-sb-section="concept"] .sb-footer [data-sb-action="remove"]');
   await page.click('dialog[open] button[type=submit]');
   await page.waitForTimeout(500);
-  assert.equal((await concept()).approvalId, null);
+  assert.ok(!(await concept()).cards.some((c) => c.id === 'bridge'));
+  assert.equal((await concept()).pick, bridgeA.id, 'the pick stays on the card that replaced it');
   assert.equal(JSON.stringify((await concept()).approvals), approvals);
-  assert.equal(JSON.stringify((await stored()).frames.whitebox.approvals), whitebox);
-  await page.waitForSelector('[data-sb-section="whitebox"] .sb-step-status.is-stale');
+  assert.equal(JSON.stringify((await stored()).frames.whitebox), whitebox);
   await page.keyboard.press('Control+z');
   await page.waitForTimeout(500);
-  assert.equal((await concept()).approvalId, 'ok');
+  assert.equal((await concept()).pick, bridgeA.id);
   assert.ok((await concept()).cards.some((c) => c.id === 'bridge'));
 
-  // Make main swaps whole lanes; the approved previous main cannot be discarded.
+  // Make main swaps whole lanes; the picked previous main cannot be discarded.
   await page.hover(`.sb-lane-header[data-branch-id="${lane}"]`);
   await page.click(`[data-sb-action="lane-main"][data-sb-value="${lane}"]`);
   await page.click('dialog[open] button[type=submit]');
@@ -159,7 +159,7 @@ try {
   await page.hover(`.sb-lane-header[data-branch-id="${demoted}"]`);
   await page.click(`[data-sb-action="lane-discard"][data-sb-value="${demoted}"]`);
   await page.waitForTimeout(400);
-  assert.equal((await concept()).branches.length, 1, 'the lane holding the approval stays');
+  assert.equal((await concept()).branches.length, 1, 'the lane holding the pick stays');
 
   // Merge between two alternatives: branch Main's pillar into a new lane, then bring that card into the other lane.
   await page.click(`[data-sb-card="${pillarA.id}"] .sb-card-name`);
