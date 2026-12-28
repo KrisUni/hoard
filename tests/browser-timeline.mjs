@@ -36,7 +36,7 @@ try {
   const identity = (x) => ({ location: [x, 0, 0], rotation: [1, 0, 0, 0], scale: [1, 1, 1] });
   const moved = (x) => ({ version: 1, axes: 'z-up', units: 'metres', transforms: [{ node: 1, object: 'Pillar', original: identity(0), proposed: identity(x) }],
     pins: [], strokes: [], masks: [], measurements: [] });
-  // Bridge: v1 approved (pillar at 0), v2 by an agent (2 m), v3 a review (5 m, active). Alternative A from v3 (8 m).
+  // Bridge: v1 approved earlier and still picked (pillar at 0), v2 by an agent (2 m), v3 a review (5 m, active). Alternative A from v3 (8 m).
   const revisions = [{ id: 'b-1', title: 'Bridge', url, kind: 'Draft', created: '2026-12-01T10:00:00Z' },
     { id: 'b-2', title: 'Bridge', url, kind: 'Draft', parent: 'b-1', jobId: 'job-42', spatial3d: moved(2), created: '2026-12-02T10:00:00Z' },
     { id: 'b-3', title: 'Bridge', url, kind: 'Draft', parent: 'b-2', spatial3d: moved(5), created: '2026-12-03T10:00:00Z' }];
@@ -46,9 +46,9 @@ try {
     { id: 'bridge', kind: 'draft', x: 20, y: 10, w: 400, h: 225, caption: 'Bridge', revisionId: 'b-3', revisions },
     { id: 'alt', kind: 'draft', x: 520, y: 10, w: 400, h: 225, caption: 'Bridge', branch: 'branch-1', alternativeOf: 'bridge', revisionId: 'a-1',
       revisions: [{ id: 'a-1', title: 'Bridge', url, kind: 'Draft', parent: 'b-3', branchedFrom: { cardId: 'bridge', revisionId: 'b-3' }, spatial3d: moved(8) }] },
-  ], { pick: 'bridge', branches: [{ id: 'branch-1', letter: 'A', name: 'Stone', kind: 'object', from: ['bridge'], parent: null, created: '2026-12-04', collapsed: false }],
+  ], { pick: 'bridge', pickInfo: { by: 'person', revisionId: 'b-1' }, branches: [{ id: 'branch-1', letter: 'A', name: 'Stone', kind: 'object', from: ['bridge'], parent: null, created: '2026-12-04', collapsed: false }],
     approvals: [{ id: 'ap', cardId: 'bridge', revisionId: 'b-1', rationale: '', checks: {}, dependencies: [], created: '2026-12-01',
-      snapshot: { caption: 'Bridge', revision: revisions[0], brief: '', notes: [] } }], approvalId: 'ap' });
+      snapshot: { caption: 'Bridge', revision: revisions[0], brief: '', notes: [] } }] });
   const boards = { activeBoard: 'tl', boards: [{ id: 'tl', title: 'Timeline', recipe: 'location', stage: 'whitebox', brief: '', frames }] };
   const current = await (await fetch(`${origin}/api/workspace/boards`)).json();
   const saved = await fetch(`${origin}/api/workspace/boards`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: current.revision, data: boards }) });
@@ -76,13 +76,13 @@ try {
   };
   const closeFocus = async () => { await page.click('.hoard-focus3d [data-f3-action="close"]'); await page.waitForSelector('.hoard-focus3d[open]', { state: 'detached' }).catch(() => {}); };
 
-  // The timeline in Details: who made each revision, what changed and exactly which revision is approved.
+  // The timeline in Details: who made each revision, what changed and exactly which revision is picked.
   await details('bridge');
   const rows = await page.$$eval('[data-sb-timeline-row]', (list) => list.map((row) => row.textContent.replace(/\s+/g, ' ').trim()));
   assert.equal(rows.length, 3);
   assert.match(rows[0], /v3 · Bridge.*You · Main.*3D review/);
   assert.match(rows[1], /v2 · Bridge.*Agent job job-42/);
-  assert.match(rows[2], /v1 · Bridge.*Approved.*First version/);
+  assert.match(rows[2], /v1 · Bridge.*Picked by you.*First version/);
   assert.match(await page.textContent('.sb-tl-related'), /A · Stone · v1/);
   if (shots) { await page.$eval('[data-sb-timeline]', (el) => el.scrollIntoView()); await page.screenshot({ path: join(shots, 'timeline-details.png') }); }
 
@@ -92,12 +92,12 @@ try {
   await page.click('[data-sb-action="timeline-compare"]');
   await opened();
   await page.waitForFunction(() => !!document.querySelector('.hoard-focus3d').focus3d.compared);
-  assert.match(await page.textContent('.hoard-focus3d .hf-identity'), /Whitebox \(Main\) · v2 draft · approved is v1 · read only/);
+  assert.match(await page.textContent('.hoard-focus3d .hf-identity'), /Whitebox \(Main\) · v2 draft · picked is v1 · read only/);
   assert.equal(await page.$('.hoard-focus3d [data-f3-action="save"]'), null, 'no saving from an earlier revision');
   assert.equal(await api((f) => f.tool), 'compare');
   const compared = await api((f) => f.compared);
-  assert.match(compared.label, /v1 approved/);
-  assert.deepEqual(compared.objects.find((o) => o.name === 'Pillar').location.map((v) => Math.round(v * 100) / 100), [0, 0, 0], 'B is v1 as approved');
+  assert.match(compared.label, /v1 picked/);
+  assert.deepEqual(compared.objects.find((o) => o.name === 'Pillar').location.map((v) => Math.round(v * 100) / 100), [0, 0, 0], 'B is v1 as picked');
   if (shots) await page.screenshot({ path: join(shots, 'timeline-compare.png') });
   await closeFocus();
 
@@ -122,7 +122,7 @@ try {
   assert.deepEqual((await api((f) => f.compared)).objects.find((o) => o.name === 'Pillar').location.map((v) => Math.round(v)), [5, 0, 0], 'B is main v3 as proposed');
   await closeFocus();
 
-  // Restore the approved v1 into the alternative as a new draft: history and approvals are untouched.
+  // Restore the picked v1 into the alternative as a new draft: history and approvals are untouched.
   await details('alt');
   await page.click('[data-sb-action="restore-revision"][data-sb-value="alt:bridge:b-1"]');
   await page.waitForTimeout(800);
@@ -134,6 +134,7 @@ try {
   assert.equal(alt.revisionId, alt.revisions[1].id);
   assert.equal(after.cards.find((c) => c.id === 'bridge').revisions.length, 3);
   assert.equal(JSON.stringify(after.approvals), before);
+  assert.deepEqual([after.pick, after.pickInfo], ['bridge', { by: 'person', revisionId: 'b-1' }], 'the pick stays on v1');
   assert.deepEqual(errors, []);
   console.log('PASS browser timeline: rows, compare two revisions in 3D (read-only A), lanes first, ancestry, lane A/B, restore');
 } finally {
