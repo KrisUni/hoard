@@ -30,6 +30,8 @@ Object.assign(frames.concept,{pick:'gate',pickInfo:{by:'person',revisionId:'g2'}
       {id:'n0',title:'n0',kind:'Library asset',asset:{uid:'u2',id:'tower.glb',name:'tower.glb',digest:'e0'}},
       {id:'n1',title:'n1',kind:'Library asset',parent:'n0',asset:{uid:'u2',id:'tower.glb',name:'tower.glb',digest:'e1'}},
       {id:'n2',title:'n2',kind:'Library asset',parent:'n1',asset:{uid:'u2',id:'tower.glb',name:'tower.glb',digest:'e2'}}]},
+    {id:'kept',kind:'draft',x:1200,y:0,w:275,h:155,caption:'Kept',revisionId:'k2',revisions:[
+      rev('k1','d1',{url:'/drafts/k1.png',preview:'/drafts/k1.png',sha256:'k1',retained:true}),rev('k2','d3',{parent:'k1'})]},
     {id:'model',kind:'draft',x:400,y:0,w:275,h:155,caption:'Model',revisionId:'m3',revisions:['m1','m2','m3'].map((id,i)=>({id,title:id,kind:'Blockout draft',url:`/drafts/${id}.glb`,...(i&&{parent:'m'+i})}))}]});
 let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
 globalThis.fetch=async(path,opt={})=>{
@@ -120,5 +122,15 @@ await wait(100);
 assert.equal(focusOptions.url,'/drafts/now.glb','the current revision is today\'s model');
 assert.equal(focusOptions.others.find(o=>o.id==='concept:linked:n1')?.url,'/drafts/kept-n1.glb','v1 uses its retained model');
 assert.equal(focusOptions.others.some(o=>o.id==='concept:linked:n0'),false,'v0 has only a fingerprint and is not shown as today\'s model');
+// A version kept by a pick restores with its exact file and stays kept, so it can be picked again.
+q('dialog')?.close?.();
+await tap('kept');
+q('.sb-work.is-active .sb-footer [data-sb-action="card"]').click();
+await wait();
+assert.equal(img(row('kept:k1')),'/drafts/k1.png?s=1024');
+q('[data-sb-action="restore-revision"][data-sb-value="kept:kept:k1"]').click();
+await wait(250);
+const again=concept().cards.find(c=>c.id==='kept').revisions.at(-1);
+assert.deepEqual([again.restoredRevision,again.url,again.sha256,again.retained],['k1','/drafts/k1.png','k1',true]);
 console.log('PASS history media: retained copies in timeline, Compare and Restore; unverified restore refused; exact snapshots');
 process.exit(0);

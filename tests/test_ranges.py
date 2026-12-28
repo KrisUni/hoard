@@ -61,6 +61,27 @@ class RangeTests(unittest.TestCase):
         self.call("pick",gate="geometry",card="knight",revision_id="r1",user_request="Use the knight")
         self.assertEqual(self.call()["gate"],"materials")
 
+    def test_designer_pick_continues_after_cancelled_job(self):
+        self.call("run")
+        self.call("pick",gate="geometry",card="knight",revision_id="r1",user_request="Use the knight")
+        started = self.call()
+        self.state.jobs.handle("POST",f"/api/jobs/{started['job_id']}/cancel",{})
+        self.assertIn("failed",self.call()["reason"])
+        def mine(b):
+            card = dict(b["frames"]["geometry"]["cards"][0],id="mine")
+            b["frames"]["materials"].update(cards=[card],pick="mine",pickInfo=dict(by="person",revisionId="r1"))
+        self.edit(mine)
+        self.assertEqual(self.call()["gate"],"texturing")
+
+    def test_review_gate_opens_without_jobs_left(self):
+        def setup(b):
+            b["gates"].append(dict(id="optimization",kind="optimization",label="Optimization"))
+            b["frames"]["optimization"] = dict(cards=[])
+            b["flow"] = dict(id="page",path=["optimization"],budget=0)
+        self.edit(setup)
+        reply = ranges.page_step(None,self.ws.load("boards"),dict(board="test",flow="page",gate="optimization"))
+        self.assertEqual(reply["action"],"start")
+
     def test_eligibility_shared_with_editor(self):
         self.call("run",choose=True,user_request="Choose")
         for reason in ("failed","outdated","unfinished","locked"):

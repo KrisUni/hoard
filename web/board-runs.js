@@ -34,7 +34,7 @@ export function createBoardRuns({ getData, saves, runAgent, render, paused, onPo
 
   // The run is kept on the phase, so a reload still collects its draft. The job has the same ID, so it starts only once.
   // A retry replaces the run that failed. Any other start clears every failed run and leaves the active ones going.
-  async function launch({ boardId, stage, run, retry, brief, request, buildWith, options }) {
+  async function launch({ boardId, stage, run, retry, brief, request, buildWith, options, keyFor }) {
     const id = crypto.randomUUID().replaceAll('-', '');
     const current = () => findRun(phaseOf(boardId, stage), id);
     const phase = phaseOf(boardId, stage);
@@ -47,8 +47,10 @@ export function createBoardRuns({ getData, saves, runAgent, render, paused, onPo
       if (!current()) return;
       starting.set(id, 'launching');
       const job = await runAgent(brief, request, id, buildWith, { ...options, boardRevision: saves.revision });
-      if (current()) current().agentName = [job.agentName, job.model, BUILD_LABELS[job.buildWith]].filter(Boolean).join(' · ');
-      else await cancelJob(id);
+      if (current()) {
+        current().agentName = [job.agentName, job.model, BUILD_LABELS[job.buildWith]].filter(Boolean).join(' · ');
+        if (keyFor && job.dependencies) current().sourceKey = keyFor(job.dependencies);
+      } else await cancelJob(id);
     } catch (error) {
       if (current()) {
         const reason = error.message || 'Hoard could not start this step.';

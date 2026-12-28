@@ -667,7 +667,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const updated = parentRevision(parent);
     const original = inheritedReference(stageKeys(board())[0]);
     modal({title:'Parent reference changed',
-      description:'Existing approvals stay in history. Review this board again after updating the reference.',
+      description:'Your drafts and picks stay as they are. New work uses the parent version you choose.',
       body:`<p>Previously linked</p>${preview(original?.revision,{height:150})}${updated ? '<p>Current parent</p>'+preview(updated,{height:150}) : '<p>The parent card is missing. Restore it on the parent board to reconnect.</p>'}`,
       footer:button('open-inherited','Open parent','arrow',{value:parent.boardId+':'+parent.stage}) +
         (updated ? submitButton('Use current parent') : ''),
@@ -1818,7 +1818,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   // uses the bytes or preview retained with an approval of exactly that revision. Without them, and once the source
   // has changed, only the fingerprint is known: the revision is marked unverified and no live file stands in for it.
   function historicalRevision(card, revision, approvalId = '', phase = frame()) {
-    if (!revision?.asset) return revision;
+    if (!revision?.asset || revision.retained) return revision;
     const approvals = (phase?.approvals || []).filter((a) => a.cardId === card.id && a.revisionId === revision.id && a.snapshot?.revision);
     const approval = (approvalId && approvals.find((a) => a.id === approvalId)) || approvals.at(-1);
     const kept = approval?.snapshot?.revision;
@@ -1867,6 +1867,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const media = historicalRevision(entry.card, entry.revision, entry.approvalId);
     if (media?.unverified) throw new Error('Only the fingerprint of this version is kept; its file has changed since. Add the file you want as a new revision instead.');
     const { snapshot, approvalId: kept, retained, ...revision } = media ? { ...media, asset: entry.revision.asset } : entry.revision;
+    // Only an exact kept file counts as retained. A preview alone does not.
+    if (retained && revision.url && revision.sha256) revision.retained = true;
     closeDialog();
     let made;
     edit(() => {
@@ -2013,10 +2015,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     }
     const options = {resumeFrom, attemptFrom:!gate || resumeFrom || assigned ? undefined : recovery?.job || (retry && usageJobs.has(retry) ? retry : undefined), commandHandle: flow?.commandHandle, client: executorId || flow?.client || automatic?.id, paired: flow?.paired || recovery?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
     if (flow) flow.budget--;
+    // The server may build from an unpicked draft, so the key follows the inputs it answers with.
+    const sent = inputs?.resolve && duplicate(target);
     const lighting = (card ? activeRevision(card) : inheritedReference(stage)?.revision)?.lighting;
     const run = { started: stamp(), ...(card && {sourceRevision:card.revisionId}), ...(onlyParts?.length && {onlyParts}), ...(recovery && {replaces:recovery.id}),
       ...(gate && {sourceKey:sourceKey(stage,target,inputs?.dependencies), paired:flow?.paired || false,flowId:flow?.id}), ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) };
-    return boardRuns.launch({ boardId: target.id, stage, run, retry, brief, request, buildWith: build, options });
+    return boardRuns.launch({ boardId: target.id, stage, run, retry, brief, request, buildWith: build, options,
+      keyFor: sent && (pins => sourceKey(stage,sent,pins)) });
   }
 
   // The newest Materials draft whose saved script still applies: the model is new, and all else it was made from is the same.

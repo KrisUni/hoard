@@ -26,7 +26,15 @@ const knight=gates.install({id:'knight',recipe:'asset',title:'Knight',brief:''},
 // A board from before concepts were picked on arrival.
 const older=gates.install({id:'older',recipe:'asset',title:'Older',brief:''},gates.template('asset'));
 older.frames.concept={...picked('art','/a.png'),pick:null};
-let state={revision:1,data:{activeBoard:'knight',boards:[knight,older]}};
+// Whitebox is picked, Geometry has one unpicked draft, and a range is about to make Materials.
+const ranged=gates.install({id:'ranged',recipe:'asset',title:'Ranged',brief:''},gates.template('asset'));
+ranged.frames.whitebox=picked('box','/drafts/box.glb');
+ranged.frames.geometry={...picked('mesh','/drafts/mesh.glb'),pick:null};
+ranged.flow={id:'f',path:['materials'],plan:['materials'],skip:[],budget:1,reason:'Ready to continue'};
+// Made from the first version of a concept that has a newer one.
+const linked=gates.install({id:'linked',recipe:'asset',title:'Linked',brief:'',
+  parent:{boardId:'older',stage:'concept',cardId:'art',revisionId:'art-0',snapshot:{id:'art-0',title:'art',url:'/old.png'}}},gates.template('asset'));
+let state={revision:1,data:{activeBoard:'knight',boards:[knight,older,ranged,linked]}};
 const jobs=[], launched=[];
 globalThis.fetch=async(path,opt={})=>{
   let data={};
@@ -37,6 +45,7 @@ globalThis.fetch=async(path,opt={})=>{
   else if(path==='/api/catalogue') data={items:[]};
   else if(path==='/api/workspace/library') data={data:{}};
   else if(path==='/api/previews') data={sources:{},previews:{}};
+  else if(path==='/api/jobs/range-step') data={action:'start'};
   else if(path==='/api/jobs/preview')return {ok:true,json:async()=>({versions:[{caption:'Art',version:1,role:'build'}]})};
   else if(path==='/api/jobs') data={jobs};
   else if(path.endsWith('/cancel')) data={status:'cancelled'};
@@ -53,7 +62,9 @@ const start=async stage=>{ const n=launched.length; open(stage); await wait(); f
 
 const editor=await mountStoryboard(root,{runAgent:async(brief,request,id)=>{
   launched.push({...brief,request,id});
-  jobs.push({id,revision:brief.revision,status:'working',stage:brief.stage,board:brief.board,dependencies:brief.dependencies,route:brief.route,results:[]});
+  // The server resolves the inputs of a range, and there it may use an unpicked draft.
+  const dependencies=brief.gateIntent?.resolve ? [{boardId:'ranged',stage:'geometry',cardId:'mesh',revisionId:'mesh-1'}] : brief.dependencies;
+  jobs.push({id,revision:brief.revision,status:'working',stage:brief.stage,board:brief.board,dependencies,route:brief.route,results:[]});
   return jobs.at(-1);
 }});
 q('[data-map-board="knight"]').click(); await wait();
@@ -101,4 +112,21 @@ open('palette'); await wait();
 assert.ok(root.querySelector('dialog')?.open);
 assert.match(q('[data-resolved]').textContent,/Art · v1/);
 assert.equal(launched.length,4);
+q('dialog').close();
+
+// A draft made from the inputs the server chose is not outdated.
+const board=id=>state.data.boards.find(b=>b.id===id);
+editor.goToMap(); q('[data-map-board="ranged"]').click(); await wait();
+q('[data-sb-action=flow-resume]').click();
+await until(()=>launched.length===5,'the range starts Materials');
+Object.assign(jobs.at(-1),{status:'ready',results:[{name:'Skin.glb',url:'/drafts/skin.glb'}]});
+await until(()=>board('ranged').frames.materials.cards.length,'the Materials draft arrives');
+assert.ok(!board('ranged').frames.materials.cards[0].revisions[0].earlier);
+
+// A linked board can move to the newer version of its parent.
+editor.goToMap(); q('[data-map-board="linked"]').click(); await wait();
+q('[data-sb-action=review-parent]').click(); await wait();
+fire(q('dialog form'),'submit');
+await until(()=>board('linked').parent.revisionId==='art-1','the parent is updated');
+assert.equal(root.querySelector('[data-sb-action=review-parent]'),null);
 console.log('PASS chosen concept, whole thread, parallel runs, one failure, retry and cancel');
