@@ -21,6 +21,7 @@ import threading
 from urllib.parse import unquote, urlsplit
 
 import agent_context
+import board_edits
 import checkpoints
 import draft_review
 import gate_control
@@ -391,6 +392,9 @@ class Jobs:
         if command.get("resume_from"):
             payload["resumeFrom"] = command["resume_from"]
         payload.update(agent=client, commandHandle=handle, requestId=secrets.token_hex(16), model="")
+        if command.get("rerun"):  # The saved script opens its own files. Only the model is new.
+            payload.update(rerun=command["rerun"], inputs=payload["inputs"][:1],
+                           request="Run the saved script of this gate again on the new model. No agent.")
         if command.get("launch"):
             agent = command["agent"]
             payload.update(agent=agent, launch=True, buildWith=command["build_with"],
@@ -491,7 +495,7 @@ class Jobs:
                 raise ValueError("This script was not made with the current pairing. Make it with an agent instead.")
             model = route["model"] if "model" in route else self.connections.describe(agent)["model"]
             # A gate can name its own model per agent. The Ask agent form and a repeated job keep the one they were given.
-            if launch and not parent and ("gateIntent" in body or transaction is not None):
+            if launch and not parent and not rerun and ("gateIntent" in body or transaction is not None):
                 if (review := gate.get("agentReview")) is not None:
                     payload["agentReview"] = {"model": model_name((review.get("models") or {}).get(agent) or model),
                                               "checks": gate.get("checks", [])}
@@ -1126,14 +1130,16 @@ class Jobs:
             with self._connect(write=True) as db:
                 return server_runs.create_board(self.workspace, db, client, signature, body,
                                                 getattr(self.connections.cfg, "base", self.root.parent))
-        if op in ("gates", "gate_command", "command_status"):
+        if op in ("gates", "gate_command", "command_status", "edit_board"):
             if body.get("launch") is True and body.get("agent") in list(AGENTS):
                 body.setdefault("build_with", build_methods(body["agent"], self.blender)[0])
             launches = []
             with self._connect(write=op != "gates") as db:
                 result = gate_control.paired(db, self.workspace.load("boards"), client, signature, body,
                                              partial(self._dispatch, launches), self._progress, self.workspace,
-                                             partial(server_runs.pick, capture=self.capture_asset))
+                                             partial(server_runs.pick, capture=self.capture_asset),
+                                             partial(board_edits.save, capture=self.capture_asset, previews=self.preview_index,
+                                                     project=getattr(self.connections.cfg, "base", self.root.parent)))
             for job in launches:
                 self._launch(job)
             return result
@@ -1159,7 +1165,9 @@ class Jobs:
                     result["next_job_id"] = latest["id"]
                     result.update(production.handover(db, board, latest["id"], body.get("worker")))
                 return result
-            if op == "stop_run" and permitted(job) and job.get("runId") and (
+            if op == "get_run" and permitted(job) and job.get("rerun"):
+                return dict(startedByHoard=True, status=job["status"], message=job["message"], **job.get("presentation", {}))
+            if op == "stop_run" and permitted(job) and (job.get("runId") or job.get("rerun")) and (
                     job.get("launch") or job.get("_worker") == body.get("worker")):
                 if job.get("launch"):
                     if job["status"] not in TERMINAL:

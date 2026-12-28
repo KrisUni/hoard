@@ -397,6 +397,8 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json(dict(revision=row[0] if row else 0, runs=runs))
         if path.startswith("/api/workspace/"):
             document = self.state.workspace.load(path[15:])
+            if path == "/api/workspace/boards":
+                document["serverSince"] = self.state.workspace.server_since()
             if path == "/api/workspace/boards" and not document["revision"] and getattr(self.state, "demo_models", None):
                 document["demoModels"] = self.state.demo_models
             return self.send_json(document)
@@ -585,7 +587,7 @@ class Handler(SimpleHTTPRequestHandler):
                     raise ValueError("Invalid alias or archive id")
             if key == "boards":
                 self.state.check_merges(data)
-            saved = self.state.workspace.save(key, body["revision"], data, reconcile=True)
+            saved = self.state.workspace.save(key, body["revision"], data, reconcile=True, page=True)
             if key == "boards":
                 self.state.previews.wake()
             return self.send_json(saved)

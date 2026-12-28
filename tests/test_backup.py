@@ -116,7 +116,8 @@ class WorkspaceBackupTests(unittest.TestCase):
         old = dict(id="old", cardId="c", revisionId="v1")
         frame = dict(pick="c", approvalId="old", approvals=[old], passed=old,
                      cards=[dict(id="c",revisionId="v2",revisions=[dict(id="v1"),dict(id="v2")])])
-        data = dict(boards=[dict(id="b", chatApprovals=True, frames=dict(concept=frame))])
+        lost = dict(pick="gone", cards=[])
+        data = dict(boards=[dict(id="b", chatApprovals=True, frames=dict(concept=frame, geometry=lost))])
         self.workspace.save("boards",0,data)
         with patch("workspace_backup.snapshot_workspace",side_effect=OSError("disk full")):
             with self.assertRaises(OSError):
@@ -133,6 +134,7 @@ class WorkspaceBackupTests(unittest.TestCase):
         self.assertEqual(converted["pickInfo"],dict(by="legacy",revisionId="v2"))
         self.assertNotIn("approvalId",converted)
         self.assertNotIn("passed",converted)
+        self.assertIsNone(board["frames"]["geometry"]["pick"])
 
     def test_concurrent_save_cancels_the_restore_point(self):
         from unittest.mock import patch

@@ -45,7 +45,7 @@ function render(parent, item, items) {
     };
     parent.append(copy);
   }
-  if (data.format === 'hoard-storyboard-review-v1' && Array.isArray(data.decisions)) {
+  if (['hoard-handoff-v2','hoard-storyboard-review-v1'].includes(data.format) && Array.isArray(data.decisions)) {
     line(parent, 'Board', data.board?.title);
     line(parent, 'Status', data.status);
     for (const decision of data.decisions) {
@@ -53,7 +53,8 @@ function render(parent, item, items) {
       const block = section(parent, decision.stage);
       line(block, 'Decision', decision.status);
       line(block, 'Choice', decision.snapshot.caption);
-      if (decision.rationale) line(block, 'Reason', decision.rationale);
+      const reason = decision.reason || decision.rationale;
+      if (reason) line(block, 'Reason', reason);
       const rev = decision.snapshot.revision;
       if (rev?.sha256) line(block, 'SHA-256', rev.sha256);
       if (rev?.referenceOnly) line(block, 'Retention', 'Fingerprint only');

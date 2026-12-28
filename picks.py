@@ -36,14 +36,15 @@ def migrate(data):
     for board in data.get("boards", []):
         board.pop("chatApprovals", None)
         frames = {**board.get("frames", {}), **{x["gate"]["id"]:x["frame"] for x in board.get("removedGates", [])}}
-        for stage, frame in frames.items():
+        for frame in frames.values():
             active = frame.pop("approvalId", None)
             frame.pop("passed", None)
             if frame.get("pick") and not frame.get("pickInfo"):
                 version = picked(frame)
-                if not version:
-                    raise ValueError(f"Unable to identify the pick on {stage}. Restore the card before conversion.")
-                frame["pickInfo"] = dict(revisionId=version["id"], by="legacy")
+                if version:
+                    frame["pickInfo"] = dict(revisionId=version["id"], by="legacy")
+                else:  # Its card or version is gone. Hoard must still start.
+                    frame["pick"] = None
             for card in frame.get("cards", []):
                 if card.get("kind") == "note":
                     continue

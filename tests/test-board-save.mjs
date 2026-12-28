@@ -300,6 +300,34 @@ assert.equal(saved('knight').gates.at(-1).instructions,'Keep the wear.');
   assert.equal(chatWork(doc(),after({by:'person'})),null);
 }
 
+// A batch from edit_board joins an unsaved note, and undo takes back only the note. The server says that no other tab saved.
+{
+  const theirs=change=>{ chatSaves(()=>{change(saved('knight'));}); state.serverSince=state.revision-1; };
+  await open('knight'); await settled();
+  const [first,second]=saved('knight').gates.slice(-2).map(g=>g.id);
+  q('[data-sb-card=look]').click();
+  theirs(k=>{
+    k.title='Dark knight';
+    k.gates.push(k.gates.pop(),k.gates.pop());
+    const frame=k.frames.geometry; frame.cards=frame.cards.filter(c=>c.id!=='look'); frame.pick=null; delete frame.pickInfo;
+  });
+  note('Next to a batch');
+  await until(()=>notes('knight').includes('Next to a batch'),'the note is saved');
+  await settled();
+  assert.equal(saved('knight').title,'Dark knight');
+  assert.deepEqual(saved('knight').gates.slice(-2).map(g=>g.id),[second,first]);
+  assert.ok(!root.querySelector('[data-sb-card=look]'));
+  assert.match(root.querySelector('.sb-toast').textContent,/Changed by a chat or a run: Dark knight/);
+  q('[data-sb-action=undo]').click(); await settled();
+  assert.ok(!notes('knight').includes('Next to a batch'));
+  assert.equal(saved('knight').title,'Dark knight');
+  // A clean page takes the next batch at once.
+  theirs(k=>{k.title='Knight';});
+  await editor.syncBoards(); await settled();
+  assert.match(root.querySelector('.sb-toast').textContent,/Changed by a chat or a run: Knight/);
+  delete state.serverSince; // the next edits are another tab's
+}
+
 // The same draft next to another tab's edit is still a conflict, and so is one for a board that was removed here.
 const refusedBy=async(change,what)=>{
   chatDraft('C3-'+what,'other');

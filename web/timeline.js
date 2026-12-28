@@ -109,7 +109,7 @@ function row(frame, card, revision, { summarize, stale, applies, ancestor = fals
     key: `${card.id}:${revision.id}${snapshot ? `:${snapshot.id}` : ''}`, cardId: card.id, revisionId: revision.id, caption: caption(card),
     approvalId: snapshot?.id || '', pickLabel: approval === 'approved' ? pickLabel(pickRecord(frame)) : 'Approved earlier',
     version: versionOf(card, revision.id), title: revision.title || caption(card), kind: revision.kind || 'Draft',
-    created: revision.created || snapshot?.created || '', author: revision.jobId ? 'agent' : 'person', jobId: revision.jobId || '',
+    created: revision.created || snapshot?.created || '', author: revision.jobId || revision.agent ? 'agent' : 'person', agent: revision.agent || '', jobId: revision.jobId || '',
     lane: (frame?.branches?.length) ? laneLabel(frame, card) : '', laneLetter: lane?.letter || '',
     current: card.revisionId === revision.id, approval, stale: approval === 'approved' && !!stale?.(pickRecord(frame)),
     parentVersion: parent ? versionOf(card, parent.id) : 0,
@@ -194,7 +194,7 @@ export function restoredDraft(card, revision, { id, stamp, from = null }) {
 export function timelineMarkup(timeline, { esc, preview = () => '', button, dateLabel = (v) => v, thisCard }) {
   const { rows, related, merges = [], inMain = true } = timeline;
   if (!rows.length) return '';
-  const meta = (r) => [r.author === 'agent' ? `Agent job${r.jobId ? ` ${r.jobId.slice(0, 8)}` : ''}` : 'You', r.lane,
+  const meta = (r) => [r.author === 'agent' ? `${r.agent || 'Agent'}${r.jobId ? ` job ${r.jobId.slice(0, 8)}` : ''}` : 'You', r.lane,
     r.created ? dateLabel(r.created) : ''].filter(Boolean).join(' · ');
   const badge = (r) => r.approval ? `<span class="sb-tl-badge is-${r.approval}${r.stale ? ' is-stale' : ''}">${esc(r.pickLabel)}${r.stale ? ' · newer input available' : ''}</span>` : '';
   let branchNoted = false;

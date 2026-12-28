@@ -330,6 +330,422 @@
       "review": false
     }
   },
+  "allGates": {
+    "concept": {
+      "id": "concept",
+      "kind": "concept",
+      "label": "Concept",
+      "checks": [
+        "Visual direction chosen"
+      ],
+      "review": false
+    },
+    "palette": {
+      "id": "palette",
+      "kind": "palette",
+      "label": "Color palette",
+      "checks": [
+        "Colors and what each is for agreed"
+      ],
+      "review": true
+    },
+    "style_sheet": {
+      "id": "style_sheet",
+      "kind": "style_sheet",
+      "label": "Style sheet",
+      "checks": [
+        "Palette and views agreed"
+      ],
+      "review": false
+    },
+    "whitebox": {
+      "id": "whitebox",
+      "kind": "whitebox",
+      "label": "Whitebox",
+      "checks": [
+        "Scale and proportions checked"
+      ],
+      "review": false
+    },
+    "gameplay": {
+      "id": "gameplay",
+      "kind": "gameplay",
+      "label": "Gameplay",
+      "checks": [
+        "Clearance, sightlines and interaction checked"
+      ],
+      "review": false
+    },
+    "modular_kit": {
+      "id": "modular_kit",
+      "kind": "modular_kit",
+      "label": "Modular kit",
+      "checks": [
+        "Grid and seams checked"
+      ],
+      "review": false
+    },
+    "geometry": {
+      "id": "geometry",
+      "kind": "geometry",
+      "label": "Geometry",
+      "checks": [
+        "Topology, UVs and pivot checked"
+      ],
+      "review": false
+    },
+    "sculpt": {
+      "id": "sculpt",
+      "kind": "sculpt",
+      "label": "High-poly sculpt",
+      "checks": [
+        "Forms and detail checked"
+      ],
+      "review": false
+    },
+    "uv": {
+      "id": "uv",
+      "kind": "uv",
+      "label": "UVs & baking",
+      "checks": [
+        "Seams and required bakes checked"
+      ],
+      "review": false
+    },
+    "materials": {
+      "id": "materials",
+      "kind": "materials",
+      "label": "Materials",
+      "checks": [
+        "Surface zones and material parameters checked"
+      ],
+      "review": false
+    },
+    "texturing": {
+      "id": "texturing",
+      "kind": "texturing",
+      "label": "Texturing",
+      "checks": [
+        "Maps, seams and tiling checked"
+      ],
+      "review": false
+    },
+    "skinning": {
+      "id": "skinning",
+      "kind": "skinning",
+      "label": "Skinning",
+      "checks": [
+        "Bones and deformations reviewed"
+      ],
+      "review": false
+    },
+    "animation": {
+      "id": "animation",
+      "kind": "animation",
+      "label": "Animation",
+      "checks": [
+        "Weight, foot contacts and loop checked"
+      ],
+      "review": false
+    },
+    "sockets": {
+      "id": "sockets",
+      "kind": "sockets",
+      "label": "Sockets & parts",
+      "checks": [
+        "Attachments checked"
+      ],
+      "review": false
+    },
+    "variants": {
+      "id": "variants",
+      "kind": "variants",
+      "label": "Variants & damage",
+      "checks": [
+        "Variants compared"
+      ],
+      "review": false
+    },
+    "lighting": {
+      "id": "lighting",
+      "kind": "lighting",
+      "label": "Lighting",
+      "checks": [
+        "Preview lighting and reflections compared"
+      ],
+      "review": false
+    },
+    "collision": {
+      "id": "collision",
+      "kind": "collision",
+      "label": "Collision",
+      "checks": [
+        "Collision and clearance checked"
+      ],
+      "review": false
+    },
+    "optimization": {
+      "id": "optimization",
+      "kind": "optimization",
+      "label": "Optimization",
+      "checks": [
+        "Triangle and memory budgets verified"
+      ],
+      "review": false
+    },
+    "integration": {
+      "id": "integration",
+      "kind": "integration",
+      "label": "Engine integration",
+      "checks": [
+        "Target engine capture reviewed"
+      ],
+      "review": false
+    },
+    "sound_cue": {
+      "id": "sound_cue",
+      "kind": "sound_cue",
+      "label": "Sound cue",
+      "checks": [
+        "Cue and sync reviewed"
+      ],
+      "review": false
+    },
+    "in_game": {
+      "id": "in_game",
+      "kind": "in_game",
+      "label": "In-game look",
+      "checks": [
+        "Real play distance and lighting reviewed"
+      ],
+      "review": false
+    },
+    "evidence": {
+      "id": "evidence",
+      "kind": "evidence",
+      "label": "Evidence",
+      "checks": [
+        "Evidence reviewed"
+      ],
+      "review": false
+    },
+    "anim_brief": {
+      "id": "anim_brief",
+      "kind": "anim_brief",
+      "label": "Reference",
+      "checks": [
+        "Action and target duration chosen"
+      ],
+      "review": false
+    },
+    "moveset": {
+      "id": "moveset",
+      "kind": "moveset",
+      "label": "Moveset",
+      "checks": [
+        "Move list and follow-ups verified"
+      ],
+      "review": false
+    },
+    "rig": {
+      "id": "rig",
+      "kind": "rig",
+      "label": "Rig setup",
+      "checks": [
+        "Skeleton or rigid bindings verified"
+      ],
+      "review": false
+    },
+    "key_poses": {
+      "id": "key_poses",
+      "kind": "key_poses",
+      "label": "Key poses",
+      "checks": [
+        "Key silhouettes checked"
+      ],
+      "review": false
+    },
+    "blocking": {
+      "id": "blocking",
+      "kind": "blocking",
+      "label": "Blocking",
+      "checks": [
+        "Sequence and weight checked"
+      ],
+      "review": false
+    },
+    "timing": {
+      "id": "timing",
+      "kind": "timing",
+      "label": "Timing",
+      "checks": [
+        "Timing and event markers checked"
+      ],
+      "review": false
+    },
+    "refinement": {
+      "id": "refinement",
+      "kind": "refinement",
+      "label": "Refinement",
+      "checks": [
+        "Arcs and foot contacts checked"
+      ],
+      "review": false
+    },
+    "secondary": {
+      "id": "secondary",
+      "kind": "secondary",
+      "label": "Secondary motion",
+      "checks": [
+        "Overlap and settling checked"
+      ],
+      "review": false
+    },
+    "cloth": {
+      "id": "cloth",
+      "kind": "cloth",
+      "label": "Cloth & secondary parts",
+      "checks": [
+        "Clipping checked"
+      ],
+      "review": false
+    },
+    "fairness": {
+      "id": "fairness",
+      "kind": "fairness",
+      "label": "Fairness",
+      "checks": [
+        "Warning, contact and recovery reviewed"
+      ],
+      "review": false
+    },
+    "transitions": {
+      "id": "transitions",
+      "kind": "transitions",
+      "label": "Transitions",
+      "checks": [
+        "Transitions verified"
+      ],
+      "review": false
+    },
+    "anim_gameplay": {
+      "id": "anim_gameplay",
+      "kind": "anim_gameplay",
+      "label": "Gameplay",
+      "checks": [
+        "Root travel and gameplay events checked"
+      ],
+      "review": false
+    },
+    "anim_integration": {
+      "id": "anim_integration",
+      "kind": "anim_integration",
+      "label": "Engine integration",
+      "checks": [
+        "Target playback reviewed"
+      ],
+      "review": false
+    },
+    "vfx_concept": {
+      "id": "vfx_concept",
+      "kind": "vfx_concept",
+      "label": "Concept",
+      "checks": [
+        "Signal, duration and scale chosen"
+      ],
+      "review": false
+    },
+    "shape": {
+      "id": "shape",
+      "kind": "shape",
+      "label": "Shape",
+      "checks": [
+        "Emitter bounds and shape checked"
+      ],
+      "review": false
+    },
+    "motion": {
+      "id": "motion",
+      "kind": "motion",
+      "label": "Motion",
+      "checks": [
+        "Direction and motion checked"
+      ],
+      "review": false
+    },
+    "vfx_timing": {
+      "id": "vfx_timing",
+      "kind": "vfx_timing",
+      "label": "Timing",
+      "checks": [
+        "Trigger and lifetime checked"
+      ],
+      "review": false
+    },
+    "vfx_color": {
+      "id": "vfx_color",
+      "kind": "vfx_color",
+      "label": "Color",
+      "checks": [
+        "Palette and ramps checked"
+      ],
+      "review": false
+    },
+    "vfx_shaders": {
+      "id": "vfx_shaders",
+      "kind": "vfx_shaders",
+      "label": "Shaders",
+      "checks": [
+        "Shader and emissive response checked"
+      ],
+      "review": false
+    },
+    "vfx_lighting": {
+      "id": "vfx_lighting",
+      "kind": "vfx_lighting",
+      "label": "Lighting",
+      "checks": [
+        "Light radius and decay checked"
+      ],
+      "review": false
+    },
+    "variations": {
+      "id": "variations",
+      "kind": "variations",
+      "label": "Variations",
+      "checks": [
+        "Variants compared"
+      ],
+      "review": false
+    },
+    "readability": {
+      "id": "readability",
+      "kind": "readability",
+      "label": "Combat readability",
+      "checks": [
+        "Warning visible in combat"
+      ],
+      "review": false
+    },
+    "vfx_optimization": {
+      "id": "vfx_optimization",
+      "kind": "vfx_optimization",
+      "label": "Optimization",
+      "checks": [
+        "Measured cost within budget"
+      ],
+      "review": false
+    },
+    "vfx_integration": {
+      "id": "vfx_integration",
+      "kind": "vfx_integration",
+      "label": "Engine integration",
+      "checks": [
+        "In-engine trigger verified"
+      ],
+      "review": false
+    }
+  },
   "kindModes": {
     "concept": "asset",
     "palette": "asset",
@@ -422,6 +838,27 @@
     "sound_cue": "sound",
     "in_game": "checks",
     "evidence": "checks"
+  },
+  "measurements": {
+    "gameplay": {
+      "title": "Route clearance",
+      "unit": "m",
+      "min": true,
+      "target": "Required width",
+      "value": "Narrowest measured width"
+    },
+    "optimization": {
+      "title": "Mesh budget",
+      "unit": "triangles",
+      "target": "Maximum triangles",
+      "value": "Measured triangles"
+    },
+    "vfx_optimization": {
+      "title": "Effect budget",
+      "unit": "ms",
+      "target": "Frame time budget",
+      "value": "Measured effect time"
+    }
   },
   "prompts": {
     "concept": "This is the concept: a picture that sets the direction. Return one image per direction.",

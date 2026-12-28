@@ -17,6 +17,7 @@ import { STAGES, RECIPES, stageKeys } from './board-stages.js';
 import { icon, esc, button, preview, setPreviews, mediaURL, tileURL, modelURL, drawable, moves, position, MODEL_FILE } from './board-elements.js';
 import { createBoardMarkup, inline } from './board-markup.js';
 import { acceptsChatWork, addChatWork, boardContent, createBoardSave, ENDPOINT } from './board-save.js';
+import { boardOf, picksIn } from './board-patch.js';
 import { createBoardHistory } from './board-history.js';
 import { ZOOM_STEP } from './camera.js';
 import { createBoardCamera } from './board-camera.js';
@@ -169,17 +170,30 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     clearTimeout(previewTimer);
     previewTimer = setTimeout(refreshPreviews, 1500);  // new 3D drafts are discovered after a save
   }, onChatWork(work) {
-    addChatWork(data, work);
-    boardHistory.amend(snapshot => addChatWork(snapshot, work), snapshot => acceptsChatWork(snapshot, work));
+    joinChatWork(work);
     // Drawing the board again takes the caret out of a note, so leave it alone when only other boards changed.
     // The selected card also lists the boards made from it.
-    if (mapActive || [...work.drafts, ...work.edits, ...work.picks].some(item => item.board === board().id) || work.boards.some(item => item.parent?.boardId === board().id)) {
+    if (mapActive || changedBoards(work).has(board().id) || work.boards.some(item => item.parent?.boardId === board().id)) {
       refreshDeferred = true;
       refreshHeaders();
     }
     noticeChatWork(work);
   } });
-  function noticeChatWork({ edits, picks }) {
+  function joinChatWork(work) {
+    addChatWork(data, work);
+    boardHistory.amend(snapshot => addChatWork(snapshot, work), snapshot => acceptsChatWork(snapshot, work));
+    if (!work.patch) return;
+    // A selected card or a gate may be gone.
+    selection = new Set([...selection].filter(named));
+    resetTools();
+  }
+  const changedBoards = ({ drafts, edits, picks, patch = [] }) => new Set([...[...drafts, ...edits, ...picks].map(item => item.board), ...patch.map(boardOf)]);
+  function noticeChatWork({ edits, picks: chosen, patch = [] }) {
+    const picks = [...chosen, ...picksIn(patch).map(({ path, set }) => ({ board: path[0][1], stage: path.at(-1), after: set }))];
+    if (patch.length) {
+      const titles = data.boards.filter(item => patch.some(entry => boardOf(entry) === item.id)).map(item => item.title);
+      announce('Changed by a chat or a run: '+titles.join(', '));
+    }
     if (edits.length) announce('A paired chat changed '+edits.map(e=>e.after.label+' in '+data.boards.find(b=>b.id===e.board).title).join(', '));
     if (picks.length) announce(picks.map(p=>pickLabel(p.after.pickInfo)).join(', '));
     if (picks.some(p=>p.board===board().id && p.stage===board().flow?.path[0])) advance(board());
@@ -653,7 +667,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const updated = parentRevision(parent);
     const original = inheritedReference(stageKeys(board())[0]);
     modal({title:'Parent reference changed',
-      description:'Existing approvals stay in history. Review this board again after updating the reference.',
+      description:'Your drafts and picks stay as they are. New work uses the parent version you choose.',
       body:`<p>Previously linked</p>${preview(original?.revision,{height:150})}${updated ? '<p>Current parent</p>'+preview(updated,{height:150}) : '<p>The parent card is missing. Restore it on the parent board to reconnect.</p>'}`,
       footer:button('open-inherited','Open parent','arrow',{value:parent.boardId+':'+parent.stage}) +
         (updated ? submitButton('Use current parent') : ''),
@@ -1804,7 +1818,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   // uses the bytes or preview retained with an approval of exactly that revision. Without them, and once the source
   // has changed, only the fingerprint is known: the revision is marked unverified and no live file stands in for it.
   function historicalRevision(card, revision, approvalId = '', phase = frame()) {
-    if (!revision?.asset) return revision;
+    if (!revision?.asset || revision.retained) return revision;
     const approvals = (phase?.approvals || []).filter((a) => a.cardId === card.id && a.revisionId === revision.id && a.snapshot?.revision);
     const approval = (approvalId && approvals.find((a) => a.id === approvalId)) || approvals.at(-1);
     const kept = approval?.snapshot?.revision;
@@ -1853,6 +1867,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const media = historicalRevision(entry.card, entry.revision, entry.approvalId);
     if (media?.unverified) throw new Error('Only the fingerprint of this version is kept; its file has changed since. Add the file you want as a new revision instead.');
     const { snapshot, approvalId: kept, retained, ...revision } = media ? { ...media, asset: entry.revision.asset } : entry.revision;
+    // Only an exact kept file counts as retained. A preview alone does not.
+    if (retained && revision.url && revision.sha256) revision.retained = true;
     closeDialog();
     let made;
     edit(() => {
@@ -1999,10 +2015,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     }
     const options = {resumeFrom, attemptFrom:!gate || resumeFrom || assigned ? undefined : recovery?.job || (retry && usageJobs.has(retry) ? retry : undefined), commandHandle: flow?.commandHandle, client: executorId || flow?.client || automatic?.id, paired: flow?.paired || recovery?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
     if (flow) flow.budget--;
+    // The server may build from an unpicked draft, so the key follows the inputs it answers with.
+    const sent = inputs?.resolve && duplicate(target);
     const lighting = (card ? activeRevision(card) : inheritedReference(stage)?.revision)?.lighting;
     const run = { started: stamp(), ...(card && {sourceRevision:card.revisionId}), ...(onlyParts?.length && {onlyParts}), ...(recovery && {replaces:recovery.id}),
       ...(gate && {sourceKey:sourceKey(stage,target,inputs?.dependencies), paired:flow?.paired || false,flowId:flow?.id}), ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) };
-    return boardRuns.launch({ boardId: target.id, stage, run, retry, brief, request, buildWith: build, options });
+    return boardRuns.launch({ boardId: target.id, stage, run, retry, brief, request, buildWith: build, options,
+      keyFor: sent && (pins => sourceKey(stage,sent,pins)) });
   }
 
   // The newest Materials draft whose saved script still applies: the model is new, and all else it was made from is the same.
@@ -3576,10 +3595,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (!response.ok) return;
     const latest = await response.json();
     if (latest.revision <= saves.revision || companionBusy() || !latest.data?.boards?.length) return;
-    const work = saves.additions(latest.data);
+    const work = saves.additions(latest);
     if (work && acceptsChatWork(data, work)) {
-      addChatWork(data, work);
-      boardHistory.amend(snapshot => addChatWork(snapshot, work), snapshot => acceptsChatWork(snapshot, work));
+      joinChatWork(work);
       saves.accept(latest.revision, data);
       render();
       noticeChatWork(work);

@@ -252,6 +252,8 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     }
     else if (activeRevision(single || chosen)?.assessment?.passed === false)
       tools.push(`<span class="sb-stat sb-warning" title="${esc(activeRevision(single || chosen).assessment.summary)}">Independent review failed</span>`);
+    if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId)
+      tools.push(button('review-parent','Review parent reference','history',compact));
     let openStep = '';
     // The server refuses another job here while a chat works on this gate.
     const chat = shownRuns(stage).some(run => run.chat);

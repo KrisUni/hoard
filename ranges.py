@@ -62,10 +62,8 @@ def page_step(db, document, body):
     gate = next((g for g in board["gates"] if g["id"] == body["gate"]), None)
     if not gate:
         raise ValueError("This gate was removed.")
-    result = decision(document,board,gate,flow.get("policy"),page=True,db=db)
-    if result["action"] == "start" and not flow.get("budget"):
-        return dict(action="pause",reason="Job limit reached. Stop and start another run to change the limit.")
-    return result
+    # The page checks the job limit when it starts a job, and production.authorize enforces it. A review gate starts none.
+    return decision(document,board,gate,flow.get("policy"),page=True,db=db)
 
 
 def step(db, document, board, identity, worker, revision, payload, encoded, dispatch, workspace, pick):
@@ -125,6 +123,9 @@ def step(db, document, board, identity, worker, revision, payload, encoded, disp
         if job_id:
             row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
             job = json.loads(row[0]) if row else {}
+            if (job.get("status") in {"cancelled","failed","stopped"}
+                    and (picks.record(board["frames"][key]) or {}).get("by") == "person"):
+                continue  # The designer chose another version after the job ended.
             if job.get("status") != "ready" or not job.get("_finished"):
                 if selecting:
                     raise ValueError("Finish the job before choosing.")
