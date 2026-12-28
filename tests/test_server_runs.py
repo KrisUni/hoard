@@ -470,6 +470,38 @@ class BrowserFreeTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Review the changed source|Source changed"):
                 server_runs.brief(self.ws, doc, board, dict(gate="animation", references=[reference]))
 
+    def test_a_card_edited_after_its_approval_runs_when_named_or_asks_for_a_new_approval(self):
+        doc = self.ws.load("boards")
+        board = doc["data"]["boards"][0]
+        board["gates"] = [dict(id=kind, kind=kind, label=kind) for kind in ("texturing", "animation")]
+        revisions = [dict(self.ws.upload(key + ".glb", key.encode()), id=key, title=key) for key in ("r1", "r2")]
+        card = dict(id="knight", caption="knight", revisionId="r2", revisions=revisions)
+        approval = dict(id="ok", cardId="knight", revisionId="r1", snapshot=dict(revision=revisions[0]))
+        texturing = dict(cards=[card, dict(card, id="other", caption="other")], pick="knight", approvals=[approval], approvalId="ok")
+        board["frames"] = dict(texturing=texturing, animation=dict(cards=[]))
+        reference = dict(board="test", stage="texturing", card="knight", revision_id="r2")
+
+        def save():
+            current = self.ws.load("boards")["revision"]
+            return self.ws.save("boards", current, doc["data"], reconcile=True)["revision"]
+
+        def run(request, **fields):
+            return self.codex.call("gate_command", dict(board="test", revision=save(), action="run", gate="animation",
+                                                        request_id=request, **fields))
+        with self.assertRaisesRegex(ValueError, "knight was edited after its approval. Approve the current version"):
+            run("approved")
+        # Naming the edited version is a choice to use it, whether its older approval is lit or not.
+        for request, lit in (("lit", {}), ("unlit", dict(pick="other", approvalId=None))):
+            texturing.update(lit)
+            job = dict(job_id=run(request, references=[reference])["job_id"])
+            self.assertEqual([item["sha256"] for item in self.codex.call("claim", job)["inputs"]], [revisions[1]["sha256"]])
+            self.state.jobs.handle("POST", f"/api/jobs/{job['job_id']}/cancel", {})
+        job = dict(job_id=run("later", references=[reference])["job_id"])
+        card.update(revisionId="r3", revisions=[*revisions, dict(revisions[1], id="r3")])
+        save()
+        with self.assertRaisesRegex(ValueError, "input changed"):
+            self.codex.call("claim", job)
+
     def test_a_mixed_board_pins_the_model_and_the_motion(self):
         doc = self.ws.load("boards")
         board = doc["data"]["boards"][0]

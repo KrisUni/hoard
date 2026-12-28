@@ -653,9 +653,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   function parentRevision(parent) {
     const target = data.boards.find(b => b.id === parent.boardId);
     const source = target?.frames[parent.stage];
+    const current = activeRevision(source?.cards.find(card => card.id === parent.cardId));
+    // A pin to the card as it is now is up to date, even if only an older revision was approved.
+    if (current && current.id === parent.revisionId) return current;
     const accepted = decisionFor(target, parent.stage, parent.cardId);
-    if (accepted?.cardId === parent.cardId) return accepted.snapshot.revision;
-    return activeRevision(source?.cards.find(card => card.id === parent.cardId));
+    return accepted?.cardId === parent.cardId ? accepted.snapshot.revision : current;
   }
 
   function reviewParent() {

@@ -22,11 +22,13 @@ def source(document, board_id, stage, card_id, revision_id, *, local=False):
         raise ValueError("Source board or gate is unavailable.")
     card = next((c for c in board["frames"][stage]["cards"]
                  if c.get("id") == card_id and c.get("kind") != "note" and not c.get("private")), None)
-    if not card or not revision_id or card.get("revisionId") != revision_id:
-        raise ValueError("Source changed. Inspect the gates again.")
-    revision = next((r for r in card["revisions"] if r["id"] == revision_id), None)
     boards = _Boards(document["data"])
     approval = boards.approval(board_id, stage, card_id)
+    if not card or not revision_id or card.get("revisionId") != revision_id:
+        if card and approval and approval.get("revisionId") == revision_id:
+            raise ValueError(f'{card.get("caption") or "The source"} was edited after its approval. Approve the current version in Hoard first.')
+        raise ValueError("Source changed. Inspect the gates again.")
+    revision = next((r for r in card["revisions"] if r["id"] == revision_id), None)
     # A current approval of this revision is the review, even if a card it was made from is gone. Same as the page.
     reviewed = approval and approval.get("revisionId") == revision_id and not boards.stale(approval)
     if not revision or not reviewed and (revision.get("earlier") or boards.stale(revision)):
@@ -289,6 +291,9 @@ def thread(board, stage, models=None, skipped=()):
         card = next((c for c in frame["cards"] if c.get("id") == pick and c.get("kind") != "note"), None)
         if not card:
             continue
+        # A named card is used as it is now, not as it was approved before an edit.
+        if decision and gate["id"] in (models or {}) and decision["revisionId"] != card["revisionId"]:
+            decision = None
         pin = dict(boardId=board["id"], stage=gate["id"], cardId=pick,
                    revisionId=decision["revisionId"] if decision else card["revisionId"])
         if not decision or decision.get("automatic"):

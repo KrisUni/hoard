@@ -258,5 +258,24 @@ await until(()=>requests.length===4,'the new take starts');
 assert.ok(!requests[3].brief.route.card);
 assert.notEqual(requests[3].brief.revision,'W1-1');
 assert.doesNotMatch(requests[3].request,/Revise the selected draft/);
+
+// A card edited after its approval: work made from the edited or the approved version is up to date, older work is not.
+const edited=structuredClone(board);
+Object.assign(edited,{id:'edited',frames:Object.fromEntries(edited.gates.map(g=>[g.id,gates.emptyFrame()]))});
+const E=card('E','/e.png');
+Object.assign(edited.frames.concept,{cards:[E],pick:'E',approvalId:approve(edited.frames.concept,E)});
+E.revisions=['E-0','E-1','E-2'].map(id=>({id,title:id,url:'/e.png'})); E.revisionId='E-2';
+E.revisions.forEach(({id},i)=>{
+  const c=card('from-'+id,'/x.glb',null,i*400);
+  edited.frames.whitebox.cards.push(c);
+  approve(edited.frames.whitebox,c,[{boardId:'edited',stage:'concept',cardId:'E',revisionId:id,cardOnly:true}]);
+});
+state={revision:1,data:{activeBoard:'edited',boards:[edited]}};
+document.body.innerHTML='<main></main>';
+const page=document.querySelector('main');
+await mountStoryboard(page,{loadLive3d:async()=>({modelSnapshot:async()=>{throw Error('no 3D here')}})});
+page.querySelector('[data-map-board=edited]').click(); await wait();
+const review=id=>/Needs review/.test(page.querySelector(`[data-sb-card="from-${id}"] .sb-overlays`).textContent);
+assert.deepEqual(['E-0','E-1','E-2'].map(review),[true,false,false]);
 console.log('PASS strings, paths, Alternate, switching during a job and approvals per path');
 process.exit(0);

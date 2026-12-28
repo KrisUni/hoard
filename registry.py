@@ -350,12 +350,14 @@ class _Boards:
             board = self.boards.get(board["forkedFrom"])
 
     def parent_revision(self, pin):
+        """The revision a cardOnly pin should have. The same rule as parentRevision in web/storyboard.js."""
+        current = _current_revision(self.card(pin.get("boardId"), pin.get("stage"), pin.get("cardId")))
         accepted = self.approval(pin.get("boardId"), pin.get("stage"), pin.get("cardId"))
-        if accepted:
-            snapshot = accepted.get("snapshot") or {}
-            return (snapshot.get("revision") or {}).get("id")
-        card = self.card(pin.get("boardId"), pin.get("stage"), pin.get("cardId"))
-        return _current_revision(card)
+        # A pin to the card as it is now is up to date, even if only an older revision was approved.
+        if not accepted or current and current == pin.get("revisionId"):
+            return current
+        snapshot = accepted.get("snapshot") or {}
+        return (snapshot.get("revision") or {}).get("id")
 
     def stale(self, approval, seen=None):
         """True when an approval's pinned inputs have since changed (see storyboard.js)."""
