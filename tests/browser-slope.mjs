@@ -58,7 +58,9 @@ try {
   await page.evaluate(() => document.querySelector('[data-map-board="slope"]').click());
   await page.dblclick('[data-sb-card="ramps"] .sb-preview');
   await page.waitForFunction(() => /triangles/.test(document.querySelector('.f3-stats')?.textContent || ''));
+  await page.click('[data-f3-action="side"]');
   await page.selectOption('[data-f3-input="shading"]', 'slope');
+  await page.click('[data-f3-action="side"]');
   const project = (point) => page.evaluate((p) => document.querySelector('.hoard-focus3d').focus3d.project(p), point);
   const green = ([r, g]) => g > r * 1.4, red = ([r, g]) => r > g * 1.4;
   // The same answer from straight above and from the default perspective view.
