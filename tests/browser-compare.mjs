@@ -1,4 +1,4 @@
-// Optional end-to-end check of 3D Focus compare (stabilization of 1.17 and 1.18): revision and approval labels,
+// Optional end-to-end check of 3D Focus compare (stabilization of 1.17 and 1.18): revision and pick labels,
 // each revision's proposed transforms, measuring on model B, and two animations playing side by side.
 // Needs Playwright with Chromium: NODE_PATH=<global node_modules> node tests/browser-compare.mjs
 import assert from 'node:assert/strict';
@@ -34,7 +34,7 @@ try {
   });
   const url = (await (await fetch(`${origin}/api/upload?name=bridge.glb`, { method: 'POST', body: model })).json()).url;
   const identity = (x) => ({ location: [x, 0, 0], rotation: [1, 0, 0, 0], scale: [1, 1, 1] });
-  // One GLB, three revisions: the pillar at X = 0 (v1, approved), 2 m (v2) and 5 m (v3, the active draft).
+  // One GLB, three revisions: the pillar at X = 0 (v1, picked), 2 m (v2) and 5 m (v3, the active draft).
   const moved = (x) => ({ version: 1, axes: 'z-up', units: 'metres', transforms: [{ node: 1, object: 'Pillar', original: identity(0), proposed: identity(x) }],
     pins: [], strokes: [], masks: [], measurements: [] });
   const revisions = [{ id: 'b-1', title: 'Bridge', url, kind: 'Draft' },
@@ -43,15 +43,10 @@ try {
   const frame = (cards = [], extra = {}) => ({ question: '', cards, pick: null, evidence: {}, approvals: [], approvalId: null, ...extra });
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.whitebox = frame([{ id: 'bridge', kind: 'draft', x: 20, y: 10, w: 400, h: 225, caption: 'Bridge', revisionId: 'b-3', revisions }],
-    { pick: 'bridge', approvals: [{ id: 'ap', cardId: 'bridge', revisionId: 'b-1', rationale: '', checks: {}, dependencies: [], created: '2026-12-01',
-      snapshot: { caption: 'Bridge', revision: revisions[0], brief: '', notes: [] } }], approvalId: 'ap' });
-  // Build: an approved card whose approved revision was removed but kept in the approval snapshot.
-  // Concept: an approved revision that is gone with no snapshot.
-  const kept = { id: 'k-1', title: 'Kept', url, kind: 'Draft', spatial3d: moved(2) };
-  frames.build = frame([{ id: 'kept', kind: 'draft', x: 20, y: 10, w: 400, h: 225, caption: 'Kept', revisionId: 'k-2', revisions: [{ id: 'k-2', title: 'Kept', url, kind: 'Draft' }] }],
-    { pick: 'kept', approvals: [{ id: 'ak', cardId: 'kept', revisionId: 'k-1', rationale: '', checks: {}, dependencies: [], created: '2026-12-01', snapshot: { caption: 'Kept', revision: kept, brief: '', notes: [] } }], approvalId: 'ak' });
-  frames.concept = frame([{ id: 'lost', kind: 'draft', x: 20, y: 10, w: 400, h: 225, caption: 'Lost', revisionId: 'l-2', revisions: [{ id: 'l-2', title: 'Lost', url, kind: 'Draft' }] }],
-    { pick: 'lost', approvals: [{ id: 'al', cardId: 'lost', revisionId: 'l-1', rationale: '', checks: {}, dependencies: [], created: '2026-12-01', snapshot: { caption: 'Lost', brief: '', notes: [], revision: { id: 'other' } } }], approvalId: 'al' });
+    { pick: 'bridge', pickInfo: { by: 'person', revisionId: 'b-1' } });
+  // Build: a card picked on v1 (pillar at 2 m) that shows a newer draft.
+  frames.build = frame([{ id: 'kept', kind: 'draft', x: 20, y: 10, w: 400, h: 225, caption: 'Kept', revisionId: 'k-2', revisions: [{ id: 'k-1', title: 'Kept', url, kind: 'Draft', spatial3d: moved(2) }, { id: 'k-2', title: 'Kept', url, kind: 'Draft', parent: 'k-1' }] }],
+    { pick: 'kept', pickInfo: { by: 'person', revisionId: 'k-1' } });
   const walks = await Promise.all([1, 2].map(async (slide) => (await (await fetch(`${origin}/api/upload?name=walk${slide}.glb`, { method: 'POST', body: glb([['Box', [-.5, -.5, 0], [.5, .5, 1], { slide }]]) })).json()).url));
   const walkFrames = { ...Object.fromEntries(Object.keys(frames).map((stage) => [stage, frame()])), whitebox: frame(walks.map((walk, i) => (
     { id: `walk${i}`, kind: 'draft', x: 20 + 450 * i, y: 10, w: 400, h: 225, caption: `Walk ${i}`, revisionId: `w-${i}`, revisions: [{ id: `w-${i}`, title: 'Walk', url: walk, kind: 'Draft' }] }))) };
@@ -73,18 +68,17 @@ try {
   await page.waitForFunction(() => /triangles/.test(document.querySelector('.f3-stats')?.textContent || ''));
   const api = (body, arg) => page.evaluate(([source, value]) => (0, eval)(source)(document.querySelector('.hoard-focus3d').focus3d, value), [body.toString(), arg]);
 
-  // 1.17.1: the active v3 is a draft, not approved; only v1 is labelled approved.
+  // 1.17.1: the active v3 is a draft, not picked; only v1 is labelled picked.
   assert.match(await page.textContent('.hoard-focus3d'), /Whitebox · v3 draft/);
   const options = await page.$$eval('[data-f3-input="compare"] option', (list) => list.map((o) => [o.value, o.textContent]));
   const v1 = options.find(([, text]) => /^v1 /.test(text)), v2 = options.find(([, text]) => /^v2 /.test(text));
-  assert.match(v1[1], /v1 approved/);
+  assert.match(v1[1], /v1 picked/);
   assert.match(v2[1], /v2 draft/);
-  assert.ok(!/approved/.test(v2[1].replace('approved is v1', '')), `v2 is not labelled approved: ${v2[1]}`);
-  // The approved snapshot stands in for a removed revision; a missing one says so and cannot be chosen.
-  const keptOption = options.find(([, text]) => /Build · Kept · approved \(kept snapshot\)/.test(text));
+  assert.ok(!/picked/.test(v2[1].replace('picked is v1', '')), `v2 is not labelled picked: ${v2[1]}`);
+  // A picked card that shows a newer draft offers both.
+  const keptOption = options.find(([, text]) => /Build · Kept · v1 picked/.test(text));
   assert.ok(keptOption, options.map(([, t]) => t).join(' | '));
-  assert.ok(options.some(([, text]) => /Build · Kept · v1 draft/.test(text)));
-  assert.equal(await page.$eval('[data-f3-input="compare"] option[value$=":missing"]', (o) => [o.disabled, o.textContent]).then(([d, t]) => d && /Concept · Lost · Approved revision unavailable/.test(t)), true);
+  assert.ok(options.some(([, text]) => /Build · Kept · v2 draft · picked is v1/.test(text)));
   // A shows its proposal: the pillar at X = 5 m.
   assert.equal(Math.round((await api((f) => f.review)).transforms[0].proposed.location[0]), 5);
 
@@ -129,9 +123,8 @@ try {
   await page.click('[data-f3-action="sheet"]');
   await page.waitForFunction(() => ![...document.querySelectorAll('.f3-phase-view span')].some((s) => /Rendering/.test(s.textContent)));
   const captions = await page.$$eval('.f3-phase figcaption', (list) => list.map((c) => c.textContent));
-  assert.ok(captions.some((c) => /Whitebox.*This card · v3 draft · approved is v1 · as edited here/.test(c)), captions.join(' | '));
-  assert.ok(captions.some((c) => /Build.*approved \(kept snapshot\) · proposal applied/.test(c)), captions.join(' | '));
-  assert.ok(captions.some((c) => /Concept.*Approved revision unavailable/.test(c)), captions.join(' | '));
+  assert.ok(captions.some((c) => /Whitebox.*This card · v3 draft · picked is v1 · as edited here/.test(c)), captions.join(' | '));
+  assert.ok(captions.some((c) => /Build.*v1 picked · proposal applied/.test(c)), captions.join(' | '));
   assert.equal(await page.$$eval('.f3-phase canvas', (list) => list.length), 2, 'both models rendered');
   await page.click('[data-f3-action="closeSheet"]');
   await page.evaluate(() => document.querySelector('.f3-stage').focus());
@@ -213,7 +206,7 @@ try {
   await page.waitForTimeout(200);
   assert.deepEqual(await moves(), [false, false], 'Stop holds both');
   assert.deepEqual(errors, []);
-  console.log('PASS browser compare: approval labels, per-revision transforms, measuring on B, exit protection, animations');
+  console.log('PASS browser compare: pick labels, per-revision transforms, measuring on B, exit protection, animations');
 } finally {
   await browser?.close();
   server.kill();
