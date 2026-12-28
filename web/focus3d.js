@@ -1110,7 +1110,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   }
   // Select outlines the chosen and hovered parts. Hidden parts keep a faint shape, so they can be clicked and shown again.
   const outline = createOutline(renderer);
-  hiddenShapes.userData.material = new THREE.MeshBasicMaterial({ color: 0x9fb3ad, transparent: true, opacity: .06, depthTest: false, depthWrite: false });
+  hiddenShapes.userData.material = new THREE.MeshBasicMaterial({ color: 0x9fb3ad, transparent: true, opacity: .01, depthTest: false, depthWrite: false });
   // Fill a group with copies of the parts, drawn in the group's own material.
   function copyParts(group, parts) {
     group.clear();
