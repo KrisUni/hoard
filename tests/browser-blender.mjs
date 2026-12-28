@@ -41,7 +41,7 @@ try {
   const frame = (cards = []) => ({ question: 'Does the layout work?', cards, pick: null, evidence: {}, approvals: [], approvalId: null });
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.whitebox = frame([{ id: 'bridge', kind: 'draft', x: 20, y: 10, w: 300, h: 190, caption: 'Bridge', revisionId: 'b-1', revisions: [rev('b-1')] }]);
-  Object.assign(frames.whitebox, { pick: 'bridge', approvalId: 'ok', approvals: [{ id: 'ok', cardId: 'bridge', revisionId: 'b-1', rationale: '', checks: {}, dependencies: [], created: 't0', snapshot: { caption: 'Bridge', revision: rev('b-1') } }] });
+  Object.assign(frames.whitebox, { pick: 'bridge', pickInfo: { by: 'person', revisionId: 'b-1' } });
   const boards = { activeBoard: 'bl', boards: [{ id: 'bl', title: 'Blender crossing', recipe: 'location', stage: 'whitebox', brief: '', frames,
     cameras: [{ id: 'cam-1', name: 'Front', projection: 'perspective', position: [0, -10, 0], rotation: [0.707107, 0.707107, 0, 0], euler: [90, 0, 0], target: [0, 0, 0], lens: 50, sensor: 36, fov: 22.895, aspect: 1.777778, units: 'metres', axes: 'z-up', created: 'c0' }] }] };
   const current = await api('/api/workspace/boards');
@@ -71,7 +71,7 @@ try {
   const status = await api('/api/blender/assets', undefined, asBlender);
   assert.equal(status.status, 200);
   const place = status.body.assets[0].placements[0];
-  assert.deepEqual([place.cardName, place.shownApproved], ['Bridge', true]);
+  assert.deepEqual([place.cardName, place.shownPicked], ['Bridge', true]);
   const sent = await api('/api/blender/send', { requestId: 'a'.repeat(32), board: 'bl', stage: 'whitebox', card: 'bridge', name: 'Bridge',
     data: Buffer.from(glb([['Deck', [-3, -1, 0], [3, 1, 0.5]]])).toString('base64'), file: '/home/you/east/Bridge.blend', objects: ['Deck'], scope: 'selection', blender: '5.2.6',
     applied: { format: 'hoard-applied-v1', board: 'bl', stage: 'whitebox', card: 'bridge', revision: 'b-1', version: 1, by: 'Sam',
@@ -106,8 +106,7 @@ try {
   const card = board.frames.whitebox.cards[0];
   assert.equal(card.revisions.length, 2);
   assert.deepEqual([card.revisions[1].kind, card.revisions[1].blender.file, card.revisionId], ['Blender export', '/home/you/east/Bridge.blend', card.revisions[1].id]);
-  assert.equal(board.frames.whitebox.approvalId, 'ok');
-  assert.equal(board.frames.whitebox.approvals[0].revisionId, 'b-1', 'the approval stays on v1');
+  assert.deepEqual(board.frames.whitebox.pickInfo, { by: 'person', revisionId: 'b-1' }, 'the pick stays on v1');
   assert.deepEqual([board.cameras.length, board.cameras[0].id, board.cameras[0].fromBlender], [1, 'cam-1', 'a'.repeat(32)]);
 
   // Details: the new revision is credited to Blender, not an agent.

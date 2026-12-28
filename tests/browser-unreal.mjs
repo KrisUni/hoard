@@ -42,11 +42,11 @@ try {
   const frame = (cards = []) => ({ question: 'Does the layout work?', cards, pick: null, evidence: {}, approvals: [], approvalId: null });
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.build = frame([{ id: 'bridge', kind: 'draft', x: 20, y: 10, w: 300, h: 190, caption: 'Bridge', revisionId: 'b-1', revisions: [rev('b-1')] }]);
-  Object.assign(frames.build, { pick: 'bridge', approvalId: 'ok', approvals: [{ id: 'ok', cardId: 'bridge', revisionId: 'b-1', rationale: '', checks: {}, dependencies: [], created: 't0', snapshot: { caption: 'Bridge', revision: rev('b-1') } }] });
-  // Surface is approved, so In game is open.
+  Object.assign(frames.build, { pick: 'bridge', pickInfo: { by: 'person', revisionId: 'b-1' } });
+  // Surface is picked, so In game is open.
   const look = { id: 's-1', title: 'Stone look', url: upload.url, sha256: upload.sha256, kind: 'Craft draft', created: '2026-12-02T10:00:00Z' };
   frames.surface = { ...frame([{ id: 'look', kind: 'draft', x: 20, y: 10, w: 300, h: 190, caption: 'Stone look', revisionId: 's-1', revisions: [look] }]),
-    pick: 'look', approvalId: 'ok-s', approvals: [{ id: 'ok-s', cardId: 'look', revisionId: 's-1', rationale: '', checks: {}, dependencies: [], created: 't0', snapshot: { caption: 'Stone look', revision: look } }] };
+    pick: 'look', pickInfo: { by: 'person', revisionId: 's-1' } };
   const boards = { activeBoard: 'ue', boards: [{ id: 'ue', title: 'Harbor crossing', recipe: 'location', stage: 'build', brief: '', frames, cameras: [] }] };
   const current = await api('/api/workspace/boards');
   await api('/api/workspace/boards', { revision: current.body.revision, data: boards });
@@ -80,7 +80,7 @@ try {
     cameras: [{ name: 'CineCameraActor_1', label: 'Shot 010', location: [0, 1000, 170], rotation: [-10, -90, 0], focal: 35, sensor: [36, 20.25] }] }, asUnreal);
   assert.equal(sent.status, 200, JSON.stringify(sent.body));
   const status = await api('/api/unreal/status', { items: [{ path: '/Game/Props/SM_Bridge', actors: ['Bridge_1'] }] }, asUnreal);
-  assert.equal(status.body.paths[0].assets[0].placements[0].shownApproved, true);
+  assert.equal(status.body.paths[0].assets[0].placements[0].shownPicked, true);
   await page.click('.connections-close');
 
   // 3D Focus offers the camera; nothing is on the board until Add.
@@ -122,7 +122,7 @@ try {
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => !document.querySelector('.hoard-focus3d[open]'));
   const board = await stored();
-  assert.equal(board.frames.build.approvals[0].revisionId, 'b-1', 'approvals stay as they are');
+  assert.deepEqual(board.frames.build.pickInfo, { by: 'person', revisionId: 'b-1' }, 'picks stay as they are');
 
   // The capture waits under In game until it is added; then the timeline credits Unreal and names what to check.
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -140,7 +140,7 @@ try {
   const shot = (await stored()).frames.game.cards[0];
   assert.deepEqual([shot.revisions.length, shot.revisions[0].kind, shot.revisions[0].unreal.camera, shot.revisions[0].unreal.level, shot.revisions[0].jobId],
     [1, 'Unreal capture', camera.id, '/Game/Maps/Harbor', undefined]);
-  assert.equal((await stored()).frames.game.approvalId ?? null, null, 'nothing is approved');
+  assert.equal((await stored()).frames.game.pick, null, 'nothing is picked');
   await press(`[data-sb-card="${shot.id}"] .sb-card-name`);
   await press('.sb-work.is-active .sb-footer [data-sb-action="card"]');
   await page.waitForSelector('[data-sb-timeline]');
