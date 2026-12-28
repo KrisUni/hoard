@@ -11,7 +11,7 @@ export const shortcutsMarkup = `<dl class="sb-details-list">
   <dt>Zoom</dt><dd>Ctrl or Cmd + scroll. F fits this phase. Shift + 1 opens history.</dd>
   <dt>Select</dt><dd>Hold Ctrl, Cmd or Shift while clicking cards or dragging a selection box.</dd>
   <dt>Gates</dt><dd>Drag a gate by its name to move it. The concept stays first. × removes a gate; Undo or Gates brings it back with its work.</dd>
-  <dt>Paths</dt><dd>Strings show which card was made from which. Click a card to light its path; the next Make builds from it. Every path keeps its own approvals. Up and Down go from the selected card to the next one along its string.</dd>
+  <dt>Paths</dt><dd>Strings show which card was made from which. Select a card to inspect it. Pick a version to use it in later jobs. Up and Down go from the selected card to the next one along its string.</dd>
   <dt>Nudge</dt><dd>Shift + arrow keys move the selected cards.</dd>
   <dt>Alternate</dt><dd>Makes a changed version next to the original. Nothing is replaced.</dd>
   <dt>Field size</dt><dd>Drag the dotted line under a field to make it taller or shorter.</dd>
@@ -20,5 +20,5 @@ export const shortcutsMarkup = `<dl class="sb-details-list">
   <dt>Alternatives</dt><dd>Select a card or frame and press Ctrl or Cmd + D. Create alternative keeps the asset and opens a lane beside the main direction; Duplicate makes a separate copy. With nothing selected, Alternative layout branches the whole phase. Collapse a lane into a stack or make it the main direction. Replace in Main brings single cards in and moves the cards they replace aside. Approvals never change.</dd>
   <dt>Arrow</dt><dd>Drag the round arrow handle on a card, note or frame to another object. You can also click the handle and then the destination. Hold near an edge to scroll.</dd>
   <dt>Add</dt><dd>N adds a sticky note. Click to type, drag its label to move it, or press Esc to finish writing. Paste a screenshot with Ctrl or Cmd + V.</dd>
-  <dt>Revisit</dt><dd>Use History for approval history and Duplicate branch. Changes stay drafts until approved.</dd>
+  <dt>Revisit</dt><dd>Use History for earlier decisions and Duplicate branch. Changes stay drafts until picked.</dd>
 </dl>`;

@@ -13,7 +13,7 @@ script only moves actors. Nothing here edits a board, approves anything or touch
 import re
 import time
 
-from registry import STAGES, _active_approval
+from registry import STAGES, pick_record
 
 TOOLS = ("blender", "unreal")
 
@@ -79,12 +79,12 @@ class ApplyPlans:
             entries = convert.proposal_entries(spatial if isinstance(spatial, dict) else {})
             if not entries:
                 raise ValueError(f"{card.get('caption') or 'A card'} v{index + 1} has no saved review with proposed changes.")
-            approval = _active_approval(boards.frame(board_id, step_stage) or {})
+            pick = pick_record(boards.frame(board_id, step_stage) or {})
             steps.append({"stage": step_stage, "stageLabel": STAGES.get(step_stage, step_stage), "card": card_id,
                           "cardName": (card.get("caption") or "Card")[:240], "revision": revision_id, "version": index + 1,
                           "title": (revisions[index].get("title") or "")[:200],
-                          "approved": bool(approval and approval.get("cardId") == card_id
-                                           and approval.get("revisionId") == revision_id),
+                          "picked": bool(pick and pick.get("cardId") == card_id
+                                           and pick.get("revisionId") == revision_id),
                           "entries": entries})
         target = None
         if tool == "unreal":

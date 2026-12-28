@@ -7,7 +7,7 @@ import { RECIPES, stageKeys } from './board-stages.js';
 import * as gates from './gates.js';
 import { historyMarkup } from './history.js';
 import { fitsPath, offPath, stringsMarkup } from './paths.js';
-import { activeApproval, activeRevision, approvedLabel } from './revisions.js';
+import { pickRecord, activeRevision, pickLabel } from './revisions.js';
 import { arrowHandle, phaseLinksMarkup, shapesMarkup } from './shapes.js';
 
 // Lower case inside a sentence, but UVs and QA stay as written.
@@ -116,11 +116,9 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     const {selectedLink} = getState();
     const source = getBoard().frames[stage];
     const details = detailsFor(stage);
-    const accepted = activeApproval(source);
-    const draftChanged = accepted && (source.pick !== accepted.cardId ||
-      source.cards.find(card => card.id === source.pick)?.revisionId !== accepted.revisionId);
-    const approvedStatus = accepted?.id === 'example-'+stage ? 'Demo approval' : approvedLabel(accepted);
-    const status = source.passed ? (stale(source.passed) || !gates.output(getBoard(),stage) ? 'Needs review' : 'Used without approval') : accepted ? (stale(accepted) ? 'Needs review' : draftChanged ? 'Approval pinned · Draft changed' : approvedStatus) : source.cards.some(c=>c.kind!=='note') || shownRuns(stage).some(run=>!run.error) ? '' : cannotStart(stage);
+    const accepted = pickRecord(source);
+    const status = accepted ? (stale(accepted) ? 'Newer input available' : esc(pickLabel(accepted))) :
+      source.cards.some(c=>c.kind!=='note') || shownRuns(stage).some(run=>!run.error) ? '' : cannotStart(stage);
     const layout = getLayout().get(stage);
     const folded = layout.folded;
     const ref = inheritedReference(stage);
@@ -139,7 +137,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     const order = [...getLayout().keys()];
     const above = order[order.indexOf(stage) - 1];
     const movable = getBoard().gates?.length > 1 && !(above === undefined && gates.startsWithConcept(getBoard()));
-    const crease = `<div class="sb-divider">${above ? fieldLine(above) : ''}<div class="sb-phase-heading">${movable ? `<span class="sb-gate-grip" data-gate-grip="${esc(stage)}" title="Drag to move ${esc(details.label)}">${title}</span>` : title}${getBoard().gates?.find(g=>g.id===stage)?.locked ? button('gate-lock','Unlock '+details.label,'lock',{value:stage,iconOnly:true,css:'sb-quiet'}) : ''}${getBoard().gates ? button('gate-add','Add gate','plus',{css:'sb-quiet',iconOnly:true,value:stage,title:'Insert a gate below'}) : ''}${movable ? button('remove-gate','Remove '+details.label,'close',{css:'sb-quiet',iconOnly:true,value:stage}) : ''}${inbox}${status ? `<span class="sb-step-status${status === 'Needs review' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
+    const crease = `<div class="sb-divider">${above ? fieldLine(above) : ''}<div class="sb-phase-heading">${movable ? `<span class="sb-gate-grip" data-gate-grip="${esc(stage)}" title="Drag to move ${esc(details.label)}">${title}</span>` : title}${getBoard().gates?.find(g=>g.id===stage)?.locked ? button('gate-lock','Unlock '+details.label,'lock',{value:stage,iconOnly:true,css:'sb-quiet'}) : ''}${getBoard().gates ? button('gate-add','Add gate','plus',{css:'sb-quiet',iconOnly:true,value:stage,title:'Insert a gate below'}) : ''}${movable ? button('remove-gate','Remove '+details.label,'close',{css:'sb-quiet',iconOnly:true,value:stage}) : ''}${inbox}${status ? `<span class="sb-step-status${status === 'Newer input available' ? ' is-stale' : ''}">${status}</span>` : ''}${folded ? `<span class="sb-fold-caption">${esc(accepted.snapshot.caption)}</span>` : ''}</div>${folded ? '' : footerMarkup(stage)}</div>`;
     return `<section class="sb-work${folded ? ' is-folded' : ''}" data-sb-section="${stage}" data-sheet-height="${layout.bottom - layout.top}" aria-label="${esc(details.label)}" style="top:${layout.top}px;--sb-content-top:${layout.y - layout.top}px">
       <div class="sb-phase-chrome">${crease}${folded ? '' : `<div class="sb-framehead"><div class="sb-actions">${reference}${blenderButton(stage)}${captureButton(stage)}${applyButton(stage)}${source.approvals?.length || canStart(stage) ? button('stage-settings', 'Stage settings', 'dots', { css: 'sb-quiet', iconOnly: true }) : ''}${details.action === 'review' && ref && isMesh(ref.revision) ? button('use-model','Use model','cube',{compact:true}) : ''}
       ${canStart(stage) ? '' : button('agent', 'Ask agent', 'sparkle', { compact: true, css: 'sb-quiet' })}${button('upload', details.add, 'upload', { compact: true })}</div></div>${emptyMarkup(stage)}`}</div>
@@ -211,31 +209,13 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     const newPick = selected.length === 1 && selected[0].kind !== 'note' && selected[0].id !== source.pick ? selected[0] : null;
     const count = source.cards.filter(card => card.kind !== 'note').length;
     const noun = stage === 'concept' ? 'concept' : 'draft';
-    const label = runsStep(next) && !stepEmpty(next) ? `Approve & open ${detailsFor(next).label.toLowerCase()}`
-      : stage === 'concept' && next === 'whitebox' ? 'Open whitebox'
-      : runsStep(next) ? `Approve & generate ${detailsFor(next).label.toLowerCase()}` : detailsFor(stage).accept;
-    const approved = activeApproval(source);
-    const current = approved && !stale(approved) && approved.revisionId === revision?.id && approved.cardId === source.pick &&
-      !gates.needsPerson(target.gates?.find(gate => gate.id === stage), approved);
-    const olderPinned = approved && !current;
-    const hasMissing = !!revision && detailsFor(stage).checks.some((check) => !source.evidence[revision.id]?.[check]);
-    let progress = stage === 'review' ? button('review', 'Open review', 'arrow', { css: 'sb-primary' }) : '';
-    if (target.gates && count && stage !== 'review') {
-      const queued = target.flow?.path[0] === stage;
-      progress = revision && (!current || queued)
-        ? button('approval',queued ? 'Approve & continue' : detailsFor(stage).accept,'check',{css:'sb-primary'})
-        : current ? `<span class="sb-chip sb-mint">${esc(approvedLabel(approved))}</span>` : '<span class="sb-progress-reason">Choose a card to continue.</span>';
-    }
-    else if (current) progress = next ? button(!target.gates && runsStep(next) && stepEmpty(next) ? 'open-step' : 'stage', `Open ${detailsFor(next).label.toLowerCase()}`, 'down', { css: 'sb-primary', value: next }) : '<span class="sb-chip sb-mint">Approved</span>';
-    else if (count && stage !== 'review') {
-      progress = revision ? button('approval', label, 'down', { css: 'sb-primary' }) : '<span class="sb-progress-reason">Choose a card to continue.</span>';
-      if (olderPinned) progress = `<span class="sb-progress-reason">${stale(approved) ? 'Approved inputs changed.' : 'Earlier approval is pinned.'}</span>${progress}`;
-      else if (hasMissing) progress = `<span class="sb-progress-reason">Required checks are missing.</span>${progress}`;
-    }
-    if (selected.length > 1 && stage !== 'review' && !current) {
-      progress = '<span class="sb-progress-reason">Select one draft to review.</span>';
-    }
-    if (newPick && stage !== 'review') progress = button('pick', stage === 'concept' ? 'Choose this concept' : 'Choose this draft', 'check', { css: 'sb-primary', value: newPick.id });
+    const candidate = newPick || chosen || (count === 1 && source.cards.find(c=>c.kind!=='note'));
+    const choice = pickRecord(source);
+    const current = candidate && choice?.by === 'person' && choice.cardId === candidate.id && choice.revisionId === candidate.revisionId;
+    let progress = (stage === 'review' || (target.gates && !next)) ? button('review','Open handoff','arrow',{css:'sb-primary'}) : '';
+    if (candidate && selected.length < 2 && (!current || target.flow?.path[0] === stage)) {
+      progress += button('pick',target.flow?.path[0] === stage ? 'Pick & continue' : 'Pick this version','check',{css:'sb-primary',value:candidate.id});
+    } else if (current && next && !target.gates) progress = button('stage','Open '+detailsFor(next).label,'down',{value:next});
     const single = selected.length === 1 ? selected[0] : null;
     const compact = {css:'sb-quiet', compact:true};
     const tools = [];
@@ -262,9 +242,7 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       tools.push(button('replace-main', fromMain ? 'Replace in alternative' : 'Replace in Main','check',{...compact, title: fromMain ? 'Swap these cards into an alternative. The cards they replace move to Main.' : 'Swap these cards into the main direction, or another lane. The cards they replace move to this lane.'}));
     }
     if (selected.length) tools.push(button('remove','Remove from board','close',{css:'sb-quiet sb-danger',iconOnly:true}));
-    if (approved && !current && stage !== 'review') {
-      tools.push(button('history','Approved version','history',compact));
-    }
+    if (candidate && detailsFor(stage).checks?.length) tools.push(button('checks','Checks','check',{...compact,value:candidate.id}));
     const metric = gates.measurements[detailsFor(stage).kind];
     if (metric && (single || chosen)?.kind !== 'note' && (single || chosen)) {
       const item = single || chosen;
@@ -274,11 +252,6 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     }
     else if (activeRevision(single || chosen)?.assessment?.passed === false)
       tools.push(`<span class="sb-stat sb-warning" title="${esc(activeRevision(single || chosen).assessment.summary)}">Independent review failed</span>`);
-    const blocked = stage !== 'review' && count && !newPick && earlierBlocker(stage);
-    if (blocked) progress = button('stage',`Review ${detailsFor(blocked).label}`,'history',{value:blocked,css:'sb-warning'});
-    if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) {
-      progress = button('review-parent','Review parent reference','history',{css:'sb-warning'});
-    }
     let openStep = '';
     // The server refuses another job here while a chat works on this gate.
     const chat = shownRuns(stage).some(run => run.chat);
@@ -292,13 +265,15 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     }
     if (canStart(stage) && count) {
       const active = shownRuns(stage).filter(run => !run.error), run = active[0] || source.run;
-      const change = !chat && revision && !newPick && selected.length < 2 && !cannotStart(stage) && !(target.flow && active.length)
+      const change = !chat && (revision || newPick) && selected.length < 2 && !cannotStart(stage) && !(target.flow && active.length)
         ? !target.gates ? button('revise-step', 'Revise', 'pen', { value: stage, title: 'Change this draft and keep your edits' })
           : getConnectLabel() ? button('connect-agent', getConnectLabel(), 'branch')
           : button('revise-step', 'Alternate', 'branch', { value: stage, title: 'Make another version next to this one' }) : '';
       if (active.length > 1) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${active.length} versions</span>${change || openStep}`;
       else if (active.length) progress = `<span class="sb-stat" role="status"><i class="sb-spinner" aria-hidden="true"></i>Making ${run.card ? (target.gates ? 'an alternate' : 'a revision') : 'another take'}${run.agentName ? `<span class="sb-run-agent"> · ${esc(run.agentName)}</span>` : ''}</span><span class="sb-stat sb-live-line" data-sb-live="${esc(run.job)}">${liveMarkup(run)}</span>${button('cancel-step', 'Stop', 'close', { css: 'sb-quiet', value: run.job })}${change || openStep}`;
       else if (change) progress = `${run ? `<span class="sb-progress-reason" title="${esc(run.error)}">${esc(run.error)}</span>${button('retry-step', 'Retry', 'sparkle', { value: run.job })}` : ''}${change}${progress}`;
+      if (!chat && !active.length && !target.flow && !cannotStart(stage) && !openStep)
+        progress += startButton(stage, 'New take');
       const again = !active.length && !run?.rerun && !target.flow && rerunCard(stage);
       if (again) progress = `${button('run-again', 'Run again', 'redo', { value: stage, title: `Run the saved script of ${again.caption} on the new model. Uses no agent and no tokens. The script runs on this computer with your account’s permissions.` })}${progress}`;
     }
@@ -325,14 +300,14 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
     const accepted = decisionFor(getBoard(), stage, card.id);
     const approved = accepted?.cardId === card.id && accepted.revisionId === card.revisionId;
     // With gates every card keeps its approval, but only one of them is the gate's own.
-    const current = approved && accepted.id === source.approvalId;
+    const current = approved;
     const revision = liveRevision(activeRevision(card));
     const online = !revision?.asset?.offline;
     const archived = revision?.asset?.archived;
     const css = `sb-card${selected ? ' is-selected' : ''}${chosen ? ' is-picked' : ''}${current ? ' is-approved' : ''}${branchOf(source, card) ? ' is-alternative' : ''}${getBoard().gates && offPath(getBoard(), stage, card) ? ' is-off-path' : ''}`;
     const resize = selected && getSelection(stage).size === 1 ?
       ['nw','ne','se','sw'].map(dir => `<span data-resize="${dir}" class="sb-resize" title="Drag to resize · Shift keeps proportions"></span>`).join('') : '';
-    const open = `<article class="${css}${card.kind === 'note' ? ' sb-note' : ''}" style="${position(card)}${card.kind === 'note' ? ';height:'+Number(card.h || 150)+'px' : ''}" data-sb-card="${esc(card.id)}" tabindex="0" aria-label="${esc(card.caption)}${chosen ? ', preferred' : ''}${approved ? (stale(accepted) ? ', needs review' : current ? ', ' + approvedLabel(accepted).toLowerCase() : ', approved earlier') : ''}">`;
+    const open = `<article class="${css}${card.kind === 'note' ? ' sb-note' : ''}" style="${position(card)}${card.kind === 'note' ? ';height:'+Number(card.h || 150)+'px' : ''}" data-sb-card="${esc(card.id)}" tabindex="0" aria-label="${esc(card.caption)}${chosen ? ', preferred' : ''}${approved ? (stale(accepted) ? ', newer input available' : current ? ', ' + pickLabel(accepted).toLowerCase() : ', approved earlier') : ''}">`;
     if (card.kind === 'note') {
       return `${open}<span class="sb-note-kicker">${esc(card.caption || 'Note')}</span><textarea class="sb-note-body" aria-label="Note text" placeholder="Write a note…" maxlength="1200" tabindex="-1">${esc(card.text || '')}</textarea>${card.pin ? `<span class="sb-pin">${icon('pin', 12)}${esc(source.cards.find(item => item.id === card.pin.cardId)?.caption || 'Pinned revision')}${card.pin.from ? ` · from v${Number(card.pin.from.version) || '?'} of the source` : ''}</span>` : ''}${resize}${arrowHandle}</article>`;
     }
@@ -344,7 +319,8 @@ export function createBoardMarkup({ getData, getBoard, getLayout, getState, getS
       ? '<span class="sb-chip sb-amber">Not checked in Unreal</span>' : '';
     const missing = gates.missingParts(getBoard(), revision, source);
     const missingNote = missing.length ? `<span class="sb-chip sb-amber sb-missing" title="${esc(`In the model this was made from, but missing or renamed here: ${missing.join(', ')}`)}">${missing.length > 1 ? `${missing.length} parts missing` : `Missing: ${esc(missing[0])}`}</span>` : '';
-    const chip = approved ? (stale(accepted) ? '<span class="sb-chip sb-amber">Needs review</span>' : current ? `<span class="sb-chip sb-mint" title="${esc(approvedLabel(accepted))}">${accepted.by ? 'Approved by agent' : 'Approved'}</span>` : '<span class="sb-chip">Approved earlier</span>') : chosen ? '<span class="sb-chip sb-mint">Pick</span>' : '<span></span>';
+    const chip = (stale(revision) ? '<span class="sb-chip sb-amber">Newer input available</span>' : '') +
+      (chosen && accepted ? `<span class="sb-chip sb-mint" title="${esc([accepted.reason,accepted.user_request].filter(Boolean).join(' · '))}">${esc(pickLabel(accepted))} · v${card.revisions.findIndex(r=>r.id===accepted.revisionId)+1}</span>` : '');
     return `${open}${preview(revision, { label: card.caption, height: Number(card.h) || 155 })}${activity}<div class="sb-overlays">${chip}${engineNote}${!online ? '<span class="sb-chip">Offline</span>' : archived ? '<span class="sb-chip">Archived</span>' : revision?.earlier ? '<span class="sb-chip sb-amber">Earlier brief</span>' : modelURL(revision) ? `${moves(revision) ? `<button type="button" class="sb-chip sb-3d" data-sb-action="play-card" data-sb-value="${esc(card.id)}" title="Play the movement, or bend the bones of a rig, on this card">Play</button>` : ''}<button type="button" class="sb-chip sb-3d" data-sb-action="focus3d" data-sb-value="${esc(card.id)}" title="Inspect parts in 3D Focus">3D · Parts</button>` : ''}${missingNote}</div><div class="sb-caption">
       ${branchOf(source, card) ? `<span class="sb-option is-branch" title="${esc(laneLabel(source, card))}">${esc(branchOf(source, card).letter)}</span>` : card.option ? `<span class="sb-option">${esc(card.option)}</span>` : ''}<div><span class="sb-card-name">${esc(card.caption)}</span><span class="sb-card-type">${esc(revision?.kind || 'Draft')}${card.revisions.length > 1 ? ` · v${card.revisions.findIndex(r => r.id === revision.id) + 1}` : ''}</span></div></div>${promptSticker(card, revision)}${resize}${arrowHandle}</article>`;
   }

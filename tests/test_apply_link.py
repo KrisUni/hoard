@@ -42,7 +42,7 @@ def plan_boards():
                             "spatial3d": review(("Tower", TOWER_AT, TOWER_TO), ("Bridge", BRIDGE_TO, BRIDGE_LATER),
                                                 ("Lamp", TOWER_AT, TOWER_TO), ("Ghost", TOWER_AT, TOWER_TO))}]}
     build = {"cards": [bridge, tower], "approvals": [{"id": "ap1", "cardId": "bridge", "revisionId": "b1", "snapshot": {}}],
-             "approvalId": "ap1"}
+             "pick": "bridge", "pickInfo": {"by": "person", "revisionId": "b1"}}
     return {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "build", "cameras": [],
                         "frames": {"build": build, "game": {"cards": [], "approvals": [], "approvalId": None}}}]}
 
@@ -84,7 +84,7 @@ class StagingTest(PlanFixture):
         self.assertIn("choose Hoard, Apply plans", result["message"])
         self.assertEqual((job["kind"], job["status"], job["plan"]["tool"], job["plan"]["by"]), ("apply", "queued", "unreal", "Sam"))
         steps = job["plan"]["steps"]
-        self.assertEqual([(s["cardName"], s["version"], s["approved"]) for s in steps], [("Bridge", 1, True), ("Tower", 1, False)])
+        self.assertEqual([(s["cardName"], s["version"], s["picked"]) for s in steps], [("Bridge", 1, True), ("Tower", 1, False)])
         self.assertEqual([e["object"] for e in steps[1]["entries"]], ["Tower", "Bridge", "Lamp", "Ghost"])
         # Editing the review afterwards does not change the staged plan.
         doc = self.call("/api/workspace/boards")
@@ -199,7 +199,7 @@ class UnrealApplyTest(PlanFixture):
         text = no.dialogs[0][1]
         self.assertIn("Apply the plan from East (2 steps) to /Game/Maps/Harbor.Harbor?", text)
         self.assertIn("Step 1 · Bridge v1: 1 to apply", text)
-        self.assertIn("Step 2 · Tower v1: 2 to apply (not approved)", text)
+        self.assertIn("Step 2 · Tower v1: 2 to apply (not picked)", text)
         self.assertIn("Lamp: scaled ×2 along Z · skipped (several actors have this label)", text)
         self.assertIn("Ghost: scaled ×2 along Z · not in this level", text)
         self.assertEqual((self.call(f"/api/jobs/{job['id']}")["status"], no.transactions), ("queued", []))

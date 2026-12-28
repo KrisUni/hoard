@@ -1,10 +1,10 @@
 // Build a job from one board snapshot. No UI state, scheduling or result callbacks.
 import * as gates from './gates.js';
-import { activeApproval, activeRevision, safeURL } from './revisions.js';
+import { pickRecord, activeRevision, safeURL } from './revisions.js';
 import { branchOf, laneLabel, laneNotes, laneOf, mainName, MAIN } from './alternatives.js';
 import { normalizeSpatial3d, spatial3dBrief, spatial3dData } from './spatial3d.js';
 
-// Everything approved so far, and the cards linked to it by an arrow. The selected card and its sources are required.
+// Everything picked so far, and the cards linked to it by an arrow. The selected card and its sources are required.
 // The rest is background, most useful first: Hoard knows the file sizes and leaves out what does not fit the job.
 function stepInputs({target, stage, stages, upstream, thread, threadName, media}, inputs) {
   const shared = [...inputs];
@@ -19,7 +19,7 @@ function stepInputs({target, stage, stages, upstream, thread, threadName, media}
     const phase = target.frames[key];
     const accepted = upstream
       ? upstream.find(item => item.boardId === target.id && item.stage === key)?.result
-      : activeApproval(phase);
+      : pickRecord(phase);
     if (!accepted) continue;
     add(accepted.snapshot.caption, accepted.snapshot.revision, true);
     for (const { from, to } of phase.links || []) {
@@ -39,7 +39,7 @@ function stepInputs({target, stage, stages, upstream, thread, threadName, media}
 }
 
 function describeBoard({target, stage, stages, labels, shared, pinned}) {
-  // An approved alternative supplies its own shared notes to later stages.
+  // An picked alternative supplies its own shared notes to later stages.
   // Unrelated stages still contribute only main and global notes.
   const visibleNotes = new Map(stages.map((s) => {
     const f = target.frames[s];
@@ -70,10 +70,10 @@ function describeBoard({target, stage, stages, labels, shared, pinned}) {
     const f = target.frames[s];
     if (!f) return '';
     const label = labels[s] || s;
-    const accepted = activeApproval(f);
+    const accepted = pickRecord(f);
     const drafts = (f.cards || []).filter((c) => c.kind !== 'note').map((c) => {
       const rev = activeRevision(c);
-      const tag = accepted?.cardId === c.id ? ' [approved]' : f.pick === c.id ? ' [pick]' : '';
+      const tag = accepted?.cardId === c.id ? ' [picked]' : f.pick === c.id ? ' [pick]' : '';
       return `${c.caption}${tag}${rev?.notes ? ` (${rev.notes})` : ''}`;
     });
     const notes = (f.cards || []).filter((c) => c.kind === 'note' && visibleNotes.get(s)?.has(c.id)).map((n) => `${n.caption}: ${n.text}`);
@@ -100,7 +100,7 @@ function describeReview({selected, revision, related, stage, media}) {
     name: annotated === revision ? selected.caption : related.title,
   } : undefined;
   // A 3D review travels as a written brief plus its annotated view; the model file itself is the original.
-  // A new draft starts from the approved one, so the 3D edits made there travel with it.
+  // A new draft starts from the picked one, so the 3D edits made there travel with it.
   const reviewed = revision || related?.revision, reviewedName = selected?.caption || related?.title;
   const review = normalizeSpatial3d(reviewed?.spatial3d);
   const reviewView = review && safeURL(review.view);
@@ -126,7 +126,7 @@ function pinnedNotes(revision) {
   return shown.join('\n');
 }
 
-export function buildAgentBrief({target, stage, stages, labels, selected, related, pinned, upstream, thread = [], media, includeApproved = false}) {
+export function buildAgentBrief({target, stage, stages, labels, selected, related, pinned, upstream, thread = [], media, includePicked = false}) {
   const frame = target.frames[stage];
   const revision = activeRevision(selected);
   // Only this lane's shared notes and notes marked global: Main's notes never reach an alternative's job, nor the reverse.
@@ -173,5 +173,5 @@ export function buildAgentBrief({target, stage, stages, labels, selected, relate
     notes: laneShared.map((note) => note.id), globalNotes: globalShared.map((note) => note.id) };
   const gate = target.gates?.find(g=>g.id===stage);
   return { stage, board: target.id, request: gate && gates.promptFor(gate) + (selected ? `\n\nChange this: ${pinnedNotes(revision)}` : ''), context, spatial, spatialData, revision: revisionID, dependencies: pinned, route,
-    inputs: includeApproved ? stepInputs({target, stage, stages, upstream, thread, threadName, media}, inputs) : inputs };
+    inputs: includePicked ? stepInputs({target, stage, stages, upstream, thread, threadName, media}, inputs) : inputs };
 }

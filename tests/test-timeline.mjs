@@ -13,7 +13,7 @@ const bridge = () => ({ id: 'bridge', kind: 'draft', caption: 'Bridge', x: 0, y:
   { id: 'b3', title: 'Review', url: '/drafts/b.glb', parent: 'b2', spatial3d: review, notes: '3D review · 1 change', created: '2026-12-03T10:00:00Z' },
   { id: 'b4', title: 'Cleared', url: '/drafts/b.glb', parent: 'b3', notes: '3D review cleared', created: '2026-12-04T10:00:00Z' },
 ] });
-const phase = () => ({ approvalId: 'ok2', cards: [bridge()], approvals: [
+const phase = () => ({ pick:'bridge',pickInfo:{by:'person',revisionId:'b3'}, approvalId: 'ok2', cards: [bridge()], approvals: [
   { id: 'gone', cardId: 'bridge', revisionId: 'b0', snapshot: { caption: 'Bridge', revision: { id: 'b0', title: 'Removed', url: '/drafts/z.glb' } } },
   { id: 'ok1', cardId: 'bridge', revisionId: 'b2', snapshot: { caption: 'Bridge', revision: { id: 'b2' } } },
   { id: 'ok2', cardId: 'bridge', revisionId: 'b3', snapshot: { caption: 'Bridge', revision: { id: 'b3' } } },

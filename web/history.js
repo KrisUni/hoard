@@ -1,4 +1,5 @@
-import { approvedLabel } from './revisions.js';
+import {pickRecord} from './picks.js';
+import { pickLabel } from './revisions.js';
 
 function dimension(value, fallback) {
   const number = Number(value);
@@ -53,7 +54,7 @@ function approvalsMarkup(approvals, accepted, stage, { preview, esc, stale }) {
   const entries = [...approvals].reverse().map((entry) => {
     const revision = entry.snapshot?.revision;
     const title = entry.snapshot?.caption || revision?.title || 'Approval';
-    const status = revision && stale(entry) ? 'Needs review' : entry === accepted && !entry.by ? 'Pinned' : approvedLabel(entry);
+    const status = 'Approved earlier';
     return `<button type="button" class="sb-production-approval${entry === accepted ? ' is-pinned' : ''}" data-sb-action="inspect-history" data-sb-value="${esc(`${stage}:${entry.id}`)}" title="${esc(`Inspect ${title} (${status})`)}" aria-label="${esc(`Inspect ${title} (${status})`)}">${preview(revision, { fallback: 'Approval' })}<span class="sb-production-approval-copy"><strong>${esc(title)}</strong><small>${esc(status)}</small></span></button>`;
   }).join('');
   return `<div class="sb-production-decisions"><span>Approvals</span><div class="sb-production-approvals">${entries}</div></div>`;
@@ -65,13 +66,13 @@ export function historyMarkup({ board, stages, labels, locked, stale, preview, e
     const frame = board.frames?.[stage];
     const cards = Array.isArray(frame?.cards) ? frame.cards.filter(Boolean) : [];
     const approvals = Array.isArray(frame?.approvals) ? frame.approvals.filter((entry) => entry?.id) : [];
-    const accepted = approvals.find((entry) => entry.id === frame?.approvalId);
+    const accepted = pickRecord(frame);
     const active = board.stage === stage;
     const off = locked(stage);
     const previous = labels[stages[index - 1]];
     const needsReview = accepted?.snapshot?.revision && stale(accepted);
     const status = off ? (previous ? `Waiting for ${previous}` : 'Locked')
-      : needsReview ? 'Needs review' : accepted ? approvedLabel(accepted) : frame?.pick ? 'Ready to review'
+      : needsReview ? 'Newer input available' : accepted ? pickLabel(accepted) : frame?.pick ? 'Draft'
         : cards.some((card) => card.kind !== 'note') ? 'Working' : 'Draft';
     const statusClass = needsReview ? ' is-stale' : accepted ? ' is-approved' : active ? ' is-current' : '';
     const step = String(index + 1).padStart(2, '0');

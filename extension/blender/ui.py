@@ -295,7 +295,7 @@ class HOARD_OT_link(_HoardOperator):
 class HOARD_OT_send(_HoardOperator):
     bl_idname = "hoard.send"
     bl_label = "Send as draft"
-    bl_description = "Export a GLB and send it to the chosen card as a draft. Nothing is approved"
+    bl_description = "Export a GLB and send it to the chosen card as a draft. Nothing is picked"
 
     def run(self, context):
         place = _place(context)

@@ -1,6 +1,6 @@
-import {setPick} from './picks.js';
+import {setPick,eligible} from './picks.js';
 import { buildAgentBrief } from './agent-brief.js';
-import { activeApproval, activeRevision, approvedLabel, safeURL } from './revisions.js';
+import { pickRecord, activeRevision, pickLabel, safeURL } from './revisions.js';
 import * as gates from './gates.js';
 import {gatePanel} from './gate-panel.js';
 import {almosBoard} from './demo.js';
@@ -10,7 +10,7 @@ import { createBoardRuns } from './board-runs.js';
 import { dropRun, findRun, runsOf } from './runs.js';
 import { openWatch, paintWatch } from './watch.js';
 import { createNotices } from './notices.js';
-import { decisionOn, fitsPath, followPath, nextOnPath } from './paths.js';
+import { fitsPath, nextOnPath } from './paths.js';
 import { groupCards, ungroup, linkCards, unlink, pruneShapes,
   linkPhases, prunePhaseLinks } from './shapes.js';
 import { STAGES, RECIPES, stageKeys } from './board-stages.js';
@@ -50,7 +50,7 @@ const duplicate = (value) => structuredClone(value);
 const filename = (value) => String(value || '').split('/').pop();
 const stripExtension = (value) => filename(value).replace(/\.[^.]+$/, '');
 const trim = (value) => String(value || '').trim();
-const defaultFrame = (stage) => ({ cards: [], pick: null, evidence: {}, approvals: [], approvalId: null });
+const defaultFrame = (stage) => ({ cards: [], pick: null, evidence: {} });
 
 function boardRecord(title, recipe, brief, parent = null) {
   const stages = RECIPES[recipe].stages;
@@ -116,26 +116,18 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     toastTimer = setTimeout(() => { toast.hidden = true; }, 4800);
   }
 
-  // With gates every card keeps its own approval, so a path that is not lit stays approved.
-  const decisionFor = (target, stage, cardId) => target?.gates ? decisionOn(target.frames[stage], cardId) : activeApproval(target?.frames[stage]);
+  const decisionFor = (target,stage,cardId) => {
+    const choice = pickRecord(target?.frames[stage]);
+    return choice?.cardId === cardId ? choice : undefined;
+  };
 
   function stale(entry, seen = new Set()) {
     if (!entry || seen.has(entry)) return false;
-    if (approvalAssetChanged(entry)) return true;
     seen.add(entry);
-    return (entry.dependencies || []).some((dependency) => {
-      const depBoard = data.boards.find((item) => item.id === dependency.boardId);
-      if (!depBoard) return true;
-      if (dependency.cardOnly) {
-        const passed = depBoard.frames[dependency.stage]?.passed;
-        if (passed?.cardId === dependency.cardId) {
-          const result = gates.output(depBoard, dependency.stage);
-          return result?.revisionId !== dependency.revisionId || stale(passed,seen);
-        }
-        return parentRevision(dependency)?.id !== dependency.revisionId;
-      }
-      const accepted = decisionFor(depBoard, dependency.stage, dependency.cardId);
-      return !accepted || accepted.cardId !== dependency.cardId || accepted.revisionId !== dependency.revisionId || stale(accepted, seen);
+    return (entry.dependencies || []).some(pin => {
+      const f = data.boards.find(b=>b.id===pin.boardId)?.frames[pin.stage];
+      const latest = f?.cards.find(c=>c.id===pin.cardId)?.revisions?.at(-1);
+      return latest && (latest.id !== pin.revisionId || stale(latest,seen));
     });
   }
 
@@ -144,7 +136,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const stages = stageKeys(target);
     const index = stages.indexOf(stage);
     const preceding = target.frames[stages[index - 1]];
-    return index > 0 && !activeApproval(preceding) && !target.frames[stage].cards.length;
+    return index > 0 && !pickRecord(preceding) && !target.frames[stage].cards.length;
   }
 
   function keepStage(target, stage) {
@@ -181,20 +173,16 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     boardHistory.amend(snapshot => addChatWork(snapshot, work), snapshot => acceptsChatWork(snapshot, work));
     // Drawing the board again takes the caret out of a note, so leave it alone when only other boards changed.
     // The selected card also lists the boards made from it.
-    if (mapActive || [...work.drafts, ...work.edits, ...work.approvals].some(item => item.board === board().id) || work.boards.some(item => item.parent?.boardId === board().id)) {
+    if (mapActive || [...work.drafts, ...work.edits, ...work.picks].some(item => item.board === board().id) || work.boards.some(item => item.parent?.boardId === board().id)) {
       refreshDeferred = true;
       refreshHeaders();
     }
     noticeChatWork(work);
   } });
-  function noticeChatWork({ edits, approvals }) {
-    if (edits.length) announce('A paired chat changed ' + edits.map(({ board: id, after }) => `${after.label} in ${data.boards.find(b => b.id === id).title}`).join(', '));
-    if (approvals.length) announce(approvals.map(({ board: id, stage, approval }) => {
-      const target = data.boards.find(b => b.id === id);
-      return `${approval.by.agent} approved ${detailsFor(stage, target).label} in ${target.title} on your instruction`;
-    }).join(', '));
-    // The range that waited for this approval goes on, within its job limit.
-    if (approvals.some(({ board: id, stage }) => id === board().id && stage === board().flow?.path[0])) advance(board());
+  function noticeChatWork({ edits, picks }) {
+    if (edits.length) announce('A paired chat changed '+edits.map(e=>e.after.label+' in '+data.boards.find(b=>b.id===e.board).title).join(', '));
+    if (picks.length) announce(picks.map(p=>pickLabel(p.after.pickInfo)).join(', '));
+    if (picks.some(p=>p.board===board().id && p.stage===board().flow?.path[0])) advance(board());
   }
   const { enqueueSave, persisted } = saves;
   const boardCamera = createBoardCamera({ getBoard: board, getLayout: () => boardView.layout, getArea: viewport, keepStage, onScroll: trackCamera });
@@ -289,7 +277,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         const cover = coverPosition(host, example.id);
         showBoard(example.id);
         foldMap(host, cover);
-        announce('Example approvals only. The walk is still a draft.', true);
+        announce('Example picks. Change any version.', true);
       },
       openBoard(id) {
         const cover = coverPosition(host, id);
@@ -442,9 +430,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   function missingInput(stage,card) {
     const target = board();
     if (!target.gates) return '';
-    if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) return 'Review the linked source first.';
+
     const lock = gates.blockedBy(target,stage,stale);
-    if (lock) return 'Approve the current '+lock.label+' revision first. This gate is locked.';
+    if (lock) return 'Pick the exact '+lock.label+' version yourself first. This gate is locked.';
     const refs = inputsFor(stage);
     if (refs.some(item=>!item.revision.retained && (assetChanged(item.revision) || liveRevision(item.revision).asset?.offline)))
       return 'An input changed or is offline. Review it before continuing.';
@@ -505,7 +493,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const f = frame();
     const card = f.cards.at(-1);
     if (revision.spatial3d) activeRevision(card).spatial3d = revision.spatial3d;
-    setPick(f, card, 'range');
+    if (!board().flow && !f.pick && !info().locked && eligible(activeRevision(card))) setPick(f,card,'automatic');
     enqueueSave();
     render();
     return card;
@@ -521,7 +509,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (f.run?.error) return pauseFlow(target,'Job failed. Retry or stop the run.');
     const action = info().action;
     const wait = waitingFor(stage);
-    if (wait && !activeApproval(f) && !candidates().length) {
+    if (wait && !pickRecord(f) && !candidates().length) {
       if (target.gates.find(g=>g.id===stage).locked) return pauseFlow(target,wait);
       (flow.waiting ??= []).push(info().label+' · '+wait);
       (flow.skip ??= []).push(stage);
@@ -555,25 +543,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       void makeStep(stage);
       return;
     }
-    setPick(f, card, 'range');
-    const revision = activeRevision(card);
-    const approved = activeApproval(f);
-    if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId)
-      return pauseFlow(target,'Review the changed parent reference');
-    const current = approved && !stale(approved) && approved.revisionId===revision.id && approved.cardId===card.id;
-    if (current && gates.needsPerson(target.gates.find(g=>g.id===stage),approved,flow.policy)) return pauseFlow(target,'Waiting for your review');
-    if (current) { delete f.passed; return finishGate(target); }
-    if (approved && stale(approved)) return pauseFlow(target,'Approved inputs changed. Review the draft.');
-    if (revision.earlier || stale(revision) || assetChanged(revision) || liveRevision(revision).asset?.offline)
-      return pauseFlow(target,'Source changed. Review the draft.');
-    if (action==='generate' && !isMesh(revision))
-      return pauseFlow(target,'Import a compatible mesh or approve this evidence manually.');
-    if (revision.assessment?.passed === false) return pauseFlow(target,revision.assessment.summary);
-    const needsEvidence = gates.measurements[info().kind] ? !revision.assessment?.passed :
-      info().kind === 'lighting' ? !revision.lighting : action === 'review' && !revision.spatial3d;
-    if (gates.pauseAt(target,stage,flow) || needsEvidence)
-      return pauseFlow(target,action==='review' ? 'Inspect the model and record evidence' : 'Waiting for your review');
-    f.passed = {automatic:true, cardId:card.id, revisionId:revision.id, dependencies:dependencies()};
+    const choice = pickRecord(f);
+    const revision = choice?.snapshot.revision || activeRevision(card);
+    const gate = target.gates.find(g=>g.id===stage);
+    if (gate.locked && choice?.by !== 'person') return pauseFlow(target,'Pick a version on this locked gate');
+    if (choice && ['agent','person'].includes(choice.by)) return finishGate(target);
+    if (!eligible(revision) || stale(revision) || assetChanged(revision) || liveRevision(revision).asset?.offline)
+      return pauseFlow(target,'Pick a finished version to continue');
+    if (gates.pauseAt(target,stage,flow)) return pauseFlow(target,'Waiting for your pick');
+    if (!f.pickInfo) setPick(f,card,'range');
     finishGate(target);
   }
 
@@ -593,7 +571,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
           const updated = {...personRevision(revision),assessment:result};
           card.revisions.push(updated);
           card.revisionId = updated.id;
-          setPick(frame(), card, 'person');
+
         },result.summary);
         if (!result.passed && board().flow) pauseFlow(board(),result.summary);
       }});
@@ -655,7 +633,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const target = data.boards.find(b => b.id === parent.boardId);
     const source = target?.frames[parent.stage];
     const current = activeRevision(source?.cards.find(card => card.id === parent.cardId));
-    // A pin to the card as it is now is up to date, even if only an older revision was approved.
+    // A pin to the card as it is now is up to date, even if only an older revision was picked.
     if (current && current.id === parent.revisionId) return current;
     const accepted = decisionFor(target, parent.stage, parent.cardId);
     return accepted?.cardId === parent.cardId ? accepted.snapshot.revision : current;
@@ -695,7 +673,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       return revision ? { title: card?.caption || revision.title, revision, boardId: parent.boardId, stage: parent.stage } : null;
     }
     const prev = stageKeys(target)[stageKeys(target).indexOf(stage) - 1];
-    const accepted = activeApproval(target.frames[prev]);
+    const accepted = pickRecord(target.frames[prev]);
     return accepted ? { title: accepted.snapshot.caption, revision: accepted.snapshot.revision, boardId: target.id, stage: prev } : null;
   }
 
@@ -915,12 +893,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   }
 
   function earlierBlocker(stage, target = board()) {
-    if (target.gates) return inputsFor(stage,target).find(item => item.boardId===target.id && stale(item.result))?.stage;
-    const keys = stageKeys(target);
-    return keys.slice(0, keys.includes(stage) ? keys.indexOf(stage) : keys.length).find(key => {
-      const decision = activeApproval(target.frames[key]);
-      return !decision || stale(decision);
-    });
+    return gates.blockedBy(target,stage)?.id;
   }
 
   // Canvas 1.22: drafts and cameras the Blender extension sent to this board wait here until someone adds them.
@@ -963,7 +936,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       const file = (job.source?.file || '').split(/[\\/]/).pop() || 'an unsaved file';
       return `<li class="sb-blender-send" data-job="${esc(job.id)}"><div><strong>${esc(sendSummary({ job, draft, cameras }))}</strong><p>For ${esc(where)} · from ${esc(file)} · ${esc(new Date(job.created).toLocaleString())}</p>${card ? '' : '<p>Its card is no longer on this phase. You choose where the draft goes.</p>'}</div><div class="sb-actions">${draft ? button('blender-add', 'Add draft', 'plus', { compact: true, value: job.id, css: 'sb-primary' }) : ''}${cameras.length ? button('blender-cameras', 'Add cameras', 'plus', { compact: true, value: job.id }) : ''}${button('blender-dismiss', 'Dismiss', 'close', { compact: true, value: job.id, css: 'sb-quiet' })}</div></li>`;
     }).join('');
-    modal({ title: 'From Blender', description: 'Each draft is added as a new revision of its card. Approvals stay as they are and nothing is approved.',
+    modal({ title: 'From Blender', description: 'Each draft is added as a new revision of its card. Existing picks stay as they are and nothing is picked.',
       body: `<ul class="sb-blender-sends">${rows}</ul>`, id: 'blender-sends', css: 'sb-blender' });
   }
   async function addBlenderDraft(jobId) {
@@ -1020,7 +993,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         : button('capture-cancel', 'Cancel', 'close', { compact: true, value: job.id, css: 'sb-quiet' });
       return `<li class="sb-blender-send sb-capture" data-job="${esc(job.id)}">${image}<div><strong>${esc(camera)} for ${esc(where)}</strong><p>${esc(detail)}</p>${findings}${state === 'ready' && !card && job.route?.card ? '<p>Its card is no longer on this phase. You choose where the draft goes.</p>' : ''}</div><div class="sb-actions">${actions}</div></li>`;
     }).join('');
-    modal({ title: 'Unreal captures', description: 'Each capture is added as a new draft revision. Read the findings and tick the phase checks yourself; nothing is approved.',
+    modal({ title: 'Unreal captures', description: 'Each capture is added as a new draft revision. Read the findings and tick the phase checks yourself; nothing is picked.',
       body: `<ul class="sb-blender-sends">${rows}</ul>`, id: 'captures', css: 'sb-blender' });
   }
   async function addCapture(jobId) {
@@ -1090,10 +1063,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       return `<li class="sb-blender-send sb-plan" data-job="${esc(job.id)}" data-state="${esc(state)}"><div><strong>${esc(TOOLS[job.plan.tool])} · ${esc(stepsText(job))}</strong><p>${esc(planLine(job))}</p>${job.plan.target ? `<p>${esc(job.plan.target.project)} · ${esc(job.plan.target.level)}</p>` : ''}<p>Staged ${esc(new Date(job.created).toLocaleString())}</p>${skipped.length ? `<ul class="sb-capture-findings">${skipped.map((line) => `<li data-status="check">${esc(line)}</li>`).join('')}</ul>` : ''}</div><div class="sb-actions">${actions}</div></li>`;
     }).join('');
     const steps = reviewSteps(owner, stageKeys(owner));
-    const choices = steps.map((step) => `<label class="sb-check"><input type="checkbox" name="step" value="${esc(`${step.stage}|${step.card}|${step.revision}`)}"${step.stage === stage && step.current ? ' checked' : ''}> ${esc(detailsFor(step.stage)?.label || step.stage)} · ${esc(step.cardName)} v${step.version} · ${step.count} change${step.count === 1 ? '' : 's'}${step.approved ? ' · approved' : ''}</label>`).join('');
+    const choices = steps.map((step) => `<label class="sb-check"><input type="checkbox" name="step" value="${esc(`${step.stage}|${step.card}|${step.revision}`)}"${step.stage === stage && step.current ? ' checked' : ''}> ${esc(detailsFor(step.stage)?.label || step.stage)} · ${esc(step.cardName)} v${step.version} · ${step.count} change${step.count === 1 ? '' : 's'}${step.picked ? ' · picked' : ''}</label>`).join('');
     const destinations = new Map();
     modal({ title: 'Apply in Blender or Unreal', id: 'apply', css: 'sb-blender',
-      description: 'A plan applies saved 3D reviews in order, only when someone presses Apply in the tool after a dry run. Blender runs the plan as one undoable operation. Unreal creates an undo entry per step. Restore covers the plan. Hoard never saves the file or level, and nothing is approved.',
+      description: 'A plan applies saved 3D reviews in order, only when someone presses Apply in the tool after a dry run. Blender runs the plan as one undoable operation. Unreal creates an undo entry per step. Restore covers the plan. Hoard never saves the file or level, and nothing is picked.',
       body: `${history ? `<ul class="sb-blender-sends">${history}</ul>` : ''}${steps.length ? `<fieldset class="sb-capture-cameras"><legend>Stage a plan: reviews, applied in this order</legend>${choices}</fieldset>
         <label>Apply in<select name="tool">${Object.entries(TOOLS).map(([id, label]) => `<option value="${id}"${id === applyTool ? ' selected' : ''}>${label}</option>`).join('')}</select><span class="sb-fieldhint">Objects are matched by name in Blender and by actor label in Unreal.</span></label>
         <div data-plan-destination></div>` : '<p>No saved 3D review on this board proposes changes. Save one in 3D Focus first.</p>'}`,
@@ -1343,10 +1316,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
           if (alternativeOf) lastCard.alternativeOf = alternativeOf;
           // A file has no inputs of its own, so it joins the path that is lit now.
           if (toBoard.gates && !input.dependencies) lastCard.madeFrom = inputsFor(toStage, toBoard).filter(item => item.boardId === toBoard.id)
-            .map(({pin}) => ({stage: pin.stage, cardId: pin.cardId}));
+            .map(({pin}) => ({stage: pin.stage, cardId: pin.cardId, revisionId:pin.revisionId}));
           dest.cards.push(lastCard);
           // The first concept added is the chosen one, so the next gates get to see it.
-          if (!dest.pick && !input.earlier && toBoard.gates?.find(gate => gate.id === toStage)?.kind === 'concept') setPick(dest, lastCard, 'automatic');
+          if (!dest.pick && !revision.asset && !revision.jobId && eligible(revision) && !toBoard.gates?.find(g=>g.id===toStage)?.locked && toBoard.gates?.find(gate => gate.id === toStage)?.kind === 'concept') setPick(dest, lastCard, 'automatic');
         }
       });
       if (here && lastCard && !inputs.at(-1)?.earlier) {
@@ -1383,7 +1356,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (held.length) {
       modal({ title: `Remove ${count === 1 ? held[0].caption : `${count} cards`}?`, id: 'remove-confirm',
         description: 'Other work depends on what you are removing.',
-        body: `<ul class="sb-impact" data-sb-impact>${held.map((entry) => `<li><b>${esc(entry.caption)}</b> ${esc(impactWords(entry).join(', '))}.</li>`).join('')}</ul><p>${impact.some(entry => entry.approved) ? 'Removing the approved card clears this phase’s approval. ' : ''}Decision history and later drafts stay available. Affected approvals will need review. Undo restores the cards and their approvals.</p>`,
+        body: `<ul class="sb-impact" data-sb-impact>${held.map((entry) => `<li><b>${esc(entry.caption)}</b> ${esc(impactWords(entry).join(', '))}.</li>`).join('')}</ul><p>${impact.some(entry => entry.approved) ? 'Removing the picked card clears this phase’s pick. ' : ''}Decision history and later drafts stay available. Undo restores cards and picks.</p>`,
         footer: submitButton('Remove anyway'),
         onSubmit() { closeDialog(); selection = ids; removeCards(true); } });
       return;
@@ -1391,8 +1364,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     edit(() => {
       frame().cards = currentCards().filter((card) => !ids.has(card.id));
       if (ids.has(frame().pick)) setPick(frame(), null);
-      if (ids.has(frame().passed?.cardId)) delete frame().passed;
-      if (ids.has(activeApproval(frame())?.cardId)) frame().approvalId = null;
+
+
       pruneShapes(frame());
       prunePhaseLinks(board(), activeStage(), ids);
       pruneBranches(frame());
@@ -1411,29 +1384,37 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       render();
     } else {
       selection = new Set([id]);
-      lightPath(card);
+
       render();
     }
     if (focus) section()?.querySelector(`[data-sb-card="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
   }
 
-  // Moving to another path is a way of looking at the board, like opening a gate: saved, but not an undo step.
-  function lightPath(card) {
-    if (!board().gates || board().flow || card.kind === 'note' || frame().pick === card.id) return;
-    followPath(board(), activeStage(), card.id);
-    selectedByStage.clear();
-    enqueueSave();
-  }
-
-  function pick(id, revisionID) {
-    const card = named(id);
-    if (!card || card.kind === 'note' || !card.revisions.some((r) => r.id === (revisionID || card.revisionId))) return;
+  async function pick(id, revisionID) {
+    const target = board(), phase = frame(), stage = activeStage(), card = named(id);
+    const revision = card?.revisions?.find(r=>r.id === (revisionID || card.revisionId));
+    if (!revision || card.kind === 'note') return;
+    if (revision.kind === 'Checkpoint' || revision.unfinished) return announce('Finish this draft before picking it.');
+    if ((revision.assessment?.passed === false || revision.agentReview?.passed === false) && !window.confirm('This draft failed a measurement or review. Pick it anyway?')) return;
+    let frozen;
+    if (revision.asset && !revision.retained) {
+      try {
+        frozen = await snapshotAsset(revision);
+        if (frozen.referenceOnly || assetChanged(revision) || revision.sha256 && revision.sha256 !== frozen.sha256)
+          throw Error('Cannot retain this version. Add the file as a draft.');
+      } catch (error) { return announce(error.message); }
+    }
+    if (target !== board() || phase !== frame() || card !== named(id) || !card.revisions.includes(revision)) return;
     edit(() => {
-      card.revisionId = revisionID || card.revisionId;
-      if (board().gates) followPath(board(), activeStage(), id);
-      setPick(frame(), card, 'person');
+      if (frozen) Object.assign(revision,frozen,{retained:true});
+      setPick(phase,card,'person',revision.id);
       selection = new Set([id]);
-    }, 'Preferred revision selected');
+    }, 'Picked v'+versionOf(card,revision.id));
+    if (target.flow?.path[0] === stage) advance(target);
+    else if (!target.gates) {
+      const next = stageKeys(target)[stageKeys(target).indexOf(stage)+1];
+      if (next) { activate(next); enqueueSave(); }
+    }
   }
 
   // Up and Down go from card to card along the string.
@@ -1661,7 +1642,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (card.kind === 'note') { noteSettings(card); return; }
     const savedRevision = activeRevision(card);
     const rev = liveRevision(savedRevision);
-    const pinned = activeApproval(frame());
+    const pinned = pickRecord(frame());
     const pinnedRevision = pinned?.revisionId === savedRevision.id ? pinned.snapshot.revision : null;
     const changed = assetChanged(savedRevision) || approvalAssetChanged(pinnedRevision ? pinned : null) ||
       !!(savedRevision.asset && savedRevision.sha256 && verifiedHashes.has(savedRevision.asset.uid) &&
@@ -1670,9 +1651,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       { esc, button, dateLabel, thisCard: card, preview: (revision, row) => preview(historicalRevision(named(row?.cardId) || card, revision, row?.approvalId)) });
     const source = safeURL(rev.url);
     const asset = rev.asset;
-    const restoreLabel = frame().pick === card.id ? 'Preferred' : 'Make preferred';
+    const restoreLabel = 'Pick this version';
     modal({ title: card.caption, description: 'Card details and revision history', id: 'card',
-      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><section class="sb-asset" data-sb-asset hidden></section><dl class="sb-details-list">${laneDetail(card)}<dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}${rev.spatial3d ? `<dt>3D review</dt><dd>${esc(spatial3dSummary(rev.spatial3d) || 'Empty')}${safeURL(rev.spatial3d.view) ? ` · <a href="${esc(safeURL(rev.spatial3d.view))}" target="_blank" rel="noopener">Annotated view</a>` : ''}${modelURL(rev) ? ` ${button('focus3d', 'Open review', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id, disabled: frame().pick === card.id })}${laneOf(frame(), card) !== MAIN ? button('replace-main', 'Replace in Main', 'check', { value: card.id }) : ''}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
+      body: `${preview(rev, { controls: true, label: card.caption, height: 190 })}<label>Card caption<input type="text" name="caption" maxlength="120" required value="${esc(card.caption)}"></label><section class="sb-asset" data-sb-asset hidden></section><dl class="sb-details-list">${laneDetail(card)}<dt>Type</dt><dd>${esc(rev.kind)}</dd>${asset ? `<dt>Original name</dt><dd>${esc(asset.name)}</dd>${asset.path || asset.id ? `<dt>Source</dt><dd>${esc(asset.path || asset.id)}</dd>` : ''}${asset.offline ? '<dt>Availability</dt><dd>Offline</dd>' : ''}` : ''}${changed ? '<dt>Source version</dt><dd>Changed since this revision was recorded</dd>' : ''}${Number.isFinite(rev.time) ? `<dt>Time pin</dt><dd>${rev.time.toFixed(2)} s${rev.notes ? ' · ' + esc(rev.notes) : ''}</dd>` : ''}${source ? `<dt>File</dt><dd><a href="${esc(source)}" target="_blank" rel="noopener">Open draft file</a></dd>` : ''}${rev.sha256 || pinnedRevision?.sha256 ? `<dt>SHA-256</dt><dd>${esc(rev.sha256 || pinnedRevision.sha256)}</dd>` : ''}${rev.jobId ? `<dt>Agent job</dt><dd>${esc(rev.jobId)}</dd>` : ''}${rev.spatial3d ? `<dt>3D review</dt><dd>${esc(spatial3dSummary(rev.spatial3d) || 'Empty')}${safeURL(rev.spatial3d.view) ? ` · <a href="${esc(safeURL(rev.spatial3d.view))}" target="_blank" rel="noopener">Annotated view</a>` : ''}${modelURL(rev) ? ` ${button('focus3d', 'Open review', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>` : ''}</dl><div class="sb-inline">${button('pick', restoreLabel, 'check', { value: card.id })}${laneOf(frame(), card) !== MAIN ? button('replace-main', 'Replace in Main', 'check', { value: card.id }) : ''}${asset && !asset.offline ? button('verify-source', 'Verify source', 'check', { value: card.id }) : ''}${changed ? button('refresh-source', 'Add current source revision', 'history', { value: card.id }) : ''}${button('move-placement', 'Move placement', 'expand', { value: card.id })}${button('child', 'Open as storyboard', 'arrow', { value: card.id })}</div>${revisionRows}`,
       footer: `${button('remove-one', 'Remove from board', '', { css: 'sb-danger', value: card.id })}${submitButton('Save caption')}`,
       onSubmit(values) {
         const caption = trim(values.get('caption'));
@@ -1700,7 +1681,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       slot.hidden = !saves.pending();
       return;
     }
-    const states = { approved: 'Approved', changes_pending: 'Draft changes', needs_review: 'Needs review', draft: 'Draft', unplaced: 'Not on a board' };
+    const states = { picked: 'Picked', changes_pending: 'Draft changes', newer_input: 'Newer input available', draft: 'Draft', unplaced: 'Not on a board' };
     const roles = { concept_art: 'Concept art', image: 'Image', blender_source: 'Blender source', blender_object: 'Blender object', source_mesh: 'Source mesh', preview_3d: '3D preview', unreal: 'Unreal', material: 'Material', texture: 'Texture', animation: 'Animation', vfx: 'VFX', capture: 'Capture', archive: 'Archive', other: 'Other' };
     const version = (n) => n ? `V${n}` : '—';
     const branches = asset.placements.filter((p) => p.board !== boardId);
@@ -1710,7 +1691,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       ? `<dt>3D preview</dt><dd>${esc([model.stats?.triangles != null ? `${model.stats.triangles.toLocaleString()} triangles` : '', size ? `${size.map((v) => (+v).toFixed(2)).join(' × ')} m (W × D × H)` : ''].filter(Boolean).join(' · ') || 'Ready')}${model.glb ? ` · <a href="${esc(safeURL(model.glb))}" target="_blank" rel="noopener" download>GLB</a>` : ''}${boardId === board().id && stage === activeStage() ? ` ${button('focus3d', 'Open in 3D Focus', '', { css: 'sb-quiet', value: card.id })}` : ''}</dd>`
       : `<dt>3D preview</dt><dd>${esc({ queued: 'Waiting to generate', working: 'Generating…', unavailable: 'Install Blender and restart Hoard to generate it', failed: model.error || 'Failed' }[model.status] || model.status)}${model.status === 'failed' ? ' <button type="button" class="sb-btn sb-quiet" data-sb-retry-preview>Retry</button>' : ''}</dd>`;
     const views = model?.status === 'ready' ? Object.entries(model.views || {}).map(([name, url]) => `<figure><img alt="${esc(name)} view" src="${esc(safeURL(url))}"><figcaption>${esc(name[0].toUpperCase() + name.slice(1))}</figcaption></figure>`).join('') : '';
-    slot.innerHTML = `<div class="sb-asset-head"><strong>${esc(asset.name)}</strong><span class="sb-asset-status" data-status="${esc(asset.status)}">${esc(states[asset.status] || asset.status)}</span></div><dl class="sb-details-list"><dt>Asset type</dt><dd>${esc(asset.type)}</dd><dt>Current asset revision</dt><dd>${version(asset.currentRevision)}</dd><dt>Approved asset revision</dt><dd>${version(asset.approvedRevision)}</dd>${asset.phaseLabel ? `<dt>Production phase</dt><dd>${esc(asset.phaseLabel)}</dd>` : ''}${asset.representationList.length ? `<dt>Representations</dt><dd>${esc([...new Set(asset.representationList.map((r) => roles[r.role] || r.role))].join(', '))}</dd>` : ''}${branches.length ? `<dt>Also on</dt><dd>${esc(branches.map((p) => `${p.boardTitle || 'Board'} · ${p.stageLabel || p.stage}`).join(', '))}</dd>` : ''}${asset.dependencies.length ? `<dt>Depends on</dt><dd>${esc(asset.dependencies.map((d) => d.name).join(', '))}</dd>` : ''}${previewRow}</dl>${views ? `<div class="sb-asset-views">${views}</div>` : ''}${asset.locked ? '<p class="sb-asset-note">Locked · Unlock in Library → Hoard assets</p>' : `<div class="sb-inline"><input type="text" name="assetName" maxlength="120" aria-label="Asset name" value="${esc(asset.name)}"><button type="button" class="sb-btn" data-sb-rename-asset>Rename asset</button></div>`}`;
+    slot.innerHTML = `<div class="sb-asset-head"><strong>${esc(asset.name)}</strong><span class="sb-asset-status" data-status="${esc(asset.status)}">${esc(states[asset.status] || asset.status)}</span></div><dl class="sb-details-list"><dt>Asset type</dt><dd>${esc(asset.type)}</dd><dt>Current asset revision</dt><dd>${version(asset.currentRevision)}</dd><dt>Picked asset revision</dt><dd>${version(asset.pickedRevision)}</dd>${asset.phaseLabel ? `<dt>Production phase</dt><dd>${esc(asset.phaseLabel)}</dd>` : ''}${asset.representationList.length ? `<dt>Representations</dt><dd>${esc([...new Set(asset.representationList.map((r) => roles[r.role] || r.role))].join(', '))}</dd>` : ''}${branches.length ? `<dt>Also on</dt><dd>${esc(branches.map((p) => `${p.boardTitle || 'Board'} · ${p.stageLabel || p.stage}`).join(', '))}</dd>` : ''}${asset.dependencies.length ? `<dt>Depends on</dt><dd>${esc(asset.dependencies.map((d) => d.name).join(', '))}</dd>` : ''}${previewRow}</dl>${views ? `<div class="sb-asset-views">${views}</div>` : ''}${asset.locked ? '<p class="sb-asset-note">Locked · Unlock in Library → Hoard assets</p>' : `<div class="sb-inline"><input type="text" name="assetName" maxlength="120" aria-label="Asset name" value="${esc(asset.name)}"><button type="button" class="sb-btn" data-sb-rename-asset>Rename asset</button></div>`}`;
     slot.hidden = false;
     slot.querySelector('[data-sb-retry-preview]')?.addEventListener('click', async () => {
       try {
@@ -1804,7 +1785,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const card = named(cardId);
     if (!card || card.kind === 'note') return null;
     const kept = (a) => a.cardId === cardId && a.revisionId === revisionId && a.snapshot?.revision?.id === revisionId;
-    const approval = approvalId ? frame().approvals.find((a) => a.id === approvalId && kept(a)) : [...frame().approvals].reverse().find(kept);
+    const approval = approvalId ? frame().approvals?.find((a) => a.id === approvalId && kept(a)) : [...(frame().approvals || [])].reverse().find(kept);
     const onCard = !approvalId && card.revisions.find((r) => r.id === revisionId);
     const revision = onCard || approval?.snapshot?.revision;
     if (!revision) return null;
@@ -1829,10 +1810,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   // Version, lane and approval for either side of a comparison.
   function timelineLabel({ card, revision }) {
     const lane = frame().branches?.length ? ` (${laneLabel(frame(), card)})` : '';
-    const active = activeApproval(frame());
-    const approved = active?.cardId === card.id && active.revisionId === revision.id && (!revision.snapshot || revision.approvalId === active.id);
+    const active = pickRecord(frame());
+    const picked = active?.cardId === card.id && active.revisionId === revision.id && (!revision.snapshot || revision.approvalId === active.id);
     const media = historicalRevision(card, revision, revision.approvalId);
-    return `${card.caption || 'Untitled'}${lane} · ${revisionLabel(board(), activeStage(), card, revision)}${approved && stale(active) ? ' · needs review' : ''}${media?.unverified ? ' · only the fingerprint is kept' : media?.retained ? ' · retained copy' : ''}`;
+    return `${card.caption || 'Untitled'}${lane} · ${revisionLabel(board(), activeStage(), card, revision)}${picked && stale(active) ? ' · needs review' : ''}${media?.unverified ? ' · only the fingerprint is kept' : media?.retained ? ' · retained copy' : ''}`;
   }
   // Compare two revisions: models in 3D Focus (the newer one as A), images side by side.
   function compareTimeline(first, second) {
@@ -1871,7 +1852,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       card.revisions.push(made);
       card.revisionId = made.id;
       selection = new Set([card.id]);
-    }, 'Restored as a new draft. Earlier revisions and approvals are unchanged');
+    }, 'Restored as a new draft. Earlier versions and picks are unchanged');
     return made;
   }
 
@@ -1881,7 +1862,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (target.gates) return inputsFor(stage,target).map(item=>item.pin);
     const prior = stageKeys(target).slice(0, stageKeys(target).indexOf(stage));
     const pins = prior.flatMap((id) => {
-      const accepted = activeApproval(target.frames[id]);
+      const accepted = pickRecord(target.frames[id]);
       return accepted ? [{ boardId: target.id, stage: id, cardId: accepted.cardId, revisionId: accepted.revisionId }] : [];
     });
     return target.parent ? [...pins, { ...target.parent, cardOnly: true }] : pins;
@@ -1902,182 +1883,37 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     return !!(rev?.asset && verifiedHashes.has(rev.asset.uid) && rev.sha256 !== verifiedHashes.get(rev.asset.uid)) || assetChanged(rev);
   }
 
-  function openApproval() {
-    const target = board();
-    const stage = activeStage();
-    const stageInfo = info();
-    const selected = pickedCard();
-    const revision = pickedRevision();
-    if (!selected || !revision) return;
-    if (target.parent && parentRevision(target.parent)?.id !== target.parent.revisionId) return reviewParent();
-    const failures = revision.assessment?.passed===false ? [revision.assessment.summary] : [];
-    const facts = gates.modelFacts(revision.modelStats);
-    const missing = gates.missingParts(target, revision, frame());
-    const override = failures.length ? `<label class="sb-check"><input type="checkbox" name="override" required>Approve despite failed checks · ${esc(failures.join(' · '))}</label>` : '';
-    if (frameRunning(frame())) throw Error('Wait for the current job before approving.');
-    const currentFrame = frame();
-    const pins = dependencies();
-    const continuing = target.flow?.path[0] === stage;
-    const next = target.gates ? null : stageKeys(target)[stageKeys(target).indexOf(stage) + 1];
-    const previous = activeApproval(currentFrame);
-    const changedInputs = previous && stale(previous);
-    const key = JSON.stringify(pins.map(pin => [pin.stage, pin.cardId, pin.revisionId]));
-    const savedFor = currentFrame.checkInputs?.[revision.id];
-    const checkValues = (savedFor ? savedFor !== key : changedInputs) ? {} : currentFrame.evidence[revision.id] || {};
-    const downstream = stageKeys(target).slice(stageKeys(target).indexOf(stage) + 1)
-      .filter(id => activeApproval(target.frames[id]));
-    const impact = downstream.length && previous && (previous.cardId !== selected.id || previous.revisionId !== revision.id)
-      ? `<p class="sb-warning">Changing this choice keeps your existing drafts. Review ${esc(downstream.map(id => detailsFor(id).label).join(', '))} again before handoff.</p>` : '';
-    const unresolved = pins.filter((dep) => {
-      if (dep.cardOnly) return false;
-      return stale(activeApproval(target.frames[dep.stage]));
-    });
-    const canGenerate = !target.gates && runsStep(next);
-    const busy = canGenerate && target.frames[next].run && !target.frames[next].run.error;
-    const newTake = canGenerate && !busy && !stepEmpty(next);
-    const nextLabel = next && detailsFor(next).label.toLowerCase();
-    let handoff = '';
-    if (busy) {
-      handoff = `<p>A ${esc(nextLabel)} job is already running. Approval will keep that job and its original inputs. Afterwards use Revise and tick Start over to generate from this approval.</p>`;
-    } else if (newTake) {
-      handoff = `<p>Generate a new ${esc(nextLabel)} from this approval using your connected agent. Existing drafts stay on the board. Choose Approve only to skip generation.</p>${buildChoice(next)}`;
-    } else if (canGenerate) {
-      handoff = `<label class="sb-check"><input type="checkbox" name="makeStep" value="1" checked><span>Generate the ${esc(nextLabel)} now using your connected agent</span></label>${buildChoice(next)}`;
-    } else if (!target.gates && next && typeof openAgent === 'function') {
-      handoff = `<label class="sb-check"><input type="checkbox" name="handoffAgent" value="1" checked><span>Open Ask agent for ${esc(detailsFor(next).label)} after approval</span></label>`;
-    }
-    const approveButton = newTake
-      ? `<button type="submit" class="sb-btn sb-primary" value="generate">Approve &amp; generate ${esc(nextLabel)}</button><button type="submit" class="sb-btn" value="only">Approve only</button>`
-      : submitButton(continuing ? 'Approve & continue' : stage === 'concept' && next === 'whitebox' ? 'Approve and open whitebox' : stageInfo.accept);
-    let captured;
-    const checks = stageInfo.checks.map((check) => `<label class="sb-check"><input type="checkbox" name="check" value="${esc(check)}"${checkValues[check] ? ' checked' : ''}><span>${esc(check)}</span></label>`).join('');
-    modal({ title: stageInfo.accept, description: `${selected.caption} · v${selected.revisions.indexOf(revision) + 1}`,
-      body: `${impact}${override}${facts ? '<p>'+esc(facts)+'</p>' : ''}${missing.length ? '<p class="sb-warning">Missing or renamed since the model this was made from: '+esc(missing.join(', '))+'</p>' : ''}${gates.measurements[stageInfo.kind] ? '<p>'+esc(revision.assessment?.summary || 'Measurement unverified · No measured result recorded.')+'</p>' : ''}${checks}${unresolved.length ? `<p>Review the earlier ${esc(unresolved.map((dep) => detailsFor(dep.stage).label.toLowerCase()).join(', '))} decision first.</p>` : ''}<label>${stage === 'concept' ? 'What should stay?' : 'Decision notes and measured evidence'}<textarea name="rationale" maxlength="4000" placeholder="${stage === 'concept' ? 'Keep the doorway visible from the first step.' : 'Record the capture, dimensions and entry points.'}"></textarea></label>${next ? `<p>Approval saves this revision and opens ${esc(detailsFor(next).label)}.</p>${handoff}` : '<p>Approval saves this revision to the storyboard.</p>'}${revision.asset ? '<p>Hoard will fingerprint the source. When copying is available, a retained snapshot keeps the approved file accessible.</p>' : ''}`,
-      footer: `${stageInfo.checks.length ? button('save-checks', 'Save checks') : ''}${approveButton}`,
-      id: 'approval',
-      async onSubmit(values, form, submit) {
-        const generate = canGenerate && !busy && (newTake ? submit?.getAttribute('value') === 'generate' : values.get('makeStep') === '1');
-        const selectedChecks = new Set(values.getAll('check'));
-        if (unresolved.length || earlierBlocker(stage,target)) throw new Error('Review the earlier stage before approving this revision.');
-        if (failures.length && !values.has('override')) throw Error('Confirm the failed checks to override them.');
-        if (stageInfo.checks.some((check) => !selectedChecks.has(check))) throw new Error('Complete all required checks before approving.');
-        if (liveRevision(revision).asset?.offline) throw new Error('Reconnect the source before approving this revision.');
-        if (assetChanged(revision)) throw new Error('Add the changed source as a new revision before approving.');
-        if (revision.asset && !captured) {
-          captured = await snapshotAsset(revision);
-          verifiedHashes.set(revision.asset.uid, captured.sha256);
-          const earlier = currentFrame.approvals.find((old) => old.revisionId === revision.id)?.snapshot.revision.sha256;
-          if (earlier && earlier !== captured.sha256) {
-            captured = null;
-            throw new Error('The source has changed. Add its current bytes as a new revision from card Details.');
-          }
-          if (captured.referenceOnly) {
-            form.querySelector('button[type=submit]').textContent = 'Approve fingerprint';
-            throw new Error('Hoard can retain the fingerprint and preview for this source. Click Approve fingerprint to continue with the original file as a dependency.');
-          }
-        }
-        if (!dialog.open || dialogID !== 'approval' || dialog.querySelector('form') !== form ||
-            target !== board() || stage !== activeStage() || revision !== pickedRevision()) return;
-        if (earlierBlocker(stage,target) || JSON.stringify(dependencies()) !== JSON.stringify(pins)) {
-          throw new Error('Inputs changed. Reopen this decision before approving.');
-        }
-        const checks = Object.fromEntries(stageInfo.checks.map((check) => [check, selectedChecks.has(check)]));
-        const rationale = trim(values.get('rationale'));
-        const frozen = duplicate({ ...revision, ...(captured || {}), asset: revision.asset });
-        const notes = laneNotes(currentFrame, laneOf(currentFrame, selected), revision.id);
-        const approval = { id: uid(), cardId: selected.id, revisionId: revision.id, rationale, checks, ...(failures.length && {overriddenChecks:failures}),
-          dependencies: pins, created: stamp(), snapshot: { caption: selected.caption, revision: frozen,
-            brief: target.brief, notes: duplicate(notes) } };
+  function checksFor(id) {
+    const card = named(id), revision = activeRevision(card), phase = frame();
+    if (!revision) return;
+    const checks = info().checks || [];
+    modal({title:'Review checks',description:'Use these as a checklist. You can pick a version at any time.',
+      body:checks.map((check,i)=>`<label class="sb-check"><input type="checkbox" name="check" value="${i}" ${phase.evidence?.[revision.id]?.[check]?'checked':''}>${esc(check)}</label>`).join(''),
+      footer:submitButton('Save checks'),onSubmit(values) {
+        const selected = values.getAll('check');
         closeDialog();
-        edit(() => {
-          currentFrame.evidence[revision.id] = checks;
-          (currentFrame.checkInputs ??= {})[revision.id] = key;
-          setPick(currentFrame, selected, 'person', revision.id);
-          currentFrame.approvals.push(approval);
-          currentFrame.approvalId = approval.id;
-          delete currentFrame.passed;
-          if (next) {
-            target.stage = next;
-            target.frames[next].collapsed = false;
-            selection = new Set();
-            focusBoard();
-          }
-        }, canGenerate && !generate ? `${stageInfo.label} approved · No new job started` : `${stageInfo.label} decision saved`);
-        // The approval above moved the board to the next stage, so this opens Ask agent there.
-        if (next && values.get('handoffAgent') === '1' && typeof openAgent === 'function') {
-          openAgentForStage();
-        }
-        if (continuing && target.flow?.path[0]===stage) finishGate(target);
-        else if (generate) void makeStep(next);
-      },
-    });
-    // Nothing to check, so opening the next step is one click. A problem keeps the dialog open and explains it.
-    if (!failures.length && !stageInfo.checks.length && !impact && canGenerate && !busy && !newTake) dialog.querySelector('form').requestSubmit();
+        edit(()=>{(phase.evidence ||= {})[revision.id] = Object.fromEntries(checks.map((c,i)=>[c,selected.includes(String(i))]));},'Checks saved');
+      }});
   }
 
-  function saveChecks() {
-    if (dialogID !== 'approval' || !pickedRevision()) return;
-    const target = frame();
-    const revisionID = pickedRevision().id;
-    const values = new FormData(dialog.querySelector('form'));
-    const picked = new Set(values.getAll('check'));
-    closeDialog();
-    edit(() => {
-      (target.checkInputs ??= {})[revisionID] = JSON.stringify(dependencies().map(pin => [pin.stage, pin.cardId, pin.revisionId]));
-      target.evidence[revisionID] = Object.fromEntries(info().checks.map((check) => [check, picked.has(check)]));
-    }, 'Checks saved for this revision');
-  }
-
-  const chatRequest = (approval) => approval.by ? `<span>${esc(approvedLabel(approval))}: “${esc(approval.by.request)}”</span>` : '';
-
+  const chatRequest = entry => entry.by?.agent ? `<span>${esc(entry.by.agent)} · ${esc(entry.by.request)}</span>` : '';
   function decisionHistory() {
-    const entries = [...frame().approvals].reverse();
-    const rows = entries.map((entry) => {
-      const current = entry.id === frame().approvalId && frame().pick === entry.cardId && pickedRevision()?.id === entry.revisionId;
-      return `<div class="sb-history-item">${preview(entry.snapshot.revision)}<div class="sb-history-copy"><strong>${esc(entry.snapshot.caption)}</strong><span>${esc(dateLabel(entry.created))}</span>${chatRequest(entry)}${entry.rationale ? `<span>${esc(entry.rationale)}</span>` : ''}</div>${button('restore-decision', current ? 'Current' : 'Restore', '', { disabled: current, value: entry.id })}</div>`;
-    }).join('');
-    modal({ title: 'Decision history', body: rows || '<p>Stage approvals will appear here.</p>' });
-  }
-
-  function restoreDecision(id) {
-    const source = frame().approvals.find((entry) => entry.id === id);
-    if (!source) return;
-    if (stale(source) || earlierBlocker(activeStage())) throw new Error('Inputs have changed. Choose this revision on the board and review it again.');
-    closeDialog();
-    edit(() => {
-      const restored = { ...duplicate(source), id: uid(), restoredFrom: id, created: stamp() };
-      frame().approvals.push(restored);
-      frame().approvalId = restored.id;
-      delete frame().passed;
-      let card = named(restored.cardId);
-      if (!card) {
-        card = makeCard(restored.snapshot.revision, placement());
-        card.id = restored.cardId;
-        card.caption = restored.snapshot.caption;
-        currentCards().push(card);
-        boardCamera.refit();
-      }
-      if (!card.revisions.some(r => r.id === restored.revisionId)) card.revisions.push(duplicate(restored.snapshot.revision));
-      card.revisionId = restored.revisionId;
-      setPick(frame(), card, 'person');
-      selection = new Set([card.id]);
-    }, 'Previous decision restored');
+    const rows = [...(frame().approvals || [])].reverse().map(entry =>
+      button('inspect-history','Approved earlier · '+(entry.snapshot?.caption || entry.cardId),'history',{value:activeStage()+':'+entry.id}));
+    modal({title:'Earlier approvals',body:rows.join('')});
   }
 
   function handoff() {
     const target = board();
-    return {
-      format: 'hoard-storyboard-review-v1', ...(target.walkthrough && {demo:true}), board: { id: target.id, title: target.title, recipe: target.recipe, brief: target.brief, parent: target.parent },
-      status: earlierBlocker('review',target) ? 'Needs review' : target.frames.review?.reviewStatus || 'Draft', created: stamp(),
-      decisions: stageKeys(target).flatMap((stage) => {
-        const approval = activeApproval(target.frames[stage]);
-        if (!approval) return [];
-        const snapshot = duplicate(approval.snapshot);
-        snapshot.notes = snapshot.notes.filter((note) => note.private === false);
-        return [{ stage, status: stale(approval) ? 'Needs review' : approval.id === 'example-'+stage ? 'Demo approval' : approvedLabel(approval), ...approval, snapshot }];
-      }),
-      reviewEvidence: target.frames.review?.cards.filter((card) => card.kind !== 'note').map((card) => ({ caption: card.caption, revision: activeRevision(card) })) || [],
-    };
+    return {format:'hoard-handoff-v2',board:{id:target.id,title:target.title,recipe:target.recipe,brief:target.brief,parent:target.parent},
+      created:stamp(),status:target.frames.review?.reviewStatus || 'Draft',
+      decisions:stageKeys(target).flatMap(stage=>{
+        const f=target.frames[stage], choice=pickRecord(f);
+        if (!choice) return [];
+        const card=f.cards.find(c=>c.id===f.pick);
+        const notes=laneNotes(f,laneOf(f,card),choice.revisionId).filter(n=>n.private===false);
+        return [{stage,...choice,status:pickLabel(choice),snapshot:{...choice.snapshot,notes}}];
+      })};
   }
 
   function downloadJSON(payload, name) {
@@ -2092,9 +1928,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
 
   function openReview() {
     const reviewed = handoff();
-    const entries = reviewed.decisions.map((record) => `<div class="sb-history-item">${preview(record.snapshot.revision)}<div class="sb-history-copy"><strong>${esc(detailsFor(record.stage).label)} · ${esc(record.snapshot.caption)}</strong><span>${esc(record.status)}${record.snapshot.revision.sha256 ? ' · Fingerprinted' : ''}${record.snapshot.revision.referenceOnly ? ' · Fingerprint only' : ''}</span>${record.rationale ? `<span>${esc(record.rationale)}</span>` : ''}</div>${button('stage', 'Open', 'arrow', { value: record.stage })}</div>`).join('');
+    const entries = reviewed.decisions.map((record) => `<div class="sb-history-item">${preview(record.snapshot.revision)}<div class="sb-history-copy"><strong>${esc(detailsFor(record.stage).label)} · ${esc(record.snapshot.caption)}</strong><span>${esc(record.status)}${record.snapshot.revision.sha256 ? ' · Fingerprinted' : ''}${record.snapshot.revision.referenceOnly ? ' · Fingerprint only' : ''}</span>${record.reason ? `<span>${esc(record.reason)}</span>` : ''}</div>${button('stage', 'Open', 'arrow', { value: record.stage })}</div>`).join('');
     modal({ title: 'Review handoff', description: 'The manifest records the storyboard’s decisions and linked evidence.',
-      body: `${entries || '<p>Approve a stage to include it in the handoff.</p>'}<p>Review status · ${esc(reviewed.status)}</p>`, footer: `${button('request-changes', 'Request changes')}${button('keep-draft', 'Keep as draft')}${button('download-review', 'Download review JSON', 'download', { css: 'sb-primary' })}` });
+      body: `${entries || '<p>Pick a version to include it in the handoff.</p>'}<p>Review status · ${esc(reviewed.status)}</p>`, footer: `${button('request-changes', 'Request changes')}${button('keep-draft', 'Keep as draft')}${button('download-review', 'Download review JSON', 'download', { css: 'sb-primary' })}` });
   }
 
   function reviewStatus(status) {
@@ -2106,7 +1942,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
 
   function openAgentForStage(focusedCard) {
     const lock = gates.blockedBy(board(),activeStage(),stale);
-    if (lock) return announce('Approve '+lock.label+' before starting another job.');
+    if (lock) return announce('Pick '+lock.label+' before starting another job.');
     if (typeof openAgent !== 'function') { announce('Agent connection is unavailable'); return; }
     openAgent(agentBrief(focusedCard));
   }
@@ -2121,7 +1957,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   }
 
   // Have the paired agent make the open phase.
-  // With a card it revises that draft; without one it makes a new take from the approved work only.
+  // With a card it revises that draft; without one it makes a new take from the picked work only.
   async function makeStep(stage, { card = null, note = '', retry, resumeFrom, executorId, recovery, onlyParts = recovery?.onlyParts, inputs } = {}) {
     const target = board();
     if (activeStage() !== stage) return;
@@ -2134,9 +1970,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       flow.limit = (flow.limit ?? flow.plan?.length ?? flow.path.length) + 1;
     }
     if (flow && !flow.budget) return pauseFlow(target,'Job limit reached. Stop and start another run to change the limit.');
-    const reason = (flow?.paired ? waitingFor(stage) : cannotStart(stage)) || missingInput(stage,card);
+    const reason = (flow?.paired ? waitingFor(stage) : cannotStart(stage)) || (!inputs && missingInput(stage,card));
     if (reason) { if (flow) pauseFlow(target,reason); else announce(reason); return; }
     const brief = agentBrief(card, { direct: true });
+    if (gate && !inputs && flow) {
+      // The server resolves inferred versions against the saved revision.
+      inputs = {resolve:true};
+    }
     if (gate) brief.gateIntent = { ...inputs, ...(onlyParts?.length && {only_parts:onlyParts}), ...(card && {card:card.id, revision_id:brief.revision}), ...(note && {note}) };
     // Navigation can change the active board and executor settings while the save is pending.
     const prompt = gate && (gates.clipRequest(target, stage) || gates.promptFor(gate));
@@ -2346,7 +2186,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         const result = await response.json();
         if (number !== generation) return;
         if (!response.ok) throw Error(result.error);
-        if (!result.versions) { element.textContent=''; return; }
+        if (!Array.isArray(result.versions)) throw Error('Could not resolve inputs.');
         element.inputs = {references,...result};
         element.textContent = result.versions.map(v=>v.caption+' · v'+v.version+' ('+v.role+')').join(' / ') || 'First gate';
       } catch (error) {
@@ -2368,7 +2208,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (!board().gates) return startTake(stage);
     if (stage !== activeStage()) activate(stage);
     const { label, verb } = detailsFor(stage);
-    const reason = cannotStart(stage) || missingInput(stage);
+    const reason = cannotStart(stage);
     if (reason) return announce(reason);
     modal({ title: `${verb} ${inline(label)}`, description: 'The agent uses your selected inputs, notes and arrows.',
       body: inputFields(stage) + runFields(stage),
@@ -2383,7 +2223,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
 
   function openRevise(stage) {
     if (stage !== activeStage()) activate(stage);
-    const card = pickedCard();
+    const card = selectedCards().find(c=>c.kind!=='note') || pickedCard();
     if (!card) return;
     const action = board().gates ? 'Alternate' : 'Revise';
     const revision = activeRevision(card), stats = revision.modelStats;
@@ -2434,7 +2274,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const earlier = !!changed || (!target.gates && !!card && activeRevision(card)?.id !== job.route?.revision);
     createCandidates(drafts.map((draft, i) => ({ ...draft, earlier, delivery: job.id + "-" + i })), { toBoard: target, toStage: stage, [target.gates ? 'alternativeOf' : 'revisionCardId']: card?.id });
     const added = phase.cards.find((entry) => entry.revisions?.some((revision) => revision.jobId === job.id));
-    if (added && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { setPick(phase, added, run.flowId ? 'range' : 'automatic'); enqueueSave(); render(); }
+    if (added && !activeRevision(added).asset && !stale(activeRevision(added)) && drafts.length===1 && eligible(activeRevision(added)) && !target.gates?.find(g=>g.id===stage)?.locked && !(run.flowId && target.flow && gates.pauseAt(target, stage, target.flow)) && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { setPick(phase, added, run.flowId ? 'range' : 'automatic'); enqueueSave(); render(); }
     if (run.flowId && target.flow?.id===run.flowId && added) {
       if (target.flow.stopping) {
         keepStopped({target, stage});
@@ -2504,7 +2344,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const labels = Object.fromEntries(stages.map(id => [id, detailsFor(id, target)?.label || id]));
     const brief = buildAgentBrief({ target, stage, stages, labels, selected, related: inheritedReference(stage),
       pinned: dependencies(), upstream: target.gates ? inputsFor(stage, target) : null,
-      thread: target.gates ? gates.thread(target, stage, target.flow?.skip).filter(item => !stale(item.result)) : [], media: briefMedia, includeApproved: direct });
+      thread: target.gates ? gates.thread(target, stage, target.flow?.skip).filter(item => !stale(item.result)) : [], media: briefMedia, includePicked: direct });
     const { route, revision: revisionID, dependencies: pinned } = brief;
     const preferredAtStart = pickedRevision()?.id;
     const sourceAtStart = selected?.id;
@@ -2542,11 +2382,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (route.card) {
       const source = (phase.cards || []).find((card) => card.id === route.card && card.kind !== 'note');
       if (source) return Promise.resolve(laneOf(phase, source));
-      return chooseLane(phase, `It was made from ${route.cardName || 'a card'}, which is no longer on this phase. The pick and approvals stay as they are.`);
+      return chooseLane(phase, `It was made from ${route.cardName || 'a card'}, which is no longer on this phase. Your pick stays as it is.`);
     }
     const lane = route.lane || MAIN;
     if (lane === MAIN || branchById(phase, lane)) return Promise.resolve(lane);
-    return chooseLane(phase, `It was made for ${route.laneName || 'an alternative'}, which is no longer on this phase. The pick and approvals stay as they are.`);
+    return chooseLane(phase, `It was made for ${route.laneName || 'an alternative'}, which is no longer on this phase. Your pick stays as it is.`);
   }
 
   function chooseLane(phase, description) {
@@ -2575,7 +2415,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (!revision?.asset) return;
     snapshotAsset(revision, true).then((snapshot) => {
       verifiedHashes.set(revision.asset.uid, snapshot.sha256);
-      const approval = activeApproval(frame());
+      const approval = pickRecord(frame());
       const match = revision.sha256 || (approval?.revisionId === revision.id ? approval.snapshot.revision.sha256 : undefined);
       announce(match && match !== snapshot.sha256 ? 'Source changed. Add the current source as a new revision.' : match ? 'Source matches the recorded fingerprint.' : 'Source fingerprint verified.');
       render();
@@ -2605,18 +2445,18 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
 
   function inspectApproval(value) {
     const [stage, id] = value.split(':');
-    const entry = board().frames[stage]?.approvals.find(item => item.id === id);
+    const entry = board().frames[stage]?.approvals?.find(item => item.id === id);
     if (!entry?.snapshot) return announce('This older decision has no snapshot.');
     const checks = Object.entries(entry.checks || {}).map(([label, passed]) =>
       `<p>${passed ? '✓' : '–'} ${esc(label)}</p>`).join('');
-    modal({title:entry.snapshot.caption, description:`${detailsFor(stage).label} · ${dateLabel(entry.created)}${stale(entry) ? ' · Needs review' : ''}`,
+    modal({title:entry.snapshot.caption, description:`${detailsFor(stage).label} · ${dateLabel(entry.created)}${stale(entry) ? ' · Newer input available' : ''}`,
       body:`${preview(entry.snapshot.revision,{height:280, controls:true})}${checks}${chatRequest(entry)}<p>${esc(entry.rationale)}</p>`,
       footer:button('stage','Open stage','arrow',{value:stage,css:'sb-primary'}) });
   }
 
   function toggleFold(stage) {
     const target = board().frames[stage];
-    if (!activeApproval(target)) return;
+    if (!pickRecord(target)) return;
     if (target.collapsed) { activate(stage); return; }
     const available = stageKeys(board()).filter(k => !locked(k) && !board().frames[k].collapsed);
     if (available.length < 2) return announce('Keep one stage open. Use History to see every decision.');
@@ -2698,25 +2538,25 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   }
 
   // 3D Focus: inspect one model. Saved cameras belong to the board, in Blender's Z-up metres.
-  // Every label says which revision it shows and whether that exact revision is approved, so a newer draft of an
-  // approved card is never shown as approved. Each entry carries its revision's proposal (spatial3d).
+  // Every label says which revision it shows and whether that exact revision is picked, so a newer draft of an
+  // picked card is never shown as picked. Each entry carries its revision's proposal (spatial3d).
   function approvalOf(owner, stage, card, revision) {
     const phase = owner.frames[stage];
-    const record = activeApproval(phase);
-    if (record?.cardId === card.id && record.revisionId === revision?.id) return 'approved';
-    return record?.cardId === card.id ? 'draft · approved is v' + (card.revisions.findIndex((r) => r.id === record.revisionId) + 1) : 'draft';
+    const record = pickRecord(phase);
+    if (record?.cardId === card.id && record.revisionId === revision?.id) return 'picked';
+    return record?.cardId === card.id ? 'draft · picked is v' + (card.revisions.findIndex((r) => r.id === record.revisionId) + 1) : 'draft';
   }
-  // The approved revision of a card: on the card, else the frozen copy kept with the approval, else null.
-  function approvedOf(card, approval) {
+  // The picked revision of a card: on the card, else the frozen copy kept with the approval, else null.
+  function pickedOf(card, approval) {
     if (!approval || approval.cardId !== card.id) return null;
     return card.revisions.find((r) => r.id === approval.revisionId) ||
       (approval.snapshot?.revision?.id === approval.revisionId ? { ...approval.snapshot.revision, snapshot: true, approvalId: approval.id } : null);
   }
   function revisionLabel(owner, stage, card, revision) {
-    if (revision?.snapshot) return revision.approvalId && revision.approvalId === owner.frames[stage]?.approvalId ? 'approved (kept snapshot)' : 'approved earlier (kept snapshot)';
+    if (revision?.snapshot) return revision.approvalId && revision.approvalId === owner.frames[stage]?.approvalId ? 'picked (kept snapshot)' : 'picked earlier (kept snapshot)';
     const version = card.revisions.indexOf(revision) + 1;
     const state = approvalOf(owner, stage, card, revision);
-    return `v${version} ${state === 'approved' ? 'approved' : state}`;
+    return `v${version} ${state === 'picked' ? 'picked' : state}`;
   }
   // Something 3D Focus can compare with: a model or an image of one revision.
   function focusEntry(owner, key, item, revision, group, text) {
@@ -2727,7 +2567,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const image = !model && drawable(live) ? safeURL(mediaURL(live)) : '';
     if (!model && !image) return null;
     return { id: `${key}:${item.id}:${revision.id}`, kind: model ? 'model' : 'image', url: model || image, label: text, group,
-      ref: { stage: key, cardId: item.id, revisionId: revision.id }, approved: approvalOf(owner, key, item, revision) === 'approved',
+      ref: { stage: key, cardId: item.id, revisionId: revision.id }, picked: approvalOf(owner, key, item, revision) === 'picked',
       ...(model && revision.lighting && { lighting: duplicate(revision.lighting) }),
       ...(model && revision.spatial3d && { spatial: duplicate(revision.spatial3d) }) };
   }
@@ -2758,34 +2598,34 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     for (const key of stages) {
       const phase = owner.frames[key];
       if (!phase) continue;
-      const approved = activeApproval(phase);
+      const picked = pickRecord(phase);
       for (const item of phase.cards) {
         if (item.kind === 'note' || item === card) continue;
         const shown = key === stage && related.has(item) ? [] : [activeRevision(item)];
-        // An approved card whose newer draft is active offers its approved revision too.
-        const approvedRevision = approvedOf(item, approved);
-        if (approvedRevision && approvedRevision !== activeRevision(item)) shown.push(approvedRevision);
+        // An picked card whose newer draft is active offers its picked revision too.
+        const pickedRevision = pickedOf(item, picked);
+        if (pickedRevision && pickedRevision !== activeRevision(item)) shown.push(pickedRevision);
         for (const revision of shown) {
           if (!revision) continue;
           const lane = phase.branches?.length ? ` (${laneLabel(phase, item)})` : '';
           const found = entry(key, item, revision, label(key), `${label(key)} · ${item.caption || 'Untitled'}${lane} · ${revisionLabel(owner, key, item, revision)}`);
           if (found) others.push(found);
         }
-        if (approved?.cardId === item.id && !approvedRevision) others.push({ id: `${key}:${item.id}:missing`, kind: 'missing', url: '', group: label(key),
-          label: `${label(key)} · ${item.caption || 'Untitled'} · Approved revision unavailable` });
+        if (picked?.cardId === item.id && !pickedRevision) others.push({ id: `${key}:${item.id}:missing`, kind: 'missing', url: '', group: label(key),
+          label: `${label(key)} · ${item.caption || 'Untitled'} · Picked revision unavailable` });
       }
-      // One card per phase for the camera sheet: this card, else the approved one, else the chosen one, else the first visual.
-      const pick = phase.cards.includes(card) ? card : phase.cards.find((item) => item.id === approved?.cardId) ||
+      // One card per phase for the camera sheet: this card, else the picked one, else the chosen one, else the first visual.
+      const pick = phase.cards.includes(card) ? card : phase.cards.find((item) => item.id === picked?.cardId) ||
         phase.cards.find((item) => item.id === phase.pick) || phase.cards.find((item) => item.kind !== 'note' && entry(key, item, activeRevision(item) || {}, '', ''));
-      // An approved card shows its approved revision, never a newer draft in its place.
-      const approvedPick = pick && pick !== card && approved?.cardId === pick.id;
+      // An picked card shows its picked revision, never a newer draft in its place.
+      const pickedPick = pick && pick !== card && picked?.cardId === pick.id;
       // This card shows the revision open in Focus, not its active draft (20-C).
-      const revision = !pick ? null : pick === card ? shownRevision : approvedPick ? approvedOf(pick, approved) : activeRevision(pick);
+      const revision = !pick ? null : pick === card ? shownRevision : pickedPick ? pickedOf(pick, picked) : activeRevision(pick);
       const found = pick && revision ? entry(key, pick, revision, '', '') : null;
       const state = pick && revision ? approvalOf(owner, key, pick, revision) : '';
       phases.push({ stage: key, label: label(key), caption: pick?.caption || '', kind: found?.kind || 'empty', url: found?.url || '', self: pick === card,
         ...(found?.spatial && { spatial: found.spatial }),
-        note: !pick ? '' : !revision ? 'Approved revision unavailable' : `${pick === card ? 'This card · ' : ''}${revisionLabel(owner, key, pick, revision)}${state !== 'approved' && phase.pick === pick.id && pick !== card ? ' · chosen' : ''}` });
+        note: !pick ? '' : !revision ? 'Picked revision unavailable' : `${pick === card ? 'This card · ' : ''}${revisionLabel(owner, key, pick, revision)}${state !== 'picked' && phase.pick === pick.id && pick !== card ? ' · chosen' : ''}` });
     }
     return { others, phases };
   }
@@ -2986,14 +2826,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const changed = mergeImpact(impactContext(), laneCards(frame(), id)).filter((entry) => entry.inputsChanged);
     const review = changed.length ? `<div class="sb-warning" data-sb-stale-inputs><p>The inputs of ${esc(changed.map((entry) => entry.caption).join(', '))} changed since ${changed.length === 1 ? 'it was' : 'they were'} made.</p></div><label class="sb-check"><input type="checkbox" name="reviewed" value="yes"><span>I reviewed ${changed.length === 1 ? 'this draft' : 'these drafts'}. Making main does not approve anything.</span></label>` : '';
     modal({ title: `Make ${branch.letter} · ${branch.name} the main direction?`, id: 'make-main',
-      description: 'Whole lanes swap. Cards keep their positions, revisions and approvals.',
+      description: 'Whole lanes swap. Cards keep their positions, revisions and earlier decisions.',
       body: `<dl class="sb-details-list" data-sb-make-main><dt>Becomes main</dt><dd>${list(laneCards(frame(), id))}</dd><dt>${main.length ? `Moves to alternative ${esc(branch.letter)}` : 'Main direction'}</dt><dd>${main.length ? list(main) : 'Empty'}</dd></dl>${review}<p>To swap in one object only, select it and use Replace in Main.</p>`,
       footer: submitButton('Make main'),
       onSubmit(values) {
         if (!branchById(frame(), id)) throw new Error('This alternative no longer exists.');
         if (changed.length && values.get('reviewed') !== 'yes') throw new Error('Tick that you reviewed the drafts whose inputs changed.');
         closeDialog();
-        edit(() => { promoteBranch(frame(), id, { stamp: stamp() }); }, `${branch.letter} · ${branch.name} is now the main direction. Approvals are unchanged`);
+        edit(() => { promoteBranch(frame(), id, { stamp: stamp() }); }, `${branch.letter} · ${branch.name} is now the main direction. Picks are unchanged`);
       } });
   }
 
@@ -3055,14 +2895,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       const options = pair.candidates.map((card) => `<option value="${esc(card.id)}">Replace ${esc(main)}'s ${esc(card.caption || 'Untitled')} ${v(card)}</option>`).join('');
       return `<dt>${esc(incoming.caption || 'Untitled')} ${v(incoming)}</dt><dd><span class="sb-progress-reason">${esc(pair.reason)}.</span><label>What should it do?<select name="target:${esc(incoming.id)}" required data-sb-replace-target><option value="">Choose…</option>${options}<option value="${NEW}">Add to ${esc(main)} as a separate object</option><option value="${SKIP}">Leave it out</option></select></label></dd>`;
     }).join('');
-    const describe = (entry, side) => `<li>${side} <b>${esc(entry.caption)}</b> ${esc(impactWords(entry).join(', '))}.${entry.approved || entry.earlierApprovals ? ` Approvals stay with this card${isTarget(entry.card) ? ` in ${esc(lane)}` : ''}.` : ''}${entry.pins.length && isTarget(entry.card) ? ` ${esc(entry.downstream.join(', '))} stay${entry.downstream.length === 1 ? 's' : ''} valid until you approve this phase again.` : ''}</li>`;
+    const describe = (entry, side) => `<li>${side} <b>${esc(entry.caption)}</b> ${esc(impactWords(entry).join(', '))}.${entry.approved || entry.earlierApprovals ? ` Earlier decisions stay with this card${isTarget(entry.card) ? ` in ${esc(lane)}` : ''}.` : ''}${entry.pins.length && isTarget(entry.card) ? ` ${esc(entry.downstream.join(', '))} stay${entry.downstream.length === 1 ? 's' : ''} linked to their original inputs.` : ''}</li>`;
     const notes = involved(plan).map((card) => by.get(card.id)).filter((entry) => entry && holdsSomething(entry))
       .map((entry) => describe(entry, isTarget(entry.card) ? `${main}'s` : `${lane}'s`)).join('');
     const pickable = involved(plan).find((card) => isTarget(card) && frame().pick === card.id);
-    const prefer = pickable ? `<label class="sb-check"><input type="checkbox" name="prefer" value="yes" checked><span>If ${esc(pickable.caption || 'Untitled')} is replaced, make the card from ${esc(lane)} the preferred draft. Approve again to move the approval.</span></label>` : '';
+    const prefer = pickable ? `<label class="sb-check"><input type="checkbox" name="prefer" value="yes" checked><span>If ${esc(pickable.caption || 'Untitled')} is replaced, make the card from ${esc(lane)} the pick.</span></label>` : '';
     const count = plan.pairs.length;
     modal({ title: `Replace in ${main}`, id: 'replace-main',
-      description: `From ${lane}. Cards keep their revisions and approvals; nothing is deleted.`,
+      description: `From ${lane}. Cards keep their revisions and earlier decisions.`,
       body: `${picker}<dl class="sb-details-list" data-sb-replace>${rows}</dl>${notes ? `<ul class="sb-impact" data-sb-impact>${notes}</ul>` : ''}${blockers.length ? `<div class="sb-warning" data-sb-blockers>${blockers.map((reason) => `<p>${esc(reason)}</p>`).join('')}</div>` : prefer}<p>Undo reverses the whole merge.</p>`,
       footer: blockers.length ? button('replace-recheck', 'Check again', 'history', { value: `${plan.target}|${ids.join(',')}` }) : submitButton(count === 1 ? 'Replace' : `Replace ${count} cards`),
       async onSubmit(values, form) {
@@ -3106,7 +2946,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
               selection = new Set(pairs.map((pair) => pair.incoming.id));
             });
           });
-          announce(`${pairs.length === 1 ? `${pairs[0].incoming.caption} is` : `${pairs.length} cards are`} now in ${laneName(frame(), plan.target) || mainName(frame())}. ${result.pickMoved ? 'Preferred draft moved; approvals are unchanged' : 'Approvals are unchanged'}`, true);
+          announce(`${pairs.length === 1 ? `${pairs[0].incoming.caption} is` : `${pairs.length} cards are`} now in ${laneName(frame(), plan.target) || mainName(frame())}. ${result.pickMoved ? 'Pick moved' : 'Picks are unchanged'}`, true);
         } catch (error) {
           closeDialog();
           announce(`${error.message} ${!sending || error.conflict || error.locked ? 'The merge was rejected.' : 'Merge unconfirmed. Reload to check the saved board before trying again.'}`);
@@ -3127,7 +2967,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const branch = branchById(frame(), id);
     if (!branch) return;
     const ids = new Set(laneCards(frame(), id).map(card => card.id));
-    if ([...ids].some(cardId => cardId === frame().pick || activeApproval(frame())?.cardId === cardId)) {
+    if ([...ids].some(cardId => cardId === frame().pick || pickRecord(frame())?.cardId === cardId)) {
       announce('This alternative holds the pick or an approval. Make it the main direction or choose another draft first.');
       return;
     }
@@ -3284,7 +3124,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       closeDialog();
       activate(value);
       // With gates, this path can lack a draft while others have one.
-      if (stepEmpty(value) || (board().gates && !frame().pick)) await openStart(value);
+      await openStart(value);
     },
     'revise-step': value => openRevise(value),
     'run-again': value => runAgain(value),
@@ -3380,11 +3220,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
 
     // Approval and review
     'stage-settings': () => openStageSettings(),
-    approval: () => openApproval(),
-    'save-checks': () => saveChecks(),
+    checks: value=>checksFor(value),
+
     history: () => decisionHistory(),
     'inspect-history': value => inspectApproval(value),
-    'restore-decision': value => restoreDecision(value),
+
     review: () => openReview(),
     'keep-draft': () => reviewStatus('Draft'),
     'request-changes': () => reviewStatus('Changes requested'),

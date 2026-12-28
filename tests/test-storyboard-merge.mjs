@@ -27,9 +27,10 @@ Object.assign(frames.concept,{pick:'bridge',approvals:[approval],approvalId:'ok'
     {id:'bridge-a',kind:'draft',x:800,y:0,w:275,h:155,caption:'Stone bridge',branch:'branch-1',alternativeOf:'bridge',revisionId:'ba-1',revisions:[rev('ba-1',{parent:'bridge-1',branchedFrom:{cardId:'bridge',revisionId:'bridge-1'}})]},
     {id:'gate-a',kind:'draft',x:1120,y:0,w:275,h:155,caption:'Stone gate',branch:'branch-1',alternativeOf:'gate',revisionId:'ga-1',revisions:[rev('ga-1',{parent:'gate-1',branchedFrom:{cardId:'gate',revisionId:'gate-1'},dependencies:[{boardId:'board',stage:'whitebox',cardId:'wb',revisionId:'wb-0'}]})]},
   ]});
-// Whitebox is approved on the concept bridge.
+// Whitebox is picked on the concept bridge.
 Object.assign(frames.whitebox,{pick:'wb',approvalId:'w1',cards:[{id:'wb',kind:'draft',x:0,y:0,w:275,h:155,caption:'Blockout',revisionId:'wb-1',revisions:[rev('wb-1')]}],
   approvals:[{id:'w1',cardId:'wb',revisionId:'wb-1',snapshot:{caption:'Blockout',revision:rev('wb-1')},checks:{},rationale:'',dependencies:[{boardId:'board',stage:'concept',cardId:'bridge',revisionId:'bridge-1'}]}]});
+frames.whitebox.cards[0].revisions[0].dependencies=frames.whitebox.approvals[0].dependencies;
 let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
 let jobs=[], locked=new Set(), asked=[], jobsDown=false, rejectSave=0, saveGate=null, slowSaves=false, saving=0, overlapped=false;
 globalThis.fetch=async(path,opt={})=>{
@@ -69,7 +70,7 @@ assert.ok(root.querySelector('dialog').open);
 const body=q('[data-sb-replace]').textContent;
 assert.match(body,/Stone bridge v1/); assert.match(body,/replaces Main's Bridge v1, which moves to A · Stone/);
 const impact=q('[data-sb-impact]').textContent;
-assert.match(impact,/Main's Bridge holds the approval of this phase on v1, Whitebox is approved on v1\. Approvals stay with this card in A · Stone\. Whitebox stays valid/);
+assert.match(impact,/Main's Bridge is picked for this phase on v1, was approved earlier on v1, Whitebox is picked on v1/);
 assert.ok(q('dialog [name=prefer]').hasAttribute('checked'),'preferred moves only with the box ticked, which it is by default');
 assert.deepEqual(asked.sort(),['bridge','bridge-a'],'locks are checked for both cards');
 const approvals=JSON.stringify(concept().approvals), whitebox=JSON.stringify(state.data.boards[0].frames.whitebox);
@@ -81,8 +82,8 @@ assert.equal(concept().pick,'bridge-a');
 assert.equal(JSON.stringify(concept().approvals),approvals,'approvals never change');
 assert.equal(JSON.stringify(state.data.boards[0].frames.whitebox),whitebox,'later phases keep their pins');
 assert.equal(concept().merges.length,1);
-assert.match(root.textContent,/Stone bridge is now in Main\. Preferred draft moved; approvals are unchanged/);
-assert.match(q('.sb-work.is-active').textContent,/Approval pinned · Draft changed|Earlier approval is pinned/,'Main shows the approval is elsewhere');
+assert.match(root.textContent,/Stone bridge is now in Main\. Pick moved/);
+assert.equal(concept().pickInfo.by,'person');
 
 // The timeline records the merge; undo reverses the whole merge.
 q('[data-sb-action="undo"]').click();
@@ -122,11 +123,11 @@ locked=new Set();
 await tap('bridge');
 q('.sb-work.is-active .sb-footer [data-sb-action="remove"]').click();
 await wait(250);
-assert.match(q('[data-sb-impact]').textContent,/Bridge holds the approval of this phase on v1, Whitebox is approved on v1/);
-assert.match(q('dialog').textContent,/clears this phase’s approval/);
+assert.match(q('[data-sb-impact]').textContent,/Bridge is picked for this phase on v1, was approved earlier on v1, Whitebox is picked on v1/);
+assert.match(q('dialog').textContent,/clears this phase’s pick/);
 await submit();
 assert.equal(card('bridge'),undefined);
-assert.deepEqual([concept().pick,concept().approvalId],[null,null]);
+assert.deepEqual([concept().pick,concept().pickInfo],[null,undefined]);
 assert.equal(JSON.stringify(concept().approvals),approvals,'the decision history stays');
 q('[data-sb-action="undo"]').click();
 await wait(250);
@@ -150,7 +151,7 @@ assert.equal(card('gate-a'),undefined);
 q('[data-sb-action="undo"]').click();
 await wait(250);
 
-// A lane whose card a later phase is approved on cannot be discarded: replace the bridge, so the approved card sits in A.
+// A lane whose card a later phase is picked on cannot be discarded: replace the bridge, so the approved card sits in A.
 await tap('bridge-a');
 q('.sb-work.is-active .sb-footer [data-sb-action="replace-main"]').click();
 await wait(250);

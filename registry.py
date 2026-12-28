@@ -19,6 +19,7 @@ filename, caption or digest never merges two assets.
 """
 
 import json
+from picks import record as pick_record, migrate
 from pathlib import Path, PurePosixPath
 import threading
 from uuid import uuid4
@@ -132,6 +133,11 @@ MIGRATIONS = [
         asset_id TEXT PRIMARY KEY REFERENCES hoard_assets(id)
     );
     """,
+    # Version 6 guards pick-only workspaces against older Hoard releases.
+    """
+    ALTER TABLE hoard_assets RENAME COLUMN approved_revision TO picked_revision;
+    ALTER TABLE hoard_placements RENAME COLUMN approved_revision TO picked_revision;
+    """,
 ]
 
 TYPES = ("Environment", "Prop", "Character", "Material", "Texture", "Animation", "VFX",
@@ -165,7 +171,7 @@ ROLES = {"concept_art", "image", "blender_source", "blender_object", "source_mes
          "unreal", "material", "texture", "animation", "vfx", "capture", "archive", "other"}
 MANUAL_ROLES = {"uses", "material", "other"}
 DEPENDENCY_ROLES = MANUAL_ROLES | {"approval_input", "draft_input", "parent_board"}
-STATUSES = ("approved", "changes_pending", "needs_review", "draft", "unplaced")
+STATUSES = ("picked", "newer_input", "draft", "unplaced")
 EXTENSION_ROLES = {
     "blend": "blender_source", "fbx": "source_mesh", "obj": "source_mesh",
     "glb": "preview_3d", "gltf": "preview_3d", "uasset": "unreal", "umap": "unreal",
@@ -221,14 +227,6 @@ def _lead(rows, boards):
     return max(enumerate(rows), key=lambda item: (
         boards.order(item[1]["board_id"], item[1]["stage"]),
         *boards.preference(item[1]["board_id"], item[1]["stage"], item[1]["card_id"]), -item[0]))[1]
-
-
-def _active_approval(frame):
-    if not isinstance(frame, dict):
-        return None
-    approval_id = frame.get("approvalId")
-    return next((a for a in frame.get("approvals") or [] if isinstance(a, dict) and a.get("id") == approval_id
-                 and approval_id is not None), None)
 
 
 def added_merges(previous, proposed):
@@ -308,22 +306,14 @@ class _Boards:
             return f"{letter} · {name}"[:MAX_TEXT] if letter else name[:MAX_TEXT]
         return ((_text(frame.get("mainName")) or "").strip() or "Main")[:MAX_TEXT]
 
-    def approval(self, board_id, stage, card_id):
-        """The approval that speaks for one card. With gates each card keeps its own, whichever path is lit
-        (decisionOn in web/paths.js); classic boards have one per phase."""
-        frame = self.frame(board_id, stage)
-        active = _active_approval(frame)
-        if active and active.get("cardId") == card_id:
-            return active
-        if not (self.boards.get(board_id) or {}).get("gates") or not self.card(board_id, stage, card_id):
-            return None
-        return next((a for a in reversed((frame or {}).get("approvals") or [])
-                     if isinstance(a, dict) and a.get("cardId") == card_id), None)
+    def choice(self, board_id, stage, card_id):
+        entry = pick_record(self.frame(board_id,stage))
+        return entry if entry and entry["cardId"] == card_id else None
 
     def preference(self, board_id, stage, card_id):
         """How strongly a placement speaks for its asset within one phase: approved, picked, main direction."""
         frame = self.frame(board_id, stage) or {}
-        return (bool(self.approval(board_id, stage, card_id)), frame.get("pick") == card_id,
+        return (bool(self.choice(board_id, stage, card_id)), frame.get("pick") == card_id,
                 self.lane(board_id, stage, card_id) is None)
 
     def alternative_depth(self, board_id, stage, card):
@@ -350,40 +340,20 @@ class _Boards:
             board = self.boards.get(board["forkedFrom"])
 
     def parent_revision(self, pin):
-        """The revision a cardOnly pin should have. The same rule as parentRevision in web/storyboard.js."""
-        current = _current_revision(self.card(pin.get("boardId"), pin.get("stage"), pin.get("cardId")))
-        accepted = self.approval(pin.get("boardId"), pin.get("stage"), pin.get("cardId"))
-        # A pin to the card as it is now is up to date, even if only an older revision was approved.
-        if not accepted or current and current == pin.get("revisionId"):
-            return current
-        snapshot = accepted.get("snapshot") or {}
-        return (snapshot.get("revision") or {}).get("id")
+        card = self.card(pin["boardId"], pin["stage"], pin["cardId"])
+        return _current_revision(card)
 
-    def stale(self, approval, seen=None):
-        """True when an approval's pinned inputs have since changed (see storyboard.js)."""
-        seen = seen if seen is not None else set()
-        if not isinstance(approval, dict) or id(approval) in seen:
-            return False
-        seen.add(id(approval))
-        for pin in approval.get("dependencies") or []:
-            if not isinstance(pin, dict):
+    def stale(self, entry, seen=None):
+        """Advisory only. Browsing an older revision does not make it newer."""
+        seen = set() if seen is None else seen
+        for pin in (entry or {}).get("dependencies") or []:
+            key = tuple(pin.get(k) for k in ("boardId","stage","cardId","revisionId"))
+            if key in seen:
                 continue
-            if pin.get("boardId") not in self.boards:
-                return True
-            if pin.get("cardOnly"):
-                source = self.frame(pin["boardId"], pin.get("stage")) or {}
-                passed = source.get("passed") or {}
-                if passed.get("cardId") == pin.get("cardId"):
-                    card = self.card(pin["boardId"], pin.get("stage"), pin.get("cardId"))
-                    if (_current_revision(card) != pin.get("revisionId") or self.stale(passed, seen)):
-                        return True
-                    continue
-                if self.parent_revision(pin) != pin.get("revisionId"):
-                    return True
-                continue
-            accepted = self.approval(pin["boardId"], pin.get("stage"), pin.get("cardId"))
-            if (not accepted
-                    or accepted.get("revisionId") != pin.get("revisionId") or self.stale(accepted, seen)):
+            seen.add(key)
+            card = self.card(*key[:3]) or {}
+            versions = card.get("revisions") or []
+            if versions and (versions[-1].get("id") != key[3] or self.stale(versions[-1],seen)):
                 return True
         return False
 
@@ -451,7 +421,7 @@ def _protected(db, boards):
                  for card in frame.get("cards", []) if isinstance(card, dict) and card.get("id") == key[2]]
         approvals = [a for a in frame.get("approvals") or [] if isinstance(a, dict) and a.get("cardId") == key[2]]
         # Lighting another path moves the pick, which is not a change to the asset. Classic boards have no paths.
-        view = (None, None) if (boards.boards.get(key[0]) or {}).get("gates") else (boards.approval(*key), boards.preference(*key))
+        view = (None, None) if (boards.boards.get(key[0]) or {}).get("gates") else (boards.choice(*key), boards.preference(*key))
         result[(row["asset_id"], *key)] = (cards, approvals, *view, boards.boards[key[0]].get("parent"))
     return result
 
@@ -462,6 +432,14 @@ class Registry:
         self.lock = threading.Lock()
         if workspace.read_only:
             return
+        # Server startup owns the workspace lock before creating the registry.
+        with workspace._connect() as db:
+            prior = db.execute("PRAGMA user_version").fetchone()[0]
+        before = workspace.load("boards")
+        if prior < 6 and before["data"].get("boards"):
+            import workspace_backup
+            store = workspace.root.with_name(workspace.root.name + "-before-picks")
+            workspace_backup.snapshot_workspace(workspace.root, store)
         with workspace._connect(write=True) as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version > len(MIGRATIONS):
@@ -470,6 +448,14 @@ class Registry:
                 for statement in step.split(";"):
                     if statement.strip():
                         db.execute(statement)
+            if version < 6 and before["data"].get("boards"):
+                converted = before["data"]
+                migrate(converted)
+                changed = db.execute("UPDATE documents SET data=?,revision=revision+1 WHERE key='boards' AND revision=?",
+                                     (json.dumps(converted), before["revision"]))
+                if changed.rowcount != 1:
+                    raise RuntimeError("The workspace changed during backup. Restart Hoard.")
+                self._sync(db, _Boards(converted))
             if version < len(MIGRATIONS):
                 db.execute(f"PRAGMA user_version = {len(MIGRATIONS)}")
 
@@ -606,21 +592,14 @@ class Registry:
     def _states(db, boards, current, bound):
         for key, card in current.items():
             board_id, stage, card_id = key
-            approval = boards.approval(board_id, stage, card_id)
+            choice = boards.choice(*key)
             current_revision = _current_revision(card)
-            approved = None
-            status = "draft"
-            if approval:
-                approved = approval.get("revisionId")
-                if boards.stale(approval):
-                    status = "needs_review"
-                elif current_revision == approved:
-                    status = "approved"
-                else:
-                    status = "changes_pending"
-            db.execute("""UPDATE hoard_placements SET current_revision = ?, approved_revision = ?, status = ?
+            selected = choice and choice["revisionId"]
+            revision = next((r for r in card["revisions"] if isinstance(r,dict) and r.get("id")==current_revision), {})
+            status = "newer_input" if boards.stale(revision) else "picked" if selected and selected == current_revision else "draft"
+            db.execute("""UPDATE hoard_placements SET current_revision = ?, picked_revision = ?, status = ?
                           WHERE board_id = ? AND stage = ? AND card_id = ?""",
-                       (current_revision, approved, status, *key))
+                       (current_revision, selected, status, *key))
 
         # The first board, in creation order, speaks for the asset as a whole: its latest phase and there the
         # approved, picked or main-direction placement.
@@ -631,14 +610,14 @@ class Registry:
             rows = primary.get(asset)
             if not rows:
                 db.execute("""UPDATE hoard_assets SET status = 'unplaced', current_revision = NULL,
-                              approved_revision = NULL, active_board = NULL WHERE id = ? AND status != 'unplaced'""",
+                              picked_revision = NULL, active_board = NULL WHERE id = ? AND status != 'unplaced'""",
                            (asset,))
                 continue
             board_id = rows[0]["board_id"]
             lead = _lead([r for r in rows if r["board_id"] == board_id], boards)
-            db.execute("""UPDATE hoard_assets SET status = ?, current_revision = ?, approved_revision = ?, phase = ?,
+            db.execute("""UPDATE hoard_assets SET status = ?, current_revision = ?, picked_revision = ?, phase = ?,
                           active_board = ? WHERE id = ?""",
-                       (lead["status"], lead["current_revision"], lead["approved_revision"], lead["stage"],
+                       (lead["status"], lead["current_revision"], lead["picked_revision"], lead["stage"],
                         board_id, asset))
 
     @staticmethod
@@ -675,23 +654,11 @@ class Registry:
         deps = set()
         for key, card in current.items():
             asset = bound[key]
-            approval = boards.approval(*key)
-            if approval:
-                deps.update((asset, target(pin), "approval_input") for pin in approval.get("dependencies") or [])
             for revision in card["revisions"]:
                 if isinstance(revision, dict):
                     deps.update((asset, target(pin), "draft_input") for pin in revision.get("dependencies") or [])
             parent = boards.boards[key[0]].get("parent")
             deps.add((asset, target(parent), "parent_board"))
-        # An active approval whose card is no longer on the board keeps its inputs on the card's asset.
-        for board_id, board in boards.boards.items():
-            for stage, frame in (board.get("frames") or {}).items():
-                approval = _active_approval(frame) if isinstance(frame, dict) else None
-                if not approval or (board_id, stage, approval.get("cardId")) in current:
-                    continue
-                asset = target({"boardId": board_id, "stage": stage, "cardId": approval.get("cardId")})
-                if asset:
-                    deps.update((asset, target(pin), "approval_input") for pin in approval.get("dependencies") or [])
         for asset, depends_on, role in deps:
             if depends_on and depends_on != asset:
                 db.execute("INSERT OR IGNORE INTO hoard_dependencies VALUES (?, ?, ?, 'derived')",
@@ -734,7 +701,7 @@ class Registry:
             "locked": bool(db.execute("SELECT 1 FROM hoard_asset_locks WHERE asset_id = ?", (row["id"],)).fetchone()),
             "phase": row["phase"], "phaseLabel": boards.label(row["active_board"], row["phase"]) if boards else STAGES.get(row["phase"]),
             "currentRevision": numbers.get(row["current_revision"]),
-            "approvedRevision": numbers.get(row["approved_revision"]),
+            "pickedRevision": numbers.get(row["picked_revision"]),
             "revisions": len(numbers), "placements": placements, "representations": roles,
             "board": row["active_board"], "boardTitle": titles.get(row["active_board"]),
             "created": row["created"], "updated": row["updated"],
@@ -764,7 +731,7 @@ class Registry:
                 "stageLabel": boards.label(r["board_id"], r["stage"]), "card": r["card_id"], "status": r["status"],
                 "branch": boards.lane_name(r["board_id"], r["stage"], r["card_id"]),
                 "currentRevision": numbers.get(r["current_revision"]),
-                "approvedRevision": numbers.get(r["approved_revision"]),
+                "pickedRevision": numbers.get(r["picked_revision"]),
             } for r in db.execute("SELECT * FROM hoard_placements WHERE asset_id = ? ORDER BY rowid", (asset_id,))]
             result["revisionHistory"] = [{
                 "id": r["revision_id"], "number": r["number"], "title": r["title"], "kind": r["kind"],

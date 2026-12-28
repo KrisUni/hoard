@@ -104,11 +104,11 @@ class ConvertTest(unittest.TestCase):
 
     def test_panel_lines(self):
         place = {"boardTitle": "East", "stageLabel": "Whitebox", "cardName": "Bridge", "branch": "Main",
-                 "currentRevision": 2, "approvedRevision": 1, "proposals": 1}
-        self.assertEqual(convert.place_lines(place), ["East · Whitebox · Bridge (Main)", "Shown: V2 · Draft. Approved: V1",
+                 "currentRevision": 2, "pickedRevision": 1, "proposals": 1}
+        self.assertEqual(convert.place_lines(place), ["East · Whitebox · Bridge (Main)", "Shown: V2 · Draft. Picked: V1",
                                                       "1 saved 3D review with proposed changes"])
-        self.assertEqual(convert.place_lines({**place, "shownApproved": True, "proposals": 0})[1:], ["Shown: V2 · Approved"])
-        self.assertEqual(convert.place_lines({"currentRevision": 1})[1], "Shown: V1 · Draft. Nothing approved yet")
+        self.assertEqual(convert.place_lines({**place, "shownPicked": True, "proposals": 0})[1:], ["Shown: V2 · Picked"])
+        self.assertEqual(convert.place_lines({"currentRevision": 1})[1], "Shown: V1 · Draft. Nothing picked yet")
         places = convert.flatten_places([{"id": "a", "placements": [{"board": "b", "stage": "s", "card": "c"}] * 2}])
         self.assertEqual(len(places), 1)
 

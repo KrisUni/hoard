@@ -1,4 +1,4 @@
-"""Read-only approval captures for the live catalogue."""
+"""Read-only pick captures for the live catalogue."""
 from contextlib import contextmanager
 import hashlib
 from pathlib import Path
@@ -35,7 +35,7 @@ def _stream(state, item):
 
 
 def capture(state, asset):
-    """Freeze a revision's library file for an approval without the page. The same check as assetChanged in web/storyboard.js."""
+    """Freeze a revision's library file for an pick without the page. The same check as assetChanged in web/storyboard.js."""
     live = next((a for a in state.items if a["uid"] == asset["uid"]), {})
     expected, found = ((a.get("digest") or a.get("sha256") or a.get("version")) for a in (asset, live))
     if expected and found and expected != found:
@@ -46,7 +46,7 @@ def capture(state, asset):
 def snapshot(state, uid, check_only=False):
     item = next((a for a in state.items if a["uid"] == uid and not a["offline"]), None)
     if not item:
-        raise ValueError("This asset is offline. Relink it before approval.")
+        raise ValueError("This asset is offline. Relink it before pick.")
     h = hashlib.sha256()
     with _stream(state, item) as (stream, name):
         retain = not check_only and not item.get("blend") and Path(name).suffix[1:].lower() in DRAFT_EXTENSIONS

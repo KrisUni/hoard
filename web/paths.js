@@ -1,27 +1,20 @@
-import {setPick} from './picks.js';
+import {picked} from './picks.js';
 // Version paths: which card was made from which, across the gates of one board.
-// Agent drafts pin their inputs and approvals pin theirs, so a path is read from the board, not stored on it.
-// The lit path is the picked card of each gate. Each card keeps its own approval, so every path keeps its own too.
+// Agent drafts pin their inputs, so a path is read from the board, not stored on it.
+// The lit path is the picked card of each gate.
 import {cardBox} from './alternatives.js';
 
 const drafts = frame => (frame?.cards || []).filter(card => card.kind !== 'note');
 const find = (board, {stage, cardId}) => drafts(board.frames[stage]).find(card => card.id === cardId);
 
-// The approval that speaks for one card, whichever path is lit. The same rule as _Boards.approval in registry.py.
-export function decisionOn(frame, cardId) {
-  if (!drafts(frame).some(card => card.id === cardId)) return undefined;
-  const decisions = (frame.approvals || []).filter(entry => entry.cardId === cardId);
-  return decisions.find(entry => entry.id === frame.approvalId) || decisions.at(-1);
-}
-
 // The cards in earlier gates that this one was made from. The first source that names any wins:
-// the draft's own pins, the path that was lit when a file was added, its approval, then arrows drawn by a person.
+// the draft's own pins, the path that was lit when a file was added, then arrows drawn by a person.
 // A path has one card per gate, so the last input from a gate wins: a run saves the references it was given last.
 function inputs(board, stage, card, version = card.revisionId) {
   const order = board.gates.map(gate => gate.id);
   const active = card.revisions?.find(revision => revision.id === version);
   const arrows = (board.links || []).filter(link => link.to.stage === stage && link.to.cardId === card.id).map(link => link.from);
-  for (const pins of [active?.dependencies, card.madeFrom, decisionOn(board.frames[stage], card.id)?.dependencies, arrows]) {
+  for (const pins of [active?.dependencies, card.madeFrom, arrows]) {
     const known = (pins || []).filter(pin => (!pin.boardId || pin.boardId === board.id) &&
       order.indexOf(pin.stage) < order.indexOf(stage) && find(board, pin));
     if (known.length) return [...new Map(known.map(pin => [pin.stage, pin])).values()];
@@ -51,26 +44,11 @@ export function offPath(board, stage, card) {
   return card.kind !== 'note' && pick !== card.id && (!!pick || !fitsPath(board, stage, card));
 }
 
-// Light the path through one card: what it was made from, then for every other gate the card that belongs with those.
+// A path can be inspected without changing a pick. Only a direct pick changes a gate.
 export function followPath(board, stage, cardId) {
-  const path = ancestors(board, stage, find(board, {stage, cardId})).set(stage, cardId);
-  for (const {id} of board.gates) {
-    const frame = board.frames[id];
-    if (!path.has(id)) {
-      const known = drafts(frame).filter(card => {
-        const behind = ancestors(board, id, card);
-        return behind.size && agrees(behind, path);
-      });
-      const picked = drafts(frame).find(card => card.id === frame.pick);
-      const next = known.find(card => card === picked) || known.findLast(card => decisionOn(frame, card.id)) || known.at(-1) ||
-        (picked && !ancestors(board, id, picked).size ? picked : null);
-      path.set(id, next?.id ?? null);
-    }
-    if (board.gates.find(g => g.id === id).locked) continue;
-    if (frame.pick !== path.get(id)) setPick(frame, drafts(frame).find(c => c.id === path.get(id)), 'path');
-    frame.approvalId = decisionOn(frame, frame.pick)?.id || null;
-    if (frame.passed?.cardId !== frame.pick) delete frame.passed;
-  }
+  const card = find(board,{stage,cardId});
+  if (!card) return new Map();
+  return ancestors(board,stage,card).set(stage,cardId);
 }
 
 // One string per direct input. An input behind another input is already on the way, so it gets no string of its own.
@@ -91,7 +69,7 @@ export function strings(board, stages) {
     const ends = new Map(direct(stage, card).map(pin => [`${pin.stage}/${pin.cardId}`, pin]));
     return [...ends.values()].map(pin => ({from: {stage: pin.stage, cardId: pin.cardId, ...(pin.revisionId && {revisionId:pin.revisionId})}, to: {stage, cardId: card.id},
       a: box(pin), b: box({stage, cardId: card.id}),
-      lit: path.get(stage) === card.id && path.get(pin.stage) === pin.cardId}));
+      lit: path.get(stage) === card.id && path.get(pin.stage) === pin.cardId && (!pin.revisionId || picked(board.frames[pin.stage])?.id === pin.revisionId)}));
   }));
 }
 

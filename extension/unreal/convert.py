@@ -270,8 +270,8 @@ def status_lines(answer):
             lines.append(f"    {asset.get('name')}: {STATUS_TEXT.get(asset.get('status'), asset.get('status') or '')}{lock}")
             for place in asset.get("placements") or []:
                 shown = place.get("currentRevision")
-                approved = place.get("approvedRevision")
-                state = "approved" if place.get("shownApproved") else (f"v{approved} approved" if approved else "nothing approved")
+                picked = place.get("pickedRevision")
+                state = "picked" if place.get("shownPicked") else (f"v{picked} picked" if picked else "nothing picked")
                 lines.append(f"    · {place.get('boardTitle') or 'Board'} / {place.get('stageLabel')} / {place.get('cardName')}"
                              f"{' (' + place['laneName'] + ')' if place.get('laneName') else ''}: v{shown or '?'} shown, {state}")
     if not lines:
@@ -279,7 +279,7 @@ def status_lines(answer):
     return lines
 
 
-STATUS_TEXT = {"approved": "Approved", "changes_pending": "Draft changes", "needs_review": "Needs review",
+STATUS_TEXT = {"picked": "Picked", "changes_pending": "Draft changes", "newer_input": "Newer input available",
                "draft": "Draft", "unplaced": "Not on a board"}
 
 

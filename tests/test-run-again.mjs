@@ -32,6 +32,7 @@ globalThis.fetch=async(path,opt={})=>{
   } else if(path==='/api/catalogue') data={items:[]};
   else if(path==='/api/workspace/library') data={data:{}};
   else if(path==='/api/previews') data={sources:{},previews:{}};
+  else if(path==='/api/jobs/preview')return {ok:true,json:async()=>({versions:[]})};
   else if(path==='/api/jobs') data={jobs};
   return {ok:true,json:async()=>structuredClone(data)};
 };
@@ -43,6 +44,7 @@ const frame=()=>state.data.boards[0].frames.materials;
 const pick=async id=>{
   for(const type of ['pointerdown','pointerup'])
     root.querySelector(`[data-sb-card="${id}"]`).dispatchEvent(Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),{pointerId:3,button:0,clientX:9,clientY:9}));
+  await wait(30); root.querySelector(".sb-work.is-active [data-sb-action=pick]")?.click();
   await wait(450);
 };
 const claude={id:'claude',buildMethods:['blender','python']};

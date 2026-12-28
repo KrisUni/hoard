@@ -32,7 +32,7 @@ def source(document, board_id, stage, card_id, revision_id, *, local=False):
 
 
 def _frames(gates):
-    return {g["id"]: dict(cards=[], pick=None, evidence={}, approvals=[], approvalId=None) for g in gates}
+    return {g["id"]: dict(cards=[], pick=None, evidence={}) for g in gates}
 
 
 def _concept(workspace, project, path):
@@ -126,60 +126,28 @@ def _fits(board, revision, chosen=None):
                for pin in revision.get("dependencies") or [])
 
 
-def approve(db, document, board, command, client, *, previews, capture):
-    """Approve one exact draft for a person who asked their chat to. The record always says that a chat made it.
-
-    Hoard cannot check what the person said, so their switch on the board decides, and nothing is overridden here."""
+def pick(db, document, board, command, client, *, capture):
     from connections import AGENTS
-    stage, card_id, revision_id = command["gate"], command.get("card"), command.get("revision_id")
-    gate = next(g for g in board["gates"] if g["id"] == stage)
+    from picks import eligible, retain
+    stage = command["gate"]
+    gate = next(g for g in gate_control.stages(board) if g["id"] == stage)
     frame = board["frames"][stage]
-    if board.get("chatApprovals") is not True:
-        raise ValueError("Approvals from a chat are off for this board. The designer can approve in Hoard or turn them on under Gates.")
     if gate.get("locked"):
-        raise ValueError(f'Only the designer can approve {gate["label"]}. This gate is locked.')
-    if gate_control.launched(db) or (frame.get("run") and not frame["run"].get("error")):
-        raise ValueError("Wait for the current job before approving.")
+        raise ValueError("Only the designer can pick on a locked gate.")
     asked = command.get("user_request")
-    if not isinstance(asked, str) or not 0 < len(asked.strip()) <= 500:
+    if not isinstance(asked,str) or not 0 < len(asked.strip()) <= 500:
         raise ValueError("Give what the user asked for in user_request, in up to 500 characters.")
-    _, card, revision = source(document, board["id"], stage, card_id, revision_id)
-    if card["revisionId"] != revision_id or _Boards(document["data"]).stale(revision):
-        raise ValueError("Review the changed source first.")
-    if frame.get("pick") not in (None, card_id):
-        raise ValueError("Another draft is chosen for this gate. The designer can choose this one on the board.")
-    if not frame.get("pick") and not _fits(board, revision):
-        raise ValueError("This draft was made from other cards than the chosen ones. The designer can choose it on the board.")
-    if (revision.get("assessment") or {}).get("passed") is False:
-        raise ValueError(f'A check failed. {revision["assessment"].get("summary", "")} Only the designer can override it.')
-    required, confirmed = gate.get("checks", []), command.get("checks", [])
-    if not isinstance(confirmed, list) or any(check not in confirmed for check in required):
-        raise ValueError("Confirm every check of this gate in checks: " + json.dumps(required, ensure_ascii=False))
-    boards = _Boards(document["data"])
-    earlier = boards.approval(board["id"], stage, card_id)
-    if earlier and earlier["revisionId"] == revision_id and not boards.stale(earlier):
-        raise ValueError("This draft is already approved.")
-    approval = dict(id=str(uuid4()), cardId=card_id, revisionId=revision_id, rationale="",
-                    by=dict(agent=AGENTS[client][0], request=asked.strip()), checks={check: True for check in required},
-                    dependencies=upstream(board, stage, skipped=(board.get("flow") or {}).get("skip", ()), previews=previews()),
-                    created=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                    snapshot=dict(caption=card.get("caption", ""), revision=revision, brief=board.get("brief", ""),
-                                  notes=_lane_notes(frame, card, revision_id)))
-    if boards.stale(approval):
-        raise ValueError("An earlier gate changed. Review that one first.")
-    if revision.get("asset"):
-        frozen = capture(revision["asset"])
-        if frozen.get("referenceOnly"):
-            raise ValueError("Hoard cannot keep a copy of this library file, only its fingerprint. The designer can accept that in Hoard.")
-        known = next((a["snapshot"]["revision"].get("sha256") for a in frame.get("approvals", []) if a["revisionId"] == revision_id), None)
-        if known and known != frozen["sha256"]:
-            raise ValueError("The library file changed. The designer can add its current version as a new revision.")
-        approval["snapshot"]["revision"] = {**revision, **frozen}
-    frame.setdefault("approvals", []).append(approval)
-    frame["approvalId"] = approval["id"]
-    if not frame.get("pick"):
-        set_pick(frame, card, revision, "agent", agent=AGENTS[client][0], user_request=asked.strip())
-    frame.pop("passed", None)
+    _, card, revision = source(document,board["id"],stage,command.get("card"),command.get("revision_id"))
+    if not eligible(revision):
+        raise ValueError("Only the designer can override a failed or incomplete draft.")
+    if job_id := revision.get("jobId"):
+        row = db.execute("SELECT data FROM jobs WHERE id=?", (job_id,)).fetchone()
+        job = json.loads(row[0]) if row else {}
+        if job and (job["status"] != "ready" or job.get("_serverRun") and not job.get("_finished")):
+            raise ValueError("Finish the job before picking its draft.")
+    retain(revision, capture)
+    set_pick(frame, card, revision, "agent", agent=AGENTS[client][0], user_request=asked.strip(),
+             reason=command.get("reason") or asked.strip())
 
 
 def ensure_workflow(workspace, body):
@@ -292,9 +260,9 @@ def unpicked(document, board, command, skipped=(), previews=None, local=False):
                 if (rev and not candidate.get("private") and candidate.get("kind") != "note"
                         and not rev.get("earlier") and rev.get("kind") != "Checkpoint" and not rev.get("unfinished")
                         and (candidate.get("branch") or "@main") == "@main"
-                        and (rev.get("assessment") or {}).get("passed") is not False
+                        and (rev.get("assessment") or {}).get("passed") is not False and (rev.get("agentReview") or {}).get("passed") is not False
                         and _fits(board, rev, {k:v["cardId"] for k,v in chosen.items()})):
-                    drafts[rev.get("jobId") or candidate["id"]] = candidate
+                    drafts[candidate["id"]] = candidate
             if len(drafts) > 1:
                 raise ValueError(f'{gate["label"]} has {len(drafts)} drafts and none is picked. Pass one in references.')
             if not drafts:
@@ -374,7 +342,7 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
     prompt = gate.get("instructions") or DEFAULTS["prompts"].get(gate["kind"]) or gate["label"]
     note = command.get("note", "").strip()
     context = [board["title"], board.get("brief", ""), gate["label"]]
-    versions = []
+    versions, retained = [], []
     inputs, pins, reviews, route = [], [], [], {"lane": "@main"}
 
     def add_file(name, url, background=False, role=None):
@@ -403,6 +371,7 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
             frozen = capture(rev["asset"])
             if frozen.get("referenceOnly") or (rev.get("sha256") and frozen["sha256"] != rev["sha256"]):
                 raise ValueError("This library version cannot be retained. Add the file as a draft.")
+            retained.append(dict(pin=pin, snapshot=frozen))
             rev = dict(rev, **frozen, retained=True)
         if direct:
             route.update(card=card["id"], revision=rev["id"], cardName=card.get("caption", ""),
@@ -433,9 +402,6 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
             for item in [*spatial.get("pins", []), *(rev.get("markup") or {}).get("layers", [])]:
                 if item.get("text"):
                     context.append(f"{item.get('object') or label}: {item['text']}")
-        approval = _Boards(document["data"]).approval(owner["id"], pin["stage"], card["id"])
-        if approval and approval.get("revisionId") == rev["id"] and approval.get("rationale"):
-            context.append(approval["rationale"])
 
     if command.get("card"):
         include(dict(boardId=board["id"], stage=stage, cardId=command["card"], revisionId=revision_id), True)
@@ -508,7 +474,7 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
         full = workspace.upload("context.json", json.dumps({"context": summary}).encode())
         add_file("Full board context.json", full["url"], role="spatial-data")
         summary = summary[:26500] + "\nFull context continues in the attached context.json."
-    return dict(board=board["id"], stage=stage, revision=revision_id, route=route, dependencies=pins, versions=versions,
+    return dict(board=board["id"], stage=stage, revision=revision_id, route=route, dependencies=pins, versions=versions, _retained=retained,
                 **({"onlyParts":command["only_parts"]} if "only_parts" in command else {}),
                 inputs=inputs, context=summary, request=prompt + ("\n\nChange this: " + note if note and "only_parts" not in command else ""))
 
@@ -551,3 +517,38 @@ def attach(workspace, job, result):
         except Conflict:
             continue
     raise ValueError("Board busy. Submit this draft again.")
+
+
+def keep_inputs(workspace, document, job, db, retained):
+    """Persist copies and fill only empty, eligible upstream gates after launch checks."""
+    from picks import eligible
+    boards = _Boards(document["data"])
+    changed = False
+    for copy in retained:
+        pin = copy["pin"]
+        card = boards.card(pin["boardId"],pin["stage"],pin["cardId"])
+        rev = next(r for r in card["revisions"] if r["id"] == pin["revisionId"])
+        rev.update(copy["snapshot"], retained=True)
+        changed = True
+    board = boards.boards[job["board"]]
+    for pin in job["versions"]:
+        if pin["boardId"] != job["board"] or pin["role"] != "build":
+            continue
+        stage = pin["stage"]
+        gate = next((g for g in gate_control.stages(board) if g["id"] == stage), None)
+        frame = board["frames"].get(stage)
+        if not gate or not frame or frame.get("pick") or gate.get("locked") or gate.get("review"):
+            continue
+        card = boards.card(board["id"],stage,pin["cardId"])
+        rev = next(r for r in card["revisions"] if r["id"] == pin["revisionId"])
+        if not eligible(rev) or boards.stale(rev) or card["revisions"][-1] != rev:
+            continue
+        if rev.get("jobId"):
+            row = db.execute("SELECT data FROM jobs WHERE id=?", (rev["jobId"],)).fetchone()
+            parent = json.loads(row[0]) if row else {}
+            if parent.get("_serverRun") and not parent.get("_finished"):
+                continue
+        set_pick(frame,card,rev,"automatic")
+        changed = True
+    if changed:
+        workspace.save("boards", document["revision"], document["data"], reconcile=True)

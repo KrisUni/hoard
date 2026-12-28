@@ -58,3 +58,9 @@ python3 server.py --demo --workspace ~/hoard-almos-demo --open
 </details>
 
 [Work with agents and MCP](docs/agents.md) · [Run the tests](docs/testing.md)
+
+## Choosing versions
+
+Pick the version to use at each gate. Jobs keep their exact inputs, so you can keep exploring while a job runs. See [agent workflows](docs/agents.md).
+
+Opening an existing board for the first time saves a workspace backup beside the workspace in a folder ending in `-before-picks`. Earlier approvals remain in history. Restore a backup to a separate directory to use an earlier Hoard release.

@@ -48,6 +48,7 @@ globalThis.fetch=async(path,opt={})=>{
   else if(path==='/api/catalogue') data={items:[]};
   else if(path==='/api/workspace/library') data={data:{}};
   else if(path==='/api/previews') data={sources:{},previews:{}};
+  else if(path==='/api/jobs/preview') data={versions:[]};
   else if(path==='/api/jobs') data={jobs};
   return {ok:true,json:async()=>structuredClone(data)};
 };
@@ -270,42 +271,33 @@ assert.equal(saved('knight').gates.at(-1).instructions,'Keep the wear.');
   assert.deepEqual(page,reviewed);
 }
 
-// A chat's approval joins the unsaved edits, keeps its mark, and stays after undo. The switch stays off after undo.
+// A chat pick joins unsaved edits and survives undo.
 {
-  const approve=(id,by={agent:'Codex',request:'Approve the look'})=>chatSaves(()=>{
+  const choose=()=>chatSaves(()=>{
     const frame=saved('knight').frames.geometry;
     if (!frame.cards.some(c=>c.id==='look')) frame.cards.push(card('look','/look.png'));
-    (frame.approvals ||= []).push({id,cardId:'look',revisionId:'look-1',checks:{},dependencies:[],...(by && {by}),snapshot:{caption:'look',revision:card('look','/look.png').revisions[0],notes:[]}});
-    Object.assign(frame,{pick:'look',approvalId:id});
+    Object.assign(frame,{pick:'look',pickInfo:{by:'agent',revisionId:'look-1',agent:'Codex',user_request:'Pick the look'}});
   });
   state={revision:state.revision+1,data:structuredClone(state.data)};
   saved('knight').frames.geometry.cards.push(card('look','/look.png'));
   await editor.syncBoards(); await settled();
-  approve('chat');
+  choose();
   note('With the approval');
   await until(()=>notes('knight').includes('With the approval'),'the note is saved');
   await settled();
-  assert.equal(saved('knight').frames.geometry.approvalId,'chat');
-  assert.match(root.querySelector('.sb-toast').textContent,/Codex approved Geometry in Knight on your instruction/);
-  assert.match(q('[data-sb-card=look] .sb-overlays').textContent,/Approved by agent/);
+  assert.equal(saved('knight').frames.geometry.pickInfo.by,'agent');
+  assert.match(root.querySelector('.sb-toast').textContent,/Chosen by Codex/);
+  assert.match(q('[data-sb-card=look] .sb-overlays').textContent,/Chosen by Codex/);
   q('[data-sb-action=undo]').click(); await settled();
   assert.ok(!notes('knight').includes('With the approval'));
-  assert.equal(saved('knight').frames.geometry.approvals.length,1);
-
-  q('[data-sb-action=gates]').click();
-  const allow=async on=>{ const box=q('dialog [name=chatApprovals]'); box.checked=on; box.onchange(); await settled(); };
-  await allow(true); assert.equal(saved('knight').chatApprovals,true);
-  await allow(false); assert.equal(saved('knight').chatApprovals,undefined);
-  q('dialog form').dispatchEvent(new window.Event('submit',{bubbles:true,cancelable:true})); await wait();
-  q('[data-sb-action=undo]').click(); await settled();
-  assert.equal(saved('knight').chatApprovals,undefined,'undo never lets chats approve again');
+  assert.equal(saved('knight').frames.geometry.pickInfo.agent,'Codex');
 
   const doc=(frame,gate={})=>({boards:[{id:'k',gates:[{id:'g',label:'A',...gate}],frames:{g:{cards:[card('look','/look.png'),card('B','/b.png')],...frame}}}]});
-  const after=by=>doc({approvals:[{id:'x',cardId:'look',revisionId:'look-1',...by}],pick:'look',approvalId:'x'});
-  const work=chatWork(doc(),after({by:{agent:'Codex'}}));
+  const after=by=>doc({pickInfo:{revisionId:'look-1',...by},pick:'look'});
+  const work=chatWork(doc(),after({by:'agent',agent:'Codex'}));
   assert.ok(acceptsChatWork(doc(),work));
   assert.ok(!acceptsChatWork(doc({pick:'B'}),work),'the person chose another draft');
-  assert.equal(chatWork(doc(),after({})),null,'an approval without the mark is not from a chat');
+  assert.equal(chatWork(doc(),after({by:'person'})),null);
 }
 
 // The same draft next to another tab's edit is still a conflict, and so is one for a board that was removed here.

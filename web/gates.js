@@ -1,3 +1,4 @@
+import {pickRecord} from './picks.js';
 import {PROMPTS} from './prompts.js';
 
 // A definition describes the work. An instance owns a frame for its entire life.
@@ -99,7 +100,7 @@ export function library(mode) {
     ['in_game','In-game look','Real play distance and lighting reviewed'],
     ['evidence','Evidence','Evidence reviewed']]
     .map(([kind,label,check,action = 'import']) => ({
-      kind, label, action, verb: CHECKS.has(kind) ? 'Check' : 'Make', makesModel: action === 'generate' || MODELS.has(kind), checks:[check], accept:'Approve ' + label.toLowerCase(),
+      kind, label, action, verb: CHECKS.has(kind) ? 'Check' : 'Make', makesModel: action === 'generate' || MODELS.has(kind), checks:[check], accept:'Pick ' + label.toLowerCase(),
       add: kind === 'concept' ? 'Add reference' : 'Add draft', empty:'Add ' + label.toLowerCase(),
     })));
   return definitions.get(mode);
@@ -110,7 +111,7 @@ export function definition(board, id, legacy) {
   if (!gate) return legacy[id];
   const base = entryFor(gate.kind);
   return {...base, label:gate.label, checks:gate.checks,
-    accept:'Approve ' + gate.label.toLowerCase(), empty:'Add ' + gate.label.toLowerCase()};
+    accept:'Pick ' + gate.label.toLowerCase(), empty:'Add ' + gate.label.toLowerCase()};
 }
 
 export function instance(kind, id = kind) {
@@ -221,7 +222,7 @@ export function copyTemplate(board, uid) {
   })};
 }
 export function emptyFrame(gate) {
-  return {cards:[],pick:null,evidence:{},approvals:[],approvalId:null};
+  return {cards:[],pick:null,evidence:{}};
 }
 export function install(board, setup) {
   Object.assign(board, setup);
@@ -286,12 +287,7 @@ export function pauseAt(board, id, flow) {
 
 export function output(board, id) {
   const frame = board.frames[id];
-  const approved = frame?.approvals.find(a => a.id === frame.approvalId);
-  const pass = frame?.passed;
-  if (!pass) return approved;
-  const card = frame.cards.find(c => c.id === pass.cardId);
-  const revision = card?.revisions.find(r => r.id === pass.revisionId);
-  return revision && card.revisionId === revision.id ? {...pass,snapshot:{revision,caption:card.caption}} : null;
+  return pickRecord(frame);
 }
 
 // Only these use the palette, so changing a color never sends finished geometry back to review.
@@ -303,21 +299,12 @@ export function thread(board, id, skipped = []) {
   const index = board.gates.findIndex(g => g.id === id);
   const candidates = board.gates.slice(0,index).reverse().filter(g => !skipped.includes(g.id)).flatMap(g => {
     const f = board.frames[g.id];
-    let result = output(board,g.id);
-    // A manually picked import can start a range without a human approval.
-    if (!result && !f.passed && f.pick) {
-      const card = f.cards.find(c=>c.id===f.pick && c.kind!=='note');
-      const revision = card?.revisions.find(r=>r.id===card.revisionId);
-      if (revision && !revision.earlier && revision.assessment?.passed !== false) {
-        result = {automatic:true, cardId:card.id, revisionId:revision.id,
-          dependencies:revision.dependencies,snapshot:{revision,caption:card.caption}};
-      }
-    }
+    const result = output(board,g.id);
     if (!result) return [];
     const {revision,caption} = result.snapshot;
     return [{title:caption,revision,kind:g.kind,stage:g.id,boardId:board.id,result,
       pin:{boardId:board.id,stage:g.id,cardId:result.cardId,revisionId:result.revisionId,
-        ...(result.automatic && {cardOnly:true})}}];
+        cardOnly:true}}];
   });
   if (board.parent?.snapshot) {
     const {snapshot,...pin} = board.parent;
@@ -384,18 +371,10 @@ export function clipCompatible(kind,url,stats) {
     (['key_poses','shape','vfx_color'].includes(kind) && /\.(png|jpe?g|webp)$/i.test(url));
 }
 
-// A chat's approval is not enough for a locked gate, or for a run that stops at every gate. The same rule as authorize in production.py.
-export const needsPerson = (gate,approval,policy) => !!approval?.by && (!!gate?.locked || policy === 'every');
-
-export function blockedBy(board,id,stale) {
+export function blockedBy(board,id) {
   for (const gate of board.gates || []) {
     if (gate.id===id) break;
-    if (!gate.locked) continue;
-    const f=board.frames[gate.id];
-    const decision=f.approvals.find(a=>a.id===f.approvalId);
-    const card=f.cards.find(c=>c.id===f.pick);
-    if (!decision || !card || decision.cardId!==card.id || decision.revisionId!==card.revisionId || stale(decision) || needsPerson(gate,decision))
-      return gate;
+    if (gate.locked && pickRecord(board.frames[gate.id])?.by !== 'person') return gate;
   }
 }
 

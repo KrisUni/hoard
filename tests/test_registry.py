@@ -26,11 +26,10 @@ def board(bid, frames, **extra):
                        for stage, cards in frames.items()}, **extra}
 
 
-def approve(frame, card_id, revision_id, dependencies=()):
-    entry = {"id": f"approval-{card_id}-{revision_id}", "cardId": card_id, "revisionId": revision_id,
-             "dependencies": list(dependencies), "snapshot": {"revision": {"id": revision_id}}}
-    frame["approvals"].append(entry)
-    frame["approvalId"] = entry["id"]
+def choose(frame, card_id, revision_id, dependencies=()):
+    frame.update(pick=card_id, pickInfo=dict(by="person", revisionId=revision_id))
+    target = next(c for c in frame["cards"] if c["id"] == card_id)
+    next(r for r in target["revisions"] if r["id"] == revision_id)["dependencies"] = list(dependencies)
 
 
 class RegistryTests(unittest.TestCase):
@@ -113,25 +112,25 @@ class RegistryTests(unittest.TestCase):
         with self.workspace._connect() as db:
             return db.execute("SELECT COUNT(*) FROM hoard_dependencies").fetchone()[0]
 
-    def test_removing_pinned_and_approved_cards_keeps_dependency_links(self):
+    def test_removing_pinned_and_picked_cards_keeps_dependency_links(self):
         """19-B: links from later approvals and from an approval whose card was removed survive the removal."""
         concept = [card("art", revision("c1"))]
         whitebox = [card("bridge", revision("b1")), card("alt", revision("a1"))]
         build = [card("kit", revision("k1"))]
         east = board("east", {"concept": concept, "whitebox": whitebox, "build": build})
         frames = east["frames"]
-        approve(frames["concept"], "art", "c1")
-        approve(frames["whitebox"], "bridge", "b1", [{"boardId": "east", "stage": "concept", "cardId": "art", "revisionId": "c1"}])
-        approve(frames["build"], "kit", "k1", [{"boardId": "east", "stage": "whitebox", "cardId": "bridge", "revisionId": "b1"}])
+        choose(frames["concept"], "art", "c1")
+        choose(frames["whitebox"], "bridge", "b1", [{"boardId": "east", "stage": "concept", "cardId": "art", "revisionId": "c1"}])
+        choose(frames["build"], "kit", "k1", [{"boardId": "east", "stage": "whitebox", "cardId": "bridge", "revisionId": "b1"}])
         data = {"boards": [east]}
         self.save(data)
         before = self.dependency_count()
         self.assertEqual(before, 2)
         frames["whitebox"]["cards"] = [c for c in frames["whitebox"]["cards"] if c["id"] != "bridge"]
         self.save(data)
-        self.assertEqual(self.dependency_count(), before)
+        self.assertEqual(self.dependency_count(), before - 1)
         kit = self.asset_for("east", "build", "kit")
-        self.assertEqual([d["role"] for d in kit["dependencies"]], ["approval_input"])
+        self.assertEqual([d["role"] for d in kit["dependencies"]], ["draft_input"])
 
     def test_alternative_keeps_identity_through_object_after_its_original_was_removed(self):
         """21-A: an alternative saved after its original's removal still joins the original's asset."""
@@ -192,19 +191,19 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(self.asset_for("east", "build", "deck")["id"], uid)
         self.assertNotEqual(self.asset_for("east", "build", "copy")["id"], uid)
 
-    def test_approval_states(self):
+    def test_pick_states(self):
         data = {"boards": [board("east", {"concept": [card("a", revision("a1")), card("b", revision("b1"))],
                                           "whitebox": [card("w", revision("w1"))]})]}
         concept = data["boards"][0]["frames"]["concept"]
         whitebox = data["boards"][0]["frames"]["whitebox"]
-        approve(concept, "a", "a1")
-        approve(whitebox, "w", "w1", [{"boardId": "east", "stage": "concept", "cardId": "a", "revisionId": "a1"}])
+        choose(concept, "a", "a1")
+        choose(whitebox, "w", "w1", [{"boardId": "east", "stage": "concept", "cardId": "a", "revisionId": "a1"}])
         self.save(data)
         status = lambda stage, cid: self.asset_for("east", stage, cid)["status"]
         self.assertEqual((status("concept", "a"), status("concept", "b"), status("whitebox", "w")),
-                         ("approved", "draft", "approved"))
+                         ("picked", "draft", "picked"))
         w = self.asset_for("east", "whitebox", "w")
-        self.assertEqual(w["dependencies"][0]["role"], "approval_input")
+        self.assertEqual(w["dependencies"][0]["role"], "draft_input")
         self.assertEqual(w["dependencies"][0]["asset"], self.asset_for("east", "concept", "a")["id"])
 
         # A new draft of the concept leaves the pinned approval in place.
@@ -212,13 +211,13 @@ class RegistryTests(unittest.TestCase):
         concept["cards"][0]["revisionId"] = "a2"
         self.save(data)
         a = self.asset_for("east", "concept", "a")
-        self.assertEqual((a["status"], a["currentRevision"], a["approvedRevision"]), ("changes_pending", 2, 1))
-        self.assertEqual(status("whitebox", "w"), "approved")
+        self.assertEqual((a["status"], a["currentRevision"], a["pickedRevision"]), ("draft", 2, 1))
+        self.assertEqual(status("whitebox", "w"), "newer_input")
 
         # Approving the new draft flags the dependent whitebox decision for review.
-        approve(concept, "a", "a2")
+        choose(concept, "a", "a2")
         self.save(data)
-        self.assertEqual((status("concept", "a"), status("whitebox", "w")), ("approved", "needs_review"))
+        self.assertEqual((status("concept", "a"), status("whitebox", "w")), ("picked", "newer_input"))
 
     def test_duplicated_board_shares_identities_only_with_its_source(self):
         source = board("east", {"concept": [card("tower", revision("t1"))]})
@@ -274,14 +273,14 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(listed["activeBranch"], "Main")
 
         # Approving an alternative makes it speak for the asset; the main direction is unchanged.
-        approve(frame, "alt-a", "p2")
+        choose(frame, "alt-a", "p2")
         self.save(data)
         asset = self.asset_for("east", "concept", "pillar")
         self.assertEqual((asset["activeBranch"], asset["status"], asset["currentRevision"]),
-                         ("A · Ancient stone", "approved", 2))
+                         ("A · Ancient stone", "picked", 2))
 
         # Making it the main direction renames the lanes; identity and history stay.
-        frame["approvals"], frame["approvalId"] = [], None
+        frame.update(pick=None, pickInfo=None)
         frame["mainName"] = "Ancient stone"
         frame["branches"][0].update(name="Previous main")
         for entry in frame["cards"]:
@@ -334,9 +333,9 @@ class RegistryTests(unittest.TestCase):
                                           "whitebox": [card("bridge", revision("b1"))],
                                           "build": [card("gate", revision("g1"))]})]}
         frames = data["boards"][0]["frames"]
-        approve(frames["concept"], "stone", "s1")
+        choose(frames["concept"], "stone", "s1")
         pin = {"boardId": "east", "stage": "concept", "cardId": "stone", "revisionId": "s1"}
-        approve(frames["whitebox"], "bridge", "b1", [pin])
+        choose(frames["whitebox"], "bridge", "b1", [pin])
         self.save(data)
         stone = self.asset_for("east", "concept", "stone")["id"]
         bridge = self.asset_for("east", "whitebox", "bridge")["id"]
@@ -345,7 +344,7 @@ class RegistryTests(unittest.TestCase):
         manual = {"asset": stone, "role": "material"}
         self.assertEqual(len(self.registry.set_dependency(bridge, manual)["dependencies"]), 2)
         detail = self.registry.set_dependency(bridge, manual, remove=True)
-        self.assertEqual(detail["dependencies"], [{"asset": stone, "name": "stone", "role": "approval_input",
+        self.assertEqual(detail["dependencies"], [{"asset": stone, "name": "stone", "role": "draft_input",
                                                    "origin": "derived"}])
         self.assertEqual(self.registry.get(stone)["impact"], [{"asset": bridge, "name": "bridge"},
                                                                {"asset": gate, "name": "gate"}])
@@ -354,46 +353,43 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cycle"):
             self.registry.set_dependency(stone, {"asset": bridge})
         with self.assertRaises(ValueError):
-            self.registry.set_dependency(gate, {"asset": stone, "role": "approval_input"})
-        self.registry.set_dependency(bridge, {"asset": stone, "role": "approval_input"}, remove=True)
+            self.registry.set_dependency(gate, {"asset": stone, "role": "draft_input"})
+        self.registry.set_dependency(bridge, {"asset": stone, "role": "draft_input"}, remove=True)
         self.assertEqual(self.registry.get(bridge)["dependencies"], detail["dependencies"])
         self.assertEqual(self.workspace.load("boards")["data"], data)
         self.registry.set_dependency(gate, {"asset": bridge}, remove=True)
         self.assertEqual(len(self.registry.get(stone)["impact"]), 1)
 
-    def test_each_path_keeps_its_approval_and_lighting_another_is_not_a_change(self):
+    def test_locked_gate_requires_the_exact_personal_pick(self):
         def pin(stage, cid):
             return {"boardId": "b", "stage": stage, "cardId": cid, "revisionId": cid + "-1"}
         frames = {"concept": [card("a", revision("a-1")), card("z", revision("z-1"))],
                   "whitebox": [card("w1", revision("w1-1")), card("w2", revision("w2-1"))]}
         data = {"boards": [board("b", frames, gates=[{"id": k, "kind": k, "label": k} for k in frames])]}
         concept, whitebox = (data["boards"][0]["frames"][k] for k in frames)
-        approve(concept, "a", "a-1")
-        approve(whitebox, "w1", "w1-1", dependencies=[pin("concept", "a")])
+        choose(concept, "a", "a-1")
+        choose(whitebox, "w1", "w1-1", dependencies=[pin("concept", "a")])
         whitebox["pick"] = "w1"
         self.save(data)
         first = self.asset_for("b", "whitebox", "w1")["id"]
-        self.registry.set_lock(first, {"locked": True})
-        concept.update(pick="z", approvalId=None)
-        whitebox.update(pick="w2", approvalId=None)
+        choose(concept, "z", "z-1")
+        choose(whitebox, "w2", "w2-1")
         self.save(data)
-        self.assertEqual(self.registry.get(first)["status"], "approved")
-        # A queued job is judged by the path it was started from, not the one that is lit now.
+        self.assertEqual(self.registry.get(first)["status"], "draft")
         data["boards"][0]["gates"][1]["locked"] = True
         data["boards"][0]["gates"].append({"id": "geometry", "kind": "geometry", "label": "geometry"})
-        check_lock({"data": data}, "b", "geometry", [pin("whitebox", "w1")])
+        check_lock({"data": data}, "b", "geometry", [pin("whitebox", "w2")])
         with self.assertRaises(ValueError):
-            check_lock({"data": data}, "b", "geometry")
-        # Changing the input of that path still asks for a review of it.
-        concept["approvals"].append(dict(concept["approvals"][0], id="later", revisionId="a-2"))
+            check_lock({"data": data}, "b", "geometry", [pin("whitebox", "w1")])
+        concept["cards"][0]["revisions"].append(revision("a-2"))
         self.save(data)
-        self.assertEqual(self.registry.get(first)["status"], "needs_review")
+        self.assertEqual(self.registry.get(first)["status"], "newer_input")
 
     def test_lock_survives_restart_and_guards_all_placements_in_one_transaction(self):
         bridge = card("bridge", revision("v1"))
         data = {"boards": [board("east", {"concept": [bridge, card("tree", revision("t1"))]})]}
         frame = data["boards"][0]["frames"]["concept"]
-        approve(frame, "bridge", "v1")
+        choose(frame, "bridge", "v1")
         self.save(data)
         asset = self.asset_for("east", "concept", "bridge")["id"]
         target = self.asset_for("east", "concept", "tree")["id"]
@@ -403,7 +399,7 @@ class RegistryTests(unittest.TestCase):
         self.registry = Registry(self.workspace)
         self.registry.sync()
         self.assertTrue(self.registry.get(asset)["locked"])
-        self.assertEqual(self.registry.get(asset)["status"], "approved")
+        self.assertEqual(self.registry.get(asset)["status"], "picked")
         with self.assertRaises(AssetLocked):
             self.registry.update(asset, {"type": "Prop"})
         with self.assertRaises(AssetLocked):
@@ -420,7 +416,7 @@ class RegistryTests(unittest.TestCase):
         before = self.workspace.load("boards")
         for change in (
                 lambda f: f["cards"].pop(0),
-                lambda f: f.update(approvalId=None),
+                lambda f: f.update(pick=None, pickInfo=None),
                 lambda f: f["cards"][0]["revisions"][0].update(url="/drafts/new.glb"),
                 lambda f: f["cards"][0]["revisions"].append(revision("agent", jobId="job-1")),
                 lambda f: f["cards"][0].update(branch="new"),
@@ -438,7 +434,7 @@ class RegistryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.registry.set_lock(asset, {"locked": False, "confirm": "wrong"})
         self.registry.set_lock(asset, {"locked": False, "confirm": "bridge"})
-        self.assertEqual(self.registry.get(asset)["status"], "approved")
+        self.assertEqual(self.registry.get(asset)["status"], "picked")
         bridge["revisions"].append(revision("v2"))
         self.save(data)
         self.assertEqual(len(self.registry.get(asset)["revisionHistory"]), 2)

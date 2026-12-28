@@ -8,7 +8,7 @@ import {setPick} from './picks.js';
 // mergeImpact() lists what depends on a set of cards; merging, card removal and lane discard share it.
 
 import { MAIN, branchById, laneOf, laneCards, lanePlacement, pruneBranches, objectOf, mainName } from './alternatives.js';
-import { activeApproval } from './revisions.js';
+import { pickRecord } from './revisions.js';
 import { versionOf } from './timeline.js';
 
 const drafts = (cards) => cards.filter((card) => card.kind !== 'note');
@@ -87,7 +87,7 @@ export function resolvePlan(frame, plan, choices = {}) {
 
 // The exact state a confirmation depends on: board, phase, lanes, cards, their shown revisions, pick and approval.
 export function planKey(boardId, stage, frame, pairs) {
-  return JSON.stringify([boardId, stage, frame.pick || null, frame.approvalId || null, pairs.map(({ incoming, outgoing }) => [
+  return JSON.stringify([boardId, stage, frame.pick || null, frame.pickInfo || null, pairs.map(({ incoming, outgoing }) => [
     incoming.id, incoming.revisionId || '', laneOf(frame, incoming), outgoing?.id || null, outgoing?.revisionId || '', outgoing ? laneOf(frame, outgoing) : null])]);
 }
 
@@ -174,12 +174,12 @@ export function applyReplace(frame, plan, pairs, { prefer = false, stamp = new D
 export function mergeImpact(ctx, cards) {
   const { board, boards = [], stage, stages = [], labels = {}, jobs = [], locked = () => false, inputsChanged = () => false } = ctx;
   const frame = board.frames[stage];
-  const active = activeApproval(frame);
+  const active = pickRecord(frame);
   const later = stages.slice(stages.indexOf(stage) + 1);
   const v = (card, id) => versionOf(card, id);
   return drafts(cards).map((card) => {
     const pins = later.flatMap((key) => {
-      const approval = activeApproval(board.frames[key]);
+      const approval = pickRecord(board.frames[key]);
       return (approval?.dependencies || []).filter((pin) => pin.boardId === board.id && pin.stage === stage && pin.cardId === card.id)
         .map((pin) => ({ label: labels[key] || key, revisionId: pin.revisionId, version: v(card, pin.revisionId) }));
     });
@@ -231,9 +231,9 @@ export const removalAffectsOthers = (entry) => !!(entry.downstream.length || ent
 // Words for one impact entry, for the confirmation dialogs. Revisions are named so the approved one is never confused
 // with the one shown (21-D).
 export function impactWords(entry) {
-  const pinned = entry.pins?.length ? entry.pins.map((pin) => `${pin.label} is approved on ${pin.version ? `v${pin.version}` : 'an earlier revision'}`).join(', ') : '';
+  const pinned = entry.pins?.length ? entry.pins.map((pin) => `${pin.label} is picked on ${pin.version ? `v${pin.version}` : 'an earlier revision'}`).join(', ') : '';
   return [
-    entry.approved ? `holds the approval of this phase on v${entry.approvedVersion || '?'}${entry.approvedVersion !== entry.shown ? ` (v${entry.shown} is shown)` : ''}` : '',
+    entry.approved ? `is picked for this phase on v${entry.approvedVersion || '?'}${entry.approvedVersion !== entry.shown ? ` (v${entry.shown} is shown)` : ''}` : '',
     entry.pick && !entry.approved ? 'is the preferred draft' : '',
     entry.earlierApprovals ? `was approved earlier${entry.earlierVersions?.length ? ` on ${entry.earlierVersions.map((n) => `v${n}`).join(', ')}` : ''}` : '',
     pinned,

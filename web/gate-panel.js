@@ -30,23 +30,17 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
     return `<label>Paired agent access<select name="client" ${busy() || b.flow ? 'disabled' : ''}>
       ${[['all','All paired agents'],['','Off · Private'],['claude','All · Prefer Claude Code'],['codex','All · Prefer Codex'],['antigravity','All · Prefer Antigravity']].map(([key,name]) => option(key,name,(b.control ?? 'all')===key)).join('')}</select>
       <span class="sb-fieldhint">Workspace agents can see cards and request drafts. A preference only sets the default for manual runs. Off also hides linked boards. Private notes stay private.</span></label>
-      ${b.gates ? check('chatApprovals','Let paired agents approve drafts when I ask them to',b.chatApprovals) +
-        '<p class="sb-fieldhint">For this board only. Hoard cannot check what you told the agent. It marks these approvals as made by the agent. A locked gate always waits for you.</p>' : ''}`;
+`;
   }
   function bindAccess() {
     const client = dialog.querySelector('[name=client]');
     client.onchange = () => {
       if (!busy() && !b.flow) edit(()=>{ b.control = client.value; },'Agent access updated');
     };
-    const approvals = dialog.querySelector('[name=chatApprovals]');
-    if (approvals) approvals.onchange = () => edit(()=>{
-      if (approvals.checked) b.chatApprovals = true;
-      else delete b.chatApprovals;
-    },approvals.checked ? 'Paired agents can approve on this board when you ask' : 'Only you can approve on this board');
   }
   function list() {
     if (!b.gates) {
-      modal({title:'Customize gates',description:'Keep the current order, cards and approvals. Unlock all sections and choose which ones need review.',
+      modal({title:'Customize gates',description:'Keep the current order, cards and history. Unlock all sections and choose which ones need review.',
         body:access()+'<p>Opening a gate will only show its contents. Use Run when you want the agent to start work.</p>',
         footer:submit('Customize this board'),onSubmit:() => mutate(() => customize(b,stages,legacy))});
       bindAccess();
@@ -112,7 +106,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
         <details><summary>Reviewer model</summary>${modelFields('reviewer',base.agentReview?.models)}
           <small>For runs that Hoard starts. The reviewer does not see the maker’s notes. If it finds problems, the maker corrects the draft once and it is reviewed again. That can add up to three paid agent runs to a job. If problems remain, the run pauses for you.</small></details>
         ${check('review','Pause here for my review',base.review)}
-        ${check('locked','Lock later agent jobs until I approve this gate',base.locked)}`,footer:btn('gates','Back')+submit(gate?'Save gate':'Add gate'),
+        ${check('locked','Require my own pick on this gate',base.locked)}`,footer:btn('gates','Back')+submit(gate?'Save gate':'Add gate'),
       onSubmit(v) {
         const models = field => Object.fromEntries(Object.keys(AGENTS).map(id => [id,v.get(field+'_'+id).trim()]).filter(([,name]) => name));
         const item = {...base,kind:gate?.kind || v.get('kind'),label:v.get('label').trim(),
@@ -156,7 +150,7 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
           <input type="number" min="0" max="100000000" name="sessionLimit" value="0"></label>
           <small>Checked between gates using reported input, output and cache writes. Zero keeps the session open. This does not cap billing.</small></details>
         <label>Pause for review<select name="policy"><option value="default">Use gate settings</option>
-          <option value="every">Every gate</option><option value="none">Continue without approval</option></select></label>
+          <option value="every">Every gate</option><option value="none">Continue through review gates</option></select></label>
         <label>Maximum new jobs<input name="budget" type="number" min="0" max="${b.gates.length}" value="${b.gates.length}" required></label>
         ${b.control && b.control !== 'all' ? `<details><summary>Paired GLB review</summary>
           <label>Maximum reviews per job<input name="reviews" type="number" min="0" max="5" value="2"></label>

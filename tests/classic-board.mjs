@@ -76,16 +76,9 @@ export function populateExample(board, stages = STAGES) {
     const card = frame.cards.find(item => item.id === frame.pick);
     const revision = card.revisions[0];
     const checks = Object.fromEntries(stages[stage].checks.map(check => [check, true]));
-    const notes = frame.cards.filter(item => item.kind === 'note');
-    frame.approvalId = 'example-' + stage;
+    revision.dependencies=[...pins];
+    frame.pickInfo={by:'person', revisionId:revision.id};
     frame.evidence[revision.id] = {...checks};
-    frame.checkInputs = {[revision.id]:JSON.stringify(pins.map(pin => [pin.stage, pin.cardId, pin.revisionId]))};
-    frame.approvals.push({
-      id:frame.approvalId, cardId:card.id, revisionId:revision.id, checks,
-      rationale:'Illustrative approval only. No engine measurements were taken.',
-      created:new Date().toISOString(), dependencies:[...pins],
-      snapshot:structuredClone({caption:card.caption, revision, brief:board.brief, notes}),
-    });
     pins.push({boardId:board.id, stage, cardId:card.id, revisionId:revision.id});
   }
   return board;

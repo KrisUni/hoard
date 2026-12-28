@@ -2,7 +2,7 @@
 // One instance per mounted editor. It owns the layout of the phases. board-markup.js makes the HTML, board-camera.js moves it.
 import { headroom, visibleCards } from './alternatives.js';
 import { position } from './board-elements.js';
-import { activeApproval } from './revisions.js';
+import { pickRecord } from './revisions.js';
 import { shapesMarkup } from './shapes.js';
 
 const EMPTY_FIELD = 370;
@@ -24,7 +24,7 @@ export function createBoardView({ host, camera, markup, getBoard, getArea, getSe
     let top = 0;
     return new Map(stages.map(stage => {
       const source = getBoard().frames[stage];
-      const folded = !!(source.collapsed && activeApproval(source));
+      const folded = !!(source.collapsed && pickRecord(source));
       const minY = Math.min(0, ...source.cards.map(card => card.y - headroom(source)));
       const y = top + 154 - minY;
       const maxY = Math.max(0, ...source.cards.map(card => card.y + (card.h || 145) + (card.kind === 'note' ? 0 : 55)));

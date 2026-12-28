@@ -21,15 +21,8 @@ export function almosBoard(models = {}, id = 'demo-almos') {
     const revision = {...file, id:cardId+'-1', title:caption, kind:'Demo · '+gate.label, dependencies};
     frame.cards.push({id:cardId, kind:'draft', caption, x:400 - size.w/2, y:0, ...size, revisionId:revision.id, revisions:[revision]});
     setPick(frame, frame.cards[0], 'demo');
-    pins[stage] = {boardId:board.id, stage, cardId, revisionId:revision.id};
+    pins[stage] = {boardId:board.id, stage, cardId, revisionId:revision.id, cardOnly:true};
     board.stage = stage;
-    if (stage === 'animation') return;  // left for the visitor to review
-    const checks = Object.fromEntries(gate.checks.map(check => [check,true]));
-    frame.approvalId = 'example-' + stage;
-    frame.approvals.push({id:frame.approvalId, cardId, revisionId:revision.id, dependencies, checks,
-      created:new Date().toISOString(), rationale:'Illustrative approval for the editable demo.',
-      snapshot:structuredClone({caption, revision, brief:board.brief, notes:[]})});
-    frame.evidence[revision.id] = {...checks};
   }
 
   study('concept', 'Concept', picture('concept'), [], {w:240, h:360});
@@ -40,6 +33,6 @@ export function almosBoard(models = {}, id = 'demo-almos') {
   study('texturing', 'Textured', models.textured, ['geometry','concept','style_sheet','palette']);
   study('animation', 'Casual walk', models.walk, ['texturing','concept','style_sheet']);
   if (models.walk) board.frames.animation.cards.push({id:'guide', kind:'note', caption:'Try it', private:true,
-    x:640, y:20, w:250, h:210, text:'Play the walk on its card. Double-click any model to turn it around, move a part and save a revision. This gate is still waiting for your approval.'});
+    x:640, y:20, w:250, h:210, text:'Play the walk on its card. Double-click any model to turn it around, move a part and save a revision. This gate is still ready to inspect.'});
   return board;
 }

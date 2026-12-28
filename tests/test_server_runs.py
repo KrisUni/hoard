@@ -123,7 +123,7 @@ class BrowserFreeTests(unittest.TestCase):
         self.assertEqual(data["activeBoard"], "test")
         frame = data["boards"][1]["frames"]["blocking"]
         self.assertEqual(len(frame["cards"]), 1)
-        self.assertFalse(frame["approvals"])
+        self.assertFalse(frame.get("approvals"))
         self.assertFalse(frame["pick"])
         card = frame["cards"][0]
         self.assertEqual(card["id"], result["presentation"]["card"])
@@ -135,86 +135,31 @@ class BrowserFreeTests(unittest.TestCase):
         change(doc["data"]["boards"][0])
         return self.ws.save("boards", doc["revision"], doc["data"], reconcile=True)["revision"]
 
-    def test_a_chat_approves_one_exact_draft_only_where_the_designer_allowed_it(self):
-        import gate_control
-        import production
-
+    def test_agent_pick_requires_request_and_records_actor_and_exact_version(self):
         def setup(board):
-            board["gates"][3]["checks"] = ["Topology checked", "Scale checked"]
-            board["frames"]["geometry"]["cards"].append(dict(kind="note", id="n", text="Keep the visor"))
-        ask = dict(board="test", revision=self.edit(setup), request_id="yes", action="approve", gate="geometry", card="knight",
-                   revision_id="r1", checks=["Topology checked", "Scale checked"], user_request="Approve the knight")
+            board["gates"][3]["checks"] = ["Topology checked"]
+        ask = dict(board="test", revision=self.edit(setup), request_id="yes", action="pick", gate="geometry", card="knight",
+                   revision_id="r1", user_request="Choose the knight", reason="Best silhouette")
+        for change in (dict(action="approve"), dict(user_request=""), dict(revision_id="missing"), dict(revision=0)):
+            with self.assertRaises(ValueError):
+                self.codex.call("gate_command", {**ask, **change})
+        def update(board, locked=False, passed=True):
+            board["gates"][3]["locked"] = locked
+            board["frames"]["geometry"]["cards"][0]["revisions"][0].update(agentReview=dict(passed=passed))
+        for locked, passed in [(True,True), (False,False)]:
+            ask["revision"] = self.edit(lambda b: update(b, locked, passed))
+            with self.assertRaisesRegex(ValueError, "locked|failed"):
+                self.codex.call("gate_command", ask)
+        ask["revision"] = self.edit(update)
+        for _ in range(2):
+            self.assertEqual(self.codex.call("gate_command", ask)["status"], "picked")
+        saved = self.ws.load("boards")["data"]["boards"][0]["frames"]["geometry"]
+        self.assertEqual(saved["pick"], "knight")
+        self.assertEqual(saved["pickInfo"], dict(revisionId="r1", by="agent", agent="Codex",
+                         user_request=ask["user_request"], reason=ask["reason"]))
+        self.assertFalse(saved.get("approvals"))
 
-        def refused(reason, **edit):
-            with self.assertRaisesRegex(ValueError, reason):
-                self.codex.call("gate_command", {**ask, **edit})
-        refused("are off for this board")
-        # No tool can turn it on.
-        self.codex.call("gate_command", dict(board="test", revision=ask["revision"], request_id="on", action="edit", gate="geometry",
-                                             name="geometry", chatApprovals=True))
-        self.assertFalse(self.codex.call("gates", {})["boards"][0]["chatApprovals"])
-        ask["revision"] = self.edit(lambda b: b.update(chatApprovals=True))
-        refused("Board changed", revision=ask["revision"] - 1)
-        refused("Source changed", revision_id="r0")
-        refused("Source changed", card="n")
-        refused("every check", checks=["Scale checked"])
-        refused("every check", checks="Topology checked, Scale checked")
-        refused("user_request", user_request=" ")
-        frame = lambda: self.ws.load("boards")["data"]["boards"][0]["frames"]["geometry"]
-        geometry = lambda b: b["frames"]["geometry"]
-        for reason, change, undo in (
-                ("Another draft is chosen", lambda b: geometry(b).update(pick="walk"), lambda b: geometry(b).pop("pick")),
-                ("current job", lambda b: geometry(b).update(run=dict(job="j")), lambda b: geometry(b).pop("run")),
-                ("A check failed", lambda b: geometry(b)["cards"][0]["revisions"][0].update(assessment=dict(passed=False)),
-                 lambda b: geometry(b)["cards"][0]["revisions"][0].pop("assessment")),
-                ("offline", lambda b: geometry(b)["cards"][0]["revisions"][0].update(asset=dict(uid="u")),
-                 lambda b: geometry(b)["cards"][0]["revisions"][0].pop("asset")),
-                ("changed source", lambda b: geometry(b)["cards"][0]["revisions"][0].update(
-                    dependencies=[dict(boardId="test", stage="whitebox", cardId="gone", revisionId="g")]),
-                 lambda b: geometry(b)["cards"][0]["revisions"][0].pop("dependencies")),
-                ("gate is locked", lambda b: b["gates"][3].update(locked=True), lambda b: b["gates"][3].pop("locked")),
-                ("private", lambda b: b.update(control=""), lambda b: b.pop("control"))):
-            refused(reason, revision=self.edit(change))
-            ask["revision"] = self.edit(undo)
-        with patch("gate_control.launched", return_value=True):
-            refused("current job")
-        self.assertFalse(frame().get("approvals"))
-
-        done = self.codex.call("gate_command", ask)
-        self.assertEqual(done["status"], "approved")
-        self.assertEqual(self.codex.call("gate_command", ask), {"status": "approved"})  # a retry adds nothing
-        saved = frame()
-        approval, = saved["approvals"]
-        self.assertEqual((saved["pick"], saved["approvalId"]), ("knight", approval["id"]))
-        self.assertEqual(approval["by"], dict(agent="Codex", request="Approve the knight"))
-        self.assertEqual((approval["cardId"], approval["revisionId"], approval["rationale"]), ("knight", "r1", ""))
-        self.assertEqual(approval["checks"], {"Topology checked": True, "Scale checked": True})
-        self.assertEqual([n["id"] for n in approval["snapshot"]["notes"]], ["n"])
-        self.assertNotIn("evidence", saved)  # the designer's own checks stay unticked
-        refused("already approved", revision=done["revision"], request_id="again")
-
-        # Enough for a gate that asks for review. Not for a locked gate, or a run that stops at every gate.
-        def later(policy, locked):
-            def change(board):
-                board["gates"][3].update(locked=locked, review=True)
-                if board["gates"][-1]["id"] != "materials":
-                    board["gates"].append(dict(id="materials", kind="materials", label="Materials"))
-                board["frames"]["materials"] = dict(cards=[])
-                board["flow"] = dict(id="run", path=["materials"], plan=["geometry", "materials"], budget=1, policy=policy)
-            self.edit(change)
-            job = dict(id="j", board="test", stage="materials", agent="codex", runId="run", _gateRun=True)
-            with self.state.jobs._connect() as db:
-                production.authorize(db, job, self.ws.load("boards"))
-        later("default", False)
-        gate_control.check_lock(self.ws.load("boards"), "test", "materials")
-        with self.assertRaisesRegex(ValueError, "Review geometry"):
-            later("every", False)
-        with self.assertRaisesRegex(ValueError, "Review geometry"):
-            later("default", True)
-        with self.assertRaisesRegex(ValueError, "gate is locked"):
-            gate_control.check_lock(self.ws.load("boards"), "test", "materials")
-
-    def test_a_chat_approves_a_library_file_only_with_a_copy_of_the_same_bytes(self):
+    def test_a_chat_picks_a_library_file_only_with_a_copy_of_the_same_bytes(self):
         folder = self.state.connections.cfg.base
         (folder / "walk.glb").write_bytes(self.model)
         item = dict(uid="u", tab="anim", path="s/walk.glb", offline=False, version="1")
@@ -222,29 +167,25 @@ class BrowserFreeTests(unittest.TestCase):
         revision = lambda b: b["frames"]["geometry"]["cards"][0]["revisions"][0]
 
         def link(board):
-            board["chatApprovals"] = True
             revision(board).pop("url")
             revision(board).pop("sha256")
             revision(board)["asset"] = dict(uid="u", version="1")
-        ask = dict(board="test", revision=self.edit(link), request_id="file", action="approve", gate="geometry", card="knight",
+        ask = dict(board="test", revision=self.edit(link), request_id="file", action="pick", gate="geometry", card="knight",
                    revision_id="r1", user_request="Approve it")
         for reason, change in (("library file changed", dict(version="2")), ("offline", dict(offline=True)),
-                               ("only its fingerprint", dict(blend="walk.blend", source="s"))):
+                               ("cannot be retained", dict(blend="walk.blend", source="s"))):
             with patch.dict(item, change), patch.dict(self.state.lib.roots, s=("s", folder)), self.assertRaisesRegex(ValueError, reason):
                 (folder / "walk.blend").write_bytes(b"blend")
                 self.codex.call("gate_command", ask)
         done = self.codex.call("gate_command", ask)
         board = self.ws.load("boards")["data"]["boards"][0]
-        kept = board["frames"]["geometry"]["approvals"][0]["snapshot"]["revision"]
+        kept = revision(board)
         self.assertEqual(self.ws.draft(kept["url"].removeprefix("/drafts/")).read_bytes(), self.model)
         self.assertEqual((kept["id"], kept["asset"]["uid"]), ("r1", "u"))
-        self.assertNotIn("url", revision(board))  # the card itself still follows the library
-        # The same version with other bytes than the ones approved before.
+        self.assertTrue(kept["retained"])
         (folder / "walk.glb").write_bytes(boxes(Other=(1, 1, 1)))
-        def forget(board):
-            board["frames"]["geometry"]["approvals"][0]["dependencies"] = [dict(boardId="gone")]  # needs review again
-        with self.assertRaisesRegex(ValueError, "library file changed"):
-            self.codex.call("gate_command", dict(ask, revision=self.edit(forget), request_id="again"))
+        self.codex.call("gate_command", dict(ask, revision=done["revision"], request_id="again"))
+        self.assertEqual(revision(self.ws.load("boards")["data"]["boards"][0]), kept)
         self.assertGreater(done["revision"], ask["revision"])
 
     def test_a_chat_makes_a_standalone_animation_or_vfx_board(self):
@@ -297,7 +238,7 @@ class BrowserFreeTests(unittest.TestCase):
                          ("King's Guard", "asset", ["Concept", "Whitebox", "Geometry"]))
         frame = board["frames"]["concept"]
         self.assertEqual(frame["pick"], frame["cards"][0]["id"])
-        self.assertFalse(frame["approvals"] or frame["approvalId"])
+        self.assertFalse(frame.get("approvals") or frame.get("approvalId"))
         # Its first gate runs on that concept without the page.
         started = self.codex.call("gate_command", dict(board=made["board"], revision=made["revision"], gate="whitebox",
                                                        action="run", request_id="box"))
@@ -423,10 +364,11 @@ class BrowserFreeTests(unittest.TestCase):
         cards.append(other)
         with self.assertRaisesRegex(ValueError, "materials has 2 drafts and none is picked"):
             run()
-        # Two drafts of one job are a draft and its correction.
+        # Even two drafts of one job need a choice.
         for card in cards:
             card["revisions"] = [dict(card["revisions"][0], jobId="one")]
-        self.assertEqual(run()["dependencies"][0]["cardId"], "other")
+        with self.assertRaisesRegex(ValueError, "materials has 2 drafts"):
+            run()
         # A draft made from another card than the picked one does not belong to this path.
         cards.pop()
         uv = board["frames"]["uv"]

@@ -95,7 +95,7 @@ class WorkspaceBackupTests(unittest.TestCase):
         original = snapshot_workspace(self.root, store)
         registry = Registry(self.workspace)
         registry.sync()
-        self.assertEqual(self.workspace.load("boards"), before)
+        self.assertEqual(self.workspace.load("boards"), dict(before, revision=before["revision"] + 1))
         registry.add_representation("old", {"role": "unreal", "ref": {"path": "/Game/Archtree/Bridge"}})
         registry.set_lock("old", {"locked": True})
         upgraded = snapshot_workspace(self.root, store)
@@ -110,6 +110,29 @@ class WorkspaceBackupTests(unittest.TestCase):
         self.assertEqual(prior.load("boards"), before)
         with prior._connect() as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
+
+    def test_conversion_requires_backup_and_preserves_choice_and_history(self):
+        from unittest.mock import patch
+        old = dict(id="old", cardId="c", revisionId="v1")
+        frame = dict(pick="c", approvalId="old", approvals=[old], passed=old,
+                     cards=[dict(id="c",revisionId="v2",revisions=[dict(id="v1"),dict(id="v2")])])
+        data = dict(boards=[dict(id="b", chatApprovals=True, frames=dict(concept=frame))])
+        self.workspace.save("boards",0,data)
+        with patch("workspace_backup.snapshot_workspace",side_effect=OSError("disk full")):
+            with self.assertRaises(OSError):
+                Registry(self.workspace)
+        self.assertEqual(self.workspace.load("boards")["data"],data)
+        Registry(self.workspace)
+        with patch("workspace_backup.snapshot_workspace") as backup:
+            Registry(self.workspace)
+            backup.assert_not_called()
+        board = self.workspace.load("boards")["data"]["boards"][0]
+        self.assertNotIn("chatApprovals",board)
+        converted = board["frames"]["concept"]
+        self.assertEqual(converted["approvals"],[old])
+        self.assertEqual(converted["pickInfo"],dict(by="legacy",revisionId="v2"))
+        self.assertNotIn("approvalId",converted)
+        self.assertNotIn("passed",converted)
 
     def test_concurrent_save_cancels_the_restore_point(self):
         from unittest.mock import patch

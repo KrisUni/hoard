@@ -48,7 +48,7 @@ def boards(blend_url="/drafts/" + "a" * 64 + ".blend", locked_caption="Bridge"):
          "alternativeOf": "bridge", "revisions": [{"id": "s1", "title": "Stone", "url": "/drafts/" + "b" * 64 + ".glb"}]},
     ]
     frame = {"cards": cards, "approvals": [{"id": "ap1", "cardId": "bridge", "revisionId": "v1", "snapshot": {}}],
-             "approvalId": "ap1", "branches": [{"id": "branch-1", "letter": "A", "name": "Stone"}]}
+             "pick": "bridge", "pickInfo": {"by": "person", "revisionId": "v1"}, "branches": [{"id": "branch-1", "letter": "A", "name": "Stone"}]}
     camera = {"id": "cam-1", "name": "Front", "projection": "perspective", "position": [0, -10, 0],
               "rotation": [0.707107, 0.707107, 0, 0], "euler": [90, 0, 0], "target": [0, 0, 0], "lens": 50,
               "sensor": 36, "fov": 22.895, "aspect": 1.777778, "units": "metres", "axes": "z-up"}
@@ -57,7 +57,7 @@ def boards(blend_url="/drafts/" + "a" * 64 + ".blend", locked_caption="Bridge"):
 
 
 class HoardFixture(unittest.TestCase):
-    """A running Hoard with one board: Bridge (approved v1, v2 with a 3D review) and its alternative Stone."""
+    """A running Hoard with one board: Bridge (picked v1, v2 with a 3D review) and its alternative Stone."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -167,7 +167,7 @@ class BlenderLinkTest(HoardFixture):
         [match] = status["matches"]
         self.assertEqual(match["match"], "copy")  # identical bytes to the uploaded .blend revision
         place = match["placements"][0]
-        self.assertEqual((place["cardName"], place["shownRevision"], place["shownApproved"], place["approvedHere"]),
+        self.assertEqual((place["cardName"], place["shownRevision"], place["shownPicked"], place["pickedHere"]),
                          ("Bridge", "v2", False, True))
         self.assertEqual(place["proposals"], 1)
         with self.assertRaises(extension_client.HoardError) as refused:

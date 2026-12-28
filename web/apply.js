@@ -2,7 +2,7 @@
 // Unreal, in order, when someone presses Apply plan there. Hoard stages it and keeps what the tool reports; nothing
 // here touches a board or approves anything. These helpers read the board and the jobs list only.
 
-import { activeApproval } from './revisions.js';
+import { pickRecord } from './revisions.js';
 
 export const TOOLS = { blender: 'Blender', unreal: 'Unreal' };
 const MAX_STEPS = 10;
@@ -16,14 +16,14 @@ export function reviewSteps(board, stageOrder = Object.keys(board?.frames || {})
   const steps = [];
   for (const stage of stageOrder) {
     const frame = board?.frames?.[stage];
-    const approval = activeApproval(frame);
+    const approval = pickRecord(frame);
     for (const card of frame?.cards || []) {
       if (card.kind === 'note') continue;
       revisionsOf(card).forEach((revision, index) => {
         const count = transformsOf(revision).length;
         if (!count) return;
         steps.push({ stage, card: card.id, cardName: card.caption || 'Card', revision: revision.id, version: index + 1, count,
-          approved: approval?.cardId === card.id && approval.revisionId === revision.id, current: card.revisionId === revision.id });
+          picked: approval?.cardId === card.id && approval.revisionId === revision.id, current: card.revisionId === revision.id });
       });
     }
   }

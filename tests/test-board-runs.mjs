@@ -40,8 +40,8 @@ for (const [phase, id] of [['concept','tower'],['whitebox','block']]) {
   const revision = {id:id+'-1',title:id,url:'/storyboard-art/'+id+'.jpg',kind:'Draft'};
   const card = {id,kind:'draft',caption:id,revisionId:revision.id,revisions:[revision],x:0,y:0,w:300,h:200};
   const dependencies = phase === 'concept' ? [] : [{boardId:'b',stage:'concept',cardId:'tower',revisionId:'tower-1'}];
-  const approval = {id:'ok-'+id,cardId:id,revisionId:revision.id,dependencies,snapshot:{caption:id,revision}};
-  Object.assign(frames[phase],{cards:[card],pick:id,approvals:[approval],approvalId:approval.id});
+  revision.dependencies = dependencies;
+  Object.assign(frames[phase],{cards:[card],pick:id,pickInfo:{by:'person',revisionId:revision.id}});
 }
 let db = {revision:1,data:{activeBoard:'b',boards:[{id:'b',title:'Bridge',recipe:'location',stage:'concept',brief:'Keep the route visible.',frames}]}};
 const saved = () => db.data.boards[0].frames;
@@ -53,7 +53,8 @@ globalThis.fetch = async (url,options={})=>{
     if(options.method==='POST') db={revision:db.revision+1,data:JSON.parse(options.body).data};
     return response(db);
   }
-  if(url==='/api/jobs') return response({jobs});
+  if(url==='/api/jobs/preview')return {ok:true,json:async()=>({versions:[]})};
+  else if(url==='/api/jobs') return response({jobs});
   if(url===`/api/jobs/${jobs[0].id}/log`) return response({lines:[{at:'2026-01-01T10:00:00Z',text:'Writing build.py',said:false},{at:'2026-01-01T10:00:04Z',text:'The deck is too thin. I will widen it.',said:true},...told],listening:jobs[0].status==='working'});
   if(url===`/api/jobs/${jobs[0].id}/message`) { told.push({at:'2026-01-01T10:00:09Z',text:JSON.parse(options.body).text,said:true,you:true,waiting:true}); return response({}); }
   if(url==='/api/catalogue'||url==='/api/workspace/library')return response({items:[],data:{}});
@@ -76,22 +77,20 @@ click('remove');
 assert.match(q('dialog').textContent,/clears this phase/);
 event(q('dialog form'),'submit');
 await wait(220);
-assert.equal(saved().concept.approvalId,null);
-assert.equal(saved().whitebox.approvalId,'ok-block');
-assert.ok(q(stage('whitebox')+' .is-stale'));
+assert.equal(saved().concept.pick,null);
+assert.equal(saved().whitebox.pick,'block');
+assert.equal(saved().whitebox.cards[0].revisions[0].dependencies[0].cardId,'tower');
 q('[data-sb-action="undo"]').click();
 await wait(200);
-assert.equal(saved().concept.approvalId,'ok-tower');
+assert.equal(saved().concept.pick,'tower');
 
 select('tower');
 click('alternative');
 await submit('alternative');
 const alternate = saved().concept.cards.find(c=>c.alternativeOf==='tower');
 click('pick');
-click('approval');
-assert.ok(q('dialog button[value="only"]'));
-await submit('generate');
-// The approved board must finish its debounced save before the agent can start.
+await wait(250);
+q(stage('whitebox')+' [data-sb-action=open-step]').click();
 for (let i=0; i<100 && calls.length===0; i++) await wait(30);
 assert.equal(calls.length,1);
 assert.ok(calls[0].dependencies.some(pin=>pin.cardId===alternate.id));
@@ -119,7 +118,7 @@ assert.match(q('.sb-watch [data-watch-state]').textContent,/Finished/);
 assert.ok(q('.sb-watch footer').hidden);
 assert.equal(saved().whitebox.cards.length,2);
 assert.equal(saved().whitebox.cards[0].id,'block');
-assert.equal(saved().whitebox.approvalId,'ok-block');
+assert.equal(saved().whitebox.pick,'block');
 assert.match(q('[data-sb-action="tokens"]').textContent,/· 65$/);
 // The new version carries the prompt that made it, folded until someone opens it. Imported ones have none.
 assert.equal(root.querySelectorAll('.sb-prompt').length,1);
@@ -138,8 +137,7 @@ assert.match(q('[data-sb-usage]').textContent,/40 cache read/);
 q('dialog [data-sb-action="close"]').click();
 select('tower');
 click('pick');
-click('approval');
-await submit('only');
+await wait(250);
 assert.equal(calls.length,1);
-assert.match(q('.sb-toast').textContent,/No new job started/);
-console.log('PASS dependent removal, approval with an existing draft, live progress, token history, approve only');
+assert.equal(saved().concept.pick,'tower');
+console.log('PASS dependent removal, live progress, token history, pick only');
