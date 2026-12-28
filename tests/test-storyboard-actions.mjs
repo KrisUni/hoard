@@ -72,7 +72,7 @@ await click('.sb-overview [data-sb-action=stage]'); assert.ok(q('.sb-viewport'))
 const top=stage=>parseFloat(q(`[data-sb-section=${stage}]`).style.top), open=top('whitebox');
 reduced=false; animated=[];
 await click('[data-sb-action=fold][data-sb-value=concept]');
-assert.ok(q('[data-sb-section=concept]').classList.contains('is-folded')); assert.equal(q('.sb-fold-caption').textContent,'The chosen one');
+assert.ok(q('[data-sb-section=concept]').classList.contains('is-folded')); assert.equal(q('.sb-fold-caption').textContent,'a');
 assert.equal(top('whitebox'),72); assert.ok(open>72);
 assert.ok(q('[data-sb-section=whitebox]').classList.contains('is-active'),'the next open phase is the active one');
 assert.ok(animated.includes('whitebox')&&animated.includes('sb-phase-content'));

@@ -188,7 +188,8 @@ const replaceAll = (frame, ids, opts = {}, choices = {}) => { const plan = repla
 {
   const concept = phase();
   concept.cards[1].revisions.push(rev('pillar-2')); concept.cards[1].revisionId = 'pillar-2';
-  const build = { cards: [], approvals: [{ id: 'b1', cardId: 'x', revisionId: 'x-1', dependencies: [{ boardId: 'board', stage: 'concept', cardId: 'pillar', revisionId: 'pillar-1' }] }], approvalId: 'b1' };
+  concept.pickInfo={revisionId:'pillar-1',by:'person'};
+  const build = { pick:'x',cards:[{id:'x',revisionId:'x-1',revisions:[{id:'x-1',dependencies:[{boardId:'board',stage:'concept',cardId:'pillar',revisionId:'pillar-1'}]}]}], approvals: [{ id: 'b1', cardId: 'x', revisionId: 'x-1', dependencies: [{ boardId: 'board', stage: 'concept', cardId: 'pillar', revisionId: 'pillar-1' }] }], approvalId: 'b1' };
   const board = { id: 'board', frames: { concept, build } };
   const child = { id: 'child', title: 'Pillar detail', parent: { boardId: 'board', stage: 'concept', cardId: 'pillar', revisionId: 'pillar-1' } };
   const { copies } = createAlternative(concept, ['pillar'], { stamp: 't0', makeId });
@@ -199,8 +200,8 @@ const replaceAll = (frame, ids, opts = {}, choices = {}) => { const plan = repla
   const impact = mergeImpact(ctx, [incoming, pillarCard]);
   const pillar = impact.find((e) => e.card.id === 'pillar');
   assert.deepEqual([pillar.pick, pillar.approved, pillar.downstream, pillar.children, pillar.jobs, pillar.shown, pillar.approvedVersion], [true, true, ['Build'], ['Pillar detail'], 1, 2, 1]);
-  assert.ok(impactWords(pillar).includes('holds the approval of this phase on v1 (v2 is shown)'), '21-D: the approved revision is named');
-  assert.ok(impactWords(pillar).includes('Build is approved on v1'));
+  assert.ok(impactWords(pillar).includes('is picked for this phase on v1 (v2 is shown)'), '21-D: the approved revision is named');
+  assert.ok(impactWords(pillar).includes('Build is picked on v1'));
   assert.equal(holdsSomething(impact.find((e) => e.card === incoming)), false, 'a finished job does not count');
   const pairs = resolvePlan(concept, replacePlan(concept, [incoming.id]));
   assert.deepEqual(mergeBlockers(pairs, impact), ['An agent job is still working on pillar. Wait for it or cancel it.']);

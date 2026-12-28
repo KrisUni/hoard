@@ -161,9 +161,9 @@ class GateControlTest(unittest.TestCase):
         frame = self.board["frames"]["g_copy"]
         frame["cards"] = [{"id":"model","revisionId":"r","revisions":[{"id":"r"}]}]
         pin = dict(boardId="test",stage="g_copy",cardId="model",revisionId="r",cardOnly=True)
-        frame["passed"] = dict(cardId="model",revisionId="r",dependencies=[])
+        frame["pick"] = "model"
         self.assertFalse(boards.stale({"dependencies":[pin]}))
-        frame["passed"]["dependencies"].append(dict(pin,stage="missing"))
+        frame["cards"][0]["revisions"].append({"id":"new"})
         self.assertTrue(boards.stale({"dependencies":[pin]}))
 
     def test_lock_blocks_dispatch_skip_and_crossing_in_both_directions(self):
@@ -181,14 +181,14 @@ class GateControlTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.codex.call("gate_command",{**self.request,**args})
         f = self.board["frames"]["whitebox"]
-        f.update(pick="p",approvalId="ok",approvals=[dict(id="ok",cardId="p",revisionId="r")])
+        f.update(pick="p",pickInfo=dict(by="person",revisionId="r"))
         f["cards"].append(dict(id="p",revisionId="r",revisions=[{"id":"r"}]))
         save()
         self.assertEqual(self.state.jobs.handle("POST","/api/jobs",request)["status"],"queued")
         f["cards"][-1].update(revisionId="s",revisions=[{"id":"r"},{"id":"s"}])
         save()
         with self.assertRaisesRegex(ValueError,"locked"):
-            self.state.jobs.handle("POST","/api/jobs",dict(request,requestId="2"*32))
+            self.state.jobs.handle("POST","/api/jobs",dict(request,requestId="2"*32,dependencies=[dict(boardId="test",stage="whitebox",cardId="p",revisionId="s")]))
 
     def save_board(self):
         ws = self.state.workspace
@@ -393,5 +393,4 @@ class GateControlTest(unittest.TestCase):
         self.state.jobs.handle("POST", "/api/jobs", body)
         frame["cards"][-1].update(revisionId="s", revisions=[{"id": "r"}, {"id": "s"}])
         self.save_board()
-        with self.assertRaisesRegex(ValueError, "input changed"):
-            self.codex.call("claim", {"job_id": job_id})
+        self.codex.call("claim", {"job_id": job_id})  # the named draft is still available

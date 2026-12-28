@@ -109,7 +109,7 @@ await wait(500); await mount(); await open('saved');
 near(camera(),moved,'after a reload');
 
 // A scroll into another phase, a zoom and a fit save nothing. Right after an outside change they do not stop later ones.
-await start(); state.data.boards[0].frames.concept.approvals=[{id:'ok',cardId:'s',revisionId:'s1',checks:{},dependencies:[],snapshot:{caption:'s',revision:{id:'s1',url:'/s.png'},notes:[]}}]; state.data.boards[0].frames.concept.approvalId='ok';
+await start(); state.data.boards[0].frames.concept.approvals=[{id:'ok',cardId:'s',revisionId:'s1',checks:{},dependencies:[],snapshot:{caption:'s',revision:{id:'s1',url:'/s.png'},notes:[]}}]; state.data.boards[0].frames.concept.pick='s';
 await mount(); await open('saved');
 const outside=caption=>{state=structuredClone(state);state.revision++;onServer('saved').frames.concept.cards[0].caption=caption;onServer('saved').stage='concept';state.data.activeBoard='fresh';};
 outside('First');

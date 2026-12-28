@@ -195,18 +195,18 @@ def place_label(place):
 
 
 def place_lines(place):
-    """What the panel says about one card: the version shown on the board and its approval."""
+    """What the panel says about one card: the version shown on the board and its pick."""
     shown = place.get("currentRevision")
-    approved = place.get("approvedRevision")
+    picked = place.get("pickedRevision")
     lines = [place_label(place)]
-    if place.get("shownApproved"):
-        lines.append(f"Shown: V{shown} · Approved")
-    elif approved:
-        lines.append(f"Shown: V{shown} · Draft. Approved: V{approved}")
-    elif place.get("approvedHere"):
-        lines.append(f"Shown: V{shown} · Draft. An earlier version is approved")
+    if place.get("shownPicked"):
+        lines.append(f"Shown: V{shown} · Picked")
+    elif picked:
+        lines.append(f"Shown: V{shown} · Draft. Picked: V{picked}")
+    elif place.get("pickedHere"):
+        lines.append(f"Shown: V{shown} · Draft. An earlier version is picked")
     else:
-        lines.append(f"Shown: V{shown} · Draft. Nothing approved yet" if shown else "No revision yet")
+        lines.append(f"Shown: V{shown} · Draft. Nothing picked yet" if shown else "No revision yet")
     if place.get("proposals"):
         count = place["proposals"]
         lines.append(f"{count} saved 3D review{'s' if count != 1 else ''} with proposed changes")
@@ -433,7 +433,7 @@ def plan_step_lines(planned, missing="not in this file"):
     lines = []
     for index, step in enumerate(planned):
         count = sum(1 for row in step["rows"] if row["apply"])
-        lines.append(f"{step_label(step, index)}: {count} to apply" + ("" if step.get("approved") else " (not approved)"))
+        lines.append(f"{step_label(step, index)}: {count} to apply" + ("" if step.get("picked") else " (not picked)"))
         lines += ["  " + line for line in plan_lines(step["rows"], missing)]
     return lines
 

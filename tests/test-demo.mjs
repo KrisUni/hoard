@@ -9,7 +9,7 @@ const board = almosBoard(models);
 assert.deepEqual(board.gates.map(g=>g.kind),['concept','palette','style_sheet','whitebox','geometry','texturing','animation']);
 assert.equal(board.stage,'animation');
 for (const [stage,frame] of Object.entries(board.frames)) {
-  assert.equal(frame.approvalId,stage === 'animation' ? null : 'example-'+stage);
+  assert.equal(frame.pickInfo.by,'demo');
   // The recorded inputs are the ones a run of this gate would use.
   const [card] = frame.cards;
   assert.deepEqual(card.revisions[0].dependencies,

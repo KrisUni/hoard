@@ -6,13 +6,13 @@ import { cardTimeline } from '../web/timeline.js';
 const t = (location) => ({ location, rotation: [1, 0, 0, 0], scale: [1, 1, 1] });
 const review = { transforms: [{ object: 'Bridge', original: t([0, 0, 0]), proposed: t([1, 0, 0]) }] };
 const board = { id: 'east', frames: {
-  build: { approvalId: 'ap1', approvals: [{ id: 'ap1', cardId: 'bridge', revisionId: 'b1' }], cards: [
+  build: { pick:'bridge',pickInfo:{revisionId:'b1',by:'person'}, approvalId: 'ap1', approvals: [{ id: 'ap1', cardId: 'bridge', revisionId: 'b1' }], cards: [
     { id: 'bridge', caption: 'Bridge', revisionId: 'b2', revisions: [{ id: 'b1', spatial3d: review }, { id: 'b2', spatial3d: { pins: [{}] } }, { id: 'b3', spatial3d: review }] },
     { id: 'note', kind: 'note', revisions: [{ id: 'n1', spatial3d: review }] }] },
   game: { cards: [{ id: 'tower', caption: 'Tower', revisionId: 't1', revisions: [{ id: 't1', spatial3d: review }] }] } } };
 
 // Only revisions with proposed transforms, notes skipped; approval and current revision marked.
-assert.deepEqual(reviewSteps(board).map((s) => [s.stage, s.card, s.version, s.count, s.approved, s.current]),
+assert.deepEqual(reviewSteps(board).map((s) => [s.stage, s.card, s.version, s.count, s.picked, s.current]),
   [['build', 'bridge', 1, 1, true, false], ['build', 'bridge', 3, 1, false, false], ['game', 'tower', 1, 1, false, true]]);
 assert.deepEqual(reviewSteps(board, ['game']).map((s) => s.card), ['tower']);
 assert.throws(() => checkSteps([]), /at least one/);

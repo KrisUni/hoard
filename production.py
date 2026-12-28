@@ -147,20 +147,14 @@ def authorize(db, job, document):
         if key in flow.get("skip", []) and not gate.get("locked"):
             continue
         frame = board["frames"][key]
-        approval = next((a for a in frame.get("approvals", []) if a.get("id") == frame.get("approvalId")), None)
-        required = (gate.get("locked") or flow.get("policy") == "every" or
-                    (gate.get("review") and flow.get("policy") != "none"))
-        decision = approval if required else frame.get("passed") or approval
-        person = gate.get("locked") or flow.get("policy") == "every"  # an approval by a chat is not enough here
-        if not decision or (required and decision.get("automatic")) or (person and decision.get("by")):
-            raise ValueError(f"Review {gate['label']} before continuing.")
-        card = registry.card(board["id"], key, decision["cardId"])
-        if (not card or card.get("revisionId") != decision["revisionId"] or registry.stale(decision)
-                or (required and frame.get("pick") != card["id"])):
-            raise ValueError(f"The source for {gate['label']} changed. Review it first.")
-        revision = next((r for r in card["revisions"] if r["id"] == decision["revisionId"]), {})
-        if revision.get("earlier") or (revision.get("assessment") or {}).get("passed") is False:
-            raise ValueError("An unfinished or failed assessment cannot advance this run.")
+        from picks import eligible, picked
+        revision = picked(frame)
+        actor = (frame.get("pickInfo") or {}).get("by")
+        required = (gate.get("review") or board.get("finalReview") and key == order[-1]) and flow.get("policy") != "none"
+        if (not revision or (gate.get("locked") and actor != "person")
+                or (required or flow.get("policy") == "every") and actor not in ("person","agent")
+                or actor != "person" and (not eligible(revision) or registry.stale(revision))):
+            raise ValueError(f"Pick a finished version of {gate['label']} before continuing.")
     job["plan"] = path
 
 

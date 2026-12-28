@@ -2,9 +2,9 @@
 // Library mounts this as one view beside its collections of source files.
 import { usageLines } from './unreal.js';
 
-const STATE_LABELS = { approved: 'Approved', changes_pending: 'Draft changes', needs_review: 'Needs review',
+const STATE_LABELS = { picked: 'Picked', newer_input: 'Newer input available',
   draft: 'Draft', unplaced: 'Not on a board' };
-const STATE_ORDER = ['needs_review', 'changes_pending', 'draft', 'approved', 'unplaced'];
+const STATE_ORDER = ['newer_input', 'draft', 'picked', 'unplaced'];
 const ROLE_LABELS = { concept_art: 'Concept art', image: 'Image', blender_source: 'Blender source',
   blender_object: 'Blender object', source_mesh: 'Source mesh', preview_3d: '3D preview', unreal: 'Unreal',
   material: 'Material', texture: 'Texture', animation: 'Animation', vfx: 'VFX', capture: 'Capture', archive: 'Archive',
@@ -97,7 +97,7 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
     const full = detail?.id === asset.id ? detail : null;
     const facts = [(full || asset).locked && 'Locked', asset.type, asset.phaseLabel, asset.activeBranch && `Active branch: ${asset.activeBranch}`,
       asset.currentRevision && `${version(asset.currentRevision)} current`,
-      asset.approvedRevision && `${version(asset.approvedRevision)} approved`,
+      asset.pickedRevision && `${version(asset.pickedRevision)} picked`,
       `${asset.revisions} revision${asset.revisions === 1 ? '' : 's'}`].filter(Boolean).join(' · ');
     let body = '<p class="hc-muted">Loading details…</p>';
     if (full) {
@@ -148,7 +148,7 @@ export function createAssetView({ request, esc, render, openOnBoard, notify }) {
 
   function relation(d, i, editable = false) {
     const manual = d.origin === 'manual';
-    const origin = manual ? 'Manual' : d.role === 'approval_input' ? 'Pinned' : 'Derived';
+    const origin = manual ? 'Manual' : d.role === 'draft_input' ? 'Pinned' : 'Derived';
     return `<li><button type="button" class="ha-link" data-ha-asset="${esc(d.asset)}">${esc(d.name || 'Asset')}</button>
       <small>${origin} · ${esc(DEPENDENCY_LABELS[d.role] || d.role)}</small>
       ${manual && editable ? `<button type="button" data-ha-act="remove-dependency" data-ha-index="${i}">Remove</button>` : ''}</li>`;

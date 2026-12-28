@@ -2,7 +2,7 @@
 Nothing runs until a menu item is chosen, and nothing here saves a level or an asset.
 
 Hoard menu (Level Editor main menu):
-  Status of selection   which Hoard card each selected actor's asset belongs to, and its approval state
+  Status of selection   which Hoard card each selected actor's asset belongs to, and its pick state
   Send level to Hoard   the actors that use /Game assets (with transforms) and the level's cameras
   Run captures          the captures requested in Hoard: a temporary scene capture at each board camera, sent back
                         as a draft image with a report; the capture actor is removed again

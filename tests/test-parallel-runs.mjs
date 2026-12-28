@@ -37,6 +37,7 @@ globalThis.fetch=async(path,opt={})=>{
   else if(path==='/api/catalogue') data={items:[]};
   else if(path==='/api/workspace/library') data={data:{}};
   else if(path==='/api/previews') data={sources:{},previews:{}};
+  else if(path==='/api/jobs/preview')return {ok:true,json:async()=>({versions:[{caption:'Art',version:1,role:'build'}]})};
   else if(path==='/api/jobs') data={jobs};
   else if(path.endsWith('/cancel')) data={status:'cancelled'};
   return {ok:true,json:async()=>structuredClone(data)};
@@ -94,10 +95,10 @@ assert.equal(frames().whitebox.otherRuns,undefined);
 q(`.sb-run-bar [data-sb-action=cancel-step]`).click();
 await until(()=>!frames().whitebox.run,'cancel removes it');
 
-// Without a chosen concept the palette would be made from a file name, so it does not start.
+// With a single unpicked draft the server offers its exact version before dispatch.
 editor.goToMap(); q('[data-map-board="older"]').click(); await wait();
 open('palette'); await wait();
-assert.ok(!root.querySelector('dialog')?.open);
-assert.match(q('.sb-toast').textContent,/Choose a concept first/);
+assert.ok(root.querySelector('dialog')?.open);
+assert.match(q('[data-resolved]').textContent,/Art · v1/);
 assert.equal(launched.length,4);
 console.log('PASS chosen concept, whole thread, parallel runs, one failure, retry and cancel');

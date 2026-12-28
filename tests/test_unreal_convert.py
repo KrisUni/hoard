@@ -123,11 +123,11 @@ class UnrealConvertTest(unittest.TestCase):
 
     def test_status_lines(self):
         lines = convert.status_lines({"paths": [
-            {"path": "/Game/Props/SM_Bridge", "actors": ["Bridge_1"], "assets": [{"name": "Bridge", "status": "changes_pending", "placements": [
-                {"boardTitle": "Harbor", "stageLabel": "Build", "cardName": "Bridge", "currentRevision": 4, "approvedRevision": 3}]}]},
+            {"path": "/Game/Props/SM_Bridge", "actors": ["Bridge_1"], "assets": [{"name": "Bridge", "status": "draft", "placements": [
+                {"boardTitle": "Harbor", "stageLabel": "Build", "cardName": "Bridge", "currentRevision": 4, "pickedRevision": 3}]}]},
             {"path": "/Game/Props/SM_Rock", "actors": [], "assets": []}]})
-        self.assertIn("    Bridge: Draft changes", lines)
-        self.assertIn("    · Harbor / Build / Bridge: v4 shown, v3 approved", lines)
+        self.assertIn("    Bridge: Draft", lines)
+        self.assertIn("    · Harbor / Build / Bridge: v4 shown, v3 picked", lines)
         self.assertTrue(any("Not linked" in line for line in lines))
         self.assertEqual(convert.status_lines({}), ["Select actors in the level first."])
 

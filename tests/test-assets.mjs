@@ -6,15 +6,15 @@ globalThis.window=window; globalThis.document=document; globalThis.CustomEvent=w
 globalThis.CSS={escape:s=>s};
 
 const summary=(id,name,extra)=>({id,name,type:'Environment',status:'draft',phase:'concept',phaseLabel:'Concept',currentRevision:1,
-  approvedRevision:null,revisions:1,placements:1,representations:['concept_art'],updated:'2026-01-0'+id.length+'T00:00:00Z',thumbnail:'/drafts/'+id+'.png',...extra});
-let assets=[summary('a','Fallen bell tower',{status:'approved',approvedRevision:1}),
-  summary('bb','Crossing blockout',{phase:'whitebox',phaseLabel:'Whitebox',status:'changes_pending',currentRevision:2,approvedRevision:1,revisions:2,thumbnail:null,activeBranch:'A · Ancient stone'}),
-  summary('ccc','Stone kit',{type:'Prop',status:'needs_review'})];
+  pickedRevision:null,revisions:1,placements:1,representations:['concept_art'],updated:'2026-01-0'+id.length+'T00:00:00Z',thumbnail:'/drafts/'+id+'.png',...extra});
+let assets=[summary('a','Fallen bell tower',{status:'picked',pickedRevision:1}),
+  summary('bb','Crossing blockout',{phase:'whitebox',phaseLabel:'Whitebox',status:'draft',currentRevision:2,pickedRevision:1,revisions:2,thumbnail:null,activeBranch:'A · Ancient stone'}),
+  summary('ccc','Stone kit',{type:'Prop',status:'newer_input'})];
 const detail=id=>({...assets.find(a=>a.id===id),
-  placements:[{board:'east',boardTitle:'East approach',stage:'whitebox',stageLabel:'Whitebox',card:'card-'+id,status:'changes_pending',currentRevision:2},
+  placements:[{board:'east',boardTitle:'East approach',stage:'whitebox',stageLabel:'Whitebox',card:'card-'+id,status:'draft',currentRevision:2},
     {board:'east',boardTitle:'East approach',stage:'whitebox',stageLabel:'Whitebox',card:'alt-'+id,status:'draft',currentRevision:3,branch:'B · Rope'}],
   representationList:[{role:'blender_object',ref:{file:'EastBridge.blend',object:'Bridge_Main'},origin:'manual'},{role:'preview_3d',ref:{url:'/drafts/x.glb'},label:'Bridge',revision:2,origin:'derived'}],
-  dependencies:[{asset:'a',name:'Fallen bell tower',role:'approval_input',origin:'derived'},
+  dependencies:[{asset:'a',name:'Fallen bell tower',role:'draft_input',origin:'derived'},
     {asset:'a',name:'Fallen bell tower',role:'uses',origin:'manual'}],dependents:[],impact:[{asset:'ccc',name:'Stone kit'}],
   revisionHistory:[{number:1,title:'First',author:'person',created:'2026-01-01T00:00:00Z'},{number:2,title:'Second',author:'agent',created:'2026-01-02T00:00:00Z'}],
   preview:{status:'ready',glb:'/drafts/x.glb',views:{front:'/drafts/f.png',side:'/drafts/s.png',top:'/drafts/t.png'},stats:{triangles:384,bounds:{dimensions:[6,2,3.15]}}}});
@@ -46,7 +46,7 @@ const choose=async(s,value)=>{const el=q(s);pick(el,value);root.onchange(event(e
 await click('[data-nav=hoard]');
 assert.equal(q('.hc-heading h2').textContent,'Hoard assets');
 assert.deepEqual([...root.querySelectorAll('[data-ha-asset]')].map(e=>e.dataset.haAsset),['ccc','bb','a']);
-assert.equal(q('[data-ha-asset=bb] .ha-state').textContent,'Draft changes');
+assert.equal(q('[data-ha-asset=bb] .ha-state').textContent,'Draft');
 assert.equal(q('[data-ha-asset=a] img').getAttribute('src'),'/drafts/a.png');
 assert.equal(root.querySelector('[data-ha-asset=bb] img'),null);
 
@@ -55,7 +55,7 @@ assert.deepEqual([...root.querySelectorAll('[data-ha-asset]')].map(e=>e.dataset.
 await choose('[data-ha-filter=type]','');
 await choose('[data-ha-filter=sort]','status');
 assert.deepEqual([...root.querySelectorAll('.hc-grid [data-ha-asset]')].map(e=>e.dataset.haAsset),['ccc','bb','a']);
-await choose('[data-ha-filter=status]','approved');
+await choose('[data-ha-filter=status]','picked');
 assert.deepEqual([...root.querySelectorAll('.hc-grid [data-ha-asset]')].map(e=>e.dataset.haAsset),['a']);
 await choose('[data-ha-filter=status]','');
 root.oninput(event(Object.assign(q('.hc-search'),{value:'blockout'})));await new Promise(r=>setTimeout(r,200));
@@ -68,7 +68,7 @@ for (const expected of ['East approach · Whitebox · Asset V2','Active branch: 
   assert.ok(text.includes(expected),'missing '+expected+' in '+text);
 assert.equal(root.querySelectorAll('.ha-views img').length,3);
 await click('[data-ha-act=open]');
-assert.deepEqual(opened,[{board:'east',boardTitle:'East approach',stage:'whitebox',stageLabel:'Whitebox',card:'card-bb',status:'changes_pending',currentRevision:2}]);
+assert.deepEqual(opened,[{board:'east',boardTitle:'East approach',stage:'whitebox',stageLabel:'Whitebox',card:'card-bb',status:'draft',currentRevision:2}]);
 
 // Rename and change type through the registry. Other Library writes are untouched.
 await click('[data-ha-act=rename]');
@@ -93,7 +93,7 @@ q('[data-ha-form] [name=path]').value='/Game/Archtree/Bridge';
 await save();
 assert.deepEqual(posts.at(-1),['bb/representations',{role:'unreal',ref:{path:'/Game/Archtree/Bridge'},label:''}]);
 assert.equal(root.querySelectorAll('[data-ha-act=remove-dependency]').length,1);
-assert.ok(q('.ha-detail').textContent.includes('Pinned · approval input'));
+assert.ok(q('.ha-detail').textContent.includes('Pinned · draft input'));
 await click('[data-ha-act=add-dependency]');
 assert.ok(q('[data-ha-form]').textContent.includes('Stone kit'));
 assert.equal(root.querySelector('[name=asset] option[value=bb]'),null);

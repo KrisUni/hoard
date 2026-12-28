@@ -24,7 +24,7 @@ const pin=(stage,cardId,extra)=>({boardId:'b',stage,cardId,revisionId:cardId+'-1
 const card=(id,url,dependencies,x=0)=>({id,kind:'draft',caption:id,x,y:0,w:280,h:150,revisionId:id+'-1',revisions:[{id:id+'-1',title:id,url,...(dependencies&&{dependencies})}]});
 const approve=(frame,c,dependencies=[])=>{
   const id='ok-'+c.id;
-  frame.approvals.push({id,cardId:c.id,revisionId:c.revisionId,checks:{},dependencies,snapshot:{caption:c.caption,revision:c.revisions[0],notes:[]}});
+  (frame.approvals ||= []).push({id,cardId:c.id,revisionId:c.revisionId,dependencies,snapshot:{caption:c.caption,revision:c.revisions[0],notes:[]}});
   return id;
 };
 const board=gates.install({id:'b',recipe:'asset',title:'Knight',brief:''},gates.template('prop'));
@@ -36,7 +36,7 @@ const W1=card('W1','/w1.glb',[pin('concept','A')]);
 W1.revisions[0].modelStats={parts:2,names:['Helmet','Sword']};
 const G1=card('G1','/g1.glb',[pin('whitebox','W1'),pin('concept','A')]);
 Object.assign(f.concept,{cards:[A,B],pick:'A',approvalId:approve(f.concept,A)});
-Object.assign(f.whitebox,{cards:[W1],pick:'W1',approvalId:approve(f.whitebox,W1,[pin('concept','A')])});
+W1.revisions[0].dependencies=[pin('concept','A')]; Object.assign(f.whitebox,{cards:[W1],pick:'W1'});
 Object.assign(f.geometry,{cards:[G1],pick:'G1',approvalId:approve(f.geometry,G1,G1.revisions[0].dependencies)});
 
 // Pure rules, on a copy.
@@ -48,25 +48,23 @@ Object.assign(f.geometry,{cards:[G1],pick:'G1',approvalId:approve(f.geometry,G1,
   const folded=on(); folded.delete('whitebox');
   assert.deepEqual(strings(b,folded).map(s=>s.from.cardId+'>'+s.to.cardId),['A>G1'],'a string skips a folded gate');
   b.frames.whitebox.cards.push(card('W2','/w2.glb',[pin('concept','B')]));
-  followPath(b,'whitebox','W2');
-  assert.deepEqual(b.gates.map(g=>b.frames[g.id].pick),['B','W2',null,null,null]);
-  assert.deepEqual(b.gates.slice(0,3).map(g=>b.frames[g.id].approvalId),[null,null,null]);
-  // An upload without inputs is connected by the arrow a person draws, or by its own approval.
+  assert.equal(followPath(b,'whitebox','W2').get('concept'),'B');
+  assert.deepEqual(b.gates.map(g=>b.frames[g.id].pick),['A','W1','G1',null,null]);
   b.frames.geometry.cards.push(card('U','/u.glb'));
   b.links=[{id:'l',from:{stage:'whitebox',cardId:'W2'},to:{stage:'geometry',cardId:'U'}}];
   followPath(b,'whitebox','W2');
-  assert.equal(b.frames.geometry.pick,'U');
+  assert.equal(followPath(b,'geometry','U').get('whitebox'),'W2');
   followPath(b,'geometry','G1');
   assert.deepEqual(b.gates.map(g=>b.frames[g.id].pick),['A','W1','G1',null,null]);
-  assert.deepEqual(b.gates.slice(0,3).map(g=>b.frames[g.id].approvalId),['ok-A','ok-W1','ok-G1'],'approvals come back with their path');
+  assert.equal(b.frames.whitebox.pick,'W1');
   // A run keeps the picked card as an input and saves the reference it was given after it.
   b.frames.geometry.cards.push(card('G2','/g2.glb',[pin('whitebox','W1'),pin('whitebox','W2')]));
   assert.deepEqual(ends().filter(end=>end.includes('>G2')),['W2>G2'],'one string per gate, from the last input');
   followPath(b,'geometry','G2');
-  assert.equal(b.frames.whitebox.pick,'W2','the path follows the reference');
+  assert.equal(followPath(b,'geometry','G2').get('whitebox'),'W2');
   // Up and Down along a string. At a fork the lit path wins.
   const next=(stage,cardId,step)=>nextOnPath(b,on(),{stage,cardId},step)?.cardId;
-  assert.deepEqual([next('concept','B',1),next('whitebox','W2',1),next('geometry','G2',-1)],['W2','G2','W2']);
+  assert.deepEqual([next('concept','B',1),next('whitebox','W2',1),next('geometry','G2',-1)],['W2','U','W2']);
   followPath(b,'geometry','U');
   assert.equal(next('whitebox','W2',1),'U');
   assert.deepEqual([next('geometry','U',1),next('concept','B',-1)],[undefined,undefined],'nothing past an end');
@@ -205,7 +203,7 @@ await until(()=>jobs.length===2 && frames().whitebox.run?.job===jobs[1].id,'repl
 releasePoll();
 // Looking at the other concept while it works does not disturb it.
 await tap('B');
-assert.deepEqual(picks(),['B',null,null]);
+assert.deepEqual(picks(),['A','W1','G1']);
 assert.equal(frames().whitebox.run.error,undefined,'an old poll cannot interrupt the replacement');
 Object.assign(jobs[1],{status:'ready',results:[{name:'W2.glb',url:'/drafts/w2.glb',modelStats:{parts:1,names:['Helmet']}}]});
 await until(()=>frames().whitebox.cards.length===2,'the alternate arrives');
@@ -215,31 +213,13 @@ assert.equal(made.alternativeOf,'W1');
 assert.equal(made.revisions[0].jobId,jobs[1].id);
 assert.equal(q(`[data-sb-card="${made.id}"] .sb-missing`).textContent,'Missing: Sword');
 assert.equal(made.revisions[0].earlier,undefined);
-assert.deepEqual(picks(),['B',null,null],'a result for another path does not join this one');
+assert.deepEqual(picks(),['A','W1','G1'],'a result for another path does not join this one');
 
-// Its path shares the concept, has no geometry yet, and leaves the first path approved.
+// Only a direct pick changes a gate.
 await tap(made.id);
-assert.deepEqual(picks(),['A',made.id,null]);
-assert.equal(frames().concept.approvalId,'ok-A'); assert.equal(frames().whitebox.approvalId,null);
-assert.match(q('[data-sb-card="W1"] .sb-overlays').textContent,/Approved/);
-assert.match(q('[data-sb-card="G1"] .sb-overlays').textContent,/Approved/,'off the lit path it still counts as approved');
-q('[data-sb-section=whitebox] [data-sb-action=approval]').click();
-assert.match(q('dialog .sb-warning').textContent,/Sword/);
-for(const e of root.querySelectorAll('dialog [name=check]'))e.checked=true;
-await submit();
-const second=frames().whitebox.approvalId;
-assert.ok(second && second!=='ok-W1');
-
-// Both paths keep their own approvals.
-await tap('G1');
 assert.deepEqual(picks(),['A','W1','G1']);
-assert.deepEqual(['concept','whitebox','geometry'].map(id=>frames()[id].approvalId),['ok-A','ok-W1','ok-G1']);
-// Only the card in use looks approved. The other one says when it was.
-const badge=id=>{const el=q(`[data-sb-card="${id}"]`);return [el.querySelector('.sb-overlays .sb-chip').textContent,el.classList.contains('is-approved'),el.getAttribute('aria-label').split(', ').at(-1)]};
-assert.deepEqual(badge('W1'),['Approved',true,'approved']);
-assert.deepEqual(badge(made.id),['Approved earlier',false,'approved earlier']);
-await tap(made.id);
-assert.equal(frames().whitebox.approvalId,second);
+q('[data-sb-section=whitebox] [data-sb-action=pick]').click(); await wait(250);
+assert.deepEqual(picks(),['A',made.id,'G1']);
 q('[data-sb-section=geometry] [data-sb-action=open-step]').click(); await wait();
 assert.match(q('dialog h2').textContent,/geometry/i,'this path can make its own geometry');
 assert.ok(!q('dialog details.sb-advanced').hasAttribute('open'));
@@ -268,7 +248,7 @@ Object.assign(edited.frames.concept,{cards:[E],pick:'E',approvalId:approve(edite
 E.revisions=['E-0','E-1','E-2'].map(id=>({id,title:id,url:'/e.png'})); E.revisionId='E-2';
 E.revisions.forEach(({id},i)=>{
   const c=card('from-'+id,'/x.glb',null,i*400);
-  edited.frames.whitebox.cards.push(c);
+  c.revisions[0].dependencies=[{boardId:'edited',stage:'concept',cardId:'E',revisionId:id}]; edited.frames.whitebox.cards.push(c);
   approve(edited.frames.whitebox,c,[{boardId:'edited',stage:'concept',cardId:'E',revisionId:id,cardOnly:true}]);
 });
 state={revision:1,data:{activeBoard:'edited',boards:[edited]}};
@@ -276,7 +256,7 @@ document.body.innerHTML='<main></main>';
 const page=document.querySelector('main');
 await mountStoryboard(page,{loadLive3d:async()=>({modelSnapshot:async()=>{throw Error('no 3D here')}})});
 page.querySelector('[data-map-board=edited]').click(); await wait();
-const review=id=>/Needs review/.test(page.querySelector(`[data-sb-card="from-${id}"] .sb-overlays`).textContent);
-assert.deepEqual(['E-0','E-1','E-2'].map(review),[true,false,false]);
+const review=id=>/Newer input available/i.test(page.querySelector(`[data-sb-card="from-${id}"] .sb-overlays`).textContent);
+assert.deepEqual(['E-0','E-1','E-2'].map(review),[true,true,false]);
 console.log('PASS strings, paths, Alternate, switching during a job and approvals per path');
 process.exit(0);

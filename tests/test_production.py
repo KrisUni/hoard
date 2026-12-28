@@ -257,19 +257,18 @@ print(json.dumps(dict(type='result', result='Done')), flush=True)
         board = self.board
         board["gates"][0]["review"] = True
         frame = board["frames"]["whitebox"]
-        frame.update(pick="first", passed=dict(cardId="first", revisionId="v1", automatic=True))
+        frame.update(pick="first", pickInfo=dict(by="range", revisionId="v1"))
         frame["cards"].append(dict(id="first", revisionId="v1", revisions=[dict(id="v1")]))
         board["flow"] = dict(id="range", path=["geometry"], plan=["whitebox","geometry"], budget=1)
         job = dict(stage="geometry", board="test", runId="range", _gateRun=True)
         doc = dict(data=dict(boards=[board]))
         with self.jobs._connect() as db:
-            with self.assertRaisesRegex(ValueError, "Review whitebox"):
+            with self.assertRaisesRegex(ValueError, "Pick a finished version of whitebox"):
                 production.authorize(db, job, doc)
-            frame.update(approvalId="ok", approvals=[dict(id="ok", cardId="first", revisionId="v1")])
+            frame.update(pickInfo=dict(by="person", revisionId="v1"))
             production.authorize(db, job, doc)
             frame["cards"][-1]["revisionId"] = "v2"
-            with self.assertRaisesRegex(ValueError, "source"):
-                production.authorize(db, job, doc)
+            production.authorize(db, job, doc)  # browsing is independent
             with self.assertRaisesRegex(ValueError, "authorized"):
                 production.authorize(db, dict(job, stage="g_copy"), doc)
 

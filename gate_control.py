@@ -1,6 +1,4 @@
-"""Single runs, gate edits and approvals are done on the server. Ranges, moves, review and suggestions stay with the editor.
-Only a person can approve work, or let chats do it per board. A chat's approval never counts for a locked gate. Queued editor commands expire if the board stays closed.
-"""
+"""Board commands for paired clients. Locked gates require a direct personal pick."""
 import hashlib
 import json
 import re
@@ -90,7 +88,7 @@ def _summary(board, db, worker, progress, *, details=False, gate=None):
                 entry["review"] = agent_context.fields(rev, "notes", "cues", "time", "assessment", "spatial3d",
                                                         "lighting", "markup", "dependencies", "modelStats")
             cards.append(entry)
-        revision = next((c["revision_id"] for c in cards if c["id"] == f.get("pick")), None)
+        revision = (f.get("pickInfo") or {}).get("revisionId") or next((c["revision_id"] for c in cards if c["id"] == f.get("pick")), None)
         visible = visible_run(run.get("job") or active.get(g["id"]))
         others = [visible_run(other.get("job")) for other in f.get("otherRuns", [])]
         extra = {}
@@ -99,12 +97,10 @@ def _summary(board, db, worker, progress, *, details=False, gate=None):
             extra.update(agent_context.fields(g, "instructions", "checks"))
             # What an agent gets for this gate. instructions is empty while it follows the default.
             extra["prompt"] = g.get("instructions") or DEFAULTS["prompts"].get(g["kind"], "")
-            extra["approvals"] = [agent_context.fields(a, "id", "cardId", "revisionId", "checks", "rationale", "by")
-                                  for a in f.get("approvals", [])]
         return {**extra, "id": g["id"], "locked": bool(g.get("locked")), "name": g["label"], "tool": g["kind"],
                 "review": g.get("review") or bool(board.get("finalReview") and g == gates[-1]),
                 "agentReview": bool(g.get("agentReview")),
-                "picked": f.get("pick"), "approval": f.get("approvalId"),
+                "picked": f.get("pick"), "pickInfo": f.get("pickInfo"),
                 "drafts": len(cards), "cards": cards, "revision_id": revision,
                 "busy": g["id"] in active or bool(run and not run.get("error")),
                 "job": visible and visible["id"], "run": visible, "otherRuns": [o for o in others if o],
@@ -118,7 +114,7 @@ def _summary(board, db, worker, progress, *, details=False, gate=None):
                      if gate is None or gate in (a[0], b[0])])
     return {**extra, "parent": {k: parent[k] for k in ("boardId","stage","cardId","revisionId") if k in parent},
             "board": board["id"], "title": board["title"], "mode": board.get("mode") or board.get("recipe", "classic"),
-            "classic": not bool(board.get("gates")), "chatApprovals": board.get("chatApprovals") is True, "gates": [describe(g) for g in gates if gate is None or gate == g["id"]],
+            "classic": not bool(board.get("gates")), "gates": [describe(g) for g in gates if gate is None or gate == g["id"]],
             "suggested": [s["label"] for s in board.get("suggestedGates", [])],
             "remaining": flow.get("path", []), "status": flow.get("reason") or board.get("runMessage")}
 
@@ -274,7 +270,7 @@ def _edited(gate, payload):
     return edited
 
 
-def paired(db, document, client, token, body, dispatch, progress, workspace, approve):
+def paired(db, document, client, token, body, dispatch, progress, workspace, pick):
     boards = shared_boards(document)
     if body["op"] == "gates":
         return {"revision": document["revision"], "boards": [
@@ -326,17 +322,17 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, app
         raise ValueError("Board changed. Call inspect_gates again.")
     ids = [g["id"] for g in stages(board)]
     action = payload.get("action")
-    if not board.get("gates") and action != "run":
-        raise ValueError("Classic boards support draft requests only.")
+    if not board.get("gates") and action not in ("run","pick"):
+        raise ValueError("Classic boards support runs and picks.")
     gate = payload.get("gate")
-    if action not in ("run", "move", "review", "suggest", "edit", "approve") or gate not in ids:
-        raise ValueError("Choose run, move, review, suggest, edit or approve and an existing gate ID.")
-    if action != "approve":
+    if action not in ("run", "move", "review", "suggest", "edit", "pick") or gate not in ids:
+        raise ValueError("Choose run, move, review, suggest, edit or pick and an existing gate ID.")
+    if action != "pick":
         _check_alternate(board, payload)
     if action != "run" and any(k in payload for k in LAUNCH):
         raise ValueError("Only a run can be launched.")
-    # A range that waits for review can be approved. server_runs.approve refuses while its gate has a job.
-    if action != "approve" and (board.get("flow") or any(f.get("run") and not f["run"].get("error") for f in board["frames"].values())):
+    # A range that waits for review can receive a pick while the editor is closed.
+    if action != "pick" and (board.get("flow") or any(f.get("run") and not f["run"].get("error") for f in board["frames"].values())):
         raise ValueError("This board is already running. Check the current job or review pause.")
     if action == "run":
         skip = payload.get("skip", [])
@@ -363,12 +359,12 @@ def paired(db, document, client, token, body, dispatch, progress, workspace, app
             raise ValueError(f"Unknown tool. Choose one of: {', '.join(tools)}.")
         if len(board.get("suggestedGates", [])) >= 3:
             raise ValueError("Three suggestions already wait for the designer. Let them decide first.")
-    elif action in ("edit", "approve"):
+    elif action in ("edit", "pick"):
         if action == "edit":
             board["gates"][ids.index(gate)] = _edited(board["gates"][ids.index(gate)], payload)
         else:
-            approve(db, document, board, payload, client)
-        status = "saved" if action == "edit" else "approved"
+            pick(db, document, board, payload, client)
+        status = "saved" if action == "edit" else "picked"
         try:
             saved = workspace.save("boards", document["revision"], document["data"], reconcile=True)
         except Conflict:
@@ -476,24 +472,20 @@ def check_lock(document, board_id, stage, pins=()):
     """Guard dispatch and claim, including retries that outlive a gate edit.
 
     The cards a job pinned decide, so lighting another path while it waits does not refuse it."""
-    from registry import _Boards, _current_revision
-    boards = _Boards(document["data"])
-    board = boards.boards.get(board_id, {})
+    from picks import record
+    boards = {b["id"]:b for b in document["data"].get("boards", [])}
+    board = boards.get(board_id, {})
     if not board.get("gates"):
         return
-    pinned = {pin.get("stage"): pin.get("cardId") for pin in pins or () if pin.get("boardId") == board_id}
     for gate in board["gates"]:
         if gate["id"] == stage:
             return
         if gate.get("locked"):
-            card_id = pinned.get(gate["id"]) or board["frames"][gate["id"]].get("pick")
-            approval = boards.approval(board_id, gate["id"], card_id)
-            card = boards.card(board_id, gate["id"], card_id)
-            wrong_version = any(p.get("revisionId") != _current_revision(card) for p in pins or ()
-                                if p.get("boardId") == board_id and p["stage"] == gate["id"])
-            if (wrong_version or not approval or approval.get("by") or
-                    approval.get("revisionId") != _current_revision(card) or boards.stale(approval)):
-                raise ValueError(f'Approve the current {gate["label"]} revision first. This gate is locked.')
+            choice = record(board["frames"][gate["id"]])
+            if not choice or choice["by"] != "person" or any(
+                    (p["cardId"],p["revisionId"]) != (choice["cardId"],choice["revisionId"])
+                    for p in pins or () if p.get("boardId") == board_id and p["stage"] == gate["id"]):
+                raise ValueError(f'Pick the exact {gate["label"]} version yourself first. This gate is locked.')
     raise ValueError("This gate is no longer on the board.")
 
 

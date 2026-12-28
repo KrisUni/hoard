@@ -19,7 +19,7 @@ const rev=(id,title,extra={})=>({id,title,url:`/drafts/${id}.png`,kind:'Concept 
 const accepted={id:'ok',cardId:'bridge',revisionId:'bridge-2',snapshot:{caption:'Bridge',revision:rev('bridge-2','Arched')},dependencies:[]};
 const empty=()=>({question:'?',cards:[],pick:null,evidence:{},approvals:[],approvalId:null});
 const frames=Object.fromEntries(['concept','whitebox','build','surface','game','review'].map(k=>[k,empty()]));
-Object.assign(frames.concept,{question:'Which crossing?',pick:'bridge',approvals:[accepted],approvalId:'ok',cards:[
+Object.assign(frames.concept,{question:'Which crossing?',pick:'bridge',pickInfo:{by:'person',revisionId:'bridge-2'},approvals:[accepted],approvalId:'ok',cards:[
   {id:'bridge',kind:'draft',x:0,y:0,w:275,h:155,caption:'Bridge',revisionId:'bridge-3',revisions:[
     rev('bridge-1','Flat'),rev('bridge-2','Arched',{parent:'bridge-1',jobId:'job-abcdef123'}),rev('bridge-3','Arched, lower',{parent:'bridge-2'})]},
 ]});
@@ -55,7 +55,7 @@ await details();
 const rows=all('[data-sb-timeline-row]');
 assert.deepEqual(rows.map(r=>r.dataset.sbTimelineRow),['bridge:bridge-3','bridge:bridge-2','bridge:bridge-1']);
 assert.match(rows[0].textContent,/v3 · Arched, lower[\s\S]*You[\s\S]*New file/);
-assert.match(rows[1].textContent,/v2 · Arched[\s\S]*Approved[\s\S]*Agent job job-abcd/);
+assert.match(rows[1].textContent,/v2 · Arched[\s\S]*Picked[\s\S]*Agent job job-abcd/);
 assert.match(rows[2].textContent,/First version/);
 assert.ok(rows[0].classList.contains('is-current'));
 assert.equal(q('[data-sb-action="timeline-compare"]').disabled,true);
@@ -68,7 +68,7 @@ assert.deepEqual(all('[data-sb-timeline-pick]').filter(b=>b.checked).map(b=>b.va
 q('[data-sb-action="timeline-compare"]').click();
 await wait();
 const labels=all('dialog .sb-compare-tile h3').map(h=>h.textContent);
-assert.deepEqual(labels,['Bridge · v3 draft · approved is v2','Bridge · v2 approved']);
+assert.deepEqual(labels,['Bridge · v3 draft · picked is v2','Bridge · v2 picked']);
 q('dialog [data-sb-action="close"]').click();
 await wait();
 

@@ -21,7 +21,7 @@ const snap=(id,revision,extra={})=>({id,cardId:'gate',revisionId:revision.id,dep
 const g1=rev('g1','d1'),g2=rev('g2','d2',{parent:'g1'}),g3=rev('g3','d3',{parent:'g2'}),gx=rev('gx','dx');
 const empty=()=>({question:'?',cards:[],pick:null,evidence:{},approvals:[],approvalId:null});
 const frames=Object.fromEntries(['concept','whitebox','build','surface','game','review'].map(k=>[k,empty()]));
-Object.assign(frames.concept,{pick:'gate',approvalId:'a-ok',approvals:[
+Object.assign(frames.concept,{pick:'gate',pickInfo:{by:'person',revisionId:'g2'},approvalId:'a-ok',approvals:[
   snap('a-x1',gx,{url:'/drafts/x1.png',preview:'/drafts/x1.png'}),snap('a-x2',gx,{url:'/drafts/x2.png',preview:'/drafts/x2.png'}),
   snap('a-ok',g2,{url:'/drafts/retained-g2.png',preview:'/drafts/retained-g2.png',sha256:'h2'}),
   {id:'a-n1',cardId:'linked',revisionId:'n1',dependencies:[],checks:{},rationale:'',snapshot:{caption:'Linked model',revision:{id:'n1',title:'n1',kind:'Library asset',asset:{uid:'u2',id:'tower.glb',name:'tower.glb',digest:'e1'},url:'/drafts/kept-n1.glb'}}}],
@@ -75,7 +75,7 @@ q('[data-sb-action="timeline-compare"]').click();
 await wait();
 const tiles=[...root.querySelectorAll('.sb-compare-tile')];
 assert.deepEqual(tiles.map(t=>t.querySelector('img')?.getAttribute('src')),['/thumb/gate?s=1024','/drafts/retained-g2.png']);
-assert.match(tiles[1].textContent,/v2 approved · needs review · retained copy/);
+assert.match(tiles[1].textContent,/v2 picked · retained copy/);
 q('dialog').close();
 
 // Restore v1: only its fingerprint is kept, so nothing is restored.

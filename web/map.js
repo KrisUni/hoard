@@ -1,3 +1,4 @@
+import {pickRecord} from './picks.js';
 import {appTitle} from './version.js';
 import {modesLabel} from './gates.js';
 import {leftEdge, stopAtWall} from './camera.js';
@@ -81,10 +82,10 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
     const keys = board.gates?.map(g=>g.id) || type?.stages || [];
     const progress = keys.map(key => {
       const frame = board.frames?.[key];
-      const approval = frame?.approvals?.find(entry => entry.id === frame.approvalId);
+      const approval = pickRecord(frame);
       const state = approval ? stale(approval) ? 'stale' : 'approved' : 'pending';
       const current = key === board.stage;
-      const status = state === 'stale' ? 'needs review' : state === 'approved' ? 'approved' : 'pending';
+      const status = state === 'stale' ? 'newer input available' : state === 'approved' ? 'picked' : 'pending';
       const title = esc(`${gateLabel(board,key) || key}, ${current ? 'current phase, ' : ''}${status}`);
       return {title, markup: `<i class="hm-pip hm-pip-${state}${current ? ' is-current' : ''}" title="${title}"></i>`};
     });

@@ -33,7 +33,7 @@ const east = {id: 'east', title: 'East approach', recipe: 'location', stage: 'wh
     {id: 'first', revisions: [{id: 'first', url: '/causeway.jpg'}]},
     {id: 'tower', revisionId: 'current', revisions: [{id: 'old', url: '/old.jpg'}, {id: 'current', url: '/tower.jpg'}]},
   ]},
-  whitebox: {approvalId: 'review', approvals: [{id: 'review'}]},
+  whitebox: {pick:'w',cards:[{id:'w',revisionId:'v',revisions:[{id:'v'}]}]},
 }};
 const west = {id: 'west', title: 'West passage', recipe: 'location', stage: 'concept', frames: {}};
 const stages = {concept: {label: 'Concept'}, whitebox: {label: 'Whitebox'}, build: {label: 'Build'}};
@@ -44,7 +44,7 @@ const opened = [], renamed = [];
 const mount = (boards, layout) => mountMap(root, {
   boards, layout, project: 'Archtree', stages, recipes, esc,
   preview: revision => revision ? `<img src="${esc(revision.url)}">` : '',
-  stale: approval => approval.id === 'review',
+  stale: approval => approval.cardId === 'w',
   openBoard: (id, rect) => opened.push({id, rect}),
   newBoard: () => { created = true; },
   renameBoard: id => renamed.push(id),
@@ -60,8 +60,8 @@ assert.equal(appTitle('Archtree'), 'Archtree · Hoard 2.10');
 assert.equal(root.querySelector('[data-map-action="select"], [data-map-action="pan"]'), null);
 assert.equal(q('.hm-cover img').getAttribute('src'), '/tower.jpg');
 assert.equal(root.querySelectorAll('.hm-folds i').length, 3);
-assert.equal(q('.hm-pip-approved').title, 'Concept, approved');
-assert.equal(q('.hm-pip-stale.is-current').title, 'Whitebox, current phase, needs review');
+assert.equal(q('.hm-pip-approved').title, 'Concept, picked');
+assert.equal(q('.hm-pip-stale.is-current').title, 'Whitebox, current phase, newer input available');
 assert.equal(action('link').disabled, true);
 cover('east').click();
 assert.equal(opened[0].id, 'east');

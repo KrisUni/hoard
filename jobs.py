@@ -242,7 +242,7 @@ class Jobs:
             brief["inputs"] = [{**item, **self._notes(item)} for item in job["inputs"]]
             brief["review"] = dict(limit=job.get("maxReviews",2), used=job.get("reviewCount",0),
                 tokenBudget=job.get("reviewTokenBudget",0), blender=bool(self.blender),
-                instructions="Use get_picture for references. Review GLB with review_draft, inspect views, compare with the brief, correct within budget, then submit_draft. Never approve.")
+                instructions="Use get_picture for references. Review GLB with review_draft, inspect views, compare with the brief, correct within budget, then submit_draft.")
         if job.get("presentation"):
             brief["presentation"] = job["presentation"]
         brief["versions"] = job.get("versions", [])
@@ -420,7 +420,7 @@ class Jobs:
             return brief
         if intent.get("versions") is not None and intent["versions"] != brief["versions"]:
             raise ValueError("The chosen inputs changed. Review them before starting this gate.")
-        if "versions" not in intent and body.get("dependencies") != brief["dependencies"]:
+        if "versions" not in intent and not intent.get("resolve") and body.get("dependencies") != brief["dependencies"]:
             raise ValueError("The chosen inputs changed. Review them before starting this gate.")
         # PNG masks and normalized spatial review files are produced in the browser.
         if not isinstance(body.get("inputs", []), list):
@@ -605,6 +605,8 @@ class Jobs:
             prior_context = job.pop("_priorContext", None)
             db.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?)",
                        (job["id"], job["board"], job["kind"], job["status"], now, json.dumps(job)))
+            if job.get("versions") and not parent:
+                server_runs.keep_inputs(self.workspace, document, job, db, body.get("_retained", []))
         if launch and transaction is None:
             self._launch(job, prior_context)
         self._wake.set()
@@ -1080,7 +1082,7 @@ class Jobs:
         board = next((b for b in gate_control.shared_boards(document) if b["id"] == body.get("board")), None)
         frame = board and board["frames"].get(_text(body.get("gate"), "Gate", 100))
         card = frame and agent_context.public_cards(frame).get(_text(body.get("card"), "Card", 240))
-        rev = agent_context.current(card) if card and card.get("kind") != "note" else None
+        rev = next((r for r in (card or {}).get("revisions", []) if r["id"] == body.get("revision_id")), None) if card and card.get("kind") != "note" else None
         if not rev or rev["id"] != body.get("revision_id"):
             raise ValueError("This card is unavailable or has changed. Inspect the gates again.")
         source, view = agent_context.media(rev, self.preview_index())
@@ -1121,7 +1123,7 @@ class Jobs:
             with self._connect(write=op != "gates") as db:
                 result = gate_control.paired(db, self.workspace.load("boards"), client, signature, body,
                                              partial(self._dispatch, launches), self._progress, self.workspace,
-                                             partial(server_runs.approve, previews=self.preview_index, capture=self.capture_asset))
+                                             partial(server_runs.pick, capture=self.capture_asset))
             for job in launches:
                 self._launch(job)
             return result

@@ -6,7 +6,7 @@
 
 import { branchOf, laneLabel, laneOf, MAIN, objectOf } from './alternatives.js';
 import { appliedText } from './blender.js';
-import { activeApproval, approvedLabel } from './revisions.js';
+import { pickRecord, pickLabel } from './revisions.js';
 import { captureText } from './unreal.js';
 
 const revisionsOf = (card) => (Array.isArray(card?.revisions) ? card.revisions : []).filter((r) => r && r.id);
@@ -26,7 +26,7 @@ export function parentOf(card, revision) {
 
 // Which approval a revision of a card holds: the active one, an earlier one, or none.
 export function approvalState(frame, card, revisionId) {
-  const active = activeApproval(frame);
+  const active = pickRecord(frame);
   if (active?.cardId === card.id && active.revisionId === revisionId) return 'approved';
   return (frame?.approvals || []).some((a) => a.cardId === card.id && a.revisionId === revisionId) ? 'earlier' : '';
 }
@@ -102,16 +102,16 @@ export function changesOf(frame, card, revision, { summarize = () => '', applies
 
 function row(frame, card, revision, { summarize, stale, applies, ancestor = false, snapshot = null } = {}) {
   const lane = branchOf(frame, card);
-  const approval = snapshot ? (snapshot.id === frame?.approvalId ? 'approved' : 'earlier') : approvalState(frame, card, revision.id);
+  const approval = snapshot ? 'earlier' : approvalState(frame, card, revision.id);
   const parent = parentOf(card, revision);
   return {
     // A revision kept only with an approval is keyed by that approval too: two snapshots of one revision stay distinct (20-B).
     key: `${card.id}:${revision.id}${snapshot ? `:${snapshot.id}` : ''}`, cardId: card.id, revisionId: revision.id, caption: caption(card),
-    approvalId: snapshot?.id || '', approvedLabel: approval === 'approved' ? approvedLabel(activeApproval(frame)) : 'Approved earlier',
+    approvalId: snapshot?.id || '', pickLabel: approval === 'approved' ? pickLabel(pickRecord(frame)) : 'Approved earlier',
     version: versionOf(card, revision.id), title: revision.title || caption(card), kind: revision.kind || 'Draft',
     created: revision.created || snapshot?.created || '', author: revision.jobId ? 'agent' : 'person', jobId: revision.jobId || '',
     lane: (frame?.branches?.length) ? laneLabel(frame, card) : '', laneLetter: lane?.letter || '',
-    current: card.revisionId === revision.id, approval, stale: approval === 'approved' && !!stale?.(activeApproval(frame)),
+    current: card.revisionId === revision.id, approval, stale: approval === 'approved' && !!stale?.(pickRecord(frame)),
     parentVersion: parent ? versionOf(card, parent.id) : 0,
     changes: changesOf(frame, card, revision, { summarize, applies }), notes: revision.notes || '',
     ancestor, snapshotOnly: !!snapshot, revision,
@@ -196,7 +196,7 @@ export function timelineMarkup(timeline, { esc, preview = () => '', button, date
   if (!rows.length) return '';
   const meta = (r) => [r.author === 'agent' ? `Agent job${r.jobId ? ` ${r.jobId.slice(0, 8)}` : ''}` : 'You', r.lane,
     r.created ? dateLabel(r.created) : ''].filter(Boolean).join(' · ');
-  const badge = (r) => r.approval ? `<span class="sb-tl-badge is-${r.approval}${r.stale ? ' is-stale' : ''}">${esc(r.approvedLabel)}${r.stale ? ' · needs review' : ''}</span>` : '';
+  const badge = (r) => r.approval ? `<span class="sb-tl-badge is-${r.approval}${r.stale ? ' is-stale' : ''}">${esc(r.pickLabel)}${r.stale ? ' · newer input available' : ''}</span>` : '';
   let branchNoted = false;
   const items = rows.map((r) => {
     const head = r.ancestor && !branchNoted ? `<p class="sb-tl-branch">Before the branch · ${esc(r.caption)}${r.lane ? ` (${esc(r.lane)})` : ''}</p>` : '';
@@ -212,7 +212,7 @@ export function timelineMarkup(timeline, { esc, preview = () => '', button, date
       ${preview(r.revision, r)}<div class="sb-history-copy"><strong>${name}</strong>${badge(r)}<span>${esc(meta(r))}</span>${r.changes.length ? `<span class="sb-tl-change">${esc(r.changes.join(' · '))}</span>` : ''}${r.notes && !r.changes.includes(r.notes) ? `<span>${esc(r.notes)}</span>` : ''}</div>
       <div class="sb-tl-actions">${actions}</div></div>`;
   }).join('');
-  const lanes = related.length ? `<p class="sb-tl-related">Also in ${related.map((item) => `${esc(item.lane || item.caption)} · v${item.version}${item.approval === 'approved' ? ' approved' : ''} ${button('timeline-lane', 'Compare', '', { css: 'sb-quiet', value: `${thisCard.id}:${item.cardId}:${item.revisionId}` })}${inMain && !item.inMain ? button('replace-main', 'Use in Main', '', { css: 'sb-quiet', value: item.cardId }) : ''}`).join(' ')}</p>` : '';
+  const lanes = related.length ? `<p class="sb-tl-related">Also in ${related.map((item) => `${esc(item.lane || item.caption)} · v${item.version}${item.approval === 'approved' ? ' picked' : ''} ${button('timeline-lane', 'Compare', '', { css: 'sb-quiet', value: `${thisCard.id}:${item.cardId}:${item.revisionId}` })}${inMain && !item.inMain ? button('replace-main', 'Use in Main', '', { css: 'sb-quiet', value: item.cardId }) : ''}`).join(' ')}</p>` : '';
   const merged = merges.length ? `<ul class="sb-tl-merges">${merges.map((m) => `<li>${m.role === 'in'
     ? `${m.version ? `v${m.version} brought` : 'Brought'} into ${esc(m.targetName)}${m.laneName ? ` from ${esc(m.laneName)}` : ''}${m.other ? `, replacing ${esc(m.otherCaption)}` : ''}`
     : `${m.version ? `v${m.version} moved` : 'Moved'} aside${m.laneName ? ` to ${esc(m.laneName)}` : ''} when ${esc(m.otherCaption)} came into ${esc(m.targetName)}`}${m.created ? ` · ${esc(dateLabel(m.created))}` : ''}</li>`).join('')}</ul>` : '';

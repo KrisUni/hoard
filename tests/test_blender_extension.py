@@ -62,7 +62,7 @@ class BlenderExtensionTest(HoardFixture):
         self.assertIn("Not linked", seen["unlinkedMessage"])
         self.assertIn("Bridge", seen["assets"])
         self.assertIn("East · Whitebox · Bridge (Main)", seen["places"])
-        self.assertEqual(seen["lines"][1], "Shown: V2 · Draft. Approved: V1")
+        self.assertEqual(seen["lines"][1], "Shown: V2 · Draft. Picked: V1")
         self.assertIn("1 saved 3D review", seen["lines"][2])
         # The draft job: routed to the card, never added to the board by itself.
         jobs = [j for j in self.call("/api/jobs")["jobs"] if j["kind"] == "extension"]
@@ -131,7 +131,7 @@ class BlenderExtensionTest(HoardFixture):
     def check_126(self, seen):
         """Canvas 1.26: a plan staged in Hoard, refused while the object moved, applied, reported, reopened, restored."""
         self.assertTrue(seen["plans"])
-        self.assertEqual(seen["planDryRun"], ["Step 1 · Bridge v2: 0 to apply (not approved)",
+        self.assertEqual(seen["planDryRun"], ["Step 1 · Bridge v2: 0 to apply (not picked)",
                                               "  Pillar_4.5: moved −2 m along X; scaled ×2 along Z · moved since the review, left as it is"])
         self.assertIn("1 object(s) moved since the review", seen["planRefused"])
         applied = seen["planApplied"]

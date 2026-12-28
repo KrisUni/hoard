@@ -57,7 +57,7 @@ assert.equal(head()?.textContent.trim(),'From Blender · 2','both sends wait; th
 head().click(); await wait(50);
 const list=q('dialog').textContent;
 assert.match(list,/Stone\.glb/); assert.match(list,/For Stone bridge · A · Stone · from Bridge\.blend/); assert.match(list,/1 camera/);
-assert.match(list,/nothing is approved/);
+assert.match(list,/nothing is picked/);
 // A poll may update all three inboxes without replacing an open form.
 jobs.push(send('j3'), send('failed', {kind:'capture', status:'failed'}), send('plan', {kind:'apply', status:'queued', plan:{steps:[{stage:'whitebox'}]}}));
 window.dispatchEvent(new window.Event('focus')); await wait(100);

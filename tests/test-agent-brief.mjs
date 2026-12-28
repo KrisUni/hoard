@@ -10,7 +10,7 @@ selected.revisions[0].markup = { paths: [{ color: 'blue' }] };
 const source = draft('tower');
 const references = Array.from({ length: 10 }, (_, i) => draft('ref' + i));
 const target = { id: 'keep', frames: {
-  concept: { cards: [source, ...references], approvalId: 'approved', approvals: [
+  concept: { pick:source.id, cards: [source, ...references], approvalId: 'approved', approvals: [
     { id: 'approved', cardId: source.id, snapshot: { caption: source.caption, revision: source.revisions[0] } }
   ], links: references.map(card => ({ from: card.id, to: source.id })) },
   build: { cards: [selected, note('main-only'), note('all', { global: true }), note('private-text', { private: true, global: true }),
@@ -24,7 +24,7 @@ const config = { target, stage: 'build', stages: ['concept', 'build'], labels: {
   selected, related: { title: source.caption, revision: source.revisions[0] }, pinned: [], upstream: null,
   media: rev => ({ file: rev.url, view: rev.url, drawable: true }) };
 const snapshot = structuredClone(target);
-const result = buildAgentBrief({ ...config, includeApproved: true });
+const result = buildAgentBrief({ ...config, includePicked: true });
 assert.deepEqual(target, snapshot);
 assert.equal(result.revision, 'ice-1');
 assert.equal(result.route.lane, 'B');
@@ -42,7 +42,7 @@ assert.match(fresh.context, /main-only/);
 assert.doesNotMatch(fresh.context, /widen|private-text/);
 // The whole thread travels. Pinned sources are required, and linked references come before the rest of the thread.
 const thread = Array.from({ length: 30 }, (_, i) => ({ boardId: 'keep', stage: 'concept', title: 'step' + i, revision: draft('step' + i).revisions[0] }));
-const long = buildAgentBrief({ ...config, upstream: thread.slice(0, 1), thread, includeApproved: true }).inputs;
+const long = buildAgentBrief({ ...config, upstream: thread.slice(0, 1), thread, includePicked: true }).inputs;
 assert.deepEqual(long.filter(input => !input.background).map(input => input.url), ['/tower.png', '/ice.png', '/step0.png']);
 assert.equal(long.length, 2 + thread.length);
 selected.revisions[0].markup.paths[0].color = 'red';

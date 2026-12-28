@@ -17,7 +17,7 @@ import re
 import struct
 import zipfile
 
-from registry import STAGES, _active_approval, _current_revision, _Boards
+from registry import STAGES, pick_record, _current_revision, _Boards
 
 EXTENSION = Path(__file__).resolve().with_name("extension") / "blender"
 EXTENSION_FILES = ("blender_manifest.toml", "__init__.py", "client.py", "convert.py", "scene.py", "ui.py")
@@ -91,18 +91,18 @@ class BlenderLink:
         frame = boards.frame(entry["board"], entry["stage"]) or {}
         shown = _current_revision(card)
         revisions = [r for r in card.get("revisions") or [] if isinstance(r, dict)]
-        approval = _active_approval(frame)
-        approved = approval and approval.get("cardId") == entry["card"]
+        pick = pick_record(frame)
+        picked = pick and pick.get("cardId") == entry["card"]
         revision = next((r for r in revisions if r.get("id") == shown), {})
         return {
             **{k: entry.get(k) for k in ("board", "boardTitle", "stage", "card", "status", "branch",
-                                        "currentRevision", "approvedRevision")},
+                                        "currentRevision", "pickedRevision")},
             "stageLabel": STAGES.get(entry["stage"], entry["stage"]),
             "cardName": card.get("caption") or revision.get("title") or "Card",
             "lane": card.get("branch") or "",
             "shownRevision": shown, "shownTitle": revision.get("title") or "",
-            "shownApproved": bool(approved and approval.get("revisionId") == shown),
-            "approvedHere": bool(approved),
+            "shownPicked": bool(picked and pick.get("revisionId") == shown),
+            "pickedHere": bool(picked),
             "proposals": sum(1 for r in revisions if _review_of(r)),
         }
 
@@ -110,7 +110,7 @@ class BlenderLink:
         detail = self.state.registry.get(asset_id)
         boards = boards or self._boards()
         result = {k: detail.get(k) for k in ("id", "name", "type", "status", "locked", "phase", "phaseLabel",
-                                              "currentRevision", "approvedRevision")}
+                                              "currentRevision", "pickedRevision")}
         result["placements"] = [self._placement(boards, p) for p in detail["placements"]]
         if how:
             result["match"] = how

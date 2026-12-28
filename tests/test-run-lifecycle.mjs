@@ -48,6 +48,7 @@ globalThis.fetch=async(path,opt={})=>{
     }
     data=state;
   } else if(path==='/api/connections') data={clients};
+  else if(path==='/api/jobs/preview')return {ok:true,json:async()=>({versions:[]})};
   else if(path==='/api/jobs'){
     polls++;
     if(listDown) return {ok:false};
@@ -148,7 +149,7 @@ await until(()=>from(sibling).length,'the earlier run arrives');
 await wait(100);
 assert.deepEqual(from(cloak).map(c=>c.alternativeOf),['cloak','cloak']);
 assert.deepEqual(from(sibling).map(c=>c.alternativeOf),['horns']);
-assert.equal(saved().pick,'cloak'); assert.equal(saved().run,undefined);
+assert.equal(saved().pick,'horns'); assert.equal(saved().run,undefined);
 
 // Cancelled in Watch while its model is drawn, after an undo and from another board. Its sibling still arrives, once, on the knight.
 const doomed=await launch(), kept=await launch();

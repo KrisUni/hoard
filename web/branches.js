@@ -51,10 +51,13 @@ export function forkBranch(data, boardId, title) {
     delete board.flow;
     delete board.stops;
     if (board.control !== '') delete board.control;
-    delete board.chatApprovals;
+
     delete board.suggestedGates;
     delete board.runMessage;
-    for (const frame of Object.values(board.frames || {})) setRuns(frame, []);
+    for (const frame of Object.values(board.frames || {})) {
+      setRuns(frame, []);
+      if (frame.pickInfo?.by === 'person') frame.pickInfo.by = 'inherited';
+    }
   }
   // Record each copy's source so the asset registry can keep card identities across branches.
   for (const board of boards) board.forkedFrom = [...ids].find(([, copy]) => copy === board.id)[0];

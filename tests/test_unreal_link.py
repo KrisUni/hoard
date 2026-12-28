@@ -52,7 +52,7 @@ def boards():
               "revisions": [{"id": "v1", "title": "Bridge", "url": "/drafts/" + "a" * 64 + ".glb"},
                             {"id": "v2", "title": "Bridge v2", "url": "/drafts/" + "b" * 64 + ".glb"}]}]
     frame = {"cards": cards, "approvals": [{"id": "ap1", "cardId": "bridge", "revisionId": "v1", "snapshot": {}}],
-             "approvalId": "ap1"}
+             "pick": "bridge", "pickInfo": {"by": "person", "revisionId": "v1"}}
     camera = {"id": "cam-1", "name": "Shot 010", "projection": "perspective", "position": [0, -10, 1.7],
               "rotation": [0.766044, 0.642788, 0, 0], "euler": [80, 0, 0], "target": [0, 0, 0], "lens": 35, "sensor": 36,
               "fov": 32.269, "aspect": 1.777778, "units": "metres", "axes": "z-up"}
@@ -211,9 +211,9 @@ class UnrealLinkTest(UnrealFixture):
         status = self.call("/api/unreal/status", {"items": [{"path": "/Game/Props/SM_Bridge.SM_Bridge", "actors": ["Bridge_1"]},
                                                             {"path": "/Game/Props/SM_Rock", "actors": ["Rock"]}]}, token=token)
         bridge, rock = status["paths"]
-        self.assertEqual(bridge["assets"][0]["status"], "changes_pending")
+        self.assertEqual(bridge["assets"][0]["status"], "draft")
         place = bridge["assets"][0]["placements"][0]
-        self.assertEqual((place["boardTitle"], place["approvedRevision"], place["shownApproved"]), ("East", 1, False))
+        self.assertEqual((place["boardTitle"], place["pickedRevision"], place["shownPicked"]), ("East", 1, False))
         self.assertEqual(rock["assets"], [])
         # Nothing on the board changed, and the workspace document cannot be written from outside.
         self.assertEqual(self.call("/api/workspace/boards"), boards_before)
@@ -291,7 +291,7 @@ class CaptureTest(UnrealFixture):
         self.call(f"/api/jobs/{job['id']}/retry", {}, expected=400)
         self.call(f"/api/jobs/{job['id']}/dismiss", {})
         self.assertTrue(self.call(f"/api/jobs/{job['id']}")["dismissed"])
-        # Nothing on the board changed; nothing was approved; no agent can see the job.
+        # Nothing on the board changed; nothing was picked; no agent can see the job.
         self.assertEqual(self.call("/api/workspace/boards"), boards_before)
         self.assertNotIn(job["id"], json.dumps(self.state.jobs.paired("claude", "x", {"op": "list"})))
         self.assertEqual(tree_digest(self.project), self.before)
@@ -423,7 +423,7 @@ class EditorScriptTest(UnrealFixture):
         title, text = fake.dialogs[-1]
         self.assertEqual(title, "Hoard · Fixture")
         self.assertIn("/Game/Props/SM_Bridge  (Bridge_1)", text)
-        self.assertIn("East / Build / Bridge: v2 shown, v1 approved", text)
+        self.assertIn("East / Build / Bridge: v2 shown, v1 picked", text)
         # The code in HOARD_PAIRING wins; an unpaired code is refused with a message, not an exception.
         with mock.patch.dict(os.environ, {"HOARD_PAIRING": code.rsplit(":", 1)[0] + ":" + "z" * 43}):
             editor.check()
