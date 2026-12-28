@@ -733,25 +733,22 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     return client ? executors.find(c => c.id === client) : automatic;
   }
   function canBuildBlender(stage) {
-    return blenderFound && !!executor(stage)?.buildMethods?.includes('blender');
+    return !!executor(stage)?.buildMethods?.includes('blender');
   }
   function buildWith(stage) {
     if (board().flow?.paired) return '';
     if (board().flow?.buildWith) return board().flow.buildWith;
     let choice = null;
     try { choice = localStorage.getItem(`${BUILD_KEY}.${stage}`); } catch { /* Uses the default. */ }
-    if (choice === 'hoard' && makesModel(stage)) return '';
-    if (choice === 'python') return 'python';
-    if (choice === 'blender') return 'blender';
-    return canBuildBlender(stage) ? 'blender' : 'python';
+    if (choice === 'python' || choice === 'blender') return choice;
+    return executor(stage)?.buildMethods?.[0] || '';  // the server lists its default first, and uses it when none is named
   }
   function buildChoice(stage) {
     const value = buildWith(stage);
     const available = canBuildBlender(stage);
     return `<label class="sb-build">Build with${executor(stage) ? ' · ' + esc(executor(stage).name || executor(stage).id) : ''}<select data-sb-build="${stage}">
       <option value="blender"${value==='blender' ? ' selected' : ''}${available ? '' : ' disabled'}>Blender${available ? '' : blenderFound ? ' (requires Claude Code on macOS or Linux)' : ' (not found)'}</option>
-      <option value="python"${value==='python' ? ' selected' : ''}>Python script</option>
-      ${makesModel(stage) ? `<option value="hoard"${!value ? ' selected' : ''}>Hoard parts</option>` : ''}</select>
+      <option value="python"${value==='python' ? ' selected' : ''}>Python script</option></select>
       <small data-build-notice${value==='python' ? '' : ' hidden'}>The agent runs local code with your account’s permissions.</small></label>`;
   }
   function runFields(stage, revise = false) {

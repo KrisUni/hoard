@@ -12,6 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from agent_bridge import ProjectBridge
+from boxes import boxes
 from config import Config
 from server import build_server
 
@@ -124,14 +125,13 @@ class ConnectorTests(unittest.TestCase):
 
     def draft_job(self, **options):
         from uuid import uuid4
-        import parts
         client, _ = self.serve("studio")
         config = client.handle("codex","connect",{"automatic":False,"shared":True})
         bridge = ProjectBridge(tomllib.loads(config["config"])["mcp_servers"]["hoard"]["args"][-1])
         job = client.jobs.handle("POST","/api/jobs",dict(board="prop", stage="Geometry", agent="codex",
             request="Refine the deck", requestId=uuid4().hex, **options))
         path = self.root/"studio"/"deck.glb"
-        path.write_bytes(parts.build_glb(dict(format=parts.FORMAT, parts=[dict(name="Deck", size=[6,2,.4])])))
+        path.write_bytes(boxes(Deck=(6, .4, 2)))
         return client, bridge, dict(job_id=job["id"]), path
 
     def test_scoped_submission(self):
@@ -158,13 +158,12 @@ class ConnectorTests(unittest.TestCase):
 
     def test_blender_review_and_correction(self):
         import base64
-        import parts
         client, bridge, args, path = self.draft_job()
         if not client.jobs.blender:
             self.skipTest("Requires Blender")
         bridge.call("claim",args)
         for width in (2,3):
-            path.write_bytes(parts.build_glb(dict(format=parts.FORMAT, parts=[dict(name="Deck",size=[6,width,.4])])))
+            path.write_bytes(boxes(Deck=(6, .4, width)))
             review = bridge.call("review",dict(args,path=path.name))
             self.assertEqual(review["stats"]["triangles"],12)
             self.assertEqual(len(review["views"]),4)

@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import test_gate_control as gates
-import parts
+from boxes import boxes
 import registry
 import server_runs
 
@@ -17,8 +17,7 @@ class BrowserFreeTests(unittest.TestCase):
         self.ws = self.state.workspace
         self.board.pop("control")
         self.board["title"] = "Death Knight"
-        self.model = parts.build_glb({"format": parts.FORMAT, "parts": [
-            dict(name="Body", shape="box", position=[0, 0, 1], size=[.5, .3, 1.8])]})
+        self.model = boxes(Body=(.5, 1.8, .3))
         frame = self.board["frames"]["geometry"]
         for key, name, data in [("knight", "knight.glb", self.model), ("walk", "walk.mp4", b"walk")]:
             revision = dict(self.ws.upload(name, data), id="r1", title=key)
@@ -241,8 +240,7 @@ class BrowserFreeTests(unittest.TestCase):
         self.assertEqual((kept["id"], kept["asset"]["uid"]), ("r1", "u"))
         self.assertNotIn("url", revision(board))  # the card itself still follows the library
         # The same version with other bytes than the ones approved before.
-        (folder / "walk.glb").write_bytes(parts.build_glb({"format": parts.FORMAT, "parts": [
-            dict(name="Other", shape="box", position=[0, 0, 0], size=[1, 1, 1])]}))
+        (folder / "walk.glb").write_bytes(boxes(Other=(1, 1, 1)))
         def forget(board):
             board["frames"]["geometry"]["approvals"][0]["dependencies"] = [dict(boardId="gone")]  # needs review again
         with self.assertRaisesRegex(ValueError, "library file changed"):

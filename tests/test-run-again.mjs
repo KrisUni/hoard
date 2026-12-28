@@ -45,11 +45,12 @@ const pick=async id=>{
     root.querySelector(`[data-sb-card="${id}"]`).dispatchEvent(Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),{pointerId:3,button:0,clientX:9,clientY:9}));
   await wait(450);
 };
+const claude={id:'claude',buildMethods:['blender','python']};
 await mountStoryboard(root,{runAgent:async(brief,request,id,buildWith,options)=>{
-  launched.push({brief,id,options});
+  launched.push({brief,id,buildWith,options});
   jobs.push({id,board:'b',stage:'materials',launch:true,buildWith:'python',rerun:options.rerun,revision:brief.revision,status:'working',dependencies:brief.dependencies,route:brief.route,results:[]});
   return jobs.at(-1);
-},loadLive3d:async()=>({modelSnapshot:async()=>{throw Error('no 3D here')}})});
+},agentToConnect:async ready=>{ready([claude],claude);return '';},loadLive3d:async()=>({modelSnapshot:async()=>{throw Error('no 3D here')}})});
 root.querySelector('[data-map-board="b"]').click(); await wait();
 root.querySelector('[data-sb-action=stage][data-sb-value=materials]')?.click();
 
@@ -78,5 +79,23 @@ await until(()=>frame().cards.length===2,'the draft arrives');
 assert.equal(frame().pick,frame().cards[1].id);
 assert.equal(again(),null);
 assert.doesNotMatch(root.querySelector('[data-sb-action=tokens]').textContent,/partial/);
-console.log('PASS Run again on a new mesh, refusal and retry');
+
+// A new agent run follows the server's default, its first method, until the person picks another one for the gate.
+const remembered=new Map();
+globalThis.localStorage={getItem:k=>remembered.get(k)??null,setItem:(k,v)=>remembered.set(k,v)};
+const offered=async()=>{
+  root.querySelector('[data-sb-section=materials] [data-sb-action=revise-step]').click(); await wait();
+  const method=root.querySelector('dialog [data-sb-build] option[selected]').value;
+  root.querySelector('dialog [data-sb-action=close]').click(); await wait();
+  return method;
+};
+assert.equal(await offered(),'blender');
+claude.buildMethods=['python'];
+assert.equal(await offered(),'python','without Blender');
+claude.buildMethods=['blender','python'];
+remembered.set('hoardBuildWith.materials','python');
+assert.equal(await offered(),'python','the remembered choice');
+remembered.set('hoardBuildWith.materials','hoard');
+assert.equal(await offered(),'blender','a choice that no longer exists');
+console.log('PASS Run again on a new mesh, refusal and retry, and the default build method');
 process.exit(0);

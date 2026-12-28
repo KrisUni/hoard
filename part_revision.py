@@ -5,7 +5,6 @@ import json
 import struct
 
 from draft_review import document, LIMIT
-import parts
 
 SUPPORTED = {"KHR_materials_emissive_strength", "KHR_materials_unlit", "KHR_texture_transform"}
 UNSUPPORTED = "Part selection requires a flat, static GLB with unique mesh names and embedded resources."
@@ -41,18 +40,8 @@ def _compose(original, names, patch=None):
     selected = set(names)
     if not selected or len(selected) != len(names) or not all(selected <= m.keys() for _, m, _ in sources):
         raise ValueError("Keep the exact selected part names in the GLB.")
-    # Hoard-parts GLBs also need their editable source of truth updated.
-    base = parts.read_parts(original)
-    if base:
-        if parts.build_glb(base) != original:
-            raise ValueError("The embedded parts are out of date. Use a full-model revision.")
-        edits = parts.read_parts(patch) if patch is not None else base
-        if not edits or (patch is not None and parts.build_glb(edits) != patch):
-            raise ValueError("Return the selected parts in a .parts.json file.")
-        changed = {p["name"].strip():p for p in edits["parts"]}
-        return parts.build_glb({**base, "parts":[changed[p["name"].strip()] if p["name"].strip() in selected else p
-                               for p in base["parts"] if patch is not None or p["name"].strip() in selected]})
     out = {k:deepcopy(doc[k]) for k in ("asset","extras","scenes") if k in doc}
+    out.get("extras", {}).pop("hoardParts", None)  # as in parts.edit_glb
     out.update(scene=0, nodes=[])
     extensions = sorted({k for d,_,_ in sources for k in d.get("extensionsUsed",[])})
     if extensions:

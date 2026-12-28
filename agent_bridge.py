@@ -89,7 +89,7 @@ PAIRED_TOOLS = {
         "action": {"type": "string", "enum": ["run", "edit", "move", "review", "suggest", "approve"]},
         "launch": {"type":"boolean", "description":"Run: true makes Hoard start its own paid CLI run. Do not claim that job. Follow it with get_run and stop it with stop_run. Refused while another CLI run is active."},
         "agent": {"type":"string", "enum":["claude","codex","antigravity"], "description":"Required with launch: the paired CLI that does the work and is charged."},
-        "build_with": {"type":"string", "enum":["blender","python"], "description":"Required with launch. blender needs claude. The CLI runs local code with the user's permissions."},
+        "build_with": {"type":"string", "enum":["blender","python"], "description":"With launch. Left out, it is blender where that agent can use it, else python. blender needs claude. The CLI runs local code with the user's permissions."},
         "gate": {"type": "string", "description": "Gate ID from inspect_gates. A suggested gate goes after this one."},
         "card": {"type":"string", "description":"Run: revise this card as a separate alternative. Approve: the draft. Supply revision_id too."},
         "revision_id": {"type":"string"}, "note": {"type":"string", "maxLength":2000},

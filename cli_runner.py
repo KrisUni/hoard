@@ -17,7 +17,6 @@ import time
 
 import checkpoints
 import model_checks
-import parts
 from progress import Progress
 from workspace import DRAFT_EXTENSIONS
 
@@ -60,8 +59,8 @@ BLENDER_GUIDE = (
     "Keep scripts, .blend files and test renders in work/. Render at least one image, look at it and fix what is wrong "
     "before you finish. "
     "A .glb input is an earlier draft, often a quick blockout of simple shapes. Import it and work on those same objects "
-    "instead of starting over: keep their names, positions and proportions, and change only what is asked. Its parts "
-    "file, if it has one, lists the same objects. If that input says editsApplied, the proposed transforms of its 3D review are already in it. Otherwise apply them to the named objects."
+    "instead of starting over: keep their names, positions and proportions, and change only what is asked. If it "
+    "has a 3D review, apply the proposed transforms to the named objects."
 )
 SCRIPTS_GUIDE = (
     " An input with scripts lists the Python files that an earlier run wrote for that draft. If they build the whole model "
@@ -295,27 +294,12 @@ def _copy_inputs(directory, inputs, max_input, records=()):
                 entry["scripts"].append(f"inputs/{folder.name}/{script}")
             if kept["edited"] or moved:
                 entry["editedSinceScripts"] = True
-        document = parts.read_parts(data)
-        if document:
-            if moved:
-                document = parts.apply_edits(document, moved)
-                path.write_bytes(parts.build_glb(document))
-                entry["editsApplied"] = True
-            (directory / f"input-{index}{parts.SUFFIX}").write_text(json.dumps(document), encoding="utf-8")
-            entry["parts"] = f"inputs/input-{index}{parts.SUFFIX}"
         copied.append(entry)
     return copied
 
 
-def _build(name, data):
-    try:
-        return parts.build_glb(json.loads(data))
-    except (ValueError, RecursionError) as error:
-        raise ValueError(f"Hoard could not build {name}: {error}") from None
-
-
 def _is_draft(name):
-    return Path(name).suffix.lower().removeprefix(".") in DRAFT_EXTENSIONS or name.lower().endswith(parts.SUFFIX)
+    return Path(name).suffix.lower().removeprefix(".") in DRAFT_EXTENSIONS
 
 
 def _is_script(name):
@@ -350,8 +334,6 @@ def _collect(directory, directory_fd, maximum, max_result, wanted=_is_draft, *, 
             except OSError:
                 continue
             if 0 < len(data) <= max_result:
-                if name.lower().endswith(parts.SUFFIX):
-                    name, data = name[:-len(parts.SUFFIX)] + ".glb", _build(name, data)
                 results.append((name, data))
                 if budget is not None:
                     budget -= len(data)
@@ -383,7 +365,7 @@ def _latest_model(directory, directory_fd, maximum):
 def _blender_command(directory, blender):
     """./blender in the working directory: always in the background, without the person's add-ons or startup file."""
     if os.name != "posix":
-        raise ValueError("Building with Blender needs macOS or Linux. Choose Hoard parts instead.")
+        raise ValueError("Building with Blender needs macOS or Linux. Choose Python instead.")
     (directory / "work").mkdir()
     command = directory / "blender"
     command.write_text(f'#!/bin/sh\nexec {shlex.quote(blender)} --background --factory-startup --disable-autoexec "$@"\n',
@@ -429,7 +411,7 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
     """Return the drafts of a trusted installed client and the scripts that built them, both as names and bytes."""
     from jobs import MAX_INPUT
 
-    python_model = job.get("buildWith") == "python"
+    python_model = not blender
     correcting = job.get("_correcting")
     revising = bool((job.get("route") or {}).get("card") or job.get("resumedFrom") or correcting)
     agent = job["agent"]
@@ -466,13 +448,9 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
            "leaves a map and a checkered model to look at. A detailed model takes a few minutes, so allow the command ten. Do not "
            "use it on a model whose textures have to stay, because it lays out every part again. "
            "Check dimensions and revise before returning. "
-           if python_model else BLENDER_GUIDE if blender else parts.GUIDE)
-        + (" If the request asks for a picture or a clip, save that in output/ instead of a GLB."
-           if python_model or blender else "")
-        # Claude Code cannot ask for permission here. Without this it writes scripts that it may not run.
-        + (" Shell commands are not available. Work the numbers out yourself and write the draft file directly."
-           if agent == "claude" and not blender and not python_model else
-           " Never use tail -f, because it never exits, and do not leave a background process running when you finish.")
+           if python_model else BLENDER_GUIDE)
+        + " If the request asks for a picture or a clip, save that in output/ instead of a GLB."
+        " Never use tail -f, because it never exits, and do not leave a background process running when you finish."
         + (REVISION_GUIDE if revising else LIVE_GUIDE)
         + closing
     )
@@ -555,8 +533,6 @@ def run_client(executable, job, inputs, cancelled, progress=None, blender=None):
                 return model
 
             def built_with():
-                if not python_model and not blender:
-                    return []
                 return _collect(directory / "work" if blender else directory, None, MAX_SCRIPTS, MAX_SCRIPT, _is_script)
             with tempfile.TemporaryFile() as source:
                 source = _give_prompt(agent, prompt, source, progress)

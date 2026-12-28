@@ -65,8 +65,8 @@ def write_private(path, content):
 
 
 def build_methods(client, blender):
-    """Methods the direct runner can actually provide for this client."""
-    return ["hoard", "python"] + (["blender"] if client == "claude" and blender and os.name == "posix" else [])
+    """Methods the direct runner can actually provide for this client. The first one is used when a run names none."""
+    return (["blender"] if client == "claude" and blender and os.name == "posix" else []) + ["python"]
 
 
 class Connections:
