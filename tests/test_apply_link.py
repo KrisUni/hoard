@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from classic_boards import add_gates  # noqa: E402
 import fake_unreal  # noqa: E402
 import test_unreal_link  # noqa: E402
 from test_unreal_link import ROOT, UnrealFixture, _module, tree_digest  # noqa: E402
@@ -43,8 +44,10 @@ def plan_boards():
                                                 ("Lamp", TOWER_AT, TOWER_TO), ("Ghost", TOWER_AT, TOWER_TO))}]}
     build = {"cards": [bridge, tower], "approvals": [{"id": "ap1", "cardId": "bridge", "revisionId": "b1", "snapshot": {}}],
              "pick": "bridge", "pickInfo": {"by": "person", "revisionId": "b1"}}
-    return {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "build", "cameras": [],
+    data = {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "build", "cameras": [],
                         "frames": {"build": build, "game": {"cards": [], "approvals": [], "approvalId": None}}}]}
+    add_gates(data)
+    return data
 
 
 def actor(label, transform):

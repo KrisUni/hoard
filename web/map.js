@@ -1,6 +1,6 @@
 import {pickRecord} from './picks.js';
 import {appTitle} from './version.js';
-import {modesLabel} from './gates.js';
+import {modesLabel, stageKeys} from './gates.js';
 import {leftEdge, stopAtWall} from './camera.js';
 const COVER = { width: 1080, height: 116 };
 const ROW = COVER.height + 60;
@@ -45,7 +45,7 @@ function coverPreview(board, keys, preview) {
   return `<span class="hm-cover-empty">${icon('map', 86)}</span>`;
 }
 
-export function mountMap(host, {boards, project, stages, recipes, layout = {}, preview, esc, openBoard, newBoard, renameBoard, deleteBoard, addDemo, onChange, status = 'Saved', stale = () => false}) {
+export function mountMap(host, {boards, project, layout = {}, preview, esc, openBoard, newBoard, renameBoard, deleteBoard, addDemo, onChange, status = 'Saved', stale = () => false}) {
   const boardById = new Map(boards.map(board => [board.id, board]));
   // Convert older free-form maps to reading order without reordering board data.
   const prior = layout.positions || {};
@@ -70,23 +70,21 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
   let swiped = null;  // the storyboard slid aside to show Delete
   let mode = 'select';
   let space = false;
-  const recipe = (board) => recipes[board.recipe] || recipes.location;
-  const gateLabel = (board,key) => board.gates?.find(g=>g.id===key)?.label || stages[key]?.label;
+  const gateLabel = (board,key) => board.gates.find(g=>g.id===key)?.label;
   const stage = (board) => gateLabel(board,board.stage) || 'Storyboard';
   const label = (board) => board.title || 'Untitled storyboard';
   const button = (action, text, glyph, {compact = false, primary = false, pressed, disabled = false} = {}) =>
     `<button type="button" class="hm-btn${compact ? ' hm-btn-icon' : ''}${primary ? ' hm-primary' : ''}" data-map-action="${action}" title="${esc(text)}" aria-label="${esc(text)}"${pressed === undefined ? '' : ` aria-pressed="${pressed}"`}${disabled ? ' disabled' : ''}>${icon(glyph)}${compact ? '' : `<span>${esc(text)}</span>`}</button>`;
 
   function coverMarkup(board, index) {
-    const type = recipe(board);
-    const keys = board.gates?.map(g=>g.id) || type?.stages || [];
+    const keys = stageKeys(board);
     const progress = keys.map(key => {
       const frame = board.frames?.[key];
       const approval = pickRecord(frame);
       const state = approval ? stale(approval) ? 'stale' : 'approved' : 'pending';
       const current = key === board.stage;
       const status = state === 'stale' ? 'newer input available' : state === 'approved' ? 'picked' : 'pending';
-      const title = esc(`${gateLabel(board,key) || key}, ${current ? 'current phase, ' : ''}${status}`);
+      const title = esc(`${gateLabel(board,key)}, ${current ? 'current phase, ' : ''}${status}`);
       return {title, markup: `<i class="hm-pip hm-pip-${state}${current ? ' is-current' : ''}" title="${title}"></i>`};
     });
     const accessibleProgress = progress.length ? `. ${progress.map(item => item.title).join('. ')}` : '';
@@ -98,7 +96,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
         </svg>
         <span class="hm-sheet">${sheet}</span>
         <span class="hm-plate">${coverPreview(board, keys, preview)}</span>
-        <span class="hm-name"><strong title="Rename storyboard">${esc(label(board))}</strong><small>${board.walkthrough ? 'Full demo' : esc(modesLabel(board) || type?.label || 'Storyboard')}</small></span>
+        <span class="hm-name"><strong title="Rename storyboard">${esc(label(board))}</strong><small>${board.walkthrough ? 'Full demo' : esc(modesLabel(board))}</small></span>
         <span class="hm-stage">${esc(stage(board))}</span>
         <span class="hm-progress" aria-hidden="true">${progress.map(item => item.markup).join('')}</span>
         <span class="hm-open" aria-hidden="true">${icon('arrow', 23)}</span>
@@ -353,7 +351,7 @@ export function mountMap(host, {boards, project, stages, recipes, layout = {}, p
 
   function paintSearch() {
     const query = searchInput.value.trim().toLocaleLowerCase();
-    const matches = boards.filter(board => [label(board), stage(board), recipe(board)?.label, board.brief]
+    const matches = boards.filter(board => [label(board), stage(board), modesLabel(board), board.brief]
       .some(value => String(value || '').toLocaleLowerCase().includes(query)));
     results.innerHTML = matches.map(board => `<button type="button" data-map-result="${esc(board.id)}"><span><strong>${esc(label(board))}</strong><small>${esc(stage(board))}</small></span>${icon('arrow', 15)}</button>`).join('')
       || '<p>No matching storyboards.</p>';

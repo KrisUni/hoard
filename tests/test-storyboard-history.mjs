@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {installFocusFixture} from './focus-fixture.mjs';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {window,document}=parseHTML('<html><body><main id="root"></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 window.matchMedia=()=>({matches:true});
@@ -33,7 +34,7 @@ Object.assign(frames.concept,{pick:'gate',pickInfo:{by:'person',revisionId:'g2'}
     {id:'kept',kind:'draft',x:1200,y:0,w:275,h:155,caption:'Kept',revisionId:'k2',revisions:[
       rev('k1','d1',{url:'/drafts/k1.png',preview:'/drafts/k1.png',sha256:'k1',retained:true}),rev('k2','d3',{parent:'k1'})]},
     {id:'model',kind:'draft',x:400,y:0,w:275,h:155,caption:'Model',revisionId:'m3',revisions:['m1','m2','m3'].map((id,i)=>({id,title:id,kind:'Blockout draft',url:`/drafts/${id}.glb`,...(i&&{parent:'m'+i})}))}]});
-let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
+let state={revision:1,data:withGates({activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]})};
 globalThis.fetch=async(path,opt={})=>{
   let data;
   if(path==='/api/workspace/boards'){

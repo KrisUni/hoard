@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from classic_boards import add_gates
 from previews import Previews, blender_path
 from registry import Registry
 from workspace import Workspace
@@ -52,8 +53,10 @@ f 5 1 4 8
 
 
 def board(*cards):
-    return {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "whitebox",
+    data = {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "whitebox",
                         "frames": {"whitebox": {"cards": list(cards), "approvals": [], "approvalId": None}}}]}
+    add_gates(data)
+    return data
 
 
 def card(cid, *revisions):

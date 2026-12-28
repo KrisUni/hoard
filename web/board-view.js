@@ -114,10 +114,8 @@ export function createBoardView({ host, camera, markup, getBoard, getArea, getSe
       layer.outerHTML = shapesMarkup({...frame(), cards: visibleCards({...frame(), cards})}, stage,
         {selectedLink: selectedLink?.stage === stage ? selectedLink.id : undefined});
     }
-    if (getBoard().gates || getBoard().links?.length) {
-      const links = getArea()?.querySelector('.sb-board-links');
-      if (links) links.outerHTML = markup.boardLinks(cards);
-    }
+    const links = getArea()?.querySelector('.sb-board-links');
+    if (links) links.outerHTML = markup.boardLinks(cards);
   }
 
   function paintResized(card, changed) {

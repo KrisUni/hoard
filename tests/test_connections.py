@@ -17,6 +17,7 @@ from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_bridge import PairedBridge
+from classic_boards import add_gates
 from cli_runner import UnfinishedRun
 from config import Config
 from boxes import boxes
@@ -128,7 +129,9 @@ class ConnectionTest(unittest.TestCase):
     def test_an_agent_can_tell_two_hoards_apart(self):
         bridge = self.connect("claude")
         workspace = self.httpd.RequestHandlerClass.state.workspace
-        workspace.save("boards", 0, {"boards": [{"id": "knight", "title": "Death Knight", "frames": {}}]}, reconcile=True)
+        boards = {"boards": [{"id": "knight", "title": "Death Knight", "frames": {}}]}
+        add_gates(boards)
+        workspace.save("boards", 0, boards, reconcile=True)
         self.assertEqual(bridge.call("hello", {})["project"], "game: Death Knight")
         self.assertIn("This Hoard holds game: Death Knight.", bridge.initialize({})["instructions"])
         self.stop()

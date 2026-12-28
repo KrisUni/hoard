@@ -1,11 +1,11 @@
-import {modes,kindModes,gateMode,boardModes,library,instance,emptyFrame,template,copyTemplate,customize,range,promptFor,setPrompt,unused,
+import {modes,kindModes,gateMode,boardModes,library,instance,emptyFrame,template,copyTemplate,range,promptFor,setPrompt,unused,
   useGate,addSet,missingFrom,startsWithConcept,assertIdle,assertNoFlow,moveGate,removeGate,restoreGate} from './gates.js';
 import {pickModel} from './model-picker.js';
 
 const AGENTS = {claude:'Claude Code', codex:'Codex', antigravity:'Antigravity'};
 const SETS = {asset:'Asset', character:'Character', prop:'Static prop', animation_layered:'Animation', vfx_layered:'VFX'};
 
-export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,button,submit,esc,uid,run,reset}) {
+export function gatePanel({board:b,data,dialog,modal,close,edit,button,submit,esc,uid,run,reset}) {
   const btn = (action,label,value,disabled=false) => button(action,label,'',{value,disabled,css:'sb-quiet'});
   const check = (name,label,checked) => `<label class="sb-check"><input name="${name}" type="checkbox"${checked ? ' checked':''}>${esc(label)}</label>`;
   const option = (value,label,selected) => `<option value="${esc(value)}"${selected ? ' selected':''}>${esc(label)}</option>`;
@@ -39,13 +39,6 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
     };
   }
   function list() {
-    if (!b.gates) {
-      modal({title:'Customize gates',description:'Keep the current order, cards and history. Unlock all sections and choose which ones need review.',
-        body:access()+'<p>Opening a gate will only show its contents. Use Run when you want the agent to start work.</p>',
-        footer:submit('Customize this board'),onSubmit:() => mutate(() => customize(b,stages,legacy))});
-      bindAccess();
-      return;
-    }
     const locked = busy() || !!b.flow;
     const rest = unused(b);
     const top = startsWithConcept(b) ? 1 : 0;  // the first place a gate can move to
@@ -167,8 +160,8 @@ export function gatePanel({board:b,data,stages,legacy,dialog,modal,close,edit,bu
       }});
   }
   return (action,id) => {
-    const i = b.gates?.findIndex(g=>g.id===id);
-    const gate = b.gates?.[i];
+    const i = b.gates.findIndex(g=>g.id===id);
+    const gate = b.gates[i];
     switch(action) {
       case 'gates': return list();
       case 'gate-add': return configure(null,id);

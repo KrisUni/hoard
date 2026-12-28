@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {withGates} from './with-gates.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -40,7 +41,7 @@ try {
   frames.whitebox = frame([card('wb', 'Blockout', 'style-sheet.jpg', 20)]);
   Object.assign(frames.whitebox, { pick: 'wb', approvalId: 'w1', approvals: [{ id: 'w1', cardId: 'wb', revisionId: 'wb-1', rationale: '', checks: {}, created: 't1', snapshot: snap(frames.whitebox.cards[0]),
     dependencies: [{ boardId: 'e2e', stage: 'concept', cardId: 'bridge', revisionId: 'bridge-1' }] }] });
-  const boards = { activeBoard: 'e2e', boards: [{ id: 'e2e', title: 'E2E crossing', recipe: 'location', stage: 'concept', brief: '', frames }] };
+  const boards = withGates({ activeBoard: 'e2e', boards: [{ id: 'e2e', title: 'E2E crossing', recipe: 'location', stage: 'concept', brief: '', frames }] });
   const api = async (path, body) => (await fetch(`${origin}${path}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined)).json();
   const current = await api('/api/workspace/boards');
   await api('/api/workspace/boards', { revision: current.revision, data: boards });

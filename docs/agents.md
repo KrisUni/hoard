@@ -6,7 +6,7 @@ To work **from a chat**, pair each local client once in **Connections**. There i
 
 Older installations may have a separate MCP entry per project. Choose **Use shared connector** in Connections. Once the shared entry works, use **Remove old entry** for a managed entry or delete the old manual entry in the client. Restart the client to reload the tools.
 
-Pairing lets a client see all saved boards by default, including classic boards. A previously selected client is now a preference for manual runs. Use **Gates → Paired agent access → Off · Private** to hide a board and its linked children. Existing explicit Off settings stay private. Private notes stay out of briefs. This setting controls Hoard tools. A client with separate filesystem access still has its own permissions.
+Pairing lets a client see all saved boards by default. A previously selected client is now a preference for manual runs. Use **Gates → Paired agent access → Off · Private** to hide a board and its linked children. Existing explicit Off settings stay private. Private notes stay out of briefs. This setting controls Hoard tools. A client with separate filesystem access still has its own permissions.
 
 Try this in a paired chat with a saved character and a walk clip. The browser can stay closed.
 

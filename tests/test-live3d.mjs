@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {mountStoryboard} from '../web/storyboard.js';
 import {foldEnd} from '../web/folds.js';
+import {withGates} from './with-gates.mjs';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 const {window,document} = parseHTML('<html><body><main></main></body></html>');
 Object.assign(globalThis, {window,document, CSS:{escape:s=>s}, ResizeObserver:class {observe(){} disconnect(){}},
@@ -38,7 +39,7 @@ frames.build.run = {job:'revise-1',card:'build',started:new Date().toISOString()
 const uploads = [], thumbs = {};
 const editedURL = `/drafts/${'e'.repeat(64)}.glb`;
 const changes = [{ node: 1, remove: true }];
-let db={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'West tower',recipe:'location',stage:'whitebox',brief:'Keep the route visible.',frames}]}};
+let db={revision:1,data:withGates({activeBoard:'board',boards:[{id:'board',title:'West tower',recipe:'location',stage:'whitebox',brief:'Keep the route visible.',frames}]})};
 globalThis.fetch = async (url,options={})=>{
   if (url === '/api/jobs') return {ok:true,json:async()=>({jobs:[{id:'revise-1',status:'working',progress:{idle:1,lines:[{text:'Fitting the deck'}]}}]})};
   if (url === '/api/model-edit') {
@@ -116,7 +117,7 @@ assert.ok(card('block').classList.contains('is-selected'));
 assert.equal(focusLoads, 0);
 assert.ok(document.querySelector('[data-sb-action="alternative"]'));
 assert.equal(document.querySelector('[data-sb-action="revise"], [data-sb-action="connect"]'), null);
-assert.equal(q('[data-sb-card="build"] .sb-revising').getAttribute('aria-label'), 'Revising');
+assert.equal(q('[data-sb-card="build"] .sb-revising').getAttribute('aria-label'), 'Making an alternate');
 assert.equal(q('[data-sb-card="build"] .sb-revising').textContent, '', 'a running card shows only the circle');
 assert.ok(q('[data-sb-card="build"] .sb-revising .sb-spinner'));
 assert.equal(card('block').querySelector('.sb-revising'), null);

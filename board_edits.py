@@ -113,9 +113,7 @@ class Batch:
 
     def _gate(self, change, key="gate"):
         """The index of a gate whose sequence may change now."""
-        gates = self.board.get("gates")
-        if not gates:
-            raise ValueError("Classic boards have no gates to change.")
+        gates = self.board["gates"]
         if (self.board.get("flow") or any(f.get("run") and not f["run"].get("error") for f in self.board["frames"].values())
                 or self.db.execute("""SELECT 1 FROM jobs WHERE board=? AND status IN ('queued','working','stopping')
                                       AND json_extract(data, '$._serverRun')=1""", (self.board["id"],)).fetchone()):
@@ -237,10 +235,10 @@ class Batch:
         self.files.append(lambda: revision.update(self.workspace.upload(name, data)))
         card = dict(id=str(uuid4()), kind="draft", caption=title, revisionId=revision["id"], revisions=[revision],
                     **self._place(frame, 280, 158))
-        if self.board.get("gates"):  # A file has no inputs of its own, so it joins the picked path, as on the page.
-            card["madeFrom"] = [{k: pin[k] for k in ("stage", "cardId", "revisionId")}
-                                for pin in server_runs.upstream(self.board, stage, previews=self.previews())
-                                if pin["boardId"] == self.board["id"]]
+        # A file has no inputs of its own, so it joins the picked path, as on the page.
+        card["madeFrom"] = [{k: pin[k] for k in ("stage", "cardId", "revisionId")}
+                            for pin in server_runs.upstream(self.board, stage, previews=self.previews())
+                            if pin["boardId"] == self.board["id"]]
         frame["cards"].append(card)
         return dict(gate=stage, card=card["id"], revision_id=revision["id"])
 

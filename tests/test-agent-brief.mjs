@@ -9,7 +9,7 @@ const selected = { ...draft('ice'), branch: 'B' };
 selected.revisions[0].markup = { paths: [{ color: 'blue' }] };
 const source = draft('tower');
 const references = Array.from({ length: 10 }, (_, i) => draft('ref' + i));
-const target = { id: 'keep', frames: {
+const target = { id: 'keep', mode: 'asset', gates: [{ id: 'concept', kind: 'concept' }, { id: 'build', kind: 'geometry', instructions: '' }], frames: {
   concept: { pick:source.id, cards: [source, ...references], approvalId: 'approved', approvals: [
     { id: 'approved', cardId: source.id, snapshot: { caption: source.caption, revision: source.revisions[0] } }
   ], links: references.map(card => ({ from: card.id, to: source.id })) },
@@ -21,7 +21,9 @@ const target = { id: 'keep', frames: {
     links: [{ from: 'main-only', to: 'ice' }] },
 }, links: [{ from: { stage: 'concept', cardId: 'tower' }, to: { stage: 'build', cardId: 'private-text' } }] };
 const config = { target, stage: 'build', stages: ['concept', 'build'], labels: { concept: 'Concept', build: 'Build' },
-  selected, related: { title: source.caption, revision: source.revisions[0] }, pinned: [], upstream: null,
+  selected, related: { title: source.caption, revision: source.revisions[0] }, pinned: [],
+  upstream: [{ boardId: 'keep', stage: 'concept', title: source.caption, revision: source.revisions[0],
+    result: { cardId: source.id, snapshot: { caption: source.caption, revision: source.revisions[0] } } }],
   media: rev => ({ file: rev.url, view: rev.url, drawable: true }) };
 const snapshot = structuredClone(target);
 const result = buildAgentBrief({ ...config, includePicked: true });
@@ -49,15 +51,14 @@ selected.revisions[0].markup.paths[0].color = 'red';
 assert.equal(result.spatial.markup.paths[0].color, 'blue');
 // The notes pinned in Focus are in the prompt, by part. A long list stops at a whole note within the job's limit.
 const pin = (object, text) => ({ point: [0, 0, 1], object, text });
-const gated = { ...target, mode: 'asset', gates: [{ id: 'build', kind: 'geometry', instructions: '' }] };
 const requestWith = fields => {
   Object.assign(selected.revisions[0], fields);
-  return buildAgentBrief({ ...config, target: gated }).request.split('Change this: ')[1];
+  return buildAgentBrief(config).request.split('Change this: ')[1];
 };
 assert.equal(requestWith({ markup: null }), '');
 assert.equal(requestWith({ spatial3d: { pins: [pin('Skirt', 'more torn'), pin('Hood', ' ')] }, markup: { layers: [{ type: 'note', text: 'darker' }, { type: 'draw' }] } }),
   'Skirt: more torn\ndarker');
 const many = requestWith({ spatial3d: { pins: Array.from({ length: 20 }, () => pin('Cape', 'x'.repeat(390))) }, markup: null });
 assert.equal(many, [...Array(5).fill('Cape: ' + 'x'.repeat(390)), '15 more in the shared review.'].join('\n'));
-assert.equal(buildAgentBrief({ ...config, target: gated, selected: null }).request.includes('Change this'), false);
+assert.equal(buildAgentBrief({ ...config, selected: null }).request.includes('Change this'), false);
 console.log('PASS isolated brief, note visibility through links and frames, annotations and required inputs');

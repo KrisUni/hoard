@@ -2,6 +2,7 @@ import {setPick,eligible} from './picks.js';
 import { buildAgentBrief } from './agent-brief.js';
 import { pickRecord, activeRevision, pickLabel, safeURL } from './revisions.js';
 import * as gates from './gates.js';
+import {stageKeys} from './gates.js';
 import {gatePanel} from './gate-panel.js';
 import {almosBoard} from './demo.js';
 import { forkBranch } from './branches.js';
@@ -13,7 +14,6 @@ import { createNotices } from './notices.js';
 import { fitsPath, nextOnPath } from './paths.js';
 import { groupCards, ungroup, linkCards, unlink, pruneShapes,
   linkPhases, prunePhaseLinks } from './shapes.js';
-import { STAGES, RECIPES, stageKeys } from './board-stages.js';
 import { icon, esc, button, preview, setPreviews, mediaURL, tileURL, modelURL, drawable, moves, position, MODEL_FILE } from './board-elements.js';
 import { createBoardMarkup, inline } from './board-markup.js';
 import { acceptsChatWork, addChatWork, boardContent, createBoardSave, ENDPOINT } from './board-save.js';
@@ -40,7 +40,7 @@ import { captureEntries, captureRevision, findingSummary, capturesByCamera, CAPT
 import { TOOLS, reviewSteps, checkSteps, planEntries, planState, planLine, skippedLines, stepsText, appliedLines } from './apply.js';
 import { tokenCount, tokenLabel, tokenDetails } from './usage.js';
 import {stepFields} from './step-dialog.js';
-import { canMake, stepRequest } from './steps.js';
+import { stepRequest } from './steps.js';
 import { shortcutsMarkup } from './shortcuts.js';
 
 const ITEM_MIME = 'application/x-hoard-item';
@@ -51,13 +51,6 @@ const duplicate = (value) => structuredClone(value);
 const filename = (value) => String(value || '').split('/').pop();
 const stripExtension = (value) => filename(value).replace(/\.[^.]+$/, '');
 const trim = (value) => String(value || '').trim();
-const defaultFrame = (stage) => ({ cards: [], pick: null, evidence: {} });
-
-function boardRecord(title, recipe, brief, parent = null) {
-  const stages = RECIPES[recipe].stages;
-  return { id: uid(), title, recipe, brief, stage: stages[0], parent,
-    frames: Object.fromEntries(stages.map((stage) => [stage, defaultFrame(stage)])) };
-}
 
 export async function mountStoryboard(root, { openAgent, runAgent, agentToConnect, openConnections, demo = false, project = 'Hoard', loadLive3d = () => import('./live3d.js'), loadFocus3d = () => import('./focus3d.js'),
   loadCompare3d = () => import('./compare3d.js') } = {}) {
@@ -90,7 +83,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
 
   const board = () => data.boards.find((b) => b.id === data.activeBoard) || data.boards[0];
   const frame = () => board().frames[board().stage];
-  const detailsFor = (id, target = board()) => gates.definition(target,id,STAGES);
+  const detailsFor = (id, target = board()) => gates.definition(target,id);
   const isMesh = revision => !!modelURL(liveRevision(revision)) || MODEL_FILE.test(revision?.url || '');
   const inputsFor = (id, target = board()) => gates.sources(target,id,isMesh,target.flow?.skip);
   const labelsFor = target => Object.fromEntries(stageKeys(target).map(id => [id,detailsFor(id,target).label]));
@@ -107,7 +100,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   const viewport = () => host.querySelector('.sb-viewport');
   const selectedByStage = new Map();
   const stageSelection = stage => stage === activeStage() ? selection : selectedByStage.get(stage) || new Set();
-  const pickedRevision = () => activeRevision(pickedCard());
   const dateLabel = (time) => time ? new Date(time).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '';
 
   function announce(message, undo = false) {
@@ -132,16 +124,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     });
   }
 
-  function locked(stage, target = board()) {
-    if (target.gates) return false;
-    const stages = stageKeys(target);
-    const index = stages.indexOf(stage);
-    const preceding = target.frames[stages[index - 1]];
-    return index > 0 && !pickRecord(preceding) && !target.frames[stage].cards.length;
-  }
-
   function keepStage(target, stage) {
-    if (target?.frames[stage] && !locked(stage, target)) target.stage = stage;
+    if (target?.frames[stage]) target.stage = stage;
   }
 
   // The saved boards also say what the last page that saved them had open. This page keeps its own board and phases.
@@ -263,7 +247,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   }
 
   function activate(stage) {
-    if (!board().frames[stage] || locked(stage)) return;
+    if (!board().frames[stage]) return;
     foldAnimation = !!board().frames[stage].collapsed;
     focusPhase(stage);
     if (frame().collapsed) {
@@ -277,7 +261,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   function renderMap(target = host) {
     disposeMap?.();
     disposeMap = mountMap(target, {
-      boards:data.boards, project, stages:STAGES, recipes:RECIPES,
+      boards:data.boards, project,
       layout:data.map || {}, preview, esc, status:'Saved', stale,
       newBoard:() => openNewBoard(),
       renameBoard,
@@ -443,8 +427,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   const frameRunning = f => f?.run && !f.run.error;
   function missingInput(stage,card) {
     const target = board();
-    if (!target.gates) return '';
-
     const lock = gates.blockedBy(target,stage,stale);
     if (lock) return 'Pick the exact '+lock.label+' version yourself first. This gate is locked.';
     const refs = inputsFor(stage);
@@ -686,23 +668,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   }
 
   function inheritedReference(stage = activeStage()) {
-    const target = board();
-    if (target.gates) return inputsFor(stage,target)[0];
-    const parent = target.parent;
-    if (parent && stage === stageKeys(target)[0]) {
-      const shot = data.boards.find((b) => b.id === parent.boardId)?.frames[parent.stage];
-      const card = shot?.cards.find((item) => item.id === parent.cardId);
-      const revision = card?.revisions?.find((item) => item.id === parent.revisionId) || parent.snapshot;
-      return revision ? { title: card?.caption || revision.title, revision, boardId: parent.boardId, stage: parent.stage } : null;
-    }
-    const prev = stageKeys(target)[stageKeys(target).indexOf(stage) - 1];
-    const accepted = pickRecord(target.frames[prev]);
-    return accepted ? { title: accepted.snapshot.caption, revision: accepted.snapshot.revision, boardId: target.id, stage: prev } : null;
+    return inputsFor(stage)[0];
   }
 
-  const runsStep = (stage) => !!stage && typeof runAgent === 'function' && (board().gates ? detailsFor(stage)?.action === 'generate' : canMake(stage));
+  const runsStep = (stage) => !!stage && typeof runAgent === 'function' && detailsFor(stage)?.action === 'generate';
   // Every gate can start a job by hand. A run still only generates models and leaves the checks to a person.
-  const canStart = (stage) => runsStep(stage) || (!!stage && typeof runAgent === 'function' && !!board().gates);
+  const canStart = (stage) => !!stage && typeof runAgent === 'function';
   const stepEmpty = (stage) => !board().frames[stage].cards.some((card) => card.kind !== 'note');
 
   // The person's choice for each step, kept in this browser. Every step has the same default, because a run
@@ -710,13 +681,12 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   const BUILD_KEY = 'hoardBuildWith';
   let blenderFound = false, unrealLive = false;
   function waitingFor(stage) {
-    if (!board().gates) return '';
     return gates.waitingFor(detailsFor(stage).kind,blenderFound,unrealLive);
   }
   // Clips and lit pictures have to be rendered. A paired client may bring its own tool for that.
   function cannotStart(stage) {
     const wait = waitingFor(stage);
-    if (wait || blenderFound || !board().gates) return wait;
+    if (wait || blenderFound) return wait;
     const {kind} = detailsFor(stage);
     return kind === 'lighting' || (kind !== 'rig' && gates.clipRequest(board(),stage)) ? 'Waiting for Blender' : '';
   }
@@ -729,7 +699,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     refreshDeferred = true;
     refreshHeaders();
   }
-  const makesModel = (stage) => !board().gates || detailsFor(stage).makesModel;
+  const makesModel = (stage) => detailsFor(stage).makesModel;
   function executor(stage) {
     const client = board().flow?.client;
     return client ? executors.find(c => c.id === client) : automatic;
@@ -754,7 +724,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       <small data-build-notice${value==='python' ? '' : ' hidden'}>The agent runs local code with your account’s permissions.</small></label>`;
   }
   function runFields(stage, revise = false) {
-    const gate = board().gates?.find(g => g.id === stage);
+    const gate = board().gates.find(g => g.id === stage);
     return stepFields({gate, revise, canStartOver: revise && !missingInput(stage), buildChoice: buildChoice(stage)});
   }
   function chooseBuild(event) {
@@ -1153,8 +1123,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   const viewState = () => ({ overview, listMode, hand, connecting, selectedLink });
   const boardMarkup = createBoardMarkup({ getData: () => data, getBoard: board, getLayout: () => boardView.layout,
     getState: viewState, getSelection: stageSelection, history: boardHistory, getConnectLabel: () => connectLabel,
-    getJob: id => usageJobs.get(id), usageLabel, liveMarkup, blenderSends, captures, plans, buildChoice, lanes, detailsFor, labelsFor, isMesh,
-    stale, locked, liveRevision, decisionFor, parentRevision, inheritedReference, earlierBlocker, frameRunning, shownRuns, runsStep, canStart, cannotStart, stepEmpty, rerunCard });
+    getJob: id => usageJobs.get(id), usageLabel, liveMarkup, blenderSends, captures, plans, lanes, detailsFor, labelsFor, isMesh,
+    stale, liveRevision, decisionFor, parentRevision, inheritedReference, earlierBlocker, frameRunning, shownRuns, runsStep, canStart, cannotStart, stepEmpty, rerunCard });
   const boardView = createBoardView({ host, camera: boardCamera, markup: boardMarkup, getBoard: board, getArea: viewport, getSection: section,
     getState: viewState, lanes, onDrawn() {
       updateSave();
@@ -1199,7 +1169,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (!data) return;
     if (boardCamera.boardId !== board().id) focusBoard();
     if (frame().collapsed) frame().collapsed = false;
-    const stages = stageKeys(board()).filter(stage => !locked(stage));
+    const stages = stageKeys(board());
     boardView.render(stages, { reveal, animateFold: foldAnimation });
     foldAnimation = false;
   }
@@ -1338,11 +1308,11 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
           if (lane && lane !== MAIN && branchById(dest, lane)) lastCard.branch = lane;
           if (alternativeOf) lastCard.alternativeOf = alternativeOf;
           // A file has no inputs of its own, so it joins the path that is lit now.
-          if (toBoard.gates && !input.dependencies) lastCard.madeFrom = inputsFor(toStage, toBoard).filter(item => item.boardId === toBoard.id)
+          if (!input.dependencies) lastCard.madeFrom = inputsFor(toStage, toBoard).filter(item => item.boardId === toBoard.id)
             .map(({pin}) => ({stage: pin.stage, cardId: pin.cardId, revisionId:pin.revisionId}));
           dest.cards.push(lastCard);
           // The first concept added is the chosen one, so the next gates get to see it.
-          if (!dest.pick && !revision.asset && !revision.jobId && eligible(revision) && !toBoard.gates?.find(g=>g.id===toStage)?.locked && toBoard.gates?.find(gate => gate.id === toStage)?.kind === 'concept') setPick(dest, lastCard, 'automatic');
+          if (!dest.pick && !revision.asset && !revision.jobId && eligible(revision) && !toBoard.gates.find(g=>g.id===toStage).locked && toBoard.gates.find(gate => gate.id === toStage).kind === 'concept') setPick(dest, lastCard, 'automatic');
         }
       });
       if (here && lastCard && !inputs.at(-1)?.earlier) {
@@ -1434,10 +1404,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       selection = new Set([id]);
     }, 'Picked v'+versionOf(card,revision.id));
     if (target.flow?.path[0] === stage) advance(target);
-    else if (!target.gates) {
-      const next = stageKeys(target)[stageKeys(target).indexOf(stage)+1];
-      if (next) { activate(next); enqueueSave(); }
-    }
   }
 
   // Up and Down go from card to card along the string.
@@ -1616,7 +1582,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
 
   function openStageSettings() {
     const stage = activeStage();
-    modal({ title: `${info().label} settings`, body: `${frame().approvals?.length ? button('history', 'Decision history', 'history') : ''}${!board().gates && runsStep(stage) ? buildChoice(stage) : ''}${canStart(stage) ? button('agent', 'Custom agent request', 'sparkle') : ''}` });
+    modal({ title: `${info().label} settings`, body: `${frame().approvals?.length ? button('history', 'Decision history', 'history') : ''}${canStart(stage) ? button('agent', 'Custom agent request', 'sparkle') : ''}` });
   }
 
   async function readUpload(file) {
@@ -1884,13 +1850,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   function dependencies() {
     const target = board();
     const stage = activeStage();
-    if (target.gates) return inputsFor(stage,target).map(item=>item.pin);
-    const prior = stageKeys(target).slice(0, stageKeys(target).indexOf(stage));
-    const pins = prior.flatMap((id) => {
-      const accepted = pickRecord(target.frames[id]);
-      return accepted ? [{ boardId: target.id, stage: id, cardId: accepted.cardId, revisionId: accepted.revisionId }] : [];
-    });
-    return target.parent ? [...pins, { ...target.parent, cardOnly: true }] : pins;
+    return inputsFor(stage,target).map(item=>item.pin);
   }
 
   async function snapshotAsset(revision, checkOnly = false) {
@@ -1986,7 +1946,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   async function makeStep(stage, { card = null, note = '', retry, resumeFrom, executorId, recovery, onlyParts = recovery?.onlyParts, inputs } = {}) {
     const target = board();
     if (activeStage() !== stage) return;
-    const gate = target.gates?.find(g=>g.id===stage);
+    const gate = target.gates.find(g=>g.id===stage);
     const flow = target.flow;
     const assigned = flow?.paired && flow.commandHandle;  // a chat does this work, so a retry stays within its request
     if (flow && (flow.path[0] !== stage || frameRunning(target.frames[stage]))) { announce('Stop the current gate run first.'); return; }
@@ -1998,14 +1958,14 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const reason = (flow?.paired ? waitingFor(stage) : cannotStart(stage)) || (!inputs && missingInput(stage,card));
     if (reason) { if (flow) pauseFlow(target,reason); else announce(reason); return; }
     const brief = agentBrief(card, { direct: true });
-    if (gate && !inputs && flow) {
+    if (!inputs && flow) {
       // The server resolves inferred versions against the saved revision.
       inputs = {resolve:true};
     }
-    if (gate) brief.gateIntent = { ...inputs, ...(onlyParts?.length && {only_parts:onlyParts}), ...(card && {card:card.id, revision_id:brief.revision}), ...(note && {note}) };
+    brief.gateIntent = { ...inputs, ...(onlyParts?.length && {only_parts:onlyParts}), ...(card && {card:card.id, revision_id:brief.revision}), ...(note && {note}) };
     // Navigation can change the active board and executor settings while the save is pending.
-    const prompt = gate && (gates.clipRequest(target, stage) || gates.promptFor(gate));
-    const request = stepRequest(stage, {prompt, revise: !!card, note});
+    const prompt = gates.clipRequest(target, stage) || gates.promptFor(gate);
+    const request = stepRequest(prompt, {revise: !!card, note});
     const build = recovery ? recovery.buildWith : buildWith(stage);
     if (build === 'blender' && !canBuildBlender(stage)) {
       const message = 'Blender is unavailable for this executor. Choose another build method or connect Claude Code with Blender.';
@@ -2013,13 +1973,13 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
       else announce(message);
       return;
     }
-    const options = {resumeFrom, attemptFrom:!gate || resumeFrom || assigned ? undefined : recovery?.job || (retry && usageJobs.has(retry) ? retry : undefined), commandHandle: flow?.commandHandle, client: executorId || flow?.client || automatic?.id, paired: flow?.paired || recovery?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
+    const options = {resumeFrom, attemptFrom:resumeFrom || assigned ? undefined : recovery?.job || (retry && usageJobs.has(retry) ? retry : undefined), commandHandle: flow?.commandHandle, client: executorId || flow?.client || automatic?.id, paired: flow?.paired || recovery?.paired, maxReviews: flow?.maxReviews, reviewTokenBudget: flow?.reviewTokenBudget};
     if (flow) flow.budget--;
     // The server may build from an unpicked draft, so the key follows the inputs it answers with.
     const sent = inputs?.resolve && duplicate(target);
     const lighting = (card ? activeRevision(card) : inheritedReference(stage)?.revision)?.lighting;
     const run = { started: stamp(), ...(card && {sourceRevision:card.revisionId}), ...(onlyParts?.length && {onlyParts}), ...(recovery && {replaces:recovery.id}),
-      ...(gate && {sourceKey:sourceKey(stage,target,inputs?.dependencies), paired:flow?.paired || false,flowId:flow?.id}), ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) };
+      sourceKey:sourceKey(stage,target,inputs?.dependencies), paired:flow?.paired || false,flowId:flow?.id, ...(lighting && { lighting: duplicate(lighting) }), ...(card && { card: card.id }), ...(note && { note }) };
     return boardRuns.launch({ boardId: target.id, stage, run, retry, brief, request, buildWith: build, options,
       keyFor: sent && (pins => sourceKey(stage,sent,pins)) });
   }
@@ -2027,7 +1987,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   // The newest Materials draft whose saved script still applies: the model is new, and all else it was made from is the same.
   function rerunCard(stage) {
     const target = board();
-    if (!target.gates || typeof runAgent !== 'function' || detailsFor(stage).kind !== 'materials') return;
+    if (typeof runAgent !== 'function' || detailsFor(stage).kind !== 'materials') return;
     const [mesh, ...others] = inputsFor(stage), drafts = target.frames[stage].cards.filter(card => card.kind !== 'note');
     const uses = (card, item) => activeRevision(card)?.dependencies?.some(pin => pin.revisionId === item.pin.revisionId);
     // 3D edits that wait in a review are for an agent. The script would leave them out.
@@ -2179,9 +2139,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   }
 
   function savePrompt(stage, values) {
-    const gate = board().gates?.find(g=>g.id===stage);
+    const gate = board().gates.find(g=>g.id===stage);
     const prompt = values.get('prompt');
-    if (gate && prompt != null && prompt !== gates.promptFor(gate)) edit(() => gates.setPrompt(gate, prompt));
+    if (prompt != null && prompt !== gates.promptFor(gate)) edit(() => gates.setPrompt(gate, prompt));
   }
 
   // The server resolves the same saved graph for a preview and the actual job.
@@ -2233,7 +2193,6 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
 
   // The prompt is read and changed here, between the button and the job.
   function openStart(stage) {
-    if (!board().gates) return startTake(stage);
     if (stage !== activeStage()) activate(stage);
     const { label, verb } = detailsFor(stage);
     const reason = cannotStart(stage);
@@ -2253,16 +2212,15 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     if (stage !== activeStage()) activate(stage);
     const card = selectedCards().find(c=>c.kind!=='note') || pickedCard();
     if (!card) return;
-    const action = board().gates ? 'Alternate' : 'Revise';
     const revision = activeRevision(card), stats = revision.modelStats;
-    const names = board().gates && revision.url?.startsWith('/drafts/') && stats?.named && !stats.bones?.length &&
+    const names = revision.url?.startsWith('/drafts/') && stats?.named && !stats.bones?.length &&
       !stats.clips?.length && Array.isArray(stats.names) && stats.names.length === stats.parts ? stats.names : [];
     const scope = names.length > 1 ? `<details><summary>Limit edits to named parts</summary>
       <small>For flat, static models. Leave empty to revise the full model. Hoard keeps all unchecked parts from this version.</small>
       <div style="max-height:12rem;overflow:auto">${names.map(name=>`<label><input type="checkbox" name="part" value="${esc(name)}">${esc(name)}</label>`).join('')}</div></details>` : '';
-    modal({ title: `${action} ${inline(detailsFor(stage).label)}`, description: board().gates ? 'Makes another version next to this one, from your notes and 3D edits. This one stays as it is.' : 'Starts from this version with your notes and 3D edits. The current version stays in the card’s history.',
-      body: (board().gates ? inputFields(stage) : '') + runFields(stage, true) + scope,
-      footer: submitButton(action),
+    modal({ title: `Alternate ${inline(detailsFor(stage).label)}`, description: 'Makes another version next to this one, from your notes and 3D edits. This one stays as it is.',
+      body: inputFields(stage) + runFields(stage, true) + scope,
+      footer: submitButton('Alternate'),
       async onSubmit(values) {
         const note = trim(values.get('note'));
         const onlyParts = values.getAll('part');
@@ -2272,7 +2230,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         closeDialog();
         void makeStep(stage, { inputs, card: values.has('fresh') ? null : card, note, onlyParts });
       } });
-    if (board().gates) previewInputs(stage,card);
+    previewInputs(stage,card);
   }
 
   async function snapshotDraft(url, lighting) {
@@ -2299,10 +2257,10 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     // A person changed the card meanwhile: their version stays in front and this one joins its history.
     const target = data.boards.find(b=>b.id===boardId);
     const changed = run.sourceKey && run.sourceKey !== sourceKey(stage,target,job.dependencies);
-    const earlier = !!changed || (!target.gates && !!card && activeRevision(card)?.id !== job.route?.revision);
-    createCandidates(drafts.map((draft, i) => ({ ...draft, earlier, delivery: job.id + "-" + i })), { toBoard: target, toStage: stage, [target.gates ? 'alternativeOf' : 'revisionCardId']: card?.id });
+    const earlier = !!changed;
+    createCandidates(drafts.map((draft, i) => ({ ...draft, earlier, delivery: job.id + "-" + i })), { toBoard: target, toStage: stage, alternativeOf: card?.id });
     const added = phase.cards.find((entry) => entry.revisions?.some((revision) => revision.jobId === job.id));
-    if (added && !activeRevision(added).asset && !stale(activeRevision(added)) && drafts.length===1 && eligible(activeRevision(added)) && !target.gates?.find(g=>g.id===stage)?.locked && !(run.flowId && target.flow && gates.pauseAt(target, stage, target.flow)) && !earlier && !phase.pick && (!target.gates || fitsPath(target, stage, added))) { setPick(phase, added, run.flowId ? 'range' : 'automatic'); enqueueSave(); render(); }
+    if (added && !activeRevision(added).asset && !stale(activeRevision(added)) && drafts.length===1 && eligible(activeRevision(added)) && !target.gates.find(g=>g.id===stage).locked && !(run.flowId && target.flow && gates.pauseAt(target, stage, target.flow)) && !earlier && !phase.pick && fitsPath(target, stage, added)) { setPick(phase, added, run.flowId ? 'range' : 'automatic'); enqueueSave(); render(); }
     if (run.flowId && target.flow?.id===run.flowId && added) {
       if (target.flow.stopping) {
         keepStopped({target, stage});
@@ -2371,10 +2329,9 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const stages = stageKeys(target);
     const labels = Object.fromEntries(stages.map(id => [id, detailsFor(id, target)?.label || id]));
     const brief = buildAgentBrief({ target, stage, stages, labels, selected, related: inheritedReference(stage),
-      pinned: dependencies(), upstream: target.gates ? inputsFor(stage, target) : null,
-      thread: target.gates ? gates.thread(target, stage, target.flow?.skip).filter(item => !stale(item.result)) : [], media: briefMedia, includePicked: direct });
+      pinned: dependencies(), upstream: inputsFor(stage, target),
+      thread: gates.thread(target, stage, target.flow?.skip).filter(item => !stale(item.result)), media: briefMedia, includePicked: direct });
     const { route, revision: revisionID, dependencies: pinned } = brief;
-    const preferredAtStart = pickedRevision()?.id;
     const sourceAtStart = selected?.id;
     return { ...brief,
       async onResult(result) {
@@ -2389,9 +2346,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
           const source = active.cards.find((card) => card.id === back.card);
           earlier = !!result.earlier || !source || activeRevision(source)?.id !== back.revision || current.stage !== stage;
         } else {
-          const currentRevision = activeRevision(active.cards.find((card) => card.id === active.pick));
           const sourceChanged = sourceAtStart && activeRevision(active.cards.find(card => card.id === sourceAtStart))?.id !== revisionID;
-          earlier = !!result.earlier || !!sourceChanged || current.stage !== stage || (!current.gates && currentRevision?.id !== preferredAtStart);
+          earlier = !!result.earlier || !!sourceChanged || current.stage !== stage;
         }
         createCandidates([{ ...result, earlier, sourceRevision: result.revision || revisionID, dependencies: result.dependencies ?? pinned }], { toBoard: current, toStage: stage, lane: toLane });
         const branch = toLane !== MAIN && branchById(active, toLane);
@@ -2486,7 +2442,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     const target = board().frames[stage];
     if (!pickRecord(target)) return;
     if (target.collapsed) { activate(stage); return; }
-    const available = stageKeys(board()).filter(k => !locked(k) && !board().frames[k].collapsed);
+    const available = stageKeys(board()).filter(k => !board().frames[k].collapsed);
     if (available.length < 2) return announce('Keep one stage open. Use History to see every decision.');
     boardCamera.save();
     target.collapsed = true;
@@ -2704,8 +2660,8 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
         async onCapture({ camera }) {
           if (board() !== owner) throw new Error('This board is no longer open.');
           // In game when that phase is open on the board; otherwise a new card beside this one.
-          const integration = owner.gates?.find(g=>['integration','vfx_integration','anim_integration'].includes(g.kind));
-          const target = integration?.id || (owner.frames.game && !locked('game', owner) ? 'game' : stage);
+          const integration = owner.gates.find(g=>['integration','vfx_integration','anim_integration'].includes(g.kind));
+          const target = integration?.id || stage;
           const existing = target === 'game' ? owner.frames.game.cards.find((entry) => entry.kind !== 'note' && activeRevision(entry)?.unreal?.camera === camera.id) : null;
           const live = owner.frames[stage]?.cards.includes(card);
           const result = await requestCapture({ stage: target, card: existing?.id || '', cameras: [camera.id],
@@ -3299,7 +3255,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     // Until the boards are loaded, or when they can't be, only these two work.
     if (!data && action !== 'load' && action !== 'help') return;
     if (action === 'gates' || action.startsWith('gate-')) {
-      gatePanel({board:board(),data,stages:stageKeys(board()),legacy:STAGES,dialog,modal,close:closeDialog,edit,button,submit:submitButton,esc,uid,
+      gatePanel({board:board(),data,dialog,modal,close:closeDialog,edit,button,submit:submitButton,esc,uid,
         reset:()=>{selection.clear();selectedByStage.clear();resetTools();},run:startFlow})(action,value);
     }
     else if (Object.hasOwn(actions, action)) await actions[action](value, event);
@@ -3435,7 +3391,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
     else if (event.key.startsWith('Arrow') && selection.size) {
       event.preventDefault();
       const [card] = selectedCards();
-      if ((key === 'arrowup' || key === 'arrowdown') && !event.shiftKey && board().gates && selection.size === 1 && card && card.kind !== 'note') {
+      if ((key === 'arrowup' || key === 'arrowdown') && !event.shiftKey && selection.size === 1 && card && card.kind !== 'note') {
         walkPath(card, key === 'arrowdown' ? 1 : -1);
         return;
       }
@@ -3487,7 +3443,7 @@ export async function mountStoryboard(root, { openAgent, runAgent, agentToConnec
   let polling = false;
   function canReceive() {
     return root.isConnected && data && !mapActive && !overview && !gestures.active && !dialog.open && !otherDialog() &&
-      board().control !== '' && board().gates && !board().flow && !Object.values(board().frames).some(frameRunning) &&
+      board().control !== '' && !board().flow && !Object.values(board().frames).some(frameRunning) &&
       saves.settled();
   }
   async function pollGateCommands() {

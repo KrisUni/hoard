@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { glb } from './glb-fixture.mjs';
+import {withGates} from './with-gates.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -45,7 +46,7 @@ try {
   const frame = (cards = []) => ({ question: '', cards, pick: null, evidence: {}, approvals: [], approvalId: null });
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.whitebox = frame([{ id: 'ramps', kind: 'draft', x: 20, y: 10, w: 400, h: 225, caption: 'Ramps', revisionId: 'r-1', revisions: [{ id: 'r-1', title: 'Ramps', url, kind: 'Draft' }] }]);
-  const boards = { activeBoard: 'slope', boards: [{ id: 'slope', title: 'Slope', recipe: 'location', stage: 'whitebox', brief: '', frames }] };
+  const boards = withGates({ activeBoard: 'slope', boards: [{ id: 'slope', title: 'Slope', recipe: 'location', stage: 'whitebox', brief: '', frames }] });
   const current = await (await fetch(`${origin}/api/workspace/boards`)).json();
   await fetch(`${origin}/api/workspace/boards`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: current.revision, data: boards }) });
 

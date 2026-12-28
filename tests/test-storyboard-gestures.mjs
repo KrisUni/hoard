@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {window,document}=parseHTML('<html><body><main></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 window.matchMedia=()=>({matches:true});
@@ -51,7 +52,7 @@ async function start(){
   await saved();  // nothing from the previous editor may reach the next one
   const frames=Object.fromEntries(['concept','whitebox','build','surface','game','review'].map(k=>[k,phase()]));
   frames.concept=phase([card('a',0),card('b',400),card('c',800),structuredClone(note)]);
-  state={revision:1,data:{activeBoard:'one',boards:[{id:'one',title:'One',recipe:'location',stage:'concept',brief:'',viewport:{x:LEFT,y:0,z:Z},frames}]}};
+  state={revision:1,data:withGates({activeBoard:'one',boards:[{id:'one',title:'One',recipe:'location',stage:'concept',brief:'',viewport:{x:LEFT,y:0,z:Z},frames}]})};
   // An editor keeps its document listeners. Hidden, it leaves the keys to the next one.
   root?.setAttribute('hidden',''); root?.remove(); root=document.createElement('main'); document.body.append(root);
   await mountStoryboard(root); q('[data-map-board=one]').click(); await wait();

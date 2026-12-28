@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {window,document}=parseHTML('<html><body><main></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 let reduced=true;
@@ -65,7 +66,7 @@ async function mount(){
 }
 async function start(){
   await wait(500);  // nothing from the previous editor may reach the next one
-  state={revision:1,data:{activeBoard:'saved',boards:boards()}}; posts=[]; stored.clear();
+  state={revision:1,data:withGates({activeBoard:'saved',boards:boards()})}; posts=[]; stored.clear();
   await mount();
 }
 
@@ -82,7 +83,7 @@ await wait(500);
 assert.equal(kept('older'),null,'opening a board keeps no camera');
 // Once moved, the browser keeps the camera and the older ones stay as they are.
 wheel(0,30); await wait(500);
-assert.deepEqual(kept('older'),{x:70,y:y-30,z:.9,stage:'whitebox'});
+assert.deepEqual(kept('older'),{x:70,y:y-30,z:.9,stage:'build'});  // the gate now in the middle of the view
 assert.equal(posts.length,0);
 assert.deepEqual(onServer('older').frames.whitebox.viewport,{x:70,y:-15,z:.9});
 await mount(); await open('older');
@@ -113,7 +114,7 @@ await start(); state.data.boards[0].frames.concept.approvals=[{id:'ok',cardId:'s
 await mount(); await open('saved');
 const outside=caption=>{state=structuredClone(state);state.revision++;onServer('saved').frames.concept.cards[0].caption=caption;onServer('saved').stage='concept';state.data.activeBoard='fresh';};
 outside('First');
-for(let i=0;i<8;i++){wheel(5,60);await wait(16);}
+for(let i=0;i<5;i++){wheel(5,60);await wait(16);}
 await click('zoom-in');
 await wait(500);
 assert.equal(posts.length,0,'nothing is saved');

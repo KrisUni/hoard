@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { glb } from './glb-fixture.mjs';
+import {withGates} from './with-gates.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -46,7 +47,7 @@ try {
   frames.build = frame([
     { id: 'bridge', kind: 'draft', x: 20, y: 10, w: 300, h: 190, caption: 'Bridge', revisionId: 'b-1', revisions: [rev('b-1', review(['Deck', t([0, 0, 0]), t([2, 0, 0])]))] },
     { id: 'tower', kind: 'draft', x: 360, y: 10, w: 300, h: 190, caption: 'Tower', revisionId: 't-1', revisions: [rev('t-1', review(['Pillar', t([5, 0, 0]), t([5, 0, 0], [1, 1, 2])]))] }]);
-  const boards = { activeBoard: 'ue', boards: [{ id: 'ue', title: 'Harbor crossing', recipe: 'location', stage: 'build', brief: '', frames, cameras: [] }] };
+  const boards = withGates({ activeBoard: 'ue', boards: [{ id: 'ue', title: 'Harbor crossing', recipe: 'location', stage: 'build', brief: '', frames, cameras: [] }] });
   const current = await api('/api/workspace/boards');
   await api('/api/workspace/boards', { revision: current.body.revision, data: boards });
   const stored = async () => (await api('/api/workspace/boards')).body.data.boards[0];

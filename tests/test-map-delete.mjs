@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {window,document}=parseHTML('<html><body><main></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 window.matchMedia=()=>({matches:true});
@@ -13,8 +14,8 @@ proto.getClientRects=()=>[{}]; proto.setPointerCapture=()=>{}; proto.getBounding
 proto.showModal=proto.show=function(){this.open=true}; proto.close=function(){this.open=false};
 const dispatch=(el,type,props={})=>el.dispatchEvent(Object.assign(new window.Event(type,{bubbles:true,cancelable:true}),props));
 
-const board=(id,extra={})=>({id,title:id,recipe:'concept',stage:'concept',brief:'',
-  frames:{concept:{cards:[],pick:null,evidence:{},approvals:[],approvalId:null}},...extra});
+const board=(id,extra={})=>withGates({boards:[{id,title:id,recipe:'concept',stage:'concept',brief:'',
+  frames:{concept:{cards:[],pick:null,evidence:{},approvals:[],approvalId:null}},...extra}]}).boards[0];
 let locked=false;
 let state={revision:1,data:{activeBoard:'east',boards:[board('east'),board('west'),
   board('child',{parent:{boardId:'west',stage:'concept',cardId:'c',revisionId:'r',snapshot:{id:'r'}}})]}};

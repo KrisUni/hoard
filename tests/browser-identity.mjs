@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {withGates} from './with-gates.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -41,7 +42,7 @@ try {
   const frames = Object.fromEntries(['concept', 'whitebox', 'build', 'surface', 'game', 'review'].map((stage) => [stage, frame()]));
   frames.concept = frame([card('bridge', 'Bridge', 'concept.jpg', 20), card('stone', 'Stone', 'palette.jpg', 360)]);
   const current = await api('/api/workspace/boards');
-  await api('/api/workspace/boards', { revision: current.revision, data: { activeBoard: 'east', boards: [{ id: 'east', title: 'East Approach', recipe: 'location', stage: 'concept', brief: '', frames }] } });
+  await api('/api/workspace/boards', { revision: current.revision, data: withGates({ activeBoard: 'east', boards: [{ id: 'east', title: 'East Approach', recipe: 'location', stage: 'concept', brief: '', frames }] }) });
   const concept = async () => (await api('/api/workspace/boards')).data.boards[0].frames.concept;
   const assetOf = async (cardId) => {
     const { assets } = await api('/api/assets');

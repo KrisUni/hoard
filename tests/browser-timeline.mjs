@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { glb } from './glb-fixture.mjs';
+import {withGates} from './with-gates.mjs';
 
 const require = createRequire(import.meta.url);
 const shots = process.argv[2];
@@ -49,7 +50,7 @@ try {
   ], { pick: 'bridge', branches: [{ id: 'branch-1', letter: 'A', name: 'Stone', kind: 'object', from: ['bridge'], parent: null, created: '2026-12-04', collapsed: false }],
     approvals: [{ id: 'ap', cardId: 'bridge', revisionId: 'b-1', rationale: '', checks: {}, dependencies: [], created: '2026-12-01',
       snapshot: { caption: 'Bridge', revision: revisions[0], brief: '', notes: [] } }], approvalId: 'ap' });
-  const boards = { activeBoard: 'tl', boards: [{ id: 'tl', title: 'Timeline', recipe: 'location', stage: 'whitebox', brief: '', frames }] };
+  const boards = withGates({ activeBoard: 'tl', boards: [{ id: 'tl', title: 'Timeline', recipe: 'location', stage: 'whitebox', brief: '', frames }] });
   const current = await (await fetch(`${origin}/api/workspace/boards`)).json();
   const saved = await fetch(`${origin}/api/workspace/boards`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: current.revision, data: boards }) });
   assert.ok(saved.ok, await saved.text());

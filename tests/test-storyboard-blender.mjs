@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {installFocusFixture} from './focus-fixture.mjs';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {window,document}=parseHTML('<html><body><main id="root"></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 window.matchMedia=()=>({matches:true});
@@ -25,7 +26,7 @@ Object.assign(frames.whitebox,{pick:'bridge',approvals:[approval],approvalId:'ok
   cards:[{id:'bridge',kind:'draft',x:0,y:0,w:275,h:155,caption:'Bridge',revisionId:'v1',revisions:[rev('v1')]},
          {id:'stone',kind:'draft',x:800,y:0,w:275,h:155,caption:'Stone bridge',branch:'branch-1',alternativeOf:'bridge',revisionId:'s1',revisions:[rev('s1')]}]});
 const camera={id:'cam-1',name:'Front',projection:'perspective',position:[0,-10,0],rotation:[0.707107,0.707107,0,0],euler:[90,0,0],target:[0,0,0],lens:50,sensor:36,fov:22.895,aspect:1.777778,reference:{url:'/art.png'},created:'c0'};
-let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'whitebox',brief:'',cameras:[camera],frames}]}};
+let state={revision:1,data:withGates({activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'whitebox',brief:'',cameras:[camera],frames}]})};
 const send=(id,extra={})=>({id,kind:'extension',board:'board',stage:'whitebox',status:'ready',created:'2026-12-20T00:00:00Z',results:[{name:'Stone.glb',url:'/drafts/stone2.glb',sha256:'stone2'}],cameras:[],
   route:{card:'stone',cardName:'Stone bridge',lane:'branch-1',laneName:'A · Stone',revision:'s1'},source:{file:'/p/Bridge.blend',objects:['Arch'],scope:'selection',blender:'5.2.6'},...extra});
 let jobs=[send('j1'),send('j2',{results:[],cameras:[{...camera,name:'Front moved',position:[1,-10,0],reference:undefined}],route:{card:'bridge',cardName:'Bridge',revision:'v1'}}),{id:'agent',kind:'manual',board:'board',stage:'whitebox',status:'ready',results:[]}];

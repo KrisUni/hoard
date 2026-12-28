@@ -92,7 +92,8 @@ export function gateMode(board, id) {
   return kindModes[board.gates.slice(0,index+1).findLast(g => kindModes[g.kind])?.kind] || board.mode;
 }
 export const boardModes = board => Object.keys(modes).filter(mode => board.gates.some(g => gateMode(board,g.id) === mode));
-export const modesLabel = board => board.gates && boardModes(board).map(mode => modes[mode]).join(' · ');
+export const modesLabel = board => boardModes(board).map(mode => modes[mode]).join(' · ');
+export const stageKeys = board => board.gates.map(g => g.id);
 const definitions = new Map();
 export function library(mode) {
   if (!definitions.has(mode)) definitions.set(mode,[...catalog[mode],
@@ -106,9 +107,9 @@ export function library(mode) {
   return definitions.get(mode);
 }
 const entryFor = kind => library(kindModes[kind] || 'asset').find(item => item.kind === kind);
-export function definition(board, id, legacy) {
-  const gate = board.gates?.find(g => g.id === id);
-  if (!gate) return legacy[id];
+export function definition(board, id) {
+  const gate = board.gates.find(g => g.id === id);
+  if (!gate) return;
   const base = entryFor(gate.kind);
   return {...base, label:gate.label, checks:gate.checks,
     accept:'Pick ' + gate.label.toLowerCase(), empty:'Add ' + gate.label.toLowerCase()};
@@ -121,7 +122,7 @@ export function instance(kind, id = kind) {
   return {id, kind, label, checks, review:kind === 'palette'};  // choosing colors is the artist's call
 }
 // The board starts from its concept, so that gate keeps the first place.
-export const startsWithConcept = board => ['concept','anim_brief','vfx_concept'].includes(board.gates?.[0]?.kind);
+export const startsWithConcept = board => ['concept','anim_brief','vfx_concept'].includes(board.gates[0].kind);
 // A single running step keeps the inputs it started with, so gates may move around it. A run of several gates follows their order.
 export function assertNoFlow(board) {
   if (board.flow) throw Error('Finish or stop the run of several gates before moving gates.');
@@ -235,22 +236,6 @@ export function install(board, setup) {
 export const promptFor = gate => gate.instructions || PROMPTS[gate.kind];
 export function setPrompt(gate, text) {
   gate.instructions = text.trim() === PROMPTS[gate.kind] ? '' : text.trim();
-}
-
-const legacyModes = {location:'asset',concept:'asset',material:'asset',animation:'animation_layered',effect:'vfx_layered'};
-export function modeFor(recipe) { return modes[recipe] ? recipe : legacyModes[recipe]; }
-export function customize(board, stages, legacy) {
-  const mode = modeFor(board.recipe);
-  if (!mode) throw Error('Combined encounters stay in their original workflow.');
-  const aliases = {detail:'geometry',build:'geometry',base_color:'materials',textures:'texturing',
-    surface:'materials',material:'materials',anim_polish:'refinement',animation:'blocking',
-    effect:'motion',vfx_shape:'shape',game:{asset:'integration',animation_layered:'anim_integration',vfx_layered:'vfx_integration'}[mode]};
-  const gates = stages.map(id => {
-    const kind = aliases[id] || (library(mode).some(d => d.kind === id) ? id : 'evidence');
-    return {...instance(kind,id), label:legacy[id].label,
-      checks:[...legacy[id].checks], review:true};
-  });
-  Object.assign(board,{mode,gates,finalReview:true});
 }
 
 export function range(board, start, end, skip = []) {
@@ -372,7 +357,7 @@ export function clipCompatible(kind,url,stats) {
 }
 
 export function blockedBy(board,id) {
-  for (const gate of board.gates || []) {
+  for (const gate of board.gates) {
     if (gate.id===id) break;
     if (gate.locked && pickRecord(board.frames[gate.id])?.by !== 'person') return gate;
   }

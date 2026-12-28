@@ -17,6 +17,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from classic_boards import add_gates
 from config import Config
 import server
 
@@ -214,8 +215,10 @@ class ServerIntegrationTest(unittest.TestCase):
         alt = {"id": "stone", "kind": "draft", "caption": "Stone", "revisionId": "s1", "revisions": [{"id": "s1"}],
                "branch": "branch-1", "alternativeOf": "bridge"}
         def boards(merges=()):
-            return {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "concept",
+            data = {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "concept",
                                 "frames": {"concept": frame([dict(main), dict(alt)], merges)}}]}
+            add_gates(data)
+            return data
         self.json("/api/workspace/boards", {"revision": 0, "data": boards()})
         jobs = self.httpd.RequestHandlerClass.state.jobs
         job = {"id": "job-late", "board": "east", "status": "queued", "route": {"lane": "branch-1", "card": "stone"}}
@@ -236,6 +239,7 @@ class ServerIntegrationTest(unittest.TestCase):
                   "revisions": [{"id": "v1", "title": "Bridge", "url": "/drafts/x.glb"}]}]
         boards = {"boards": [{"id": "east", "title": "East", "recipe": "location", "stage": "concept",
                               "frames": {"concept": {"cards": cards, "approvals": [], "approvalId": None}}}]}
+        add_gates(boards)
         self.json("/api/workspace/boards", {"revision": 0, "data": boards})
         response = self.json("/api/assets")
         self.assertIn("Environment", response["types"])
@@ -313,8 +317,9 @@ class ServerIntegrationTest(unittest.TestCase):
         self.assertTrue(next(x for x in items if x["uid"] == stone["uid"])["offline"])
         target = next(x for x in items if x["id"] == "tex/NewStone.png")
         card = {"id": "stone", "caption": "Stone", "revisions": [{"id": "s1", "asset": stone}]}
-        board = {"id": "east", "frames": {"concept": {"cards": [card]}}}
-        self.json("/api/workspace/boards", {"revision": 0, "data": {"boards": [board]}})
+        boards = {"boards": [{"id": "east", "frames": {"concept": {"cards": [card]}}}]}
+        add_gates(boards)
+        self.json("/api/workspace/boards", {"revision": 0, "data": boards})
         lock = "/api/assets/" + self.json("/api/assets")["assets"][0]["id"] + "/lock"
         self.json(lock, {"locked": True})
         self.json("/api/relink", {"uid": stone["uid"], "target_uid": target["uid"]}, expected=423)

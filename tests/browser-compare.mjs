@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { glb } from './glb-fixture.mjs';
+import {withGates} from './with-gates.mjs';
 
 const require = createRequire(import.meta.url);
 let chromium;
@@ -54,8 +55,8 @@ try {
   const walks = await Promise.all([1, 2].map(async (slide) => (await (await fetch(`${origin}/api/upload?name=walk${slide}.glb`, { method: 'POST', body: glb([['Box', [-.5, -.5, 0], [.5, .5, 1], { slide }]]) })).json()).url));
   const walkFrames = { ...Object.fromEntries(Object.keys(frames).map((stage) => [stage, frame()])), whitebox: frame(walks.map((walk, i) => (
     { id: `walk${i}`, kind: 'draft', x: 20 + 450 * i, y: 10, w: 400, h: 225, caption: `Walk ${i}`, revisionId: `w-${i}`, revisions: [{ id: `w-${i}`, title: 'Walk', url: walk, kind: 'Draft' }] }))) };
-  const boards = { activeBoard: 'cmp', boards: [{ id: 'cmp', title: 'Compare', recipe: 'location', stage: 'whitebox', brief: '', frames },
-    { id: 'walks', title: 'Walks', recipe: 'location', stage: 'whitebox', brief: '', frames: walkFrames }] };
+  const boards = withGates({ activeBoard: 'cmp', boards: [{ id: 'cmp', title: 'Compare', recipe: 'location', stage: 'whitebox', brief: '', frames },
+    { id: 'walks', title: 'Walks', recipe: 'location', stage: 'whitebox', brief: '', frames: walkFrames }] });
   const current = await (await fetch(`${origin}/api/workspace/boards`)).json();
   const saved = await fetch(`${origin}/api/workspace/boards`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ revision: current.revision, data: boards }) });
   assert.ok(saved.ok, await saved.text());

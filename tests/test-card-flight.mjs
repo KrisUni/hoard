@@ -1,6 +1,7 @@
 // Opening a card grows its picture into the view, and closing shrinks it back into the card.
 import assert from 'node:assert/strict';
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 const {window,document} = parseHTML('<html><body><main></main></body></html>');
 Object.assign(globalThis, {window,document, CSS:{escape:s=>s}, ResizeObserver:class {observe(){} disconnect(){}},
@@ -32,7 +33,7 @@ const frame = () => ({question:'',cards:[],pick:null,evidence:{},approvals:[],ap
 const frames = Object.fromEntries(['concept','whitebox','build','surface','game','review'].map(k=>[k,frame()]));
 const model = {id:'m1',title:'Block',url:`/drafts/${'a'.repeat(64)}.glb`,kind:'Whitebox',modelStats:{clips:[]}};
 frames.whitebox.cards = [{id:'block',kind:'draft',x:20,y:10,w:400,h:225,caption:'Block',revisionId:'m1',revisions:[model]}];
-const db = {revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Bridge',recipe:'location',stage:'whitebox',brief:'',frames}]}};
+const db = {revision:1,data:withGates({activeBoard:'board',boards:[{id:'board',title:'Bridge',recipe:'location',stage:'whitebox',brief:'',frames}]})};
 globalThis.fetch = async url => ({ok:true,json:async()=>structuredClone(url==='/api/workspace/boards' ? db : {items:[],data:{},jobs:[],levels:[],sources:{},previews:{}})});
 
 let loaded, options, ready;

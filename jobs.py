@@ -474,7 +474,7 @@ class Jobs:
         if parent:
             payload["dependencies"] = parent.get("dependencies", [])
         route = parent or body
-        board = next((b for b in document["data"].get("boards", []) if b["id"] == payload["board"]), {})
+        board = next((b for b in document["data"].get("boards", []) if b["id"] == payload["board"]), {"gates": []})
         gate = next((g for g in gate_control.stages(board) if g["id"] == payload["stage"]), {})
         if rerun := route.get("rerun"):
             _, original = self._saved_run(rerun)

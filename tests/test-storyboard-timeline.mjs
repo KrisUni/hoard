@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {installFocusFixture} from './focus-fixture.mjs';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {window,document}=parseHTML('<html><body><main id="root"></main></body></html>');
 globalThis.window=window; globalThis.document=document; globalThis.ResizeObserver=class{observe(){} disconnect(){}};
 window.matchMedia=()=>({matches:true});
@@ -23,7 +24,7 @@ Object.assign(frames.concept,{question:'Which crossing?',pick:'bridge',pickInfo:
   {id:'bridge',kind:'draft',x:0,y:0,w:275,h:155,caption:'Bridge',revisionId:'bridge-3',revisions:[
     rev('bridge-1','Flat'),rev('bridge-2','Arched',{parent:'bridge-1',jobId:'job-abcdef123'}),rev('bridge-3','Arched, lower',{parent:'bridge-2'})]},
 ]});
-let state={revision:1,data:{activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}};
+let state={revision:1,data:withGates({activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]})};
 globalThis.fetch=async(path,opt={})=>{
   let data;
   if(path==='/api/workspace/boards'){
@@ -103,3 +104,4 @@ await wait(250);
 assert.equal(bridge().revisions.length,3);
 
 console.log('PASS storyboard timeline: rows, authors, approval badges, two-pick compare with labels, show, restore, undo');
+process.exit(0);

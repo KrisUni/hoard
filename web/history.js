@@ -60,7 +60,7 @@ function approvalsMarkup(approvals, accepted, stage, { preview, esc, stale }) {
   return `<div class="sb-production-decisions"><span>Approvals</span><div class="sb-production-approvals">${entries}</div></div>`;
 }
 
-export function historyMarkup({ board, stages, labels, locked, stale, preview, esc }) {
+export function historyMarkup({ board, stages, labels, stale, preview, esc }) {
   const options = { preview, esc, stale };
   const rows = stages.map((stage, index) => {
     const frame = board.frames?.[stage];
@@ -68,15 +68,12 @@ export function historyMarkup({ board, stages, labels, locked, stale, preview, e
     const approvals = Array.isArray(frame?.approvals) ? frame.approvals.filter((entry) => entry?.id) : [];
     const accepted = pickRecord(frame);
     const active = board.stage === stage;
-    const off = locked(stage);
-    const previous = labels[stages[index - 1]];
     const needsReview = accepted?.snapshot?.revision && stale(accepted);
-    const status = off ? (previous ? `Waiting for ${previous}` : 'Locked')
-      : needsReview ? 'Newer input available' : accepted ? pickLabel(accepted) : frame?.pick ? 'Draft'
+    const status = needsReview ? 'Newer input available' : accepted ? pickLabel(accepted) : frame?.pick ? 'Draft'
         : cards.some((card) => card.kind !== 'note') ? 'Working' : 'Draft';
     const statusClass = needsReview ? ' is-stale' : accepted ? ' is-approved' : active ? ' is-current' : '';
     const step = String(index + 1).padStart(2, '0');
-    return `<li class="sb-production-stage${off ? ' is-locked' : ''}"><span class="sb-production-step" aria-hidden="true">${step}</span><div class="sb-production-frame"><button type="button" class="sb-stagecard${active ? ' is-active' : ''}" data-sb-action="stage" data-sb-value="${esc(stage)}"${active ? ' aria-current="step"' : ''}${off ? ' disabled' : ''}><span class="sb-production-label"><strong>${esc(labels[stage] || stage)}</strong><span class="sb-stagecard-status${statusClass}">${esc(status)}</span></span>${canvasMarkup(cards, frame?.pick, accepted, options)}</button>${approvalsMarkup(approvals, accepted, stage, options)}</div></li>`;
+    return `<li class="sb-production-stage"><span class="sb-production-step" aria-hidden="true">${step}</span><div class="sb-production-frame"><button type="button" class="sb-stagecard${active ? ' is-active' : ''}" data-sb-action="stage" data-sb-value="${esc(stage)}"${active ? ' aria-current="step"' : ''}><span class="sb-production-label"><strong>${esc(labels[stage] || stage)}</strong><span class="sb-stagecard-status${statusClass}">${esc(status)}</span></span>${canvasMarkup(cards, frame?.pick, accepted, options)}</button>${approvalsMarkup(approvals, accepted, stage, options)}</div></li>`;
   }).join('');
 
   return `<ol class="sb-production-history" aria-label="Production history">${rows}</ol>`;

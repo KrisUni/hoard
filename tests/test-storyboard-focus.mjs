@@ -1,6 +1,7 @@
 import {installFocusFixture} from './focus-fixture.mjs';
 import assert from 'node:assert/strict';
 import {mountStoryboard} from '../web/storyboard.js';
+import {withGates} from './with-gates.mjs';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 const {window,document} = parseHTML('<html><body><main></main></body></html>');
 Object.assign(globalThis, {window,document, CSS:{escape:s=>s}, ResizeObserver:class {observe(){} disconnect(){}},
@@ -27,7 +28,7 @@ const frame = () => ({question:'Bridge?',cards:[],pick:null,evidence:{},approval
 const frames = Object.fromEntries(['concept','whitebox','build','surface','game','review'].map(k=>[k,frame()]));
 Object.assign(frames.concept,{cards:[{id:'bridge',kind:'draft',x:20,y:10,w:400,h:270,caption:'Bridge',
   revisionId:legacy.id,revisions:[legacy]}],pick:'bridge',approvals:[accepted],approvalId:'pinned',viewport:{x:24,y:70,z:.9}});
-let db={revision:3,data:{activeBoard:'board',boards:[{id:'board',title:'West tower',recipe:'location',stage:'concept',brief:'Keep the route visible.',frames}]}};
+let db={revision:3,data:withGates({activeBoard:'board',boards:[{id:'board',title:'West tower',recipe:'location',stage:'concept',brief:'Keep the route visible.',frames}]})};
 globalThis.fetch = async (url,options={})=>{
   if(url==='/api/workspace/boards'){
     if(options.method==='POST'){
@@ -47,7 +48,7 @@ await wait();
 click('[data-map-action="in"]');
 click('[data-map-board="board"]');
 assert.equal(root.querySelectorAll('.sb-viewport').length,1);
-assert.equal(root.querySelectorAll('[data-sb-section]').length,2);
+assert.equal(root.querySelectorAll('[data-sb-section]').length,6);
 assert.equal(q('.sb-zoom').textContent,'90%');
 function focus(){
   event(q('[data-sb-card="bridge"]'),'keydown',{key:'Enter'});
