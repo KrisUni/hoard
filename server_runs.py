@@ -23,17 +23,11 @@ def source(document, board_id, stage, card_id, revision_id, *, local=False):
         raise ValueError("Source board or gate is unavailable.")
     card = next((c for c in board["frames"][stage]["cards"]
                  if c.get("id") == card_id and c.get("kind") != "note" and not c.get("private")), None)
-    boards = _Boards(document["data"])
-    approval = boards.approval(board_id, stage, card_id)
-    if not card or not revision_id or card.get("revisionId") != revision_id:
-        if card and approval and approval.get("revisionId") == revision_id:
-            raise ValueError(f'{card.get("caption") or "The source"} was edited after its approval. Approve the current version in Hoard first.')
+    revision = next((r for r in (card or {}).get("revisions", []) if r["id"] == revision_id), None)
+    if not revision:
         raise ValueError("Source changed. Inspect the gates again.")
-    revision = next((r for r in card["revisions"] if r["id"] == revision_id), None)
-    # A current approval of this revision is the review, even if a card it was made from is gone. Same as the page.
-    reviewed = approval and approval.get("revisionId") == revision_id and not boards.stale(approval)
-    if not revision or not reviewed and (revision.get("earlier") or boards.stale(revision)):
-        raise ValueError("Review the changed source first.")
+    if revision.get("kind") == "Checkpoint" or revision.get("unfinished"):
+        raise ValueError("Finish the draft before using it.")
     return board, card, revision
 
 
@@ -150,6 +144,8 @@ def approve(db, document, board, command, client, *, previews, capture):
     if not isinstance(asked, str) or not 0 < len(asked.strip()) <= 500:
         raise ValueError("Give what the user asked for in user_request, in up to 500 characters.")
     _, card, revision = source(document, board["id"], stage, card_id, revision_id)
+    if card["revisionId"] != revision_id or _Boards(document["data"]).stale(revision):
+        raise ValueError("Review the changed source first.")
     if frame.get("pick") not in (None, card_id):
         raise ValueError("Another draft is chosen for this gate. The designer can choose this one on the board.")
     if not frame.get("pick") and not _fits(board, revision):
@@ -230,86 +226,109 @@ def _current(card):
     return next((r for r in card.get("revisions", []) if r["id"] == card.get("revisionId")), {})
 
 
-def _behind(board, pins):
-    """These cards and every card they were made from, as gate -> card. The nearest wins, like ancestors in web/paths.js."""
-    found, queue = {}, list(pins)
-    for pin in queue:
-        if pin.get("boardId") != board["id"] or pin["stage"] in found or pin["stage"] not in board["frames"]:
-            continue
-        card = next((c for c in board["frames"][pin["stage"]]["cards"]
-                     if c.get("id") == pin["cardId"] and c.get("revisionId") == pin["revisionId"]), None)
-        if card:
-            found[pin["stage"]] = card
-            queue.extend(_current(card).get("dependencies") or [])
+def _references(command):
+    return [dict(boardId=r["board"], stage=r["stage"], cardId=r["card"], revisionId=r["revision_id"], cardOnly=True)
+            for r in command.get("references", [])]
+
+
+def _behind(board, pins, skipped=()):
+    """Breadth first. Two conflicting pins at the same distance need an explicit choice."""
+    found = {}
+    pending = list(pins)
+    while pending:
+        level, pending = pending, []
+        here = {}
+        for pin in level:
+            stage = pin["stage"]
+            if pin.get("boardId") != board["id"] or stage in skipped or stage in found:
+                continue
+            card = next((c for c in board["frames"].get(stage, {}).get("cards", [])
+                         if c.get("id") == pin["cardId"] and c.get("kind") != "note" and not c.get("private")), None)
+            version = next((r for r in (card or {}).get("revisions", []) if r["id"] == pin["revisionId"]), None)
+            if not version:
+                continue
+            exact = dict(boardId=board["id"], stage=stage, cardId=card["id"], revisionId=version["id"], cardOnly=True)
+            if stage in here and here[stage] != exact:
+                raise ValueError(f"Several versions fit {stage}. Pass one in references.")
+            if stage not in here:
+                here[stage] = exact
+                pending.extend(p for p in version.get("dependencies") or [] if p.get("role") != "context")
+        found.update(here)
     return found
 
 
-def unpicked(document, board, command):
-    """Gate -> card id for the earlier gates of a chat run where nobody picked a card.
-
-    A draft from a chat is never picked. Without this the next gate would build on an older one and not say so."""
-    if not board.get("gates"):
-        return {}
-    named = _behind(board, [dict(boardId=ref["board"], stage=ref["stage"], cardId=ref["card"], revisionId=ref["revision_id"])
-                            for ref in command.get("references", [])])
-    chosen = {stage: card["id"] for stage, card in named.items()}
-    boards = _Boards(document["data"])
-    index = next(i for i, g in enumerate(board["gates"]) if g["id"] == command["gate"])
-    for gate in reversed(board["gates"][:index]):
-        frame = board["frames"][gate["id"]]
-        if gate["id"] in chosen or frame.get("pick") or frame.get("passed") or frame.get("approvalId"):
+def unpicked(document, board, command, skipped=(), previews=None, local=False):
+    """Resolve named sources before picks and unambiguous draft fallbacks."""
+    refs = _references(command)
+    roots = []
+    for pin in refs:
+        _, _, rev = source(document, pin["boardId"], pin["stage"], pin["cardId"], pin["revisionId"], local=local)
+        if pin["boardId"] == board["id"] and pin["stage"] in skipped:
+            raise ValueError("A skipped gate cannot supply an input.")
+        # Extra motion clips supplied alongside a model stay separate.
+        if (pin["boardId"] == board["id"] and rev.get("url","").lower().endswith((".mp4",".webm"))
+                and any(g["id"] == pin["stage"] and KIND_MODES.get(g["kind"]) == "asset"
+                        for g in gate_control.stages(board))):
             continue
-        drafts = {}
-        for card in frame["cards"]:
-            rev = _current(card)
-            if (rev and card.get("kind") != "note" and not card.get("private") and not rev.get("earlier")
-                    and (card.get("branch") or "@main") == "@main"
-                    and (rev.get("assessment") or {}).get("passed") is not False
-                    and not boards.stale(rev) and _fits(board, rev, chosen)):
-                drafts[rev.get("jobId") or card["id"]] = card  # a corrected draft replaces the first one of its job
-        if len(drafts) > 1:
-            raise ValueError(f'{gate["label"]} has {len(drafts)} drafts and none is picked. '
-                             "Pass one in references or let the designer pick it.")
-        for card in drafts.values():
-            pin = dict(boardId=board["id"], stage=gate["id"], cardId=card["id"], revisionId=card["revisionId"])
-            chosen = {**{stage: made["id"] for stage, made in _behind(board, [pin]).items()}, **chosen}
-    return {stage: card for stage, card in chosen.items() if not board["frames"][stage].get("pick")}
+        roots.append(pin)
+    if command.get("card"):
+        roots.append(dict(boardId=board["id"], stage=command["gate"], cardId=command["card"],
+                          revisionId=command["revision_id"]))
+    chosen = _behind(board, roots, skipped)
+    gates = gate_control.stages(board)
+    index = next(i for i,g in enumerate(gates) if g["id"] == command["gate"])
+    for gate in reversed(gates[:index]):
+        stage = gate["id"]
+        frame = board["frames"][stage]
+        if stage in chosen or stage in skipped:
+            continue
+        card = next((c for c in frame["cards"] if c.get("id") == frame.get("pick") and c.get("kind") != "note"), None)
+        if card:
+            revision_id = (frame.get("pickInfo") or {}).get("revisionId", card["revisionId"])
+        else:
+            drafts = {}
+            for candidate in frame["cards"]:
+                rev = _current(candidate)
+                if (rev and not candidate.get("private") and candidate.get("kind") != "note"
+                        and not rev.get("earlier") and rev.get("kind") != "Checkpoint" and not rev.get("unfinished")
+                        and (candidate.get("branch") or "@main") == "@main"
+                        and (rev.get("assessment") or {}).get("passed") is not False
+                        and _fits(board, rev, {k:v["cardId"] for k,v in chosen.items()})):
+                    drafts[rev.get("jobId") or candidate["id"]] = candidate
+            if len(drafts) > 1:
+                raise ValueError(f'{gate["label"]} has {len(drafts)} drafts and none is picked. Pass one in references.')
+            if not drafts:
+                continue
+            card = next(iter(drafts.values()))
+            revision_id = card["revisionId"]
+        pin = dict(boardId=board["id"],stage=stage,cardId=card["id"],revisionId=revision_id,cardOnly=True)
+        for key, ancestor in _behind(board, [pin], skipped).items():
+            chosen.setdefault(key, ancestor)
+    return chosen
 
 
 def thread(board, stage, models=None, skipped=()):
-    """The accepted or picked card of every earlier gate, nearest first, then the linked source.
-
-    `models` is gate -> card id for cards that stand in for the picked one."""
     gates = gate_control.stages(board)
-    index = next(i for i, g in enumerate(gates) if g["id"] == stage)
+    index = next(i for i,g in enumerate(gates) if g["id"] == stage)
     choices = []
     for gate in reversed(gates[:index]):
-        if gate["id"] in skipped:
+        key = gate["id"]
+        if key in skipped:
             continue
-        frame = board["frames"][gate["id"]]
-        approved = next((a for a in frame.get("approvals", []) if a["id"] == frame.get("approvalId")), None)
-        decision = frame.get("passed") or approved
-        pick = decision["cardId"] if decision else frame.get("pick")
-        if models and models.get(gate["id"], pick) != pick:
-            pick, decision = models[gate["id"]], None
-        card = next((c for c in frame["cards"] if c.get("id") == pick and c.get("kind") != "note"), None)
-        if not card:
-            continue
-        # A named card is used as it is now, not as it was approved before an edit.
-        if decision and gate["id"] in (models or {}) and decision["revisionId"] != card["revisionId"]:
-            decision = None
-        pin = dict(boardId=board["id"], stage=gate["id"], cardId=pick,
-                   revisionId=decision["revisionId"] if decision else card["revisionId"])
-        if not decision or decision.get("automatic"):
-            pin["cardOnly"] = True
-        rev = next((r for r in card["revisions"] if r["id"] == pin["revisionId"]), {})
-        if not decision and (rev.get("earlier") or (rev.get("assessment") or {}).get("passed") is False):
-            continue
-        choices.append((gate["kind"], pin, rev))
-    if board.get("parent"):
-        parent = board["parent"]
-        pin = {k: parent[k] for k in ("boardId", "stage", "cardId", "revisionId")}
-        choices.append((None, dict(pin, cardOnly=True), parent.get("snapshot") or {}))
+        frame = board["frames"][key]
+        pin = (models or {}).get(key)
+        if not pin:
+            from picks import picked
+            rev = picked(frame)
+            if not rev:
+                continue
+            pin = dict(boardId=board["id"],stage=key,cardId=frame["pick"],revisionId=rev["id"],cardOnly=True)
+        card = next(c for c in frame["cards"] if c.get("id") == pin["cardId"])
+        rev = next(r for r in card["revisions"] if r["id"] == pin["revisionId"])
+        choices.append((gate["kind"],pin,rev))
+    if parent := board.get("parent"):
+        pin = {k: parent[k] for k in ("boardId","stage","cardId","revisionId")}
+        choices.append((None,dict(pin,cardOnly=True),parent.get("snapshot") or {}))
     return choices
 
 
@@ -345,7 +364,7 @@ def upstream(board, stage, models=None, skipped=(), previews=None):
     return selected
 
 
-def brief(workspace, document, board, command, *, local=False, previews=None, skipped=(), spatial="", chosen=None):
+def brief(workspace, document, board, command, *, local=False, previews=None, skipped=(), spatial="", chosen=None, preview=False, capture=None):
     """Canonical saved gate brief. Local direct runs may also use the person's private boards.
 
     `chosen` is gate -> card id for cards to use where nobody picked one. See unpicked."""
@@ -355,6 +374,7 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
     prompt = gate.get("instructions") or DEFAULTS["prompts"].get(gate["kind"]) or gate["label"]
     note = command.get("note", "").strip()
     context = [board["title"], board.get("brief", ""), gate["label"]]
+    versions = []
     inputs, pins, reviews, route = [], [], [], {"lane": "@main"}
 
     def add_file(name, url, background=False, role=None):
@@ -375,6 +395,15 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
 
     def include(pin, direct=False, pinned=True):
         owner, card, rev = source(document, pin["boardId"], pin["stage"], pin["cardId"], pin["revisionId"], local=local)
+        label = card.get("caption") or rev.get("title") or "Reference"
+        if not any(all(v[k] == pin[k] for k in ("boardId","stage","cardId","revisionId")) for v in versions):
+            versions.append({**pin, "caption":label, "version":card["revisions"].index(rev)+1,
+                             "role":"edit" if direct else "build" if pinned else "context"})
+        if capture and rev.get("asset") and not rev.get("retained") and not preview:
+            frozen = capture(rev["asset"])
+            if frozen.get("referenceOnly") or (rev.get("sha256") and frozen["sha256"] != rev["sha256"]):
+                raise ValueError("This library version cannot be retained. Add the file as a draft.")
+            rev = dict(rev, **frozen, retained=True)
         if direct:
             route.update(card=card["id"], revision=rev["id"], cardName=card.get("caption", ""),
                          lane=card.get("branch") or "@main")
@@ -410,19 +439,11 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
 
     if command.get("card"):
         include(dict(boardId=board["id"], stage=stage, cardId=command["card"], revisionId=revision_id), True)
-    # A referenced model replaces the card picked in its gate, and so do the models it was made from.
-    references = [dict(boardId=ref["board"], stage=ref["stage"], cardId=ref["card"], revisionId=ref["revision_id"],
-                       cardOnly=True) for ref in command.get("references", [])]
-    models = {pin["stage"]: pin["cardId"] for pin in references if pin["boardId"] == board["id"] and
-              is_model(source(document, *(pin[k] for k in ("boardId", "stage", "cardId", "revisionId")))[2])}
-    made_from = _behind(board, [pin for pin in references if models.get(pin["stage"]) == pin["cardId"]])
-    models = {**(chosen or {}), **{at: card["id"] for at, card in made_from.items() if is_model(_current(card))}, **models}
+    references = _references(command)
+    models = unpicked(document,board,command,skipped,previews,local) if chosen is None else chosen
     behind = upstream(board, stage, models, skipped, previews)
-    # Match missingInput in web/storyboard.js: without a chosen concept these would run on its file name alone.
-    if gate["kind"] in ("palette", "style_sheet") and not any(kind == "concept" for kind, _, _ in thread(board, stage, skipped=skipped)):
-        concept = next((g["id"] for g in gate_control.stages(board) if g["kind"] == "concept" and g["id"] not in skipped), None)
-        if concept and any(c.get("kind") != "note" for c in board["frames"][concept]["cards"]):
-            raise ValueError("Choose a concept on the board first.")
+    if gate["id"] != gate_control.stages(board)[0]["id"] and not (behind or references or route.get("card")):
+        raise ValueError("Choose at least one finished version to build from.")
     for pin in behind:
         include(pin)
 
@@ -433,7 +454,7 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
     context.extend(agent_context.describe(board, stage, route, pins, linked, skipped))
     # The rest of the thread is reference only, so an outdated one is left out instead of stopping the run.
     for _, pin, _ in thread(board, stage, models, skipped):
-        if pin not in behind:
+        if pin not in behind and pin not in references:
             with suppress(ValueError):
                 include(pin, pinned=False)
     if len(inputs) > 1:
@@ -441,6 +462,9 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
     for pin in references:
         if pin not in pins:
             include(pin)
+    gate_control.check_lock(document, board["id"],stage,versions)
+    if preview:
+        return dict(versions=versions, dependencies=pins)
     if reviews:
         attachment = workspace.upload("reviews.json", json.dumps({"reviews": reviews}).encode())
         add_file("Saved review annotations", attachment["url"], role="spatial-data")
@@ -484,7 +508,7 @@ def brief(workspace, document, board, command, *, local=False, previews=None, sk
         full = workspace.upload("context.json", json.dumps({"context": summary}).encode())
         add_file("Full board context.json", full["url"], role="spatial-data")
         summary = summary[:26500] + "\nFull context continues in the attached context.json."
-    return dict(board=board["id"], stage=stage, revision=revision_id, route=route, dependencies=pins,
+    return dict(board=board["id"], stage=stage, revision=revision_id, route=route, dependencies=pins, versions=versions,
                 **({"onlyParts":command["only_parts"]} if "only_parts" in command else {}),
                 inputs=inputs, context=summary, request=prompt + ("\n\nChange this: " + note if note and "only_parts" not in command else ""))
 

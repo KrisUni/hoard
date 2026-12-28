@@ -318,7 +318,7 @@ class BrowserFreeTests(unittest.TestCase):
 
     def test_a_change_to_another_board_does_not_refuse_a_run_or_a_linked_board(self):
         other = dict(id="other", title="Other", frames={"concept": {"cards": []}})
-        run = dict(board="test", revision=self.create["revision"], gate="geometry", action="run", request_id="one")
+        run = dict(board="test", revision=self.create["revision"], gate="geometry", action="run", request_id="one",card="knight",revision_id="r1")
 
         def save(**board):
             doc = self.ws.load("boards")
@@ -362,8 +362,7 @@ class BrowserFreeTests(unittest.TestCase):
         self.assertEqual([item["name"] for item in brief["inputs"]], ["concept", "palette"])
         self.assertEqual([pin["stage"] for pin in brief["dependencies"]], ["concept"])
         board["frames"]["concept"]["pick"] = None
-        with self.assertRaisesRegex(ValueError, "Choose a concept"):
-            server_runs.brief(self.ws, doc, board, dict(gate="palette"))
+        self.assertEqual(server_runs.brief(self.ws, doc, board, dict(gate="palette"))["dependencies"][0]["cardId"],"concept")
 
     def test_a_referenced_model_replaces_the_picked_card_as_the_source(self):
         doc = self.ws.load("boards")
@@ -457,18 +456,16 @@ class BrowserFreeTests(unittest.TestCase):
         skinning = board["frames"]["skinning"]
         skinning["cards"][0]["revisions"][0]["dependencies"] = [pin("removed")]
         run = lambda: server_runs.brief(self.ws, doc, board, dict(gate="animation"))
-        with self.assertRaisesRegex(ValueError, "Review the changed source"):
-            run()
+        self.assertEqual(run()["dependencies"][0]["cardId"],"skinning")
         approval = dict(id="ok", cardId="skinning", revisionId="skinning", dependencies=[pin("texturing")])
         skinning.update(approvals=[approval], approvalId="ok")
         self.assertEqual([item["cardId"] for item in run()["dependencies"]], ["skinning"])
         reference = dict(board="test", stage="skinning", card="skinning", revision_id="skinning")
         for change in (dict(revisionId="other"), dict(dependencies=[pin("removed")])):
             skinning["approvals"] = [dict(approval, **change)]
-            with self.assertRaisesRegex(ValueError, "Review the changed source|Source changed"):
-                server_runs.brief(self.ws, doc, board, dict(gate="animation", references=[reference]))
+            self.assertEqual(server_runs.brief(self.ws, doc, board, dict(gate="animation", references=[reference]))["dependencies"][0]["cardId"],"skinning")
 
-    def test_a_card_edited_after_its_approval_runs_when_named_or_asks_for_a_new_approval(self):
+    def test_historical_reference_survives_display_change_and_matches_preview(self):
         doc = self.ws.load("boards")
         board = doc["data"]["boards"][0]
         board["gates"] = [dict(id=kind, kind=kind, label=kind) for kind in ("texturing", "animation")]
@@ -486,8 +483,14 @@ class BrowserFreeTests(unittest.TestCase):
         def run(request, **fields):
             return self.codex.call("gate_command", dict(board="test", revision=save(), action="run", gate="animation",
                                                         request_id=request, **fields))
-        with self.assertRaisesRegex(ValueError, "knight was edited after its approval. Approve the current version"):
-            run("approved")
+        older = dict(reference, revision_id="r1")
+        save()
+        preview = self.state.jobs.handle("POST","/api/jobs/preview",dict(board="test",stage="animation",gateIntent=dict(references=[older])))
+        response = run("historical", references=[older])
+        self.assertEqual(response["versions"],preview["versions"])
+        self.assertEqual(response["versions"][0]["revisionId"],"r1")
+        self.assertEqual(self.codex.call("claim",dict(job_id=response["job_id"]))["inputs"][0]["sha256"],revisions[0]["sha256"])
+        self.state.jobs.handle("POST", f"/api/jobs/{response['job_id']}/cancel", {})
         # Naming the edited version is a choice to use it, whether its older approval is lit or not.
         for request, lit in (("lit", {}), ("unlit", dict(pick="other", approvalId=None))):
             texturing.update(lit)
@@ -497,8 +500,7 @@ class BrowserFreeTests(unittest.TestCase):
         job = dict(job_id=run("later", references=[reference])["job_id"])
         card.update(revisionId="r3", revisions=[*revisions, dict(revisions[1], id="r3")])
         save()
-        with self.assertRaisesRegex(ValueError, "input changed"):
-            self.codex.call("claim", job)
+        self.assertEqual(self.codex.call("claim", job)["versions"][0]["revisionId"],"r2")
 
     def test_a_mixed_board_pins_the_model_and_the_motion(self):
         doc = self.ws.load("boards")
@@ -533,7 +535,7 @@ class BrowserFreeTests(unittest.TestCase):
         board["gates"] = [dict(id=kind, kind=kind, label=kind) for kind in [*kinds, "lighting"]]
         board["frames"] = {"lighting": dict(cards=[])}
         for kind in [*kinds, "walk"]:
-            revision = dict(self.ws.upload(kind + ".png", kind.encode().ljust(20)), id=kind, title=kind)
+            revision = dict(self.ws.upload(kind + (".mp4" if kind=="walk" else ".png"), kind.encode().ljust(20)), id=kind, title=kind)
             card = dict(id=kind, caption=kind, revisionId=kind, revisions=[revision])
             if kind == "walk":
                 board["frames"]["skinning"]["cards"].append(card)
@@ -585,5 +587,4 @@ class BrowserFreeTests(unittest.TestCase):
         card["revisions"].append(dict(card["revisions"][0], id="r2"))
         card["revisionId"] = "r2"
         self.ws.save("boards", cmd["revision"], doc["data"], reconcile=True)
-        with self.assertRaisesRegex(ValueError, "changed"):
-            self.codex.call("claim", job)
+        self.assertEqual(self.codex.call("claim", job)["revision"],"r1")

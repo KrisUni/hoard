@@ -98,6 +98,7 @@ globalThis.fetch=async(path,opt={})=>{
   } else if(path==='/api/catalogue')data={items:[]};
   else if(path==='/api/workspace/library')data={data:{}};
   else if(path==='/api/previews')data={sources:{},previews:{}};
+  else if(path==='/api/jobs/preview') return {ok:true,json:async()=>({versions:[]})};
   else if(path==='/api/jobs'){
     // The response contains only jobs known when the poll started.
     data=structuredClone({jobs});
