@@ -63,4 +63,4 @@ python3 server.py --demo --workspace ~/hoard-almos-demo --open
 
 Pick the version to use at each gate. Jobs keep their exact inputs, so you can keep exploring while a job runs. See [agent workflows](docs/agents.md).
 
-Opening a workspace from an earlier release saves a backup beside it in a folder ending in `-before-picks` when its boards need converting. Boards from before gates get a gate for each of their phases. Earlier approvals remain in history. Restore a backup to a separate directory to use an earlier Hoard release.
+Opening a workspace from an earlier release saves a backup beside it in a folder ending in `-before-picks` when its boards need converting. Boards from before gates get a gate for each of their phases. Earlier approvals stay in the saved data, but Hoard no longer shows them. Restore a backup to a separate directory to use an earlier Hoard release.

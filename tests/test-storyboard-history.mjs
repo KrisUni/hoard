@@ -1,5 +1,7 @@
-// 20-A / 20-B: the timeline, Compare and Restore use each revision's own file and the exact approval snapshot.
+// 20-A: the timeline, Compare and Restore use each revision's own file. Approvals from before picks are not shown,
+// but the version they kept a copy of still opens.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {installFocusFixture} from './focus-fixture.mjs';
 const {parseHTML} = await import(process.env.HOARD_TEST_DOM || 'linkedom');
 import {mountStoryboard} from '../web/storyboard.js';
@@ -25,7 +27,7 @@ const frames=Object.fromEntries(['concept','whitebox','build','surface','game','
 Object.assign(frames.concept,{pick:'gate',pickInfo:{by:'person',revisionId:'g2'},approvalId:'a-ok',approvals:[
   snap('a-x1',gx,{url:'/drafts/x1.png',preview:'/drafts/x1.png'}),snap('a-x2',gx,{url:'/drafts/x2.png',preview:'/drafts/x2.png'}),
   snap('a-ok',g2,{url:'/drafts/retained-g2.png',preview:'/drafts/retained-g2.png',sha256:'h2'}),
-  {id:'a-n1',cardId:'linked',revisionId:'n1',dependencies:[],checks:{},rationale:'',snapshot:{caption:'Linked model',revision:{id:'n1',title:'n1',kind:'Library asset',asset:{uid:'u2',id:'tower.glb',name:'tower.glb',digest:'e1'},url:'/drafts/kept-n1.glb'}}}],
+  {id:'a-n1',cardId:'linked',revisionId:'n1',dependencies:[],checks:{},rationale:'',snapshot:{caption:'Linked model',revision:{id:'n1',title:'n1',kind:'Library asset',asset:{uid:'u2',id:'tower.glb',name:'tower.glb',digest:'e1'},url:'/drafts/kept-n1.glb',sha256:'n1'}}}],
   cards:[{id:'gate',kind:'draft',x:0,y:0,w:275,h:155,caption:'Gate',revisionId:'g3',revisions:[g1,g2,g3]},
     {id:'linked',kind:'draft',x:800,y:0,w:275,h:155,caption:'Linked model',revisionId:'n2',revisions:[
       {id:'n0',title:'n0',kind:'Library asset',asset:{uid:'u2',id:'tower.glb',name:'tower.glb',digest:'e0'}},
@@ -34,7 +36,10 @@ Object.assign(frames.concept,{pick:'gate',pickInfo:{by:'person',revisionId:'g2'}
     {id:'kept',kind:'draft',x:1200,y:0,w:275,h:155,caption:'Kept',revisionId:'k2',revisions:[
       rev('k1','d1',{url:'/drafts/k1.png',preview:'/drafts/k1.png',sha256:'k1',retained:true}),rev('k2','d3',{parent:'k1'})]},
     {id:'model',kind:'draft',x:400,y:0,w:275,h:155,caption:'Model',revisionId:'m3',revisions:['m1','m2','m3'].map((id,i)=>({id,title:id,kind:'Blockout draft',url:`/drafts/${id}.glb`,...(i&&{parent:'m'+i})}))}]});
-let state={revision:1,data:withGates({activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]})};
+// The upgrade puts the kept copies on the versions themselves.
+const migrated=data=>JSON.parse(execFileSync('python3',['-c','import json,sys; from picks import migrate; data=json.load(sys.stdin); migrate(data); print(json.dumps(data))'],
+  {cwd:new URL('..',import.meta.url),input:JSON.stringify(data)}));
+let state={revision:1,data:migrated(withGates({activeBoard:'board',boards:[{id:'board',title:'Crossing',recipe:'location',stage:'concept',brief:'',frames}]}))};
 globalThis.fetch=async(path,opt={})=>{
   let data;
   if(path==='/api/workspace/boards'){
@@ -65,12 +70,11 @@ const approvals=JSON.stringify(concept().approvals);
 await details();
 const row=(key)=>q(`[data-sb-timeline-row="${key}"]`);
 assert.equal(img(row('gate:g3')),'/thumb/gate?s=1024','the current revision shows the live source');
-assert.equal(img(row('gate:g2')),'/drafts/retained-g2.png?s=1024','an older revision shows the bytes retained with its approval');
+assert.equal(img(row('gate:g2')),'/drafts/retained-g2.png?s=1024','an older revision shows its retained copy');
 assert.equal(img(row('gate:g1')),'','a changed source never stands in for an older revision');
-// 20-B: two snapshots of one missing revision stay distinct, and only the active approval reads as approved.
-assert.ok(row('gate:gx:a-x1') && row('gate:gx:a-x2'));
-assert.equal(img(row('gate:gx:a-x1')),'/drafts/x1.png?s=1024');
-assert.match(row('gate:gx:a-x1').textContent,/Approved earlier/);
+// A version that is gone from the card stays in the saved approval only.
+assert.equal(root.querySelectorAll('[data-sb-timeline-row]').length,3);
+assert.doesNotMatch(q('dialog').textContent,/approv/i);
 
 // Compare v2 with v3: each side has its own file, and v2 keeps its review warning.
 for(const key of ['gate:g3','gate:g2']){const box=q(`[data-sb-timeline-pick][value="${key}"]`);box.checked=true;dispatch(box,'change');}
@@ -93,11 +97,6 @@ q('[data-sb-action="restore-revision"][data-sb-value="gate:gate:g2"]').click();
 await wait(250);
 assert.equal(gate().revisions.at(-1).url,'/drafts/retained-g2.png');
 assert.equal(gate().revisions.at(-1).restoredRevision,'g2');
-// 20-B: restoring the older snapshot row takes exactly that snapshot.
-await details();
-q('[data-sb-action="restore-revision"][data-sb-value="gate:gate:gx:a-x1"]').click();
-await wait(250);
-assert.equal(gate().revisions.at(-1).url,'/drafts/x1.png');
 assert.equal(JSON.stringify(concept().approvals),approvals,'approvals never change');
 // 20-C: comparing v1 with v2 while v3 is active opens v2, and the phase sheet shows v2 under v2's label.
 await tap('model');
@@ -111,7 +110,7 @@ const own=focusOptions.phases.find(p=>p.self);
 assert.equal(own.url,'/drafts/m2.glb','the sheet renders the revision open in Focus');
 assert.match(own.note,/v2/);
 assert.equal(concept().cards.find(c=>c.id==='model').revisionId,'m3','v3 stays current');
-// 20-A in 3D Focus: comparing v1 of a linked model with v2 uses the model kept with v1's approval, not today's model;
+// 20-A in 3D Focus: comparing v1 of a linked model with v2 uses v1's retained model, not today's model;
 // v0, whose source changed without a retained copy, is not offered as today's model.
 focusOptions=null;
 await tap('linked');
@@ -133,5 +132,5 @@ q('[data-sb-action="restore-revision"][data-sb-value="kept:kept:k1"]').click();
 await wait(250);
 const again=concept().cards.find(c=>c.id==='kept').revisions.at(-1);
 assert.deepEqual([again.restoredRevision,again.url,again.sha256,again.retained],['k1','/drafts/k1.png','k1',true]);
-console.log('PASS history media: retained copies in timeline, Compare and Restore; unverified restore refused; exact snapshots');
+console.log('PASS history media: retained copies in timeline, Compare and Restore; unverified restore refused; old approvals hidden and unchanged');
 process.exit(0);

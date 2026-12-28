@@ -81,7 +81,7 @@ try {
   await page.click('[data-sb-section="concept"] .sb-footer [data-sb-action="replace-main"]');
   await page.waitForSelector('dialog[open] [data-sb-replace]');
   const impact = await page.textContent('dialog[open] [data-sb-impact]');
-  assert.match(impact, /Main's Bridge is picked for this phase on v1, was approved earlier on v1, Whitebox is picked on v1/);
+  assert.match(impact, /Main's Bridge is picked for this phase on v1, Whitebox is picked on v1/);
   assert.ok(await page.isChecked('dialog[open] [name=prefer]'));
   if (shots) await page.screenshot({ path: join(shots, 'merge-preview.png') });
   await page.click('dialog[open] button[type=submit]');

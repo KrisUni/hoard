@@ -49,23 +49,11 @@ function canvasMarkup(cards, pick, accepted, { preview, esc }) {
   return `<span class="sb-production-canvas" aria-hidden="true"><span class="sb-production-map" style="--sb-map-ratio:${width / height}">${tiles}</span></span>`;
 }
 
-function approvalsMarkup(approvals, accepted, stage, { preview, esc, stale }) {
-  if (!approvals.length) return '';
-  const entries = [...approvals].reverse().map((entry) => {
-    const revision = entry.snapshot?.revision;
-    const title = entry.snapshot?.caption || revision?.title || 'Approval';
-    const status = 'Approved earlier';
-    return `<button type="button" class="sb-production-approval${entry === accepted ? ' is-pinned' : ''}" data-sb-action="inspect-history" data-sb-value="${esc(`${stage}:${entry.id}`)}" title="${esc(`Inspect ${title} (${status})`)}" aria-label="${esc(`Inspect ${title} (${status})`)}">${preview(revision, { fallback: 'Approval' })}<span class="sb-production-approval-copy"><strong>${esc(title)}</strong><small>${esc(status)}</small></span></button>`;
-  }).join('');
-  return `<div class="sb-production-decisions"><span>Approvals</span><div class="sb-production-approvals">${entries}</div></div>`;
-}
-
 export function historyMarkup({ board, stages, labels, stale, preview, esc }) {
   const options = { preview, esc, stale };
   const rows = stages.map((stage, index) => {
     const frame = board.frames?.[stage];
     const cards = Array.isArray(frame?.cards) ? frame.cards.filter(Boolean) : [];
-    const approvals = Array.isArray(frame?.approvals) ? frame.approvals.filter((entry) => entry?.id) : [];
     const accepted = pickRecord(frame);
     const active = board.stage === stage;
     const needsReview = accepted?.snapshot?.revision && stale(accepted);
@@ -73,7 +61,7 @@ export function historyMarkup({ board, stages, labels, stale, preview, esc }) {
         : cards.some((card) => card.kind !== 'note') ? 'Working' : 'Draft';
     const statusClass = needsReview ? ' is-stale' : accepted ? ' is-approved' : active ? ' is-current' : '';
     const step = String(index + 1).padStart(2, '0');
-    return `<li class="sb-production-stage"><span class="sb-production-step" aria-hidden="true">${step}</span><div class="sb-production-frame"><button type="button" class="sb-stagecard${active ? ' is-active' : ''}" data-sb-action="stage" data-sb-value="${esc(stage)}"${active ? ' aria-current="step"' : ''}><span class="sb-production-label"><strong>${esc(labels[stage] || stage)}</strong><span class="sb-stagecard-status${statusClass}">${esc(status)}</span></span>${canvasMarkup(cards, frame?.pick, accepted, options)}</button>${approvalsMarkup(approvals, accepted, stage, options)}</div></li>`;
+    return `<li class="sb-production-stage"><span class="sb-production-step" aria-hidden="true">${step}</span><div class="sb-production-frame"><button type="button" class="sb-stagecard${active ? ' is-active' : ''}" data-sb-action="stage" data-sb-value="${esc(stage)}"${active ? ' aria-current="step"' : ''}><span class="sb-production-label"><strong>${esc(labels[stage] || stage)}</strong><span class="sb-stagecard-status${statusClass}">${esc(status)}</span></span>${canvasMarkup(cards, frame?.pick, accepted, options)}</button></div></li>`;
   }).join('');
 
   return `<ol class="sb-production-history" aria-label="Production history">${rows}</ol>`;

@@ -143,12 +143,12 @@ nav :focus-visible, .workspace-head :focus-visible, .page:not(#boardPage) button
 :where(.black,.light) .sb-toast {background:var(--card); border-color:var(--line2)}
 :where(.black,.light) .sb-run-bar {background:var(--accent-soft); border-color:var(--accent-border)}
 :where(.black,.light) .sb-revising.is-error {background:var(--card); color:var(--danger); border-color:var(--danger)}
-:where(.black,.light) .sb-watch textarea, :where(.black,.light) .sb-production-approval {background:var(--bg)}
+:where(.black,.light) .sb-watch textarea {background:var(--bg)}
 :where(.black,.light) .sb-production-canvas {
   background:radial-gradient(circle,var(--grid-dot) .65px,transparent .9px) center / 10px 10px,var(--bg); border-color:var(--line);
 }
 :where(.black,.light) .sb-production-stage:has(.sb-stagecard.is-active) .sb-production-step {background:var(--accent-soft); border-color:var(--accent-border)}
-:where(.black,.light) .sb-production-frame:has(.sb-stagecard.is-active), :where(.black,.light) .sb-production-approval.is-pinned {border-color:var(--accent-border)}
+:where(.black,.light) .sb-production-frame:has(.sb-stagecard.is-active) {border-color:var(--accent-border)}
 
 /* Map. The paper strips keep their own colors. */
 :where(.black,.light) .hm-header {background:var(--panel); border-color:var(--line)}

@@ -209,11 +209,10 @@ const replaceAll = (frame, ids, opts = {}, choices = {}) => { const plan = repla
   assert.match(mergeBlockers(pairs, mergeImpact({ ...ctx, jobs: [], jobsUnknown: true }, [incoming]))[0], /could not check running agent jobs/, '21-B: unknown job status blocks');
   assert.match(mergeBlockers(pairs, mergeImpact({ ...ctx, jobs: [], locked: (id) => id === 'pillar' }, [incoming, pillarCard]))[0], /pillar is locked/);
   assert.match(mergeBlockers(pairs, mergeImpact({ ...ctx, jobs: [], inputsChanged: (c) => c === incoming }, [incoming]))[0], /inputs of .* changed/);
-  // 21-D: earlier approvals alone are worth a warning.
+  // A stored approval from before picks is not a reason to warn.
   concept.approvals.push({ id: 'old', cardId: 'gate', revisionId: 'gate-1', dependencies: [] });
   const gate = mergeImpact(ctx, [concept.cards.find((c) => c.id === 'gate')])[0];
-  assert.ok(holdsSomething(gate));
-  assert.ok(impactWords(gate).includes('was approved earlier on v1'));
+  assert.equal(holdsSomething(gate), false);
   assert.deepEqual(removalBlockers([pillar, gate]), []);
   assert.ok(removalAffectsOthers(pillar));
   assert.equal(removalAffectsOthers(gate), false);
