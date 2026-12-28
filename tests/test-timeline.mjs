@@ -1,6 +1,6 @@
 // Canvas 1.20: the revision timeline is read from the board document only.
 import assert from 'node:assert/strict';
-import { cardTimeline, changesOf, approvalState, relatedCards, restoredDraft, timelineMarkup, versionOf, parentOf } from '../web/timeline.js';
+import { cardTimeline, changesOf, isPicked, relatedCards, restoredDraft, timelineMarkup, versionOf, parentOf } from '../web/timeline.js';
 import { createAlternative, duplicateCards } from '../web/alternatives.js';
 
 const stamp = '2026-12-19T00:00:00.000Z';
@@ -20,16 +20,15 @@ const phase = () => ({ pick:'bridge',pickInfo:{by:'person',revisionId:'b3'}, app
 ] });
 const summarize = (s) => `${s.transforms.length} change`;
 
-// Rows: newest first, authors, approval state, changes, and the revision kept only with an approval.
+// Rows: newest first, authors, the pick and changes. Approvals from before picks add nothing.
 const f = phase();
 const before = structuredClone(f);
 const { rows, related } = cardTimeline(f, f.cards[0], { summarize });
-assert.deepEqual(rows.map((r) => r.revisionId), ['b4', 'b3', 'b2', 'b1', 'b0']);
-assert.deepEqual(rows.map((r) => r.version), [4, 3, 2, 1, 0]);
-assert.deepEqual(rows.map((r) => r.author), ['person', 'person', 'agent', 'person', 'person']);
-assert.deepEqual(rows.map((r) => r.approval), ['', 'approved', 'earlier', '', 'earlier']);
-assert.deepEqual(rows.map((r) => r.current), [true, false, false, false, false]);
-assert.equal(rows[4].snapshotOnly, true);
+assert.deepEqual(rows.map((r) => r.revisionId), ['b4', 'b3', 'b2', 'b1']);
+assert.deepEqual(rows.map((r) => r.version), [4, 3, 2, 1]);
+assert.deepEqual(rows.map((r) => r.author), ['person', 'person', 'agent', 'person']);
+assert.deepEqual(rows.map((r) => r.picked), [false, true, false, false]);
+assert.deepEqual(rows.map((r) => r.current), [true, false, false, false]);
 assert.deepEqual(rows[0].changes, ['3D review cleared']);
 assert.deepEqual(rows[1].changes, ['3D review · 1 change']);
 assert.deepEqual(rows[2].changes, ['New file']);
@@ -37,8 +36,8 @@ assert.deepEqual(rows[3].changes, ['First version']);
 assert.equal(rows[1].parentVersion, 2);
 assert.deepEqual(related, []);
 assert.deepEqual(f, before, 'reading the timeline never changes the board');
-assert.equal(approvalState(f, f.cards[0], 'b3'), 'approved');
-// A stale approval is flagged on its row.
+assert.equal(isPicked(f, f.cards[0], 'b3'), true);
+// A stale pick is flagged on its row.
 assert.equal(cardTimeline(f, f.cards[0], { stale: () => true }).rows[1].stale, true);
 
 // Older boards without parent links: the revision before is the parent.
@@ -59,7 +58,7 @@ assert.deepEqual(tl.rows.map((r) => [r.cardId, r.revisionId, r.ancestor]),
 assert.deepEqual(tl.rows[1].changes, ['Alternative of Bridge v4']);
 assert.equal(tl.rows[0].lane, 'A · Stone');
 assert.equal(tl.rows[2].lane, 'Main');
-assert.deepEqual(tl.related.map((r) => [r.cardId, r.version, r.approval]), [['bridge', 5, '']]);
+assert.deepEqual(tl.related.map((r) => [r.cardId, r.version, r.picked]), [['bridge', 5, false]]);
 assert.deepEqual(relatedCards(g, g.cards[0]).map((c) => c.id), ['id1']);
 // An alternative of an alternative still reaches the first card, and all three are related.
 g.cards = g.cards.filter((c) => c.kind !== 'note');
@@ -83,20 +82,17 @@ card.revisionId = 'r1';
 assert.deepEqual(cardTimeline(h, card).rows[0].changes, ['Restored from v2']);
 assert.deepEqual(h.approvals, phase().approvals, 'approvals untouched');
 assert.equal(versionOf(card, 'r1'), 5);
-// A revision kept only with an approval restores too.
-const fromSnapshot = restoredDraft(card, { ...h.approvals[0].snapshot.revision }, { id: 'r2', stamp });
-assert.equal(fromSnapshot.notes, 'Restored from Removed');
-assert.deepEqual(changesOf(h, card, fromSnapshot), ['Restored from an approval snapshot', 'New file']);
+// A draft that was restored from an approval before picks still reads well.
+const older = { id: 'r2', url: '/drafts/z.glb', parent: 'b4', restoredRevision: 'b0', restoredFrom: { cardId: 'bridge', revisionId: 'b0', approvalId: 'gone' } };
+assert.deepEqual(changesOf(h, card, older), ['Restored from a revision no longer on the board', 'New file']);
 
-// 20-D: a restore from another card names that card and version, not an approval snapshot.
+// 20-D: a restore from another card names that card and version.
 {
   const other = { id: 'main-card', kind: 'draft', caption: 'Main bridge', revisionId: 'm1', revisions: [{ id: 'm1', url: '/drafts/m1.png' }] };
   h.cards.push(other);
   const cross = restoredDraft(card, other.revisions[0], { id: 'r3', stamp, from: { cardId: 'main-card' } });
   assert.deepEqual(cross.restoredFrom, { cardId: 'main-card', revisionId: 'm1' });
   assert.ok(changesOf(h, card, cross).includes('Restored from Main bridge v1'));
-  const kept = restoredDraft(card, other.revisions[0], { id: 'r4', stamp, from: { cardId: 'main-card', approvalId: 'a1' } });
-  assert.ok(changesOf(h, card, kept).includes('Restored from an approval snapshot'));
 }
 
 // Markup: a pick box per row, Show and Restore on earlier revisions, Compare starts disabled.
@@ -120,4 +116,4 @@ assert.equal(dup.revisions[0].branchedFrom, undefined);
 assert.equal(dup.revisions[0].parent, undefined);
 assert.deepEqual(cardTimeline(k, dup).rows[0].changes, ['Duplicate of Bridge v1']);
 
-console.log('PASS timeline: rows, approvals, snapshots, ancestry, lanes, restore, markup, copy origins');
+console.log('PASS timeline: rows, picks, ancestry, lanes, restore, markup, copy origins');

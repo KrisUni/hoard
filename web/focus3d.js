@@ -248,7 +248,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   dialog.className = 'hoard-focus hoard-focus3d';
   dialog.setAttribute('aria-label', '3D Focus');
   const references = others.filter((other) => other.kind === 'image');
-  const option = (other) => `<option value="${esc(other.id)}"${other.kind === 'missing' ? ' disabled' : ''}>${esc(other.label)}</option>`;
+  const option = (other) => `<option value="${esc(other.id)}">${esc(other.label)}</option>`;
   const grouped = (list) => [...new Set(list.map((other) => other.group || 'Board'))]
     .map((group) => `<optgroup label="${esc(group)}">${list.filter((other) => (other.group || 'Board') === group).map(option).join('')}</optgroup>`).join('');
   const deleteButton = onSave ? `<button type="button" class="hf-button f3-delete" data-f3-action="deletePart" aria-keyshortcuts="Backspace Delete" title="Delete selected part (Backspace or Delete)">${icon('remove', 16)}Delete</button>` : '';
@@ -546,7 +546,7 @@ export function openFocus3d({ root, title = 'Model', subtitle = '', url, cameras
   let cameraList = Array.isArray(cameras) ? structuredClone(cameras) : [];
   const unrealLevels = Array.isArray(unrealCameras) ? structuredClone(unrealCameras) : [];
   let activeCamera = null;
-  // A's label names its phase, revision and approval state, as B's does.
+  // A's label names its phase, revision and pick, as B's does.
   const labelA = subtitle ? `${title} · ${subtitle}` : title;
   const compare = { id: '', other: null, model: null, mode: 'slider', opacity: .5, split: .5, showB: false, loading: 0 };
   let frameRequest = 0;

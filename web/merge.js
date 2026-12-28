@@ -185,12 +185,10 @@ export function mergeImpact(ctx, cards) {
     });
     const children = boards.filter((item) => item.parent?.boardId === board.id && item.parent.stage === stage && item.parent.cardId === card.id)
       .map((item) => item.title || 'Untitled storyboard');
-    const earlier = (frame.approvals || []).filter((a) => a.cardId === card.id && a !== active);
     return {
       card, caption: caption(card), shown: v(card, card.revisionId),
       pick: frame.pick === card.id, approved: active?.cardId === card.id,
       approvedVersion: active?.cardId === card.id ? v(card, active.revisionId) : 0,
-      earlierApprovals: earlier.length, earlierVersions: [...new Set(earlier.map((a) => v(card, a.revisionId)))].filter(Boolean),
       downstream: [...new Set(pins.map((pin) => pin.label))], pins, children,
       descendants: drafts(frame.cards || []).filter((item) => item.alternativeOf === card.id).map(caption),
       jobs: jobs.filter((job) => ['queued', 'working'].includes(job.status) && job.board === board.id && job.route?.card === card.id).length,
@@ -200,7 +198,7 @@ export function mergeImpact(ctx, cards) {
 }
 
 // True when an impact entry has anything worth confirming before a card leaves Main or the board.
-export const holdsSomething = (entry) => !!(entry.pick || entry.approved || entry.earlierApprovals || entry.downstream.length ||
+export const holdsSomething = (entry) => !!(entry.pick || entry.approved || entry.downstream.length ||
   entry.children.length || entry.descendants?.length || entry.jobs || entry.locked);
 
 // Reasons that block a merge. Approvals do not block: they stay with their card (decided for 1.21).
@@ -235,7 +233,6 @@ export function impactWords(entry) {
   return [
     entry.approved ? `is picked for this phase on v${entry.approvedVersion || '?'}${entry.approvedVersion !== entry.shown ? ` (v${entry.shown} is shown)` : ''}` : '',
     entry.pick && !entry.approved ? 'is the preferred draft' : '',
-    entry.earlierApprovals ? `was approved earlier${entry.earlierVersions?.length ? ` on ${entry.earlierVersions.map((n) => `v${n}`).join(', ')}` : ''}` : '',
     pinned,
     entry.children.length ? `storyboard ${entry.children.join(', ')} references it` : '',
     entry.descendants?.length ? `${entry.descendants.join(', ')} ${entry.descendants.length === 1 ? 'was' : 'were'} branched from it` : '',

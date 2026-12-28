@@ -187,7 +187,7 @@ assert.equal(q('.sb-lane.is-main .sb-lane-name').textContent,'Ancient stone');
 q(`[data-sb-action="lane-discard"][data-sb-value="${demoted.id}"]`).click();
 await wait(250);
 assert.ok(card('bridge'),'approved card kept');
-assert.match(q('.sb-toast, [role=status]').textContent+root.textContent,/holds the pick or an approval/);
+assert.match(q('.sb-toast, [role=status]').textContent+root.textContent,/holds the pick/);
 
 // Promote it back, then branch the whole phase with nothing selected.
 q(`[data-sb-action="lane-main"][data-sb-value="${demoted.id}"]`).click();
