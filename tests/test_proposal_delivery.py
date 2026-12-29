@@ -1,4 +1,5 @@
 """Private proposal routing, outbox restart, concurrent clients and provider boundaries."""
+from contextlib import closing
 from pathlib import Path
 import json
 import os
@@ -40,6 +41,31 @@ class DeliveryTest(unittest.TestCase):
     def cards(self, ws=None):
         ws = ws or self.ws
         return delivery.decorate(ws,pc.inspect(ws)["groups"])[0]["options"]
+
+    @patch("proposal_delivery.resume",return_value="sent")
+    def test_pin_set_is_one_atomic_request(self, resume):
+        images=[self.ws.upload("shot.png",data)["url"] for data in (b"one",b"two")]
+        self.change("post",actor="cli",route=self.route,append=True,id="room",title="Room",images=images)
+        first=dict(view=0,pin=[.1,.2],note="Beam")
+        for invalid in [[],[first,None],[first,dict(view=2,pin=[.3,.4])],
+                        [first,dict(view=1,pin=[.2,1.1])],[first]*51]:
+            with self.assertRaises(ValueError):
+                self.change("comment",card="room",pins=invalid)
+        self.send()
+        resume.assert_not_called()
+        self.assertEqual(self.cards()[-1]["comments"],[])
+        pins=[first,dict(view=0,pin=[.7,.2],note=""),dict(view=1,pin=[.8,.4],note="Wall")]
+        body=dict(card="room",request_id="pin-set",revision=2,pins=pins,note="Floating")
+        self.assertEqual(self.change("comment",**body),self.change("comment",**body))
+        self.send()
+        self.send()
+        resume.assert_called_once()
+        feedback=json.loads(resume.call_args.args[-1].splitlines()[-1])
+        self.assertEqual(len(feedback),1)
+        self.assertEqual(feedback[0]["event"]["pins"],pins)
+        self.assertEqual(self.cards()[-1]["comments"],[feedback[0]["event"]])
+        with closing(sqlite3.connect(delivery.database(self.ws))) as db:
+            self.assertEqual(db.execute("SELECT action,state FROM deliveries").fetchall(),[("comment","sent")])
 
     @patch("proposal_delivery.resume",return_value="sent")
     def test_exact_session_retry_and_batch(self, resume):

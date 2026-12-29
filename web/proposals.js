@@ -1,7 +1,7 @@
 // Proposals share positions and decisions. Camera, selection and unsent feedback belong to this page.
 import {updateActivity, showActivity, openChat, outcome, reply, implementation} from './proposal-activity.js';
 import {icon, esc} from './board-elements.js';
-import {source, thumb, image, video, preview, tile, wipe, proposalZoomFactor} from './proposal-media.js';
+import {source, thumb, image, video, preview, drawPins, tile, wipe, proposalZoomFactor} from './proposal-media.js';
 
 const $ = id => document.getElementById(id);
 const root = $('prop'), area = $('propView'), world = $('pcWorld'), dialog = $('pcDialog');
@@ -234,7 +234,7 @@ function actions(c, compact=false) {
     (canSend ? button('request_apply','Send to apply') : '') +
     (c.state === 'open' ? button('accept',c.recipient?'Accept & apply':'Accept','check') + button('reject','Reject','close') :
       button('reopen','Reopen','undo')) + (compact ? '' : '<div class="pc-space"></div>' +
-    button('comment', c.comments.length ? String(c.comments.length)+(c.comments.some(m=>m.pin)?' · Pin':'') : 'Comment','note','aria-label="Comment"'));
+    button('comment', c.comments.length ? String(c.comments.length)+(c.comments.some(m=>pinsOf(m).length)?' · Pin':'') : 'Comment','note','aria-label="Comment"'));
 }
 function updateHeading(g, row) {
   const count = selectedGroup === g.name ? selection.size : 0;
@@ -263,8 +263,8 @@ function updateCard(g,c,node) {
     `class="pc-select" aria-pressed="${chosen}" title="Select for comparison or combination" aria-label="Select ${esc(c.title)}"`) +
     `<h3 title="${esc(c.title)}">${esc(c.title)}</h3>${status(c)}`;
   const msg = c.comments.at(-1);
-  const caption = trialHelp(c) || c.test?.note || msg?.note || c.note || c.report?.note || (c.parents.length ? 'Revision of '+c.parents.map(id=>card(g,id)?.title).join(' + ') : '');
-  node.querySelector('.pc-desc').innerHTML = `<span>${msg && !trialHelp(c) ? '<b>'+esc(msg.actor==='player'?'You':msg.actor)+(msg.pin?' · Pin on view '+(msg.view+1):'')+' · </b>' : ''}${esc(caption)}</span>`;
+  const caption = trialHelp(c) || c.test?.note || msg?.note || msg?.pins?.find(p=>p.note)?.note || (msg?.pins?'Review marked spots':'') || c.note || c.report?.note || (c.parents.length ? 'Revision of '+c.parents.map(id=>card(g,id)?.title).join(' + ') : '');
+  node.querySelector('.pc-desc').innerHTML = `<span>${msg && !trialHelp(c) ? '<b>'+esc(msg.actor==='player'?'You':msg.actor)+(pinsOf(msg).length?' · '+pinLabel(msg):'')+' · </b>' : ''}${esc(caption)}</span>`;
   node.querySelector('.pc-actions').innerHTML = actions(c);
   const host = node.querySelector('.pc-media');
   const view = viewOf(g,c);
@@ -409,13 +409,17 @@ window.addEventListener('pointerup',endDrag);
 window.addEventListener('pointercancel',endDrag);
 
 // The dialog stays mounted across remote updates. Actions use the revision it actually displayed.
-let stopPreview, context, pin, attached = [], stamp;
+let stopPreview, context, attached = [], stamp;
+const pinDrafts = new Map();
+const pinsOf = e => e?.pins || (e?.pin ? [e] : []);
+const pinLabel = e => pinsOf(e).length===1 ? 'Pin on view '+(pinsOf(e)[0].view+1) : pinsOf(e).length+' pins';
 function cleanup() {
   stopPreview?.(); stopPreview=null;
-  pin=null; stamp=null;
+  stamp=null;
   const lb=$('lightbox');
   if (lb && dialog.contains(lb)) {lb.hidden=true; document.body.append(lb);}
 }
+dialog.oncancel = e=>{if (dialog.inert) e.preventDefault();};
 dialog.onclose = () => {if (!dialog.open) {cleanup(); context=null;}};
 function show(title,html,g,c,wide=false) {
   cleanup();
@@ -427,9 +431,20 @@ function show(title,html,g,c,wide=false) {
   dialog.scrollTop = 0;
 }
 function eventLog(g, events) {
+  const starts=new Map(), counts=new Map();
+  for (const e of events) {
+    const start=counts.get(e.card) || 0;
+    starts.set(e.revision,start);
+    counts.set(e.card,start+pinsOf(e).length);
+  }
   return events.slice().reverse().map(e => `<div class="pc-event"><small>${esc(e.actor)} · ${esc(e.action)} · ${esc(e.at?.slice(0,16).replace('T',' '))}</small>
     ${e.note ? '<p>'+esc(e.note)+'</p>' : ''}
-    ${e.pin ? button('view','Pin · view '+(e.view+1),'pin','data-id="'+esc(e.card)+'" data-index="'+e.view+'"') : ''}
+    ${pinsOf(e).map((p,i)=>{
+      const number=starts.get(e.revision)+i+1;
+      return '<div class="pc-saved-pin">'+button('view','Pin '+number+' · view '+(p.view+1),'pin',
+        `data-id="${esc(e.card)}" data-index="${p.view}" data-spot="${number}"`)+
+        (e.pins && p.note?'<span>'+esc(p.note)+'</span>':'')+'</div>';
+    }).join('')}
     ${e.seconds != null ? button('seek',e.seconds.toFixed(2)+' s','','data-id="'+esc(e.card)+'" data-time="'+e.seconds+'" data-index="'+e.view+'"') : ''}
     ${(e.images || []).map(file => `<a href="${esc(source(g,file))}" target="_blank" rel="noopener">View result</a>`).join('')}</div>`).join('');
 }
@@ -455,13 +470,15 @@ function compare(g) {
 function review(g,c,focus=false,seek, draft='') {
   const view=viewOf(g,c), url=source(g,c.images[view]);
   const events=g.history.filter(e=>(e.card===c.id || e.parents?.includes(c.id)) && e.action!=='post');
-  const pins=c.comments.filter(e=>e.pin && e.view===view);
+  const saved=c.comments.flatMap(e=>pinsOf(e).map(p=>({...p,note:p.note || e.note})));
+  const batch=pinDrafts.get(key(g,c)) || {pins:[],text:draft,placing:false};
+  const isImage=image(url);
+  const markerNumber=i=>saved.length+i+1;
   const items=(c.items || []).map(id => {
     const item=window.__library?.items.find(i=>i.id===id);
     return item ? button('asset',item.name,'','data-item="'+esc(id)+'"') : `<p>${esc(id.split('/').pop())}</p>`;
   });
   const titleOf = id=>card(g,id)?.title || id;
-  pin=null; stamp=null;
   show(c.title,`<div class="pc-review"><div class="pc-views"></div><div class="pc-pad">
     ${status(c)}<p>${esc(c.note)}</p>
     ${c.parents.length ? '<small>Based on '+esc(c.parents.map(titleOf).join(' + '))+'</small>' : ''}
@@ -473,21 +490,68 @@ function review(g,c,focus=false,seek, draft='') {
     <div class="pc-row">${actions(c,true)}
     ${c.test && c.test.state!=='restore'?button('cancel','Cancel test'):''}${button('again','Try again')}</div>
     <div class="pc-row">${button('revision','Add revision','plus')}${button('copy','Copy link')}</div>
-    <label>Comment<textarea id="pcNote" maxlength="4000" placeholder="What should change?">${esc(draft)}</textarea></label>
-    <small class="pc-recipient">${esc(c.delivery ? deliveryText(c) : c.recipient ? 'Sends to the original '+c.recipient+' chat.' : 'No posting chat linked. Notes stay in Hoard.')}</small>
-    <div class="pc-row">${image(url)?button('pin','Pin on image','pin'):video(url)?button('stamp','At current time','film'):''}
+    <label><span id="pcNoteLabel">Comment</span><textarea id="pcNote" maxlength="4000" placeholder="What should change?">${esc(batch.text)}</textarea></label>
+    <div id="pcDraftPins"></div>
+    <div class="pc-row pc-send-row">${isImage?button('pin','Pin on image','pin'):video(url) && !batch.pins.length?button('stamp','At current time','film'):''}
       <div class="pc-space"></div>${button('send','Send','','class="pc-primary"')}</div>
-    <p id="pcAnchor" class="muted"></p><div id="pcEvents">${eventLog(g,events)}</div>
+    <p id="pcAnchor" class="muted" aria-live="polite"></p>
+    <small class="pc-recipient">${esc(c.recipient ? 'Sends to the original '+c.recipient+' chat.' : 'No posting chat linked. Notes stay in Hoard.')}</small>
+    <div id="pcEvents">${eventLog(g,events)}</div>
     <details><summary>Group and context</summary><p>${esc(g.title)}</p><p>${esc(g.question)}</p><p>${esc(g.context)}</p></details>
     ${items.length?'<details><summary>Library items ('+items.length+')</summary>'+items.join('')+'</details>':''}
     </div></div>`,g,c,true);
   const host=dialog.querySelector('.pc-views');
-  stopPreview=preview(host,[{title:c.title,note:c.note,url,pins}], point=>{
-    pin=point;
-    host.firstChild.classList.remove('pc-pinning');
-    $('pcAnchor').textContent='Pin on view '+(view+1)+' · Send to save your note.';
-    $('pcNote').focus();
-  },e=>{ $('pcAnchor').textContent=e.note; });
+  const list=$('pcDraftPins'), toggle=dialog.querySelector('[data-do=pin]');
+  const fields=()=>list.querySelectorAll('input');
+  const selectPin=item=>{
+    if (item.draft) fields()[item.index]?.focus();
+    else $('pcAnchor').textContent='Pin '+item.number+(item.note?' · '+item.note:'');
+  };
+  function renderDraft() {
+    const count=batch.pins.length;
+    const placing=isImage && batch.placing;
+    if (count) pinDrafts.set(key(g,c),batch);
+    else pinDrafts.delete(key(g,c));
+    $('pcNoteLabel').textContent=count?'Comment for all pins (optional)':'Comment';
+    dialog.querySelector('[data-do=send]').textContent=count?'Send '+count+(count===1?' pin':' pins'):'Send';
+    if (toggle) {
+      host.firstChild.classList.toggle('pc-pinning',placing);
+      toggle.setAttribute('aria-pressed',String(placing));
+      toggle.innerHTML=icon('pin')+(placing?'Done pinning':count?'Add pins':'Pin on image');
+    }
+    $('pcAnchor').textContent=placing?'Click more spots or switch views. Send all pins together.':
+      count?'Unsent pins · Only visible to you.':'';
+    list.innerHTML=batch.pins.map((p,i)=>`<div class="pc-draft-row">
+      <button data-do="locatePin" data-slot="${i}" aria-label="Show pin ${markerNumber(i)} on view ${p.view+1}"><b>${markerNumber(i)}</b> View ${p.view+1}</button>
+      <input maxlength="500" aria-label="Note for pin ${markerNumber(i)}" placeholder="Optional note" value="${esc(p.note)}">
+      ${button('removePin','','close',`data-slot="${i}" aria-label="Remove pin ${markerNumber(i)}"`)}
+    </div>`).join('');
+    fields().forEach((input,i)=>{
+      input.oninput=()=>{
+        batch.pins[i].note=input.value;
+        const dot=host.querySelector(`[aria-label="Edit pin ${markerNumber(i)}"]`);
+        if (dot) dot.title=input.value || 'Pin '+markerNumber(i);
+      };
+      input.onfocus=()=>host.querySelectorAll('.pc-draft-pin').forEach(dot=>
+        dot.classList.toggle('pc-active-pin',Number(dot.textContent)===markerNumber(i)));
+    });
+    if (isImage) {
+      const points=saved.map((p,i)=>({...p,number:i+1})).concat(
+        batch.pins.map((p,i)=>({...p,index:i,number:markerNumber(i),draft:true})));
+      drawPins(host.querySelector('.pc-markers'),points.filter(p=>p.view===view),selectPin);
+    }
+  }
+  $('pcNote').oninput=e=>{batch.text=e.target.value;};
+  context.batch=batch;
+  context.renderDraft=renderDraft;
+  stopPreview=preview(host,[{title:c.title,note:c.note,url}],point=>{
+    if (batch.pins.length>=50) return warn('Send these 50 pins before adding more.');
+    batch.pins.push({pin:point,view,note:''});
+    renderDraft();
+    list.scrollTop=list.scrollHeight;
+    if (!matchMedia('(pointer: coarse)').matches) fields()[batch.pins.length-1].focus({preventScroll:true});
+  });
+  renderDraft();
   if (seek!=null && host.querySelector('video')) host.querySelector('video').currentTime=seek;
   if (focus) $('pcNote').focus();
 }
@@ -562,8 +626,10 @@ function receipt(g,c,message,extra='',notify=false) {
 async function run(action,el,g,c) {
   const current=group(active) || visible()[0];
   const note=dialog.open ? $('pcNote')?.value.trim() || '' : '';
-  if (dialog.open && (pin || stamp!=null) && ['test','accept','request_apply','reject','view','seek','again','revision'].includes(action))
-    throw new Error('Send your attached note before changing views or choosing an action.');
+  const batch=dialog.open ? context?.batch : null;
+  if (stamp!=null && ['view','seek'].includes(action)) throw new Error('Send the timed note before changing views.');
+  if ((batch?.pins.length || stamp!=null) && ['test','accept','request_apply','reject','reopen','cancel','again','revision'].includes(action))
+    throw new Error('Send or remove your attached notes before choosing an action.');
   switch(action) {
     case 'activity': return showActivity($('pcActivity').hidden);
     case 'chat': return openChat(el.dataset.option);
@@ -603,12 +669,21 @@ async function run(action,el,g,c) {
     }
     case 'review': case 'comment': case 'testInfo': {
       const last = c.comments.at(-1);
-      if (action==='comment' && last?.pin) views.set(key(g,c),last.view);
+      const target=pinDrafts.get(key(g,c))?.pins.at(-1) || pinsOf(last).at(-1);
+      if (action==='comment' && target) views.set(key(g,c),target.view);
       return review(g,c,action==='comment',undefined,note);
     }
-    case 'view': case 'seek':
-      views.set(key(g,c),Number(el.dataset.index));
-      if (nodes.has(g.name)) updateCard(g,c,nodes.get(g.name).cards.get(c.id)); return review(g,c,false,el.dataset.time,note);
+    case 'view': case 'seek': case 'locatePin': {
+      const slot=Number(el.dataset.slot);
+      views.set(key(g,c),action==='locatePin'?batch.pins[slot].view:Number(el.dataset.index));
+      if (nodes.has(g.name)) updateCard(g,c,nodes.get(g.name).cards.get(c.id));
+      const placing=batch?.placing;
+      review(g,c,false,el.dataset.time,note);
+      if (placing && !context.batch.placing) {context.batch.placing=true; context.renderDraft();}
+      if (action==='locatePin') $('pcDraftPins').querySelectorAll('input')[slot]?.focus();
+      if (el.dataset.spot) dialog.querySelector(`.pc-pin[aria-label="Pin ${el.dataset.spot}"]`)?.focus();
+      return;
+    }
     case 'prev': case 'nextView':
       views.set(key(g,c),(viewOf(g,c)+(action==='prev'?-1:1)+c.images.length)%c.images.length);
       return updateCard(g,c,nodes.get(g.name).cards.get(c.id));
@@ -620,21 +695,33 @@ async function run(action,el,g,c) {
       draw();
       if (selection.size===1) window.__hoardToast?.('Select another card to compare or combine. Use Accept to choose this version.');
       return;
-    case 'pin': {
-      const enabled=dialog.querySelector('.pc-view').classList.toggle('pc-pinning');
-      dialog.querySelector('.pc-draft-pin')?.remove();
-      pin=null; $('pcAnchor').textContent=enabled?'Click the image to place your pin.':'';
-      return;
-    }
+    case 'pin':
+      batch.placing=!batch.placing;
+      return context.renderDraft();
+    case 'removePin':
+      batch.pins.splice(Number(el.dataset.slot),1);
+      return context.renderDraft();
     case 'stamp':
       stamp=dialog.querySelector('video').currentTime;
       $('pcAnchor').textContent='At '+stamp.toFixed(2)+' seconds'; return;
     case 'send': {
-      if (!note) throw new Error('Write a note before sending.');
-      if (dialog.querySelector('.pc-pinning')) throw new Error('Click the image to place the pin first.');
-      const anchor=pin?'Pin saved on view '+(viewOf(g,c)+1):stamp!=null?'Note saved at '+stamp.toFixed(2)+' s':'Note saved';
-      await save({action:'comment',note,...(pin || stamp!=null ? {view:viewOf(g,c),pin:pin||undefined,seconds:stamp??undefined}:{})},g,c);
-      dialog.close(); receipt(g,c,anchor,note,true); return;
+      const pins=batch.pins.map(p=>({...p,note:p.note.trim()}));
+      if (!note && !pins.length) throw new Error('Write a note or place a pin before sending.');
+      const anchor=pins.length===1?'Pin saved on view '+(pins[0].view+1):pins.length?pins.length+' pins saved together':
+        stamp!=null?'Note saved at '+stamp.toFixed(2)+' s':'Note saved';
+      const change={action:'comment',note};
+      if (pins.length===1 && !pins[0].note && note) Object.assign(change,{view:pins[0].view,pin:pins[0].pin});
+      else if (pins.length) change.pins=pins;
+      else if (stamp!=null) Object.assign(change,{view:viewOf(g,c),seconds:stamp});
+      const signature=JSON.stringify(change);
+      if (batch.signature!==signature) Object.assign(batch,{signature,id:crypto.randomUUID(),revision:g.revision});
+      dialog.inert=true;
+      try { await save({...change,request_id:batch.id,revision:batch.revision},g,c); }
+      finally { dialog.inert=false; }
+      pinDrafts.delete(key(g,c));
+      const offset=c.comments.flatMap(pinsOf).length;
+      const extra=[note,...pins.map((p,i)=>`Pin ${offset+i+1} · view ${p.view+1} · ${p.pin.map(n=>Math.round(n*100)+'%').join(', ')} ${p.note}`)].filter(Boolean).join('\n');
+      dialog.close(); receipt(g,c,anchor,extra,true); return;
     }
     case 'combine': case 'again': {
       const parents=action==='combine'?[...selection]:[c.id];

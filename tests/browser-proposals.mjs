@@ -134,6 +134,66 @@ try {
   const g=await read('room');
   assert.deepEqual(g.options.map(c=>c.comments.length),[1,1]);
   assert.ok(Math.abs(g.options[0].comments[0].pin[0]-.5)<.01);
+  // Multiple positions, including a different view, stay local until one Send.
+  await click(a,'comment');
+  await click(dialog,'pin');
+  const pinAt=async fraction=>{
+    const img=dialog.locator('.pc-view img');
+    await img.evaluate(el=>el.decode());
+    const rect=await img.boundingBox();
+    await img.click({position:{x:rect.width*fraction,y:rect.height*.5}});
+  };
+  await pinAt(.32);
+  await dialog.getByLabel('Note for pin 2').fill('Left beam');
+  await pinAt(.68);
+  await dialog.getByLabel('Note for pin 3').fill('Right beam');
+  await dialog.getByLabel('View 1',{exact:true}).click();
+  await pinAt(.4);
+  await pinAt(.6);
+  await dialog.getByLabel('Remove pin 4').click();
+  assert.equal(await dialog.locator('.pc-draft-pin').count(),1);
+  await dialog.locator('#pcNote').fill('These are floating');
+  await dialog.getByLabel('Show pin 2 on view 2').click();
+  assert.equal(await dialog.locator('.pc-draft-pin').count(),2);
+  assert.equal(await dialog.getByLabel('Note for pin 2').inputValue(),'Left beam');
+  await click(dialog,'close');
+  await click(a,'comment');
+  assert.equal(await dialog.locator('#pcNote').inputValue(),'These are floating');
+  assert.equal((await read('room')).revision,g.revision);
+  const attempts=[];
+  await page.route('**/api/proposals',async route=>{
+    const req=route.request();
+    if (req.method()!=='POST') return route.continue();
+    attempts.push(req.postDataJSON());
+    if (attempts.length===1) {
+      await route.fetch();
+      return route.fulfill({status:503,json:{error:'Lost response'}});
+    }
+    return route.continue();
+  });
+  const sendAll=dialog.getByRole('button',{name:'Send 3 pins'});
+  await sendAll.click();
+  await dialog.getByText('Lost response').waitFor();
+  await sendAll.click();
+  await receipt.getByText(/3 pins saved together/).waitFor();
+  await page.unroute('**/api/proposals');
+  assert.equal(attempts.length,2);
+  assert.deepEqual(attempts[0],attempts[1]);
+  const sent=await read('room'), multi=sent.options[0].comments.at(-1);
+  assert.equal(sent.revision,g.revision+1);
+  assert.equal(sent.options[0].comments.length,2);
+  assert.equal(multi.note,'These are floating');
+  assert.deepEqual(multi.pins.map(p=>[p.view,p.note]),[[1,'Left beam'],[1,'Right beam'],[0,'']]);
+  assert.ok(multi.pins[0].pin[0]<multi.pins[1].pin[0]);
+  await click(a,'comment');
+  assert.equal(await dialog.locator('.pc-draft-pin').count(),0);
+  assert.equal(await dialog.locator('.pc-pin').count(),1);
+  await dialog.getByRole('button',{name:'Pin 3 · view 2'}).click();
+  assert.equal(await dialog.locator('.pc-pin').count(),3);
+  await dialog.getByLabel('Pin 2',{exact:true}).click();
+  await dialog.locator('#pcAnchor').getByText(/Left beam/).waitFor();
+  await click(dialog,'close');
+  console.log('PASS multi-view pins, individual notes, removal, draft restoration and idempotent retry');
   await click(a,'select');
   await click(room.locator('[data-card=b]'),'select');
   await click(room,'combine');

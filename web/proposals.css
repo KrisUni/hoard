@@ -135,7 +135,21 @@
 .pc-view.pc-pinning img {cursor:crosshair}
 #prop .pc-view button {background:#111c; color:white; position:absolute; top:8px; left:8px; max-width:90%; overflow:hidden}
 #prop .pc-view .pc-pin {position:absolute; width:23px; height:23px; min-height:23px; color:var(--accent-fg); background:var(--accent); border:2px solid var(--stage); transform:translate(-50%,-50%); border-radius:50%; padding:0; cursor:pointer}
-#prop .pc-view .pc-draft-pin {display:grid; place-items:center; background:var(--pick); color:var(--stage); pointer-events:none; font-weight:bold}
+.pc-markers {position:absolute; pointer-events:none}
+#prop .pc-markers .pc-pin {pointer-events:auto; box-shadow:0 1px 5px #0008}
+#prop .pc-view .pc-draft-pin {display:grid; place-items:center; background:var(--pick); color:var(--stage); font-weight:bold}
+#prop .pc-markers .pc-active-pin, #prop .pc-markers .pc-pin:focus {outline:2px solid white; outline-offset:2px; z-index:1}
+#pcDialog #pcDraftPins {max-height:150px; overflow:auto; overscroll-behavior:contain}
+#pcDialog .pc-draft-row {display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:5px; align-items:center; margin:4px 0}
+#pcDialog .pc-draft-row input {min-width:0; margin:0; padding:8px; font-size:13px; border:1px solid var(--line2); border-radius:7px; background:var(--bg); color:var(--text)}
+#pcDialog .pc-draft-row input:focus {outline:1px solid var(--pick)}
+#pcDialog .pc-send-row {position:sticky; bottom:0; background:var(--panel); padding:6px 0}
+#pcDialog .pc-draft-row button {padding:3px; font-size:12px}
+#pcDialog .pc-draft-row b {border-radius:50%; display:grid; place-items:center; width:21px; height:21px; background:var(--pick); color:var(--stage)}
+#pcDialog .pc-send-row [aria-pressed=true] {color:var(--pick); border-color:currentColor}
+#pcDialog .pc-saved-pin {display:flex; align-items:center; gap:6px; margin:4px 0; overflow-wrap:anywhere}
+#pcDialog .pc-saved-pin button {color:var(--accent); background:var(--accent-soft); padding:4px 6px}
+#pcDialog #pcAnchor {font-size:13px}
 #pcDialog .pc-film button {padding:3px; overflow:hidden; min-height:28px}
 .pc-film img {width:56px; height:35px; object-fit:cover}
 #pcDialog .pc-film .pc-current {border-color:var(--accent)}

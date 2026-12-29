@@ -215,6 +215,19 @@ def change(ws, body, actor="player", *, route=None):
                 raise
 
 
+def image_pin(card, item):
+    if not isinstance(item, dict):
+        raise ValueError("Expected an image pin.")
+    view, point = item.get("view"), item.get("pin")
+    if type(view) is not int or not 0 <= view < len(card["images"]):
+        raise ValueError("Unknown view.")
+    if Path(card["images"][view]).suffix.lower() in (".mp4", ".webm", ".glb"):
+        raise ValueError("Choose an image for each pin.")
+    if not isinstance(point, list) or len(point) != 2 or not all(type(n) in (float, int) and 0 <= n <= 1 for n in point):
+        raise ValueError("Choose a point inside the image.")
+    return dict(view=view, pin=point, note=text(item.get("note", ""), 500))
+
+
 def edit(ws, groups, g, action, actor, b, revision):
     cards = {c["id"]: c for c in g["options"]}
     note = text(b.get("note", ""))
@@ -291,9 +304,17 @@ def edit(ws, groups, g, action, actor, b, revision):
             raise ValueError("Choose an existing revision.")
         c = cards[card]
         if action == "comment":
-            if not note:
+            if "pins" in b:
+                pins = b["pins"]
+                if not isinstance(pins, list) or not 1 <= len(pins) <= 50:
+                    raise ValueError("Send between 1 and 50 pins at a time.")
+                if any(k in b for k in ("view", "pin", "seconds")):
+                    raise ValueError("Use one set of image pins or a single attachment.")
+                # One history event and one delivery, even when the pins span several views.
+                event["pins"] = [image_pin(c, item) for item in pins]
+            elif not note:
                 raise ValueError("Write a comment first.")
-            if "view" in b:
+            elif "view" in b:
                 view = b["view"]
                 if type(view) is not int or not 0 <= view < len(c["images"]):
                     raise ValueError("Unknown view.")

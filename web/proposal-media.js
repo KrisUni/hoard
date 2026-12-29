@@ -33,12 +33,27 @@ export function wipe(host, g) {
   slider.oninput();
 }
 
-export function preview(host, views, onPin, onSeek) {
+// The layer follows the actual image bounds, excluding any letterboxing.
+export function drawPins(layer,pins,onSeek) {
+  layer.replaceChildren(...pins.map((item,index)=>{
+    const dot=document.createElement('button');
+    dot.className='pc-pin'+(item.draft?' pc-draft-pin':'');
+    dot.textContent=item.number ?? index+1;
+    dot.title=item.note || 'Pin '+dot.textContent;
+    dot.setAttribute('aria-label',(item.draft?'Edit pin ':'Pin ')+dot.textContent);
+    dot.style.left=item.pin[0]*100+'%';
+    dot.style.top=item.pin[1]*100+'%';
+    dot.onclick=()=>onSeek?.(item);
+    return dot;
+  }));
+}
+
+export function preview(host, views, onPin) {
   const models = [];
   let stop, disposed = false;
   const observer = new ResizeObserver(() => sizes.forEach(place => place()));
   const sizes = [];
-  for (const {title, url, note, pins = []} of views) {
+  for (const {title, url, note} of views) {
     const box = document.createElement('div');
     box.className = 'pc-view';
     host.append(box);
@@ -50,15 +65,9 @@ export function preview(host, views, onPin, onSeek) {
       img.draggable = false;
       img.alt = title;
       box.append(img);
-      const points = pins.map((pin, index) => {
-        const dot = document.createElement('button');
-        dot.className = 'pc-pin';
-        dot.textContent = index+1;
-        dot.title = pin.note;
-        dot.onclick = () => onSeek?.(pin);
-        box.append(dot);
-        return dot;
-      });
+      const layer=document.createElement('div');
+      layer.className='pc-markers';
+      box.append(layer);
       const rect = () => {
         const ratio = Math.min(box.clientWidth / img.naturalWidth, box.clientHeight / img.naturalHeight);
         const w = img.naturalWidth * ratio, h = img.naturalHeight * ratio;
@@ -67,9 +76,7 @@ export function preview(host, views, onPin, onSeek) {
       const place = () => {
         if (!img.naturalWidth) return;
         const {x,y,w,h} = rect();
-        points.forEach((point,i) => Object.assign(point.style, {left:x+pins[i].pin[0]*w+'px', top:y+pins[i].pin[1]*h+'px'}));
-        const draft=box.querySelector('.pc-draft-pin');
-        if (draft) Object.assign(draft.style,{left:x+draft.dataset.x*w+'px',top:y+draft.dataset.y*h+'px'});
+        Object.assign(layer.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'});
       };
       img.onload = place;
       img.src = url;
@@ -79,16 +86,7 @@ export function preview(host, views, onPin, onSeek) {
         if (!box.classList.contains('pc-pinning')) return lightbox(url);
         const {x,y,w,h} = rect();
         const pin = [(e.offsetX-x)/w, (e.offsetY-y)/h];
-        if (pin.every(n => n >= 0 && n <= 1)) {
-          const draft=document.createElement('span');
-          draft.className='pc-pin pc-draft-pin';
-          draft.textContent='+';
-          draft.dataset.x=pin[0];
-          draft.dataset.y=pin[1];
-          box.append(draft);
-          place();
-          onPin(pin);
-        }
+        if (pin.every(n => n >= 0 && n <= 1)) onPin(pin);
       };
     }
     if (views.length > 1) box.insertAdjacentHTML('beforeend', `<button disabled>${esc(title)}</button>`);
