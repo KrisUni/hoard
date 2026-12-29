@@ -103,7 +103,14 @@ export function preview(host, views, onPin, onSeek) {
   }
   return () => { disposed = true; observer.disconnect(); stop?.(); host.querySelectorAll('video').forEach(v => v.pause()); };
 }
-// The lightbox follows the canvas: pinch or Ctrl/Cmd + wheel zooms, drag or scroll pans, double-click toggles
+// Pinches send much smaller deltas than a mouse wheel. Limit large jumps in either direction.
+export function proposalZoomFactor(e) {
+  const unit = e.deltaMode===1 ? 16 : e.deltaMode===2 ? e.currentTarget.clientHeight : 1;
+  const sensitivity = e.ctrlKey || e.metaKey ? 22 : 110;
+  return Math.exp(-Math.tanh(e.deltaY*unit/sensitivity)*.2);
+}
+
+// The lightbox follows the canvas: wheel or pinch zooms, drag pans, double-click toggles
 // fit / 3x at that spot, + - 0 on the keyboard, a click on the dark backdrop or Escape closes it
 const Z = { s: 1, fit: 1, x: 0, y: 0, el: null, drag: null, moved: false };
 const ZMAX = 16;
@@ -145,14 +152,7 @@ const lb = $('lightbox');
 lb.addEventListener('wheel', (e) => {
   if (!Z.el) return;
   e.preventDefault();
-  const unit=e.deltaMode===1 ? 16 : e.deltaMode===2 ? innerHeight : 1;
-  if (e.ctrlKey || e.metaKey)
-    zoomAt(Z.s * Math.exp(-Math.tanh(e.deltaY*unit/22)*.2), e.clientX, e.clientY);
-  else if (Z.s>Z.fit) {
-    Z.x -= (e.shiftKey ? e.deltaX || e.deltaY : e.deltaX)*unit;
-    Z.y -= e.shiftKey ? 0 : e.deltaY*unit;
-    zshow();
-  }
+  if (!Z.drag && e.deltaY) zoomAt(Z.s * proposalZoomFactor(e), e.clientX, e.clientY);
 }, { passive: false });
 lb.addEventListener('pointerdown', (e) => {
   if (e.button !== 0) return;

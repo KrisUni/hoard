@@ -487,6 +487,9 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/proposals":
             groups = proposal_canvas.inspect(self.state.workspace)["groups"]
             return self.send_json(proposal_delivery.decorate(self.state.workspace, groups))
+        if path == "/api/proposals/activity":
+            name = parse_qs(url.query).get("name", [""])[0]
+            return self.send_json(proposal_delivery.activity(self.state.workspace, name))
         if path.startswith("/proposal/"):
             name, _, file = path[10:].partition("/")
             f = proposals.image_path(cfg, name, file)
@@ -678,6 +681,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send_json({"saved": str(cfg.clipdata / name), "bytes": len(raw)})
         if url.path == "/api/proposals":
             return self.send_json(proposal_canvas.change(self.state.workspace, body))
+        if url.path == "/api/proposals/chat":
+            proposal_delivery.open_chat(self.state.workspace, body["name"], body["card"],
+                                        continue_revision=body.get("continueRevision"), connections=self.state.connections)
+            return self.send_json({"opened":True})
         if url.path.startswith("/api/proposals/") and url.path.endswith("/decide"):
             name = url.path[len("/api/proposals/"):-len("/decide")]
             return self.send_json(proposal_canvas.legacy_decide(self.state.workspace, name, body))

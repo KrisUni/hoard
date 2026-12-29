@@ -460,18 +460,26 @@
     <button data-do="ready" id="pcReady" aria-controls="propSide" hidden></button>
     <div class="pc-space"></div>
     <button data-do="find" title="All proposals and history">All</button>
+    <button data-do="activity" id="pcActivityToggle" aria-controls="pcActivity" aria-expanded="false" hidden>Agent activity</button>
     <button data-do="post" class="pc-primary">+ Post</button>
   </header>
   <div id="propView" tabindex="0" aria-label="Proposal canvas">
     <div id="pcWorld"></div>
     <div id="pcEmpty" class="workspace-empty" hidden></div>
   </div>
+  <aside id="pcActivity" aria-label="Agent activity" hidden>
+    <div class="pc-row">
+      <h2>Agent activity</h2>
+      <button data-do="activity" aria-label="Close agent activity">×</button>
+    </div>
+    <div id="pcActivityFeed"></div>
+  </aside>
   <aside id="propSide" hidden>
     <div class="pc-row"><h2 id="pcSection">To review</h2><input id="pcQuery" type="search" placeholder="Search proposals" aria-label="Find proposals"></div>
     <div id="propList"></div>
   </aside>
   <div class="pc-dock">
-    <small>Scroll to pan · Ctrl / ⌘ + scroll to zoom</small>
+    <small>Drag to pan · Scroll to zoom</small>
     <button data-do="out" aria-label="Zoom out">−</button>
     <button data-do="actual" title="Actual size">100%</button>
     <button data-do="in" aria-label="Zoom in">+</button>

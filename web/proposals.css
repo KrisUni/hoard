@@ -149,3 +149,39 @@
 }
 #prop .pc-actions button[data-do=accept]:hover, #prop #pcDialog button[data-do=accept]:hover {filter:brightness(.92)}
 #pcDialog button[data-do=review], #pcDialog button[data-do=asset], #pcDialog button[data-do=jump] {white-space:normal; overflow-wrap:anywhere; text-align:left}
+
+/* The activity log scrolls independently from the board. */
+#prop #pcActivityToggle {background:var(--panel2); border-color:var(--line2); color:var(--text)}
+#prop #pcActivityToggle[aria-expanded=true], #prop #pcActivityToggle[data-state=sending] {color:var(--accent); background:var(--accent-soft)}
+#prop #pcActivityToggle[data-state=blocked], .pc-state.blocked, .pc-state.queued, .pc-state.waiting, .pc-state.unapplied {color:var(--pick)}
+.pc-state.sending, .pc-state.implementing, .pc-state.sent {color:var(--accent)}
+.pc-state.failed, .pc-state.unavailable, .pc-state.unconfirmed {color:var(--danger)}
+#pcActivity {grid-area:2/2; display:flex; flex-direction:column; min-width:0; border-left:1px solid var(--line); background:var(--panel); z-index:3}
+#pcActivity>.pc-row {justify-content:space-between; padding:10px 12px 10px 18px; border-bottom:1px solid var(--line)}
+#pcActivity h2 {margin:0; font-size:16px}
+#prop #pcActivity button {color:var(--accent); background:var(--accent-soft)}
+#prop #pcActivity [data-do=activity] {font-size:20px; color:var(--dim); background:none}
+#pcActivityFeed {overflow:auto; overscroll-behavior:contain}
+.pc-run {padding:18px; font-size:13px; overflow-wrap:anywhere; border-bottom:1px solid var(--line)}
+.pc-run h3 {font-size:15px; margin:0 0 7px}
+.pc-run .pc-row {justify-content:space-between; margin-bottom:12px}
+.pc-run .pc-row strong {color:var(--dim); font-size:12px}
+.pc-run small {display:block; font-size:12px; color:var(--dim); margin:-5px 0 12px; font-variant-numeric:tabular-nums}
+.pc-run p {margin:0 0 14px; line-height:1.55; white-space:pre-wrap}
+.pc-run ol {list-style:none; padding:0; margin:0 0 12px}
+.pc-step {display:flex; gap:10px; align-items:baseline; color:var(--dim); line-height:1.45; padding:4px 0}
+.pc-step time {flex:none; font-size:11px; font-variant-numeric:tabular-nums}
+.pc-step.message span {color:var(--text)}
+@media(min-width:1051px) {
+  #prop.pc-watching {grid-template-columns:minmax(0,1fr) 340px}
+  #prop.pc-watching .pc-dock {right:356px}
+  #prop.pc-watching .pc-dock small {display:none}
+  #prop.pc-watching #pcReceipt {max-width:calc(100% - 650px)}
+}
+@media(max-width:1050px) {
+  #pcActivity {position:absolute; grid-area:auto; inset:59px 0 0 auto; width:min(340px,100%); box-shadow:-8px 0 36px #0005}
+  #prop.pc-watching #pcReceipt {display:none}
+}
+@media(max-width:740px) {
+  #pcActivity {top:52px}
+}

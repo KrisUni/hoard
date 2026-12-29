@@ -48,6 +48,10 @@ class ClientModelsTest(unittest.TestCase):
         self.assertEqual(self.ask("antigravity", ANTIGRAVITY), [{"id": "gemini-helium-high", "name": "gemini-helium-high"}])
         self.assertLess(time.monotonic() - started, 15, "does not wait for the client to end")
 
+    def test_claude_displays_resolved_version_but_saves_alias(self):
+        script = CLAUDE.replace('"displayName": "Opus 5.5"', '"displayName":"Opus","resolvedModel":"claude-opus-5-6"')
+        self.assertEqual(self.ask("claude", script), [{"id":"opus", "name":"Opus (claude-opus-5-6)"}])
+
     def test_a_client_that_fails_or_hangs_gives_no_models(self):
         self.assertEqual(self.ask("claude", "sys.exit(1)"), [])
         self.assertEqual(source.client_models("codex", "/missing/codex"), [])

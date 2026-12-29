@@ -38,7 +38,13 @@ def _ask(command, messages, answer, cwd):
 def _claude(executable, cwd):
     models = _ask([executable, *CLAUDE], [{"type": "control_request", "request_id": "models", "request": {"subtype": "initialize"}}],
                   lambda reply: reply["response"].get("response", {}).get("models", []) if reply.get("type") == "control_response" else None, cwd)
-    return [(model.get("value"), model.get("displayName")) for model in models if model.get("value") != "default"]
+    def label(model):
+        name = model.get("displayName") or model.get("value")
+        resolved = model.get("resolvedModel")
+        if isinstance(resolved, str) and resolved != model.get("value"):
+            return f"{name} ({resolved})"
+        return name
+    return [(model.get("value"), label(model)) for model in models if model.get("value") != "default"]
 
 
 def _codex(executable, cwd):

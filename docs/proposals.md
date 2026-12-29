@@ -4,21 +4,35 @@ Open **Proposals**. Click **+ Post** to start a group or the plus by a group tit
 
 The review list shows one preview per proposal. Choose a preview to open a board containing only those options. **← Proposals** returns to the list. **All** includes past decisions and the archive. Use the group menu for history, related proposals, links and archiving.
 
-Scroll or drag empty space to pan. Pinch, hold Ctrl or Command while scrolling, or use the plus and minus buttons to zoom. Drag a card title or a bottom corner to move or resize it. **Fit** brings all the options back into view. Narrow windows wrap the default row of options without changing the saved positions.
+On an open board or enlarged image, scroll up to zoom in at the pointer and down to zoom out. Pinching works too. Drag empty space to pan the board. Drag a card title or a bottom corner to move or resize it. **Fit** brings all the options back into view. Narrow windows wrap the default row of options without changing the saved positions.
 
 Use **Before** to wipe across the matching first view. Use the arrows on a card to change views. **Compare** opens the current views side by side. Click an image for a large preview and again for zoom. Drag a GLB to orbit it. Click **Comment** to pin feedback on an image or attach the current time of a video. Animated WebP and GIF files play as images.
 
-Click the small badges beside two or more card titles and choose **Combine**. The resulting request names the exact source cards. Use **Try again** on one card for a revision. **Accept** records a choice. **Reject** dismisses that version. **Reopen** keeps the previous history. The agent reports **Applied** after checking the actual change.
+Click the small badges beside two or more card titles and choose **Combine**. The resulting request names the exact source cards. Use **Try again** on one card for a revision. **Accept & apply** records a choice and asks the original chat to implement that version. On unlinked cards, **Accept** only records the choice. **Reject** dismisses that version. **Reopen** keeps the previous history. The agent reports **Applied** after checking the actual change.
 
 After placing a pin, write a note and press **Send**. The confirmation shows which view received the pin. Accepting a version keeps a pending test active. Open **Test status** to cancel it explicitly.
 
 ## Automatic replies
 
-When a card shows a linked Codex or Claude chat, sending a comment or asking for a playable test wakes the session that posted that card. Each turn uses the corresponding signed-in account and can consume its normal usage allowance. A new message can reopen an archived Codex thread. Hoard waits if Claude reports the session is busy. Unreal prop moves use the editor menu below. Posting a card, choosing a winner, moving a card or receiving an agent reply never triggers a new chat turn.
+On a linked card, a comment, test request or **Accept & apply** wakes the session that posted it. Hoard combines nearby pins on the same card. Separate cards use separate turns so each final answer goes to the right card. In terminal mode Claude gets permission for Hoard’s proposal inspection and posting tools for this turn. If a terminal agent cannot post directly, Hoard saves its public final answer as a comment. Each turn uses the corresponding signed-in account and can consume its normal usage allowance. A new message can reopen an archived Codex thread. Hoard waits if Claude reports the session is busy. Unreal prop moves use the editor menu below. Posting, rejecting, moving a card and receiving an agent reply do not start a turn.
+
+Only **Accept & apply** and **Send to apply** request permanent work. Use **Send to apply** on an earlier accepted choice or to retry after resolving a blocker. A queued request waits for any pending test to be ready or cancelled. Reopening or switching away cancels queued implementation. It cannot undo changes already made. The agent must check the current decision before editing and report the verified result on the accepted card. **Not applied** means there is no verified application report. Check the latest reply for any partial work before retrying.
 
 Hoard saves feedback first and shows the delivery state. A delivered message and a ready test are separate events. Look for **Ready to test** and the agent's instructions before playing. If there is no verified posting session, the note stays on the card. **Copy for chat** remains available if automatic delivery is unavailable or unconfirmed.
 
+Open **Agent activity** on a proposal to see the latest request for each option. The panel opens when you send a linked note, test or implementation request. It shows elapsed time, public progress messages, brief tool actions and the agent’s reply. A turn that ends with a requested test still waiting for a playable version shows **Test blocked**. Earlier requests may have only the saved reply. Open the original Codex chat from the panel, or resume the linked Claude Code chat in a supported local terminal.
+
+In terminal mode, when a background Claude turn needs interactive permission, choose **Continue in Claude Code** under **Agent activity**. This starts a turn in the original session in a local terminal with the accepted card already specified. Review the commands there. The application report or blocker returns to the card.
+
 The posting command captures the session ID supplied by the local client. The paired bridge passes the ID when available. Start the bridge again if it predates this feature. Session addresses and the delivery queue stay local to the workspace's private connections directory. Backups exclude them. Hoard never replays old feedback when an address is added. A delivery interrupted mid-turn is marked unconfirmed to prevent a duplicate billable turn.
+
+## Claude Desktop delivery
+
+On Linux or macOS with Claude Code in Desktop, run `python3 -I claude_desktop.py --workspace /path/to/private/workspace --install /path/to/project` from this checkout. This adds two project-local [Claude Code hooks](https://code.claude.com/docs/en/hooks#run-hooks-in-the-background) and enables Desktop delivery for Claude cards in this workspace. To support chats that predate setup, link this checkout’s `skills/hoard-watch` directory as `~/.claude/skills/hoard-watch`. Keep the checkout in place.
+
+The chat starts listening at session start and after a turn. A single listener waits for up to twelve hours. If the original chat is already open or the listener expired, run `/hoard-watch` in it to start a [Monitor watch](https://code.claude.com/docs/en/tools-reference#monitor-tool). Allow the local watch command if prompted. Reopen the Code session if it has not loaded the new skill or hooks.
+
+**Waiting for Desktop** means the request is queued for that session. **Open Claude Desktop chat** uses its exact local chat link. **Sent to Desktop** means the session listener received the request. Review progress and permission prompts there. The agent reads the referenced card through the paired proposal tools and posts its response back to Hoard. Desktop delivery never starts a terminal turn. To disable it, remove the two matching commands from the project's `.claude/settings.local.json` and the private workspace's `connections/claude-desktop.enabled` marker. Pending Desktop requests do not move to a terminal.
 
 ## Working from a chat
 

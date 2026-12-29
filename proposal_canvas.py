@@ -13,7 +13,7 @@ import proposal_delivery
 
 MEDIA = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".mp4", ".webm", ".glb"}
 AGENT_ACTIONS = {"post", "comment", "ready", "restored", "applied"}
-PLAYER_ACTIONS = {"post", "comment", "test", "cancel", "accept", "reject", "reopen", "combine",
+PLAYER_ACTIONS = {"post", "comment", "test", "cancel", "accept", "request_apply", "reject", "reopen", "combine",
                   "again", "choose", "layout", "archive", "link", "clear_request"}
 
 
@@ -204,7 +204,8 @@ def change(ws, body, actor="player", *, route=None):
         result = dict(name=name, card=card, revision=g["revision"], url=url(name, card))
         receipts[key] = dict(signature=signature, result=result)
         try:
-            event = g["history"][-1] if actor=="player" and action in ("comment","test") else None
+            notify = actor == "player" and action in ("comment", "test", "accept", "request_apply")
+            event = g["history"][-1] if notify else None
             delivery = proposal_delivery.record(ws, route if action=="post" and actor!="player" else None,
                                                 name, [c["id"] for c in g["options"][first:]], event)
             ws.save("proposals", doc["revision"], data, on_commit=delivery)
@@ -332,10 +333,13 @@ def edit(ws, groups, g, action, actor, b, revision):
                 c["test"]["state"] = "restore"
             else:
                 c.pop("test")
+        elif action == "request_apply":
+            if g["archived"] or g.get("request") or c["state"] != "accepted":
+                raise ValueError("Choose a current version before requesting implementation.")
         elif action == "applied":
             if c.get("test", {}).get("state") in ("requested", "staging", "restore"):
                 raise ValueError("Finish or cancel the pending test before reporting this change applied.")
-            if g.get("request") or c["state"] != "accepted" or not note:
+            if g["archived"] or g.get("request") or c["state"] != "accepted" or not note:
                 raise ValueError("Report a completed change on the exact accepted revision.")
             event["images"] = media(ws, b.get("images", []))
             c.update(state="applied", report=event)

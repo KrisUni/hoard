@@ -1,7 +1,7 @@
 // Proposals share positions and decisions. Camera, selection and unsent feedback belong to this page.
+import {updateActivity, showActivity, openChat, outcome, reply, implementation} from './proposal-activity.js';
 import {icon, esc} from './board-elements.js';
-import {createWheelLock} from './camera.js';
-import {source, thumb, image, video, preview, tile, wipe} from './proposal-media.js';
+import {source, thumb, image, video, preview, tile, wipe, proposalZoomFactor} from './proposal-media.js';
 
 const $ = id => document.getElementById(id);
 const root = $('prop'), area = $('propView'), world = $('pcWorld'), dialog = $('pcDialog');
@@ -9,13 +9,13 @@ root.querySelector('[data-do=nav]').textContent = '← Proposals';
 
 const initial = new URLSearchParams(location.search);
 
-const names = {open:'Review', previous:'Previous', accepted:'Accepted', rejected:'Rejected', applied:'Applied',
+const names = {blocked:'Test blocked', open:'Review', previous:'Previous', accepted:'Accepted', rejected:'Rejected', applied:'Applied',
   requested:'Test requested', staging:'Staging', ready:'Ready to test', restore:'Restore requested'};
 const heading = g => g.question || g.context || (g.exclusive ? 'Choose one version' : 'Review each change');
 const button = (action, label, glyph='', extra='') =>
   `<button data-do="${action}" ${extra}>${glyph ? icon(glyph) : ''}${esc(label)}</button>`;
 const status = c => {
-  const state = c.test?.state || c.state;
+  const state = outcome(c)==='blocked' ? 'blocked' : c.test?.state || c.state;
   const choice = c.test && c.state!=='open' ? names[c.state]+' · ' : '';
   return `<span class="pc-state ${esc(state)}">${esc(choice + (names[state] || state))}</span>`;
 };
@@ -153,6 +153,7 @@ function renderList() {
 function tools() {
   const count = open().length;
   const board=group(active);
+  updateActivity(board);
   $('propCount').textContent = count || '';
   $('propCount').classList.toggle('hot', count>0);
   $('pcNext').textContent=count+' to review';
@@ -186,7 +187,12 @@ window.addEventListener('popstate',()=>{
   if (query.get('tab')==='proposals') navigate(query);
 });
 function trialHelp(c) {
-  if (!c.test) return c.state==='accepted' ? 'Accepted · Waiting for the agent to apply this version.' : '';
+  if (c.state==='applied' && c.report?.revision>= (c.comments.at(-1)?.revision || 0)) return c.report.note;
+  if (c.state==='accepted' && implementation(c) && outcome(c)!=='waiting')
+    return reply(c) || deliveryText(c);
+  if (outcome(c)==='blocked') return reply(c) || 'The agent finished without a playable test. Open Agent activity.';
+  if (!c.test) return c.state==='accepted' ? reply(c) || (c.recipient ?
+    'Accepted. Use Send to apply to request implementation.' : 'Accepted. No posting chat linked.') : '';
   if (c.test.state==='ready') return c.test.note;
   if (!c.move && c.test.state==='requested' && (!c.recipient || ['failed','unavailable','unconfirmed'].includes(c.delivery?.state)))
     return deliveryText(c);
@@ -198,10 +204,19 @@ function trialHelp(c) {
 function deliveryText(c) {
   if (!c.recipient) return 'No posting chat linked. Saved in Hoard only.';
   const agent=c.recipient;
+  if (outcome(c)==='desktop_wait') return 'Waiting for Claude Desktop. Open Agent activity to connect.';
+  if (outcome(c)==='desktop_sent') return 'Sent to Claude Desktop. Follow progress and approve there.';
+  if (implementation(c)) return ({
+    queued:'Queued for '+agent+' to apply.',implementing:agent+' is working on the accepted version.',
+    waiting:'Implementation waits for the test.',applied:'Applied and checked by '+agent+'.',
+    unapplied:agent+' finished without reporting a verified change.',failed:agent+' could not finish implementation.',
+    unconfirmed:'Check the project before retrying. No confirmation from '+agent+'.',
+    unavailable:agent+' is unavailable. Your choice is saved.',cancelled:'Implementation request cancelled.'
+  })[outcome(c)];
   return ({queued:'Queued for '+agent, sending:'Contacting '+agent+'…', sent:agent+' received your feedback',
     unavailable:agent+' is unavailable. Feedback saved.',failed:'Could not reach '+agent+'. Feedback saved.',
     unconfirmed:'Delivery to '+agent+' unconfirmed.',cancelled:'Request no longer pending.'})[c.delivery?.state] ||
-    'Notes and test requests go to the original '+agent+' chat.';
+    'Notes, tests and accepted choices go to the original '+agent+' chat.';
 }
 function refreshReceipt() {
   const box=$('pcReceipt');
@@ -209,13 +224,15 @@ function refreshReceipt() {
   const c=card(group(box.dataset.group),box.dataset.card);
   if (!c) return;
   box.querySelector('span').textContent=box.dataset.message+' · '+deliveryText(c);
-  box.querySelector('[data-do=handoff]').hidden=['queued','sending','sent'].includes(c.delivery?.state);
+  box.querySelector('[data-do=handoff]').hidden=['queued','waiting','sending','sent','implementing','applied','desktop_wait','desktop_sent'].includes(outcome(c));
 }
 function actions(c, compact=false) {
   const test = c.test?.state;
+  const canSend=c.state==='accepted' && c.recipient && !['queued','waiting','sending','desktop_wait','desktop_sent'].includes(c.delivery?.state);
   return (test ? button('testInfo',test==='ready'?'Test info':'Test status') :
     ['open','accepted'].includes(c.state) ? button('test','Test','film','title="Request a playable test"') : '') +
-    (c.state === 'open' ? button('accept','Accept','check') + button('reject','Reject','close') :
+    (canSend ? button('request_apply','Send to apply') : '') +
+    (c.state === 'open' ? button('accept',c.recipient?'Accept & apply':'Accept','check') + button('reject','Reject','close') :
       button('reopen','Reopen','undo')) + (compact ? '' : '<div class="pc-space"></div>' +
     button('comment', c.comments.length ? String(c.comments.length)+(c.comments.some(m=>m.pin)?' · Pin':'') : 'Comment','note','aria-label="Comment"'));
 }
@@ -344,20 +361,11 @@ async function save(change, g, c) {
   return data;
 }
 
-const wheelLock = createWheelLock();
 area.onwheel = e => {
   e.preventDefault();
-  if (drag) return;
+  if (drag || !e.deltaY) return;
   const {left,top} = area.getBoundingClientRect();
-  const unit=e.deltaMode===1 ? 16 : e.deltaMode===2 ? area.clientHeight : 1;
-  if (e.ctrlKey || e.metaKey) {
-    const delta=e.deltaY*unit;
-    return zoom(Math.exp(-Math.tanh(delta/22)*.2),e.clientX-left,e.clientY-top);
-  }
-  const {dx,dy}=wheelLock(e.deltaX*unit,e.deltaY*unit,e.timeStamp);
-  camera.x -= e.shiftKey ? dx || dy : dx;
-  camera.y -= e.shiftKey ? 0 : dy;
-  transform();
+  zoom(proposalZoomFactor(e),e.clientX-left,e.clientY-top);
 };
 area.onpointerdown = e => {
   if (drag || e.button>1 || e.target.closest('button,input,video')) return;
@@ -549,13 +557,20 @@ function receipt(g,c,message,extra='',notify=false) {
   box.dataset.notify=notify?'yes':'';
   box.hidden=false;
   refreshReceipt();
+  if (notify && c?.recipient) showActivity(true);
 }
 async function run(action,el,g,c) {
   const current=group(active) || visible()[0];
   const note=dialog.open ? $('pcNote')?.value.trim() || '' : '';
-  if (dialog.open && (pin || stamp!=null) && ['test','accept','reject','view','seek','again','revision'].includes(action))
+  if (dialog.open && (pin || stamp!=null) && ['test','accept','request_apply','reject','view','seek','again','revision'].includes(action))
     throw new Error('Send your attached note before changing views or choosing an action.');
   switch(action) {
+    case 'activity': return showActivity($('pcActivity').hidden);
+    case 'chat': return openChat(el.dataset.option);
+    case 'continueApply':
+      await openChat(el.dataset.option,true);
+      el.textContent='Check your terminal ↗';
+      return;
     case 'nav': return panel(listMode || 'queue');
     case 'find': return panel('find');
     case 'queue': case 'ready': return panel(action);
@@ -635,20 +650,20 @@ async function run(action,el,g,c) {
       await save({action,other:$('pcRelated').value},g); return details(group(g.name));
     case 'archive': case 'clear_request':
       await save({action},g); dialog.close(); return group(g.name).archived ? panel('find') : jump(group(g.name));
-    case 'reopen': case 'test': case 'cancel': case 'accept': case 'reject': {
+    case 'reopen': case 'test': case 'cancel': case 'accept': case 'request_apply': case 'reject': {
       const switchPick=action==='accept' && g.exclusive && g.options.some(other=>other!==c && ['accepted','applied'].includes(other.state));
-      if (switchPick && !window.confirm('Replace the current choice? This only records the new choice.')) return;
+      if (switchPick && !window.confirm('Replace the current choice? This will not undo work already done.')) return;
       await save({action,note,switch:switchPick},g,c);
       if (dialog.open) dialog.close();
       const saved=card(group(g.name),c.id);
       const message={
-        accept: saved?.test ? 'Accepted · '+names[saved.test.state]+'.' : 'Accepted · Waiting for the agent to apply it.',
+        accept: 'Accepted', request_apply:'Implementation requested',
         reject: saved?.test ? 'Rejected · Restoration requested.' : 'Rejected · Kept in history.',
         reopen: 'Reopened for review.',
         cancel: saved?.test ? 'Restoration requested.' : 'Test cancelled.',
         test: c.move?'Test requested · In Unreal, choose Hoard → Proposal tests.':'Test requested'
       }[action];
-      receipt(g,c,message,note,action==='test');
+      receipt(g,c,message,note,['test','accept','request_apply'].includes(action));
       return;
     }
   }
@@ -669,7 +684,7 @@ root.onclick = async e => {
 };
 root.onkeydown=e=>{
   if (dialog.open || e.target.closest('input,textarea,select,video')) return;
-  if (e.key==='Escape') {selection.clear(); draw();}
+  if (e.key==='Escape') {showActivity(false); selection.clear(); draw();}
   if (e.key==='Enter' && e.target.matches('.pc-media')) e.target.click();
   if (active && e.key.toLowerCase()==='f' && !e.metaKey && !e.ctrlKey) root.querySelector('[data-do=fit]').click();
 };
