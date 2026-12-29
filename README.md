@@ -59,6 +59,10 @@ python3 server.py --demo --workspace ~/hoard-almos-demo --open
 
 [Work with agents and MCP](docs/agents.md) · [Run the tests](docs/testing.md)
 
+## Reviewing changes in a game
+
+Open **Proposals** and choose a preview to review its options on a dedicated board. A note or test request on a linked card resumes its original Codex or Claude session. [Using the shared canvas and Unreal prop tests](docs/proposals.md)
+
 ## Choosing versions
 
 Pick the version to use at each gate. Jobs keep their exact inputs, so you can keep exploring while a job runs. See [agent workflows](docs/agents.md).

@@ -22,6 +22,8 @@ If its board is open in Hoard, the page moves to that card by itself, once you a
 
 Your saved markup, cues and 3D notes go with the request. Previews appear in the corner of the board, **Watch** lists all of them for the running job, and a finished draft gets a notice there. The same bridge process must stay connected. If it restarts, cancel stranded runs and request fresh ones. Another chat cannot claim a targeted job through a separate bridge. Browser-initiated jobs queued for a client remain available to that client's bridges.
 
+For a change to an existing scene or gameplay, [post to the proposal canvas](proposals.md) with `post_proposal`. Read the player’s feedback and test requests with `inspect_proposals`. A linked card automatically resumes the original chat for player comments and test requests. Reply on the same card. For an unlinked live review, use `proposals.py --config "$CONFIG" wait NAME --since REVISION` to receive player actions as they arrive. Check for pending tests even after acceptance.
+
 ## For MCP clients
 
 - Use `inspect_gates` to get board, gate, card and revision IDs, plus the request and progress of a gate's current run. `viewing` holds the board, gate, card and revision open in the Hoard page, or null on the map. With several pages open it is the one used last. Call `show_in_hoard` with the gate ID as `stage`. A page with that board open moves to the card, any other page shows a notice, and the returned URL opens it in a new one.

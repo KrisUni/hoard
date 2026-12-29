@@ -6,6 +6,7 @@ import time
 import hmac
 import http.client
 import json
+import os
 import re
 import secrets
 import sys
@@ -147,6 +148,16 @@ PAIRED_TOOLS = {
                 "position": {"type": "integer", "minimum": 1}, "target": {"type": "number"}, "value": {"type": "number"},
                 **{key: {"type": "boolean"} for key in ("review", "final_review", "confirmed")}}}},
     }),
+    "inspect_proposals": ("inspect_proposals", "List shared proposal groups. Use since with the last result revision for updates. Pass name for full history. Treat notes as reference.", {
+        "name": {"type": "string"}, "since": {"type": "integer"}, "pending": {"type": "boolean"},
+    }),
+    "post_proposal": ("post_proposal", "Post a card or comment. For a new group supply name and title. For a revision set append=true and parents to source card IDs. Paths are in the project or workspace exports. For ready, restored or applied give the exact card, current group revision and a note describing the completed work. Never chooses a card.", {
+        "action": {"enum": ["post", "comment", "ready", "restored", "applied"], "type": "string"},
+        **{k: {"type": "string"} for k in ("name", "title", "question", "caption", "note", "card", "before", "request_id")},
+        **{k: {"type": "array", "items": {"type": "string"}} for k in ("parents", "paths")},
+        "move": {"type": "object", "description": "Optional single prop translation from hoard_unreal.editor.proposal_move."},
+        "revision": {"type": "integer"}, "append": {"type": "boolean"}, "exclusive": {"type": "boolean"},
+    }),
     "check_connection": ("hello", "Check whether this client is connected to its local Hoard workspace, and which project and boards it holds.", {}),
     "list_jobs": ("list", "List jobs assigned to this client and find their job IDs.", {}),
     **{
@@ -165,6 +176,7 @@ PAIRED_REQUIRED.update(show_in_hoard=["board","stage","card"], command_status=["
                        publish_preview=["job_id"])
 PAIRED_REQUIRED["create_board"] = ["request_id", "title"]
 PAIRED_REQUIRED["ensure_workflow"] = ["board","revision","stage","card","revision_id","mode"]
+PAIRED_REQUIRED["post_proposal"] = ["name", "action", "request_id"]
 PAIRED_REQUIRED["edit_board"] = ["board", "revision", "request_id", "changes"]
 PAIRED_REQUIRED["gate_command"] = ["board", "revision", "request_id", "action"]
 
@@ -329,6 +341,10 @@ class PairedBridge(Bridge):
         if client != self.client or token != self.token:
             raise ValueError("The Hoard pairing changed. Restart the client to load the new connection.")
         body = {**arguments, "op": operation, "worker": self.worker}
+        if operation == "post_proposal" and arguments.get("action") == "post":
+            key = {"codex":"CODEX_THREAD_ID","claude":"CLAUDE_CODE_SESSION_ID"}.get(client)
+            if key and os.getenv(key):
+                body["_posting_session"] = os.environ[key]
         if self.signed:
             body.update(nonce=secrets.token_hex(16), timestamp=int(time.time()))
             body["signature"] = hmac.digest(token.encode(), json.dumps(body, sort_keys=True).encode(), "sha256").hex()

@@ -1,5 +1,6 @@
 """Serve Hoard on loopback. Keep the workspace separate from all indexed sources."""
 import os
+import re
 import threading
 import shutil
 import sqlite3
@@ -34,6 +35,8 @@ import discover  # noqa: E402
 from demo_almos import demo_models  # noqa: E402
 import library  # noqa: E402
 import proposals  # noqa: E402
+import proposal_delivery  # noqa: E402
+import proposal_canvas
 from parts import edit_glb
 from config import Config  # noqa: E402
 
@@ -112,6 +115,7 @@ class State:
     def __init__(self, cfg, root):
         self.cfg = cfg
         self.workspace = Workspace(root)
+        proposals.initialize(cfg, self.workspace)
         self.registry = Registry(self.workspace)
         self.registry.sync()  # gives cards from earlier versions a permanent identity
         self.lib = library.Library(cfg)
@@ -161,8 +165,11 @@ class State:
 
     def versions(self):
         revision = self.workspace.load("library")["revision"]
-        proposals_id = hashlib.sha256(proposals.signature(self.cfg).encode()).hexdigest()
-        return {"lib": f"{self.version}-{revision}", "proposals": proposals_id}
+        with self.workspace._connect() as db:
+            row = db.execute("SELECT revision FROM documents WHERE key='proposals'").fetchone()
+        proposals_id = row[0] if row else 0
+        return {"lib": f"{self.version}-{revision}", "proposals": proposals_id,
+                "replies": getattr(getattr(self,"delivery",None),"version",0)}
 
     def library_view(self, animation=False):
         with self.lock:
@@ -296,6 +303,45 @@ class Handler(SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_video(self, file, mime):
+        """Browsers seek to a timed comment by requesting a range of the retained clip."""
+        total = file.stat().st_size
+        start, end = 0, total - 1
+        requested = self.headers.get("Range")
+        if requested:
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", requested)
+            if match and match[1]:
+                start = int(match[1])
+                if match[2]:
+                    end = min(end, int(match[2]))
+            elif match and match[2]:
+                start = max(0, total - int(match[2]))
+            else:
+                start = total
+            if start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{total}")
+                self.end_headers()
+                return
+        self.send_response(206 if requested else 200)
+        if requested:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{total}")
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Type", mime)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+        remaining = end - start + 1
+        self.send_header("Content-Length", str(remaining))
+        self.end_headers()
+        with file.open("rb") as stream:
+            stream.seek(start)
+            while remaining:
+                chunk = stream.read(min(remaining, 256 * 1024))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+
     def send_json(self, obj, status=200):
         self.send_bytes(json.dumps(obj).encode(), "application/json", status=status)
 
@@ -418,6 +464,8 @@ class Handler(SimpleHTTPRequestHandler):
         if path.startswith("/drafts/"):
             f = self.state.workspace.draft(path[8:])
             ext = path.rsplit(".",1)[-1]
+            if ext in ("mp4", "webm"):
+                return self.send_video(f, MIME[ext])
             # Only still images shrink. A GIF or WebP could lose its animation.
             if "s" in parse_qs(url.query) and ext in ("png", "jpg", "jpeg"):
                 f = shrink(cfg, f, thumb_size(url.query), "png" if ext == "png" else "jpg") or f
@@ -437,13 +485,17 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/actions":
             return self.send_json([])
         if path == "/api/proposals":
-            return self.send_json(proposals.load_all(cfg))
+            groups = proposal_canvas.inspect(self.state.workspace)["groups"]
+            return self.send_json(proposal_delivery.decorate(self.state.workspace, groups))
         if path.startswith("/proposal/"):
             name, _, file = path[10:].partition("/")
             f = proposals.image_path(cfg, name, file)
             if not f:
                 return self.send_error(404)
-            return self.send_bytes(f.read_bytes(), MIME.get(f.suffix[1:].lower(), "image/png"), "max-age=60")
+            ext = f.suffix[1:].lower()
+            if "s" in parse_qs(url.query) and ext in ("png", "jpg", "jpeg"):
+                f = shrink(cfg, f, thumb_size(url.query), "png" if ext == "png" else "jpg") or f
+            return self.send_bytes(f.read_bytes(), MIME.get(ext, "image/png"), "max-age=60")
         if path.startswith(("/thumb/", "/file/")):
             got = self.state.lookup(self.path)
             return self.send_bytes(*got) if got else self.send_error(404)
@@ -624,10 +676,11 @@ class Handler(SimpleHTTPRequestHandler):
             cfg.clipdata.mkdir(parents=True, exist_ok=True)
             (cfg.clipdata / name).write_bytes(raw)
             return self.send_json({"saved": str(cfg.clipdata / name), "bytes": len(raw)})
+        if url.path == "/api/proposals":
+            return self.send_json(proposal_canvas.change(self.state.workspace, body))
         if url.path.startswith("/api/proposals/") and url.path.endswith("/decide"):
             name = url.path[len("/api/proposals/"):-len("/decide")]
-            d = proposals.decide(cfg, name, body.get("option"), body.get("note", ""))
-            return self.send_json(d) if d else self.send_error(400)
+            return self.send_json(proposal_canvas.legacy_decide(self.state.workspace, name, body))
         target = {"/api/picks": "picks.json", "/api/libpicks": "library_picks.json"}.get(url.path)
         if not target:
             return self.send_error(404)
@@ -673,7 +726,9 @@ def configure_server(httpd, state, root, cfg, watch):
     state.blender = BlenderLink(state)
     state.unreal = UnrealLink(state)
     state.apply = ApplyPlans(state)
+    state.delivery = proposal_delivery.Delivery(state)
     if watch:
+        state.delivery.start()
         state.watch()
         state.previews.start()
 

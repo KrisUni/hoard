@@ -106,7 +106,7 @@ TRANSFER_LIMIT = 512 * 1024**2
 
 def _identity(db):
     payload = [(key,json.loads(data)) for key,data in db.execute(
-        "SELECT key,data FROM documents WHERE key IN ('boards','library') ORDER BY key")]
+        "SELECT key,data FROM documents WHERE key IN ('boards','library','proposals') ORDER BY key")]
     for key,doc in payload:
         if key == "boards":
             for board in doc.get("boards",[]):

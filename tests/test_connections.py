@@ -81,6 +81,26 @@ class ConnectionTest(unittest.TestCase):
         attachments = [{**workspace.upload(name, data), "role": "spatial-attachment"} for name, data in files.items()]
         return [original, *attachments], files
 
+    def test_shared_proposal_round_trip(self):
+        bridge = self.connect("codex")
+        (self.project / "room.png").write_bytes(b"image")
+        post = dict(action="post", name="room", title="Table", paths=["room.png"], request_id="first")
+        result = bridge.call("post_proposal", post)
+        self.assertIn("proposal=room&card=", result["url"])
+        self.assertEqual(bridge.call("post_proposal", post), result)
+        with self.assertRaises(ValueError):
+            bridge.call("post_proposal", dict(post, action="accept", card=result["card"]))
+        self.request("proposals", dict(action="test", name="room", card=result["card"],
+                                       revision=result["revision"], request_id="test"))
+        g, = bridge.call("inspect_proposals", {"since":result["revision"]})["groups"]
+        self.assertEqual(g["options"][0]["test"]["state"], "requested")
+        bridge.call("post_proposal", dict(action="ready", name="room", card=result["card"],
+                                           note="Try the corridor", revision=g["revision"], request_id="staged"))
+        self.assertEqual(self.request("proposals")[0]["options"][0]["test"]["state"], "ready")
+        self.stop()
+        self.start()
+        self.assertEqual(self.request("proposals")[0]["options"][0]["test"]["note"], "Try the corridor")
+
     def test_scope_revocation_and_new_port(self):
         bridge = self.connect("codex")
         other = self.connect("claude")

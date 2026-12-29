@@ -352,6 +352,12 @@ def _actor_id(actor):
             value = guid.to_string().replace("-", "").lower()
         except (AttributeError, RuntimeError):
             return ""
+        if key == "actor_instance_guid" and value == "0" * 32 and hasattr(actor, "get_path_name"):
+            # UE 5.9 can leave the instance GUID empty on persistent, non-streamed actors.
+            # Bind the fallback to the full actor path as well as the nonzero actor GUID.
+            path = actor.get_path_name()
+            if _level_path() and path.startswith(_level_path() + ":PersistentLevel."):
+                value = hashlib.sha256(path.encode()).hexdigest()[:32]
         if len(value) != 32 or value == "0" * 32:
             return ""
         parts.append(value)
@@ -632,6 +638,84 @@ def restore_last_apply():
     _dialog([f"Restored {len(report['objects'])} actor(s). {len(report['left'])} unresolved. Save the level yourself to keep it.", error])
 
 
+def _trial_actor(label):
+    if unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).is_in_play_in_editor():
+        raise ValueError("Stop play before testing or restoring.")
+    _, found = _labelled([label])
+    actors = found.get(label, [])
+    if len(actors) != 1 or not isinstance(actors[0], unreal.StaticMeshActor):
+        raise ValueError("Choose one uniquely named static mesh actor.")
+    actor = actors[0]
+    if not _actor_id(actor) or actor.get_attach_parent_actor() or actor.get_attached_actors():
+        raise ValueError("Choose an identified, unattached prop with no children.")
+    return actor
+
+
+def proposal_move(label, offset, instructions):
+    """Capture a prop's baseline in the open level. Offset is in Unreal centimetres."""
+    actor = _trial_actor(label)
+    return dict(**_destination(), **_transform(actor), label=label, path=actor.get_path_name(),
+                actorId=_actor_id(actor), offset=list(offset), instructions=instructions)
+
+
+def _run_trial(hoard, test):
+    plan = test["move"]
+    label = plan["label"]
+    target = {**plan, "location": [v+d for v, d in zip(plan["location"], plan["offset"])]}
+    restore = test["state"] == "restore"
+    start, end = (target, plan) if restore else (plan, target)
+    title = ("Restore " if restore else "Test ") + label
+
+    def verify():
+        if any(plan[k] != v for k, v in _destination().items()):
+            raise ValueError("Open the original project and level.")
+        actor = _trial_actor(label)
+        if actor.get_path_name() != plan["path"] or _actor_id(actor) != plan["actorId"]:
+            raise ValueError("The prop has changed identity.")
+        return actor
+
+    def report(action, note):
+        payload = {k: test[k] for k in ("name", "card", "revision")}
+        payload.update(action=action, note=note, request_id=uuid.uuid4().hex)
+        return hoard._call("/api/unreal/proposal-tests", payload)["revision"]
+
+    actor = verify()
+    current = _transform(actor)
+    # A previous write may have succeeded before its acknowledgement reached Hoard.
+    recovered = test["state"] != "requested" and _matches(end, current)
+    if not recovered and not _matches(start, current):
+        raise ValueError("The prop moved since review. Leaving it unchanged.")
+    if not _ask([title, plan["level"], test["title"], f"Position in cm: {end['location']}",
+                 "Confirm in memory only. Do not save while testing."]):
+        return "Cancelled. No changes made."
+    if test not in hoard._call("/api/unreal/proposal-tests")["tests"]:
+        raise ValueError("The request changed. Check the canvas.")
+    if test["state"] == "requested":
+        test["revision"] = report("stage", "Staging in Unreal")
+    actor = verify()
+    if not _matches(current, _transform(actor)):
+        raise ValueError("The prop moved during review. Leaving it unchanged.")
+    if not recovered:
+        error, residual = _write_step(title, [end], {label: [actor]})
+        if error or residual:
+            raise RuntimeError(error or "Could not verify the prop. Inspect before continuing.")
+    if not _matches(end, _transform(verify())):
+        raise ValueError("The prop did not reach its target. Check the level.")
+    message = f"Restored {label} in {plan['level']}." if restore else plan["instructions"]
+    report("restored" if restore else "ready", message)
+    return message
+
+
+def proposal_tests():
+    try:
+        hoard, _ = _hoard()
+        tests = hoard._call("/api/unreal/proposal-tests")["tests"]
+        message = _run_trial(hoard, tests[0]) if tests else "No prop tests or restores are waiting."
+    except (client.HoardError, OSError, ValueError, RuntimeError) as error:
+        message = str(error) + " Check the canvas and run Proposal tests again before saving."
+    _dialog([message])
+
+
 ENTRIES = (
     ("HoardStatus", "Status of selection", "Which Hoard card each selected actor's asset belongs to", "status"),
     ("HoardSendLevel", "Send level to Hoard", "Send this level's actors and cameras to Hoard. Changes nothing here.", "send_level"),
@@ -639,6 +723,7 @@ ENTRIES = (
     ("HoardGetCameras", "Get board cameras", "Add or update CineCameraActors for Hoard's board cameras (Ctrl+Z undoes)", "get_board_cameras"),
     ("HoardApplyPlans", "Apply plans", "Apply the plans staged in Hoard after a dry run (Ctrl+Z undoes each step)", "apply_plans"),
     ("HoardRestore", "Restore last apply", "Put the actors of the last applied plan in this level back", "restore_last_apply"),
+    ("HoardTrials", "Proposal tests", "Try or restore one prop movement without saving", "proposal_tests"),
     ("HoardCheck", "Check connection", "Where the pairing code came from and whether Hoard answers", "check"),
 )
 

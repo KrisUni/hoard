@@ -1,31 +1,21 @@
-"""Proposals: options Claude puts in front of the user before changing a scene ("how should the bridge look?"). The
-Proposals tab shows them; the user picks one (or none) with a note, and the decision is written back into the
-proposal for Claude to read before applying anything.
-
-<data>/proposals/<name>/proposal.json:
-  {"title", "question", "context", "created",
-   "before": "current.png",                          optional: the scene as it is now (a before/after slider)
-   "options": [{"id": "a", "title", "note", "images": ["a_wide.png", "a_eye.png"],
-                "items": ["<library item id>", ...]}],  optional: assets/materials/textures the option would use
-   "status": "open" | "decided" | "applied",
-   "decision": {"option": "a" | null, "note", "at"}}
-Images sit next to proposal.json.
-
-From a script or a Claude session:
-    python3 -I proposals.py --config <library.toml> new bridge-look --title "Bridge look" --question "Which deck?" \
-        --before shots/now.png --option "a|Rope and plank|lighter, sways|shots/a.png" --option "b|Stone arch||shots/b.png"
-    python3 -I proposals.py --config <library.toml> show bridge-look       # the decision so far
-    python3 -I proposals.py --config <library.toml> applied bridge-look    # mark it done after applying
-"""
+"""Post and inspect proposals from a terminal. Legacy proposal folders remain read-only."""
 import argparse
 import json
 import re
-import shutil
+from uuid import uuid4
 import sys
 import time
+
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import proposal_canvas as canvas
+import proposal_delivery
+from workspace import Workspace
+
 IMAGE = (".png", ".jpg", ".jpeg", ".webp", ".gif")
 
 
@@ -48,34 +38,11 @@ def load_all(cfg):
     return out
 
 
-def signature(cfg):
-    root = folder(cfg)
-    if not root.is_dir():
-        return ""
-    return ";".join(f"{p.parent.name}:{p.stat().st_mtime_ns}" for p in sorted(root.glob("*/*")) if p.is_file())
-
-
 def _path(cfg, name):
     if name in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]+", name or ""):
         return None
     p = folder(cfg) / name / "proposal.json"
     return p if p.is_file() else None
-
-
-def decide(cfg, name, option, note):
-    p = _path(cfg, name)
-    if not p:
-        return None
-    d = json.loads(p.read_text())
-    ids = [o["id"] for o in d.get("options", [])]
-    if option is not None and option not in ids:
-        return None
-    d["decision"] = {"option": option, "note": note or "", "at": time.strftime("%Y-%m-%d %H:%M")}
-    d["status"] = "decided"
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, indent=1))
-    tmp.replace(p)
-    return d
 
 
 def image_path(cfg, name, file):
@@ -86,66 +53,144 @@ def image_path(cfg, name, file):
     return f if f.is_file() else None
 
 
-def create(cfg, name, title, question, options, before=None, context=""):
-    """options: [{"id", "title", "note", "images": [paths to copy], "items": [ids]}]; image files are copied in."""
-    if name in (".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]+", name or ""):
-        raise ValueError("Invalid proposal name")
-    dst = folder(cfg) / name
-    dst.mkdir(parents=True, exist_ok=True)
+def initialize(cfg, ws):
+    canvas.migrate(ws, load_all(cfg))
 
-    def take(src):
-        src = Path(src)
-        shutil.copy2(src, dst / src.name)
-        return src.name
 
-    d = {"title": title, "question": question, "context": context, "created": time.strftime("%Y-%m-%d %H:%M"),
-         "status": "open", "decision": None, "options": []}
-    if before:
-        d["before"] = take(before)
-    for o in options:
-        d["options"].append({"id": o["id"], "title": o.get("title", o["id"]), "note": o.get("note", ""),
-                             "images": [take(i) for i in o.get("images", [])], "items": o.get("items", [])})
-    (dst / "proposal.json").write_text(json.dumps(d, indent=1))
-    return dst
+def summary(g):
+    result = {k: g.get(k) for k in ("name", "revision", "status", "decision", "request", "archived")}
+    result["cards"] = [{k: c.get(k) for k in ("id", "title", "state", "test", "parents", "comments", "report")}
+                       for c in g["options"]]
+    return result
+
+
+def wait_for_feedback(ws, name, since, timeout):
+    """Wait for a player action on this group, ignoring layout edits and agent replies."""
+    deadline = time.monotonic() + timeout
+    while True:
+        g = canvas.inspect(ws, name)["groups"][0]
+        events = [e for e in g["history"] if e.get("actor") == "player" and e.get("revision", 0) > since]
+        remaining = deadline - time.monotonic()
+        if events or remaining <= 0:
+            return {**summary(g), "events": events}
+        time.sleep(min(1, remaining))
+
+
+def paired(ws, project, endpoint, client, body, pairing=None):
+    """Only share the proposal feed. Board-private notes and job files stay private."""
+    if body["op"] == "inspect_proposals":
+        result = canvas.inspect(ws, body.get("name"), body.get("since", 0), body.get("pending", False))
+        for g in result["groups"]:
+            g["url"] = endpoint + canvas.url(g["name"])
+            if not body.get("name"):
+                for key in ("context", "history"):
+                    g.pop(key, None)
+                for c in g["options"]:
+                    c.pop("items", None)
+                    c.pop("images", None)
+        return result
+    import draft_review
+    edit = {k: body[k] for k in ("name", "action", "card", "title", "note", "parents", "revision", "request_id",
+                                 "append", "exclusive", "caption", "question", "move") if k in body}
+    if edit["action"] not in canvas.AGENT_ACTIONS:
+        raise ValueError("Only the player can choose revisions.")
+    def upload(path):
+        if Path(path).suffix.lower() not in canvas.MEDIA:
+            raise ValueError("Choose proposal media.")
+        name, data = draft_review.candidate(path, project, ws.root, "proposals")
+        return ws.upload(name, data)["url"]
+    edit["images"] = [upload(path) for path in canvas.strings(body.get("paths", []), 24)]
+    if body.get("before"):
+        edit["before"] = upload(body["before"])
+    route = proposal_delivery.owner(client, body.get("_posting_session"), project, pairing)
+    result = canvas.change(ws, edit, client, route=route)
+    return {**result, "url": endpoint + result["url"]}
 
 
 def main():
     from config import Config
+    from localdata import prepare
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
     ap.add_argument("--workspace", help="Same private workspace as server.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    n = sub.add_parser("new")
-    n.add_argument("name")
-    n.add_argument("--title", required=True)
-    n.add_argument("--question", default="")
-    n.add_argument("--context", default="")
-    n.add_argument("--before")
-    n.add_argument("--option", action="append", default=[], help="id|title|note|img1,img2[|item1,item2]")
-    for c in ("show", "applied"):
-        sub.add_parser(c).add_argument("name")
+    for action in ("new", "append", "show", "wait", "pending", "comment", "ready", "restored", "applied"):
+        p = sub.add_parser(action)
+        if action == "pending":
+            p.add_argument("--since", type=int, default=0)
+            continue
+        p.add_argument("name")
+        if action == "wait":
+            p.add_argument("--since", type=int, required=True, help="Last group revision already handled")
+            p.add_argument("--timeout", type=int, default=300, help="Maximum seconds to wait")
+            continue
+        if action != "show":
+            p.add_argument("--request-id", default=uuid4().hex)
+        if action in ("new", "append"):
+            p.add_argument("--title", required=action == "new", default="")
+            p.add_argument("--question", default="")
+            p.add_argument("--context", default="")
+            p.add_argument("--before")
+            p.add_argument("--move", type=Path, help="Single prop test JSON from Unreal, for one option")
+            p.add_argument("--independent", action="store_true")
+            p.add_argument("--parent", action="append", default=[])
+            p.add_argument("--option", action="append", default=[], help="id|title|note|file1,file2[|item1,item2]")
+        elif action != "show":
+            p.add_argument("--card")
+            p.add_argument("--note", default="")
+            p.add_argument("--file", action="append", default=[])
+            p.add_argument("--revision", type=int)
     args = ap.parse_args()
-    from localdata import prepare
     cfg = Config(args.config)
-    prepare(cfg, args.workspace)
-    if args.cmd == "new":
+    ws = Workspace(prepare(cfg, args.workspace))
+    initialize(cfg, ws)
+
+    def upload(path):
+        f = Path(path)
+        if f.suffix.lower() not in canvas.MEDIA or f.stat().st_size > 100 * 1024**2:
+            raise ValueError("Choose proposal media up to 100 MiB.")
+        return ws.upload(f.name, f.read_bytes())["url"]
+
+    if args.cmd == "wait":
+        print(json.dumps(wait_for_feedback(ws, args.name, args.since, args.timeout), indent=1))
+        return
+    if args.cmd == "pending":
+        result = canvas.inspect(ws, since=args.since, pending=True)
+        result["groups"] = [summary(g) for g in result["groups"]]
+        print(json.dumps(result, indent=1))
+        return
+    if args.cmd in ("new", "append"):
         opts = []
         for spec in args.option:
             parts = (spec.split("|") + ["", "", "", ""])[:5]
-            opts.append({"id": parts[0], "title": parts[1] or parts[0], "note": parts[2],
-                         "images": [x for x in parts[3].split(",") if x], "items": [x for x in parts[4].split(",") if x]})
-        print(create(cfg, args.name, args.title, args.question, opts, args.before, args.context))
-    else:
-        p = _path(cfg, args.name)
-        if not p:
-            raise SystemExit("no such proposal")
-        d = json.loads(p.read_text())
-        if args.cmd == "applied":
-            d["status"] = "applied"
-            p.write_text(json.dumps(d, indent=1))
-        print(json.dumps({"status": d.get("status"), "decision": d.get("decision")}, indent=1))
+            opts.append(dict(id=parts[0], title=parts[1] or parts[0], note=parts[2],
+                             images=[upload(i) for i in parts[3].split(",") if i],
+                             items=[x for x in parts[4].split(",") if x]))
+        if args.move:
+            if len(opts) != 1:
+                raise ValueError("Use one --option for a prop test.")
+            opts[0]["move"] = json.loads(args.move.read_text())
+        result = canvas.change(ws, dict(action="post", name=args.name, append=args.cmd == "append",
+                               title=args.title, question=args.question, context=args.context,
+                               before=upload(args.before) if args.before else None, parents=args.parent,
+                               options=opts or [dict(title=args.title)], exclusive=not args.independent,
+                               request_id=args.request_id), "cli", route=proposal_delivery.posting_session())
+        print(json.dumps(result))
+        return
+    g = canvas.inspect(ws, args.name)["groups"][0]
+    if args.cmd != "show":
+        card = args.card or (g.get("decision") or {}).get("option")
+        if not card:
+            raise ValueError("Specify --card with an exact revision ID.")
+        canvas.change(ws, dict(action=args.cmd, name=args.name, card=card, revision=args.revision or g["revision"],
+                               note=args.note or ("Marked applied via CLI" if args.cmd == "applied" else ""),
+                               images=[upload(f) for f in args.file], request_id=args.request_id), "cli")
+        g = canvas.inspect(ws, args.name)["groups"][0]
+    print(json.dumps(summary(g), indent=1))
 
 
 if __name__ == "__main__":
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    main()
+    try:
+        main()
+    except (ValueError, OSError, RuntimeError) as e:
+        raise SystemExit(str(e))

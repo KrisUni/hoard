@@ -192,7 +192,7 @@ class UnrealApplyTest(PlanFixture):
         fake, editor = self.load(actors=actors)
         self.assertEqual([e.label for e in fake.menus["LevelEditor.MainMenu"].subs["Hoard"].entries],
                          ["Status of selection", "Send level to Hoard", "Run captures", "Get board cameras", "Apply plans",
-                          "Restore last apply", "Check connection"])
+                          "Restore last apply", "Proposal tests", "Check connection"])
         editor.apply_plans()
         self.assertIn("No plans are waiting", fake.dialogs[-1][1])
         job = self.stage()["job"]
