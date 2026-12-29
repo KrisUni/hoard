@@ -20,7 +20,7 @@ class Conflict(RuntimeError):
         self.current = current
 
 
-DOCUMENTS = {"library", "boards", "unreal"}  # "unreal": the latest level sends (1.24), written only by the server
+DOCUMENTS = {"library", "boards", "unreal", "proposals"}  # "unreal": the latest level sends (1.24), written only by the server
 DRAFT_EXTENSIONS = {
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "tga", "exr", "tif", "tiff",
     "mp4", "webm", "glb", "fbx", "obj", "blend", "zip",
@@ -113,7 +113,7 @@ class Workspace:
         return (db.execute("SELECT 1 FROM sqlite_master WHERE name='hoard_asset_locks'").fetchone()
                 and db.execute("SELECT 1 FROM hoard_asset_locks LIMIT 1").fetchone())
 
-    def save(self, key, revision, data, *, reconcile=False, page=False):
+    def save(self, key, revision, data, *, reconcile=False, page=False, on_commit=None):
         """Commit the complete gesture only if it is based on the latest revision. See server_since for page."""
         if key not in DOCUMENTS or type(revision) is not int or not isinstance(data, dict):
             raise ValueError("A known document, integer revision and object data are required.")
@@ -134,6 +134,8 @@ class Workspace:
                 ON CONFLICT(key) DO UPDATE SET revision = excluded.revision, data = excluded.data
             """, (key, revision + 1, encoded))
             saved = json.loads(encoded)
+            if on_commit:
+                on_commit(db)
             if key == "boards":
                 self._track_changes(db, revision, current["data"], saved)
                 if not page:

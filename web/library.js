@@ -1073,7 +1073,7 @@ async function load() {
 async function poll() {
   try {
     const all = await fetch('/api/version').then((r) => r.json());
-    if (all.proposals !== versions.proposals && window.__proposals) window.__proposals.reload();
+    if ((all.proposals !== versions.proposals || all.replies !== versions.replies) && window.__proposals) window.__proposals.reload();
     versions = all;
     const v = all.lib;
     if (v !== version) {

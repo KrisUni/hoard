@@ -326,6 +326,9 @@ class Connections:
         signature = hashlib.sha256(token.encode()).hexdigest()
         if body.get("op") in self.companion.operations:
             return self.companion.paired(client, signature, body)
+        if body.get("op") in ("inspect_proposals", "post_proposal"):
+            import proposals
+            return proposals.paired(self.jobs.workspace, self.cfg.base, self.endpoint, client, body, signature)
         result = self.jobs.paired(client, signature, body)
         if body.get("op") == "gates":
             result["viewing"] = self.companion.viewing()

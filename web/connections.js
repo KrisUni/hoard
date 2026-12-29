@@ -149,6 +149,11 @@ export function openConnections() {
         <p class="connections-feedback" role="status"></p>`;
       const buttons = new Map(Array.from(element.querySelectorAll('[data-action]'), (button) => [button.dataset.action, button]));
       const form = element.querySelector('form');
+      if (client.id==='claude') {
+        const hint=document.createElement('small');
+        hint.textContent='Effort follows Claude Code’s settings. Resumed chats keep their own settings.';
+        form.append(hint);
+      }
       card = {element, buttons, form, model: form.querySelector('input'), config: element.querySelector('.connections-config')};
       cards.set(client.id, card);
       lists.get(client.kind).append(element);

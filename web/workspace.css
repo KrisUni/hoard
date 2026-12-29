@@ -93,8 +93,7 @@ nav :focus-visible, .workspace-head :focus-visible, .page:not(#boardPage) button
 #status {text-align:center; text-shadow:0 1px 4px #000}
 #bar {padding:10px 14px; max-height:40%; overflow:auto}
 #bar button, #lbPrevBar button, #lbDetail button, #propView button, .rich-btn {font-size:13px; min-height:32px}
-#propView .popts {grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}
-#propView button.primary, #propView .chosen .ochoose, .hc button.hc-primary {
+.hc button.hc-primary {
   background:var(--accent); color:var(--accent-fg); border-color:var(--accent);
 }
 .workspace-empty, .hc .hc-empty {
@@ -243,7 +242,7 @@ nav :focus-visible, .workspace-head :focus-visible, .page:not(#boardPage) button
   #app:not(.nopicks) #picks {grid-column:1/-1; grid-row:3; max-height:28vh; border-top:1px solid var(--line)}
 }
 @media (max-width:740px) {
-  #app, #app:not(.nopicks), #lib, #lib.inspecting, #prop {
+  #app, #app:not(.nopicks), #lib, #lib.inspecting {
     grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(80px,23%) minmax(0,1fr);
   }
   #app:not(.nopicks) #picks {grid-row:4}

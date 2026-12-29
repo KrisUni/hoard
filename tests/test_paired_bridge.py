@@ -1,4 +1,5 @@
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / "agent_bridge.py"
 TOKEN = "stub-pairing-token"
 JOB_ID = "a" * 32
+THREAD_ID = "aaaaaaaa-aaaa-4aaa-baaa-aaaaaaaaaaaa"
 
 
 @contextmanager
@@ -55,6 +57,7 @@ class PairedBridgeTests(unittest.TestCase):
 
     def start_bridge(self):
         process = subprocess.Popen([sys.executable, str(SCRIPT), "--connection", str(self.config)],
+                                   env={**os.environ,"CODEX_THREAD_ID":THREAD_ID},
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
 
         def stop():
@@ -92,6 +95,7 @@ class PairedBridgeTests(unittest.TestCase):
                 "ensure_workflow": ["board","revision","stage","card","revision_id","mode"],
                 "get_run": ["job_id"], "save_checkpoint": ["job_id", "path"], "stop_run": ["job_id"],
                 "get_card_picture": ["board", "gate", "card", "revision_id"],
+                "inspect_proposals": [], "post_proposal": ["name", "action", "request_id"],
                 "inspect_gates": [], "gate_command": ["board","revision","request_id","action"],
                 "edit_board": ["board","revision","request_id","changes"],
                 "check_connection": [], "list_jobs": [], "get_brief": ["job_id"],
@@ -100,6 +104,8 @@ class PairedBridgeTests(unittest.TestCase):
             })
             self.assertEqual(exchange("tools/call", name="get_brief")["error"]["code"], -32602)
             operations = [
+                ("inspect_proposals", "inspect_proposals", {"since": 3}),
+                ("post_proposal", "post_proposal", {"name":"room", "action":"post", "request_id":"one"}),
                 ("check_connection", "hello", {}), ("list_jobs", "list", {}),
                 ("get_brief", "brief", {"job_id": JOB_ID}),
                 ("read_input", "read", {"job_id": JOB_ID, "index": 2, "offset": 4}),
@@ -113,6 +119,7 @@ class PairedBridgeTests(unittest.TestCase):
             worker = calls[0][1]["worker"]
             self.assertTrue(worker)
             expected_operations = [("hello", {})] + [(operation, args) for _, operation, args in operations]
+            expected_operations[2][1]["_posting_session"] = THREAD_ID
             self.assertEqual(calls, [
                 ("/api/connections/codex/bridge", {**args, "op": operation, "worker": worker, "token": TOKEN})
                 for operation, args in expected_operations

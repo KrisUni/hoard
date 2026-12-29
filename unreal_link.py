@@ -449,6 +449,11 @@ class UnrealLink:
             return self.pending_captures()
         if method == "GET" and name == "cameras":
             return self.board_cameras()
+        if name == "proposal-tests":
+            import proposal_canvas
+            if method == "GET":
+                return {"tests": proposal_canvas.trials(self.state.workspace)}
+            return proposal_canvas.change(self.state.workspace, body, "unreal")
         if method == "GET" and name == "plans":
             return self.state.apply.pending("unreal")
         if method == "GET" and name == "applied":
