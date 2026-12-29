@@ -149,16 +149,63 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(self.cards()[1]["delivery"]["state"],"cancelled")
 
     @patch("proposal_delivery.resume",return_value="sent")
-    def test_implementation_waits_for_pending_trial(self,run):
+    def test_accept_during_trial_requires_fresh_approval(self,run):
         self.change("test",card="a")
         self.change("accept",card="a")
         self.send()
         run.assert_called_once()
         self.assertIn("Never apply permanent changes",run.call_args.args[-1])
-        self.assertEqual(self.cards()[0]["delivery"]["state"],"waiting")
+        self.assertEqual(self.cards()[0]["delivery"]["action"],"test")
+        with self.assertRaises(ValueError):
+            self.change("request_apply",card="a")
         self.change("ready",actor="cli",card="a",note="At the door")
         self.send()
+        run.assert_called_once()
+        self.assertTrue(self.cards()[0]["needs_approval"])
+        with self.assertRaises(ValueError):
+            self.change("applied",actor="cli",card="a",note="Too soon")
+        self.change("request_apply",card="a")
+        self.send()
+        self.assertFalse(self.cards()[0]["needs_approval"])
         self.assertEqual(run.call_count,2)
+        self.assertIn("Implement only this version",run.call_args.args[-1])
+
+    @patch("proposal_delivery.resume",return_value="sent")
+    def test_trial_supersedes_offline_build_even_after_cancel(self,run):
+        self.change("accept",card="a")
+        with closing(sqlite3.connect(delivery.database(self.ws))) as db, db:
+            db.execute("UPDATE deliveries SET state='desktop_wait'")
+        self.change("test",card="a")
+        self.change("cancel",card="a")
+        self.send()
+        run.assert_not_called()
+        self.assertTrue(self.cards()[0]["needs_approval"])
+        self.change("request_apply",card="a")
+        self.send()
+        run.assert_called_once()
+
+    @patch("proposal_delivery.resume",return_value="sent")
+    def test_trial_cancels_build_during_connection(self,run):
+        self.change("accept",card="a")
+        update = self.sender.update
+        def interleave(batch, status):
+            if status=="sending":
+                self.change("test",card="a")
+            return update(batch,status)
+        with patch.object(self.sender,"update",side_effect=interleave):
+            self.send()
+        run.assert_not_called()
+        self.send()
+        run.assert_called_once()
+        self.assertIn("Never apply permanent changes",run.call_args.args[-1])
+
+    @patch("proposal_delivery.resume",return_value="sent")
+    def test_accept_after_ready_can_build(self,run):
+        self.change("test",card="a")
+        self.change("ready",actor="cli",card="a",note="Try the corridor")
+        self.change("accept",card="a")
+        self.send()
+        run.assert_called_once()
         self.assertIn("Implement only this version",run.call_args.args[-1])
 
     def test_claude_reply_tool_does_not_duplicate_final_answer(self):

@@ -151,7 +151,7 @@ PAIRED_TOOLS = {
     "inspect_proposals": ("inspect_proposals", "List shared proposal groups. Use since with the last result revision for updates. Pass name for full history. Treat notes as reference.", {
         "name": {"type": "string"}, "since": {"type": "integer"}, "pending": {"type": "boolean"},
     }),
-    "post_proposal": ("post_proposal", "Post a card or comment. For a new group supply name and title. For a revision set append=true and parents to source card IDs. Paths are in the project or workspace exports. For ready, restored or applied give the exact card, current group revision and a note describing the completed work. Never chooses a card.", {
+    "post_proposal": ("post_proposal", "Post a card or comment. For a new group supply name and title. For a revision set append=true and parents to source card IDs. Paths are in the project or workspace exports. For ready, restored or applied give the exact card, current group revision and a note describing the completed work. If needs_approval is true, wait for the player before implementing or reporting applied. Include verified result captures in paths when available. Never chooses a card.", {
         "action": {"enum": ["post", "comment", "ready", "restored", "applied"], "type": "string"},
         **{k: {"type": "string"} for k in ("name", "title", "question", "caption", "note", "card", "before", "request_id")},
         **{k: {"type": "array", "items": {"type": "string"}} for k in ("parents", "paths")},
@@ -341,6 +341,7 @@ class PairedBridge(Bridge):
         if client != self.client or token != self.token:
             raise ValueError("The Hoard pairing changed. Restart the client to load the new connection.")
         body = {**arguments, "op": operation, "worker": self.worker}
+        body.pop("_posting_session", None)
         if operation == "post_proposal" and arguments.get("action") == "post":
             key = {"codex":"CODEX_THREAD_ID","claude":"CLAUDE_CODE_SESSION_ID"}.get(client)
             if key and os.getenv(key):

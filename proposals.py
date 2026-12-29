@@ -59,7 +59,7 @@ def initialize(cfg, ws):
 
 def summary(g):
     result = {k: g.get(k) for k in ("name", "revision", "status", "decision", "request", "archived")}
-    result["cards"] = [{k: c.get(k) for k in ("id", "title", "state", "test", "parents", "comments", "report")}
+    result["cards"] = [{k: c.get(k) for k in ("id", "title", "state", "test", "needs_approval", "parents", "comments", "report")}
                        for c in g["options"]]
     return result
 
@@ -137,7 +137,7 @@ def main():
             p.add_argument("--option", action="append", default=[], help="id|title|note|file1,file2[|item1,item2]")
         elif action != "show":
             p.add_argument("--card")
-            p.add_argument("--note", default="")
+            p.add_argument("--note", default="", required=action == "applied")
             p.add_argument("--file", action="append", default=[])
             p.add_argument("--revision", type=int)
     args = ap.parse_args()
@@ -183,7 +183,7 @@ def main():
         if not card:
             raise ValueError("Specify --card with an exact revision ID.")
         canvas.change(ws, dict(action=args.cmd, name=args.name, card=card, revision=args.revision or g["revision"],
-                               note=args.note or ("Marked applied via CLI" if args.cmd == "applied" else ""),
+                               note=args.note,
                                images=[upload(f) for f in args.file], request_id=args.request_id), "cli")
         g = canvas.inspect(ws, args.name)["groups"][0]
     print(json.dumps(summary(g), indent=1))

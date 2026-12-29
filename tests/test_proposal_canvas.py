@@ -102,6 +102,18 @@ class CanvasTests(unittest.TestCase):
         self.change("ready", "cli", card="a", note="Try the corridor")
         self.assertEqual(self.group()["options"][0]["test"]["state"], "ready")
 
+    def test_result_views_keep_original_pin_indices(self):
+        before, after = [self.ws.upload("play.webp", data)["url"] for data in (b"old", b"new")]
+        self.change("post", "cli", id="a", images=[before])
+        self.change("comment", card="a", view=0, pin=[.2,.3], note="Original")
+        self.change("accept", card="a")
+        self.change("applied", "cli", card="a", images=[after], note="Checked in play")
+        self.assertEqual(self.group()["options"][0]["images"], [before, after])
+        self.change("comment", card="a", view=1, pin=[.5,.4], note="Result")
+        self.change("reopen", card="a")
+        card = self.group()["options"][0]
+        self.assertEqual([card["images"][m["view"]] for m in card["comments"]], [before, after])
+
     def test_prop_trial(self):
         plan = dict(project="Demo", level="/Game/Room", path="actor", label="Chair", actorId="a"*32+":"+"b"*32,
                     instructions="Check path", location=[0,0,0], rotation=[0,0,0], scale=[1,1,1], offset=[1,0,0])

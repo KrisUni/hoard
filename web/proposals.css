@@ -48,6 +48,8 @@
 .pc-media {position:relative; display:grid; place-items:center; overflow:hidden; background:#090909; aspect-ratio:16/9; width:100%; cursor:zoom-in}
 .pc-media img, .pc-media video {position:absolute; width:100%; height:100%; object-fit:contain; inset:0}
 .pc-media video {cursor:default}
+.pc-media-label {position:absolute; left:10px; bottom:10px; color:white; background:#101010db; border-radius:5px; font-size:12px; padding:4px 8px; pointer-events:none}
+.pc-media video + .pc-media-label {top:9px; bottom:auto; left:80px}
 .pc-media .pc-before {clip-path:inset(0 100% 0 0); pointer-events:none}
 .pc-media input[type=range] {position:absolute; bottom:7px; left:4%; width:92%; accent-color:var(--accent); cursor:ew-resize}
 #prop .pc-media button {position:absolute; color:#fff; background:#101010cf; border-color:#ffffff30; min-height:25px; padding:4px 8px; font-size:12px}

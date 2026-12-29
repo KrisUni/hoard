@@ -96,6 +96,38 @@ class DesktopTests(unittest.TestCase):
         self.change("applied",actor="claude",card="a",note="Verified")
         self.assertEqual(self.send()["delivery"]["state"],"sent")
 
+    def test_cancelling_delivered_test_does_not_wait_for_reply(self):
+        self.change("test",card="a")
+        proc=self.hook(self.sid)
+        self.assertEqual(self.send()["delivery"]["state"],"desktop_sent")
+        proc.communicate(timeout=3)
+        self.change("accept",card="a")
+        self.change("cancel",card="a")
+        self.assertEqual(self.send()["delivery"]["state"],"cancelled")
+        self.change("request_apply",card="a")
+        self.assertEqual(self.send()["delivery"]["state"],"desktop_wait")
+
+    def test_cancel_ready_trial_requests_only_restoration(self):
+        self.change("accept",card="a")
+        self.assertEqual(self.send()["delivery"]["state"],"desktop_wait")
+        self.change("test",card="a")
+        proc=self.hook(self.sid)
+        self.assertEqual(self.send()["delivery"]["action"],"test")
+        self.assertIn('[["test", 3]]',proc.communicate(timeout=3)[1])
+        self.change("ready",actor="claude",card="a",note="At the gate")
+        self.assertTrue(self.send()["needs_approval"])
+        self.change("cancel",card="a")
+        proc=self.hook(self.sid)
+        self.assertEqual(self.send()["delivery"]["state"],"desktop_sent")
+        notice=proc.communicate(timeout=3)[1]
+        self.assertIn('[["cancel", 5]]',notice)
+        self.assertIn("undo only this trial",notice)
+        self.assertNotIn("Implement only",notice)
+        self.change("restored",actor="claude",card="a",note="Original checked")
+        restored=self.send()
+        self.assertEqual(restored["delivery"]["state"],"sent")
+        self.assertTrue(restored["needs_approval"])
+
     def test_install_is_local_and_idempotent(self):
         settings=self.project/".claude/settings.local.json"
         config=json.loads(settings.read_text())

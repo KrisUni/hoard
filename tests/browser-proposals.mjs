@@ -354,6 +354,44 @@ try {
   await panel.getByText(option.report.note).waitFor();
   assert.equal(await linked.locator('[data-do=request_apply]').count(),0);
   console.log('PASS accept, implementation status, blocked reply, retry and verified application');
+  await linked.getByText('Proposal · No result capture').waitFor();
+  const after=seconds=>new Date(Date.parse(at)+seconds*1000).toISOString();
+  option.state='accepted';
+  option.test={state:'requested'};
+  option.needs_approval=true;
+  option.delivery={state:'desktop_sent',action:'test',revision:++demo.revision};
+  demo.history.push({action:'test',card:'a',at,actor:'player',revision:demo.revision});
+  activity.unshift({card:'a',revision:demo.revision,at:Date.parse(at)/1000+493,kind:'state',
+    text:'Delivered to the Claude Desktop listener'});
+  await page.evaluate(()=>window.__proposals.reload());
+  await panel.getByText('Delivery time · 8m 13s').waitFor();
+  assert.equal(await panel.getByText(/Response time/).count(),0);
+  assert.equal(await linked.locator('[data-do=request_apply]').count(),0);
+  option.delivery.state='sent';
+  option.test={state:'ready',note:'Try the doorway'};
+  demo.history.push({...reply,action:'ready',at:after(681),note:option.test.note,revision:++demo.revision});
+  await page.evaluate(()=>window.__proposals.reload());
+  await linked.getByRole('button',{name:'Approve build'}).waitFor();
+  await panel.getByText('Response time · 3m 8s').waitFor();
+  // Older boards can have a final report with the test as the last delivery.
+  delete option.test;
+  delete option.needs_approval;
+  option.state='applied';
+  const result=await upload('updated.jpg',Buffer.concat([file,Buffer.from('updated')]));
+  option.images.push(result);
+  option.report={...option.report,at:after(997),images:[result],revision:++demo.revision};
+  demo.history.push(option.report);
+  await page.evaluate(()=>window.__proposals.reload());
+  await panel.getByText('Applied',{exact:true}).waitFor();
+  await panel.getByText('Playable test ready').waitFor();
+  await panel.getByText('Application reported').waitFor();
+  await panel.getByText('Response time · 3m 8s').waitFor();
+  await linked.getByText('Applied result').waitFor();
+  assert.ok((await linked.locator('.pc-media img').getAttribute('src')).startsWith(result));
+  await panel.getByRole('button',{name:'Close agent activity'}).click();
+  await click(linked,'nextView');
+  await linked.getByText('Original proposal').waitFor();
+  console.log('PASS Desktop delivery, test approval, public milestones and result views');
   assert.deepEqual(errors,[]);
   console.log('PASS proposal deep links, two-tab comments, pins, combination, posting, test, decision, drag and GLB');
 } finally {

@@ -12,16 +12,17 @@ let board, timer, feedKey, events=[], request=0;
 export const implementation=c=>['accept','request_apply'].includes(c.delivery?.action);
 export function outcome(c) {
   const state=c.delivery?.state;
+  if (c.state==='applied' && (c.report?.revision || 0)>=(c.delivery?.revision || 0)) return 'applied';
+  if (c.needs_approval && c.test?.state==='ready' && c.delivery?.action!=='comment') return 'ready';
   if (implementation(c)) {
-    if (c.state==='applied') return 'applied';
     if (c.state!=='accepted') return 'cancelled';
     if (state==='sending') return 'implementing';
     if (state==='sent') return 'unapplied';
     return state;
   }
   if (state==='sending' || state==='queued') return state;
-  if (c.test?.state==='ready') return 'ready';
-  if (state==='sent' && c.test?.state==='requested' && !c.move) return 'blocked';
+  if (c.test?.state==='ready' && c.delivery?.action!=='comment') return 'ready';
+  if (state==='sent' && c.delivery?.action!=='comment' && c.test?.state==='requested' && !c.move) return 'blocked';
   return state || (c.recipient?'idle':'unlinked');
 }
 export function reply(c) {
@@ -32,7 +33,7 @@ function clock(date) {
   return Number.isNaN(+t)?'':t.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
 }
 function duration(start,end) {
-  const seconds=Math.round((end-Date.parse(start))/1000);
+  const seconds=Math.round((end-start)/1000);
   if (!Number.isFinite(seconds) || seconds<0) return '';
   return seconds<60 ? seconds+'s' : Math.floor(seconds/60)+'m '+seconds%60+'s';
 }
@@ -45,15 +46,30 @@ function render() {
   const html=ordered(board).map(c=>{
     const state=outcome(c);
     const rev=c.delivery?.revision;
-    const start=board.history.find(e=>e.revision===rev && e.card===c.id);
+    const start=rev && board.history.find(e=>e.revision===rev && e.card===c.id);
     const lines=events.filter(e=>e.revision===rev);
     const response=reply(c);
     const live=['queued','sending','implementing'].includes(state);
-    const replyTime=c.comments.findLast(m=>m.actor!=='player' && m.revision>=rev)?.at;
-    const end=live ? Date.now() : lines[0]?.kind==='state' ? lines[0].at*1000 : Date.parse(replyTime);
-    const elapsed=start && duration(start.at,end);
+    const milestones={ready:'Playable test ready',applied:'Application reported',restored:'Restoration reported',comment:'Agent replied'};
+    const replies=board.history.filter(e=>e.card===c.id && e.revision>rev && e.actor!=='player' && milestones[e.action]);
+    const timeline=lines.map(e=>({...e,at:e.at*1000}));
+    // Older Desktop receipts only stored the display text.
+    const delivered=timeline.find(e=>e.kind==='delivery' || (e.kind==='state' && e.text==='Delivered to the Claude Desktop listener'));
+    const timings=[];
+    const timing=(label,from,to)=>{
+      const value=duration(from,to);
+      if (value) timings.push(`<small>${label} · ${value}</small>`);
+    };
+    if (delivered) timing('Delivery time',Date.parse(start?.at),delivered.at);
+    const first=replies.find(e=>!delivered || Date.parse(e.at)>=Math.floor(delivered.at/1000)*1000);
+    if (first && (delivered || c.recipient!=='Claude Desktop'))
+      timing('Response time',delivered ? Math.floor(delivered.at/1000)*1000 : Date.parse(start?.at),Date.parse(first.at));
+    else if (live || state==='desktop_wait') timing('Elapsed',Date.parse(start?.at),Date.now());
+    else if (!delivered && timeline[0]?.kind==='state') timing('Elapsed',Date.parse(start?.at),timeline[0].at);
+    for (const e of replies) timeline.push({at:Date.parse(e.at),kind:'message',text:milestones[e.action]});
+    timeline.sort((a,b)=>b.at-a.at);
     const summary=state==='applied'?c.report?.note:state==='ready'?c.test.note:response || ({
-      waiting:'Implementation waits until the test is ready or cancelled.',
+      waiting:'Approve the build after testing.',
       desktop_wait:'Open the original Code chat. If it was already open, run /hoard-watch there once. Hoard will deliver this request automatically.',
       desktop_sent:'Follow the work and review permissions in the original Claude Desktop chat.',
       implementing:'Checking the accepted version…',
@@ -65,18 +81,19 @@ function render() {
       idle:'Notes, tests and accepted choices wake this chat.',unlinked:'No posting chat linked.',
       queued:'Waiting for the chat to be available.',sending:'Waiting for an update…'
     })[state];
-    const requestLabel=implementation(c)?'Implementation requested':start?.action==='test'?'Test requested':'Note sent';
+    const requestLabel=implementation(c)?'Implementation requested':start?.action==='test'?'Test requested':
+      ['cancel','reject','reopen'].includes(start?.action)?'Restoration requested':'Note sent';
     const entry=(date,kind,text)=>`<li class="pc-step ${esc(kind)}"><time>${clock(date)}</time><span>${esc(text)}</span></li>`;
     return `<section class="pc-run">
       <h3>${esc(c.title)}</h3>
       <div class="pc-row"><strong>${esc(c.recipient || 'Hoard')}</strong>
         <span class="pc-state ${state}">${labels[state]}</span></div>
-      ${elapsed?`<small>${live?'Elapsed':'Response time'} · ${elapsed}</small>`:''}
+      ${timings.join(' ')}
       ${summary && !(live && lines.length)?`<p>${esc(summary)}</p>`:''}
       ${state==='unapplied' && c.recipient==='Claude' && !board.request ?
         `<button data-do="continueApply" data-option="${esc(c.id)}">Continue in Claude Code ↗</button>
          <p>Resume this request in a terminal to review permissions.</p>`:''}
-      ${start?`<ol>${lines.map(e=>entry(e.at*1000,e.kind,e.text)).join('')}${entry(start.at,'request',requestLabel)}</ol>`:''}
+      ${start?`<ol>${timeline.map(e=>entry(e.at,e.kind,e.text)).join('')}${entry(start.at,'request',requestLabel)}</ol>`:''}
       ${c.recipient?`<button data-do="chat" data-option="${esc(c.id)}">Open ${c.recipient==='Claude'?'Claude Code':esc(c.recipient)} chat ↗</button>`:''}
     </section>`;
   }).join('');
@@ -101,7 +118,7 @@ async function refresh() {
   } catch {
     if (token===request && !events.length) render();
   }
-  if (token===request && !panel.hidden && board?.options.some(c=>['queued','sending','implementing'].includes(outcome(c))))
+  if (token===request && !panel.hidden && board?.options.some(c=>['queued','sending','implementing','desktop_wait'].includes(outcome(c))))
     timer=setTimeout(refresh,1200);
 }
 export function showActivity(show) {

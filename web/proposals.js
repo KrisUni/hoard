@@ -1,7 +1,7 @@
 // Proposals share positions and decisions. Camera, selection and unsent feedback belong to this page.
 import {updateActivity, showActivity, openChat, outcome, reply, implementation} from './proposal-activity.js';
 import {icon, esc} from './board-elements.js';
-import {source, thumb, image, video, preview, drawPins, tile, wipe, proposalZoomFactor} from './proposal-media.js';
+import {source, thumb, image, video, preview, drawPins, tile, viewLabel, wipe, proposalZoomFactor} from './proposal-media.js';
 
 const $ = id => document.getElementById(id);
 const root = $('prop'), area = $('propView'), world = $('pcWorld'), dialog = $('pcDialog');
@@ -22,7 +22,9 @@ const status = c => {
 const pos = (node,x,y) => { node.style.transform = `translate(${x}px,${y}px)`; };
 const views = new Map(), nodes = new Map(), selection = new Set();
 const key = (g,c) => JSON.stringify([g.name,c.id]);
-const viewOf = (g,c) => views.get(key(g,c)) || 0;
+const viewKey = (g,c) => key(g,c)+'/'+(c.state==='applied'?c.report?.revision || 0:0);
+const viewOf = (g,c) => views.get(viewKey(g,c)) ?? (c.state==='applied' ?
+  Math.max(0,c.images.indexOf(c.report?.images?.[0])) : 0);
 const group = name => groups.find(g => g.name === name);
 const card = (g,id) => g?.options.find(c => c.id === id);
 const visible = () => groups.filter(g => !g.archived);
@@ -107,7 +109,7 @@ function address(name,focus,push=false) {
   if (focus) {
     u.searchParams.set('card',focus);
     const index=viewOf(group(name),card(group(name),focus));
-    if (index) u.searchParams.set('view',index+1);
+    if (index || card(group(name),focus).state==='applied') u.searchParams.set('view',index+1);
   }
   if (u.href!==location.href) history[push?'pushState':'replaceState'](null,'',u);
 }
@@ -140,10 +142,12 @@ function renderList() {
     g.options.map(c => [c.title,c.note])]).toLowerCase().includes(q));
   $('pcSection').textContent=({queue:'To review',ready:'Ready to test',find:'All proposals'})[listMode];
   $('propList').innerHTML = matches.map(g=>{
-    const file=g.options.flatMap(c=>c.images).find(image);
+    const applied=g.options.filter(c=>c.state==='applied');
+    const result=applied.flatMap(c=>c.report?.images || []).find(image);
+    const file=result || (g.status==='applied'?applied:g.options).flatMap(c=>c.images).find(image);
     const src=file && thumb(source(g,file));
     const label=g.archived?'Archived':g.options.some(c=>c.test?.state==='ready')?'Ready to test':
-      ({open:'To review',decided:'Decided',applied:'Applied'})[g.status];
+      ({open:'To review',decided:'Decided',applied:!result && file?'Applied · Proposal preview':'Applied'})[g.status];
     return `<button data-do="jump" data-name="${esc(g.name)}" class="pc-project">
       <div class="pc-cover">${src?'<img loading="lazy" src="'+esc(src)+'" alt="">':icon('film',32)}</div>
       <div class="pc-summary"><small>${listMode==='find'?esc(label)+' · ':''}${g.options.length} ${g.options.length===1?'option':'options'}</small>
@@ -179,7 +183,7 @@ function navigate(query) {
   }
   const target=card(g,query.get('card'));
   const index=Number(query.get('view'))-1;
-  if (target?.images[index]) views.set(key(g,target),index);
+  if (target?.images[index]) views.set(viewKey(g,target),index);
   jump(g,target?.id);
 }
 window.addEventListener('popstate',()=>{
@@ -188,9 +192,11 @@ window.addEventListener('popstate',()=>{
 });
 function trialHelp(c) {
   if (c.state==='applied' && c.report?.revision>= (c.comments.at(-1)?.revision || 0)) return c.report.note;
-  if (c.state==='accepted' && implementation(c) && outcome(c)!=='waiting')
+  if (c.needs_approval && c.test?.state==='ready') return c.test.note+' · Approve after playing to start the build.';
+  if (c.state==='accepted' && !c.needs_approval && implementation(c) && outcome(c)!=='waiting')
     return reply(c) || deliveryText(c);
   if (outcome(c)==='blocked') return reply(c) || 'The agent finished without a playable test. Open Agent activity.';
+  if (c.needs_approval && !c.test) return 'Test ended. Approve the build to proceed.';
   if (!c.test) return c.state==='accepted' ? reply(c) || (c.recipient ?
     'Accepted. Use Send to apply to request implementation.' : 'Accepted. No posting chat linked.') : '';
   if (c.test.state==='ready') return c.test.note;
@@ -228,11 +234,13 @@ function refreshReceipt() {
 }
 function actions(c, compact=false) {
   const test = c.test?.state;
-  const canSend=c.state==='accepted' && c.recipient && !['queued','waiting','sending','desktop_wait','desktop_sent'].includes(c.delivery?.state);
+  const pending=test && test!=='ready';
+  const canSend=c.state==='accepted' && !pending && (c.recipient || c.needs_approval) &&
+    !['queued','waiting','sending','desktop_wait','desktop_sent'].includes(c.delivery?.state);
   return (test ? button('testInfo',test==='ready'?'Test info':'Test status') :
     ['open','accepted'].includes(c.state) ? button('test','Test','film','title="Request a playable test"') : '') +
-    (canSend ? button('request_apply','Send to apply') : '') +
-    (c.state === 'open' ? button('accept',c.recipient?'Accept & apply':'Accept','check') + button('reject','Reject','close') :
+    (canSend ? button('request_apply',c.needs_approval?'Approve build':'Send to apply') : '') +
+    (c.state === 'open' ? button('accept',c.recipient && !pending?'Accept & apply':'Accept','check') + button('reject','Reject','close') :
       button('reopen','Reopen','undo')) + (compact ? '' : '<div class="pc-space"></div>' +
     button('comment', c.comments.length ? String(c.comments.length)+(c.comments.some(m=>pinsOf(m).length)?' · Pin':'') : 'Comment','note','aria-label="Comment"'));
 }
@@ -268,8 +276,9 @@ function updateCard(g,c,node) {
   node.querySelector('.pc-actions').innerHTML = actions(c);
   const host = node.querySelector('.pc-media');
   const view = viewOf(g,c);
-  if (host.dataset.view !== String(view)) {
-    host.dataset.view = view;
+  const mediaKey=JSON.stringify([view,c.images[view],c.images.length,viewLabel(c,view)]);
+  if (host.dataset.view !== mediaKey) {
+    host.dataset.view = mediaKey;
     host.innerHTML = tile(g,c,view);
   }
 }
@@ -480,7 +489,7 @@ function review(g,c,focus=false,seek, draft='') {
   });
   const titleOf = id=>card(g,id)?.title || id;
   show(c.title,`<div class="pc-review"><div class="pc-views"></div><div class="pc-pad">
-    ${status(c)}<p>${esc(c.note)}</p>
+    ${status(c)} ${viewLabel(c,view)?'<small>'+esc(viewLabel(c,view))+'</small>':''}<p>${esc(c.note)}</p>
     ${c.parents.length ? '<small>Based on '+esc(c.parents.map(titleOf).join(' + '))+'</small>' : ''}
     ${trialHelp(c) ? `<p>${esc(trialHelp(c))}</p>` : ''}
     ${c.images.length>1 ? '<div class="pc-row pc-film">'+c.images.map((file,i)=>{
@@ -670,12 +679,13 @@ async function run(action,el,g,c) {
     case 'review': case 'comment': case 'testInfo': {
       const last = c.comments.at(-1);
       const target=pinDrafts.get(key(g,c))?.pins.at(-1) || pinsOf(last).at(-1);
-      if (action==='comment' && target) views.set(key(g,c),target.view);
+      if (action==='comment' && target && (c.state!=='applied' || pinDrafts.has(key(g,c)) || last.revision>c.report?.revision))
+        views.set(viewKey(g,c),target.view);
       return review(g,c,action==='comment',undefined,note);
     }
     case 'view': case 'seek': case 'locatePin': {
       const slot=Number(el.dataset.slot);
-      views.set(key(g,c),action==='locatePin'?batch.pins[slot].view:Number(el.dataset.index));
+      views.set(viewKey(g,c),action==='locatePin'?batch.pins[slot].view:Number(el.dataset.index));
       if (nodes.has(g.name)) updateCard(g,c,nodes.get(g.name).cards.get(c.id));
       const placing=batch?.placing;
       review(g,c,false,el.dataset.time,note);
@@ -685,7 +695,7 @@ async function run(action,el,g,c) {
       return;
     }
     case 'prev': case 'nextView':
-      views.set(key(g,c),(viewOf(g,c)+(action==='prev'?-1:1)+c.images.length)%c.images.length);
+      views.set(viewKey(g,c),(viewOf(g,c)+(action==='prev'?-1:1)+c.images.length)%c.images.length);
       return updateCard(g,c,nodes.get(g.name).cards.get(c.id));
     case 'wipe': return wipe(el.closest('.pc-media'),g);
     case 'select':
@@ -732,7 +742,7 @@ async function run(action,el,g,c) {
     }
     case 'request':
       await save({...context.request,note},g,c); selection.clear(); draw(); dialog.close();
-      receipt(g,c,'Revision requested · Waiting for the agent.',note); return;
+      receipt(g,c,'Revision request saved on the board.',note); return;
     case 'link':
       await save({action,other:$('pcRelated').value},g); return details(group(g.name));
     case 'archive': case 'clear_request':
@@ -743,14 +753,18 @@ async function run(action,el,g,c) {
       await save({action,note,switch:switchPick},g,c);
       if (dialog.open) dialog.close();
       const saved=card(group(g.name),c.id);
+      const choiceOnly=action==='accept' && saved?.needs_approval;
+      const restoring=c.test?.state==='ready' && saved?.test?.state==='restore';
       const message={
-        accept: 'Accepted', request_apply:'Implementation requested',
+        accept: choiceOnly?'Accepted · Approve the build after testing.':'Accepted',
+        request_apply:c.recipient?'Implementation requested':'Build approved',
         reject: saved?.test ? 'Rejected · Restoration requested.' : 'Rejected · Kept in history.',
-        reopen: 'Reopened for review.',
+        reopen: restoring?'Reopened · Restoration requested.':'Reopened for review.',
         cancel: saved?.test ? 'Restoration requested.' : 'Test cancelled.',
         test: c.move?'Test requested · In Unreal, choose Hoard → Proposal tests.':'Test requested'
       }[action];
-      receipt(g,c,message,note,['test','accept','request_apply'].includes(action));
+      const notify=restoring ? !c.move : !choiceOnly && ['test','accept','request_apply'].includes(action);
+      receipt(g,c,message,note,notify);
       return;
     }
   }

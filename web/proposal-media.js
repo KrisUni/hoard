@@ -8,6 +8,12 @@ export const source = (g, file) => !file ? '' : /^\/drafts\/[a-f0-9]{64}\.\w+$/.
 export const thumb = url => /\.(png|jpe?g)$/i.test(url) ? url + '?s=960' : url;
 const $ = id => document.getElementById(id);
 
+export function viewLabel(c, view) {
+  if (c.state!=='applied' || !c.images.length) return '';
+  if (!c.report?.images?.length) return 'Proposal · No result capture';
+  return c.report.images.includes(c.images[view]) ? 'Applied result' : 'Original proposal';
+}
+
 export function tile(g, c, view) {
   const url = source(g, c.images[view]), before = source(g, g.before);
   const wipe = view === 0 && image(url) && image(before);
@@ -15,7 +21,8 @@ export function tile(g, c, view) {
     model(url) ? `<div class="pc-paper">${icon('cube', 36)} Inspect 3D model</div>` :
     url ? `<img draggable="false" loading="lazy" src="${esc(thumb(url))}" alt="${esc(c.title)}">` :
     `<div class="pc-paper">${esc(c.note || c.title)}</div>`;
-  return content + (wipe ? `<button data-do="wipe" class="pc-wipe">${icon('compare')} Before</button>` :
+  const label=viewLabel(c,view);
+  return content + (label?`<span class="pc-media-label">${label}</span>`:'') + (wipe ? `<button data-do="wipe" class="pc-wipe">${icon('compare')} Before</button>` :
     video(url) ? `<button data-do="review" class="pc-expand">${icon('expand')} Open</button>` : '') +
     (c.images.length > 1 ? `<button data-do="prev" class="pc-prev" aria-label="Previous view">‹</button>
     <button data-do="nextView" class="pc-next" aria-label="Next view">${view+1}/${c.images.length} ›</button>` : '');

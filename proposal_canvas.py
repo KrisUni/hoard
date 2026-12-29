@@ -116,6 +116,18 @@ def migrate(ws, records):
                 raise
 
 
+def include_results(group):
+    """Keep original view indices stable, including pins created before a result was posted."""
+    cards = {c["id"]: c for c in group["options"]}
+    for event in group["history"]:
+        if event["action"] != "applied" or not event.get("images"):
+            continue
+        images = cards[event["card"]].setdefault("images", [])
+        for url in event["images"]:
+            if url not in images:
+                images.append(url)
+
+
 def inspect(ws, name=None, since=0, pending=False):
     doc = ws.load("proposals")
     groups = doc["data"].get("groups", {})
@@ -126,6 +138,11 @@ def inspect(ws, name=None, since=0, pending=False):
     rows = [g for g in groups.values() if (not name or name == g["name"]) and g["revision"] > since
             and (not pending or (not g["archived"] and (g["status"] == "open" or
                 any(c.get("test") or c["state"] == "accepted" for c in g["options"]))))]
+    for group in rows:
+        include_results(group)
+        for option in group["options"]:
+            if option["state"] == "accepted":
+                option["needs_approval"] = proposal_delivery.needs_approval(group, option)
     return dict(revision=doc["revision"], groups=sorted(rows, key=lambda g: (g["status"] != "open", -g["revision"], g["y"], g["x"])))
 
 
@@ -198,13 +215,20 @@ def change(ws, body, actor="player", *, route=None):
             raise ValueError("That proposal exists. Append to it or choose a new name.")
         if action not in ("comment", "post") and body.get("revision") != g["revision"]:
             raise Conflict({"name": name, "revision": g["revision"]})
+        include_results(g)
+        previous = next((c for c in g["options"] if c["id"] == body.get("card")), None)
+        restore = (action in ("cancel", "reject", "reopen") and previous and not previous.get("move")
+                   and previous.get("test", {}).get("state") == "ready")
         first = len(g["options"])
         card = edit(ws, groups, g, action, actor, body, doc["revision"] + 1)
         g["revision"] = doc["revision"] + 1
         result = dict(name=name, card=card, revision=g["revision"], url=url(name, card))
         receipts[key] = dict(signature=signature, result=result)
         try:
-            notify = actor == "player" and action in ("comment", "test", "accept", "request_apply")
+            notify = actor == "player" and (restore or action in ("comment", "test", "request_apply"))
+            if action == "accept":
+                trial = previous.get("test")
+                notify = not trial or trial["state"] == "ready"
             event = g["history"][-1] if notify else None
             delivery = proposal_delivery.record(ws, route if action=="post" and actor!="player" else None,
                                                 name, [c["id"] for c in g["options"][first:]], event)
@@ -357,9 +381,11 @@ def edit(ws, groups, g, action, actor, b, revision):
         elif action == "request_apply":
             if g["archived"] or g.get("request") or c["state"] != "accepted":
                 raise ValueError("Choose a current version before requesting implementation.")
+            if c.get("test") and c["test"]["state"] != "ready":
+                raise ValueError("Finish or cancel the pending test before requesting implementation.")
         elif action == "applied":
-            if c.get("test", {}).get("state") in ("requested", "staging", "restore"):
-                raise ValueError("Finish or cancel the pending test before reporting this change applied.")
+            if proposal_delivery.needs_approval(g, c):
+                raise ValueError("Wait for the player to approve the playable test before reporting this change applied.")
             if g["archived"] or g.get("request") or c["state"] != "accepted" or not note:
                 raise ValueError("Report a completed change on the exact accepted revision.")
             event["images"] = media(ws, b.get("images", []))
